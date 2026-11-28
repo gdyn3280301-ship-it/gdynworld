@@ -67,7 +67,7 @@ final class BuildingsPanel implements ControlWindow {
             int body = active ? UiTheme.ACCENT : hover ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON;
             UiDraw.button(g, x + 2, ry, w - 4, ROW - 2, body, false);
             UiIcons.BUILDINGS.draw(g, x + 6, ry + 3);
-            g.drawString(font, font.plainSubstrByWidth(type.name(), w - 60), x + 20, ry + 4, UiTheme.TEXT, false);
+            g.drawString(font, font.plainSubstrByWidth(type.displayName().getString(), w - 60), x + 20, ry + 4, UiTheme.TEXT, false);
             String size = type.size().getX() + "×" + type.size().getY() + "×" + type.size().getZ();
             g.drawString(font, size, x + w - 6 - font.width(size), ry + 4, UiTheme.TEXT_SUBTLE, false);
         }

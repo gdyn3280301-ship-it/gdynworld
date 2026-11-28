@@ -78,6 +78,15 @@ public final class UiIcons {
             "g......",
             "g......");
 
+    /** Mana: a droplet. */
+    public static final PixelIcon MANA = new PixelIcon(Map.of('p', 0xFFB07CFF, 'w', 0xFFF2F2F7),
+            "...p...",
+            "..ppp..",
+            ".ppwpp.",
+            ".pwppp.",
+            ".ppppp.",
+            "..ppp..");
+
     /** Backpack. */
     public static final PixelIcon BACKPACK = new PixelIcon(PALETTE,
             "..nnn..",

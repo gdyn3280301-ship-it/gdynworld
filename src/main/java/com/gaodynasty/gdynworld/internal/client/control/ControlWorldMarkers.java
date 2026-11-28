@@ -125,6 +125,22 @@ public final class ControlWorldMarkers {
                 }
             }
         }
+        // Hovered building: outline in the colour of what a right-click would do; a just-ordered one flashes.
+        var hovered = ControlBuildingHover.building;
+        if (hovered != null && !ControlSelection.isBuildingSelected(hovered.id())) {
+            int c = ControlBuildingHover.action.color;
+            LevelRenderer.renderLineBox(poseStack, lines, digBox(hovered.bounds(), cam, 0.05),
+                    ((c >> 16) & 0xFF) / 255.0F, ((c >> 8) & 0xFF) / 255.0F, (c & 0xFF) / 255.0F, 0.9F);
+        }
+        var flash = ControlBuildingHover.flashing();
+        if (flash != null) {
+            float t = ControlBuildingHover.flashProgress();
+            LevelRenderer.renderLineBox(poseStack, lines, digBox(flash.bounds(), cam, 0.05 + t * 0.6), 0.55F, 0.9F, 0.55F, 1.0F - t);
+        }
+        // Selected buildings: their outline in the selection colour.
+        for (var v : ControlSelection.buildingViews()) {
+            LevelRenderer.renderLineBox(poseStack, lines, digBox(v.bounds(), cam, 0.03), 0.39F, 0.82F, 1.0F, 1.0F);
+        }
         // Quick-build preview: cells that will be filled (blue) and occupied ones that are skipped (grey).
         if (mc.level != null) {
             for (BlockPos pos : ControlBuild.preview) {

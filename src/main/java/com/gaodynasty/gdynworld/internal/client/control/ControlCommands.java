@@ -92,6 +92,13 @@ final class ControlCommands {
         }
     }
 
+    /** Housing order for a building (selection moves in / one or all residents come out). */
+    static void buildingAction(com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action action, UUID building, int index) {
+        List<Integer> ids = action == com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ENTER
+                || action == com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH ? selectionIds() : List.of();
+        PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.building.BuildingActionPayload(action, building, ids, index));
+    }
+
     /** Cancels a dig site (all its workers stop). */
     static void cancelSite(UUID site) {
         PacketDistributor.sendToServer(new DigSitePayload(DigSitePayload.Action.CANCEL, site, List.of()));

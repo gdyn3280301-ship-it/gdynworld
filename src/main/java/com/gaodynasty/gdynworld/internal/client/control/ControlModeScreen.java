@@ -155,7 +155,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         UiWindow.bottomReserve = UiToolbar.HEIGHT;
 
         unitPanel = new CommandPanel(width, height, this::armMove, ControlCommands::stop, this::armDig, this::openViewForSelection,
-                this::openView, () -> moveArmed, () -> digArmed);
+                this::openView, () -> moveArmed, () -> digArmed, this::openBuildingView,
+                () -> toggleWindow(buildingsPanel), () -> buildingsPanel != null && buildingsPanel.window().isVisible());
         buildingsPanel = new BuildingsPanel(width, height);
         containerPanels.clear();
         windows.clear();
@@ -164,7 +165,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         if (menu instanceof ControlMenu controlMenu) {
             int cascade = 0;
             for (ControlMenu.Section section : controlMenu.sections()) {
-                if (section.isPlayer()) {
+                if (section.isBuilding()) {
+                    containerPanels.add(new BuildingPanel(section, cascade++));
+                } else if (section.isPlayer()) {
                     playerPanel = new PlayerPanel(section.start(), section.end(), section.height(), false);
                     containerPanels.add(playerPanel);
                 } else {
@@ -192,7 +195,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 () -> toggleWindow(unitPanel), () -> unitPanel.window().isVisible());
         toolbar.addButton(UiIcons.INVENTORY, withHotkey("toolbar.inventory", Minecraft.getInstance().options.keyInventory),
                 () -> toggleWindow(playerPanel), () -> playerPanel.window().isVisible());
-        toolbar.addButton(UiIcons.BUILDINGS, Component.translatable("gui." + GdynWorld.MOD_ID + ".toolbar.buildings"),
+        toolbar.addButton(UiIcons.BUILDINGS, withHotkey("toolbar.buildings", ControlModeKeys.BUILDINGS),
                 () -> toggleWindow(buildingsPanel), () -> buildingsPanel.window().isVisible());
         toolbar.buttons().forEach(this::addRenderableWidget);
     }
@@ -270,7 +273,42 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         String windowId = NpcPanel.windowId(npcId);
         Z_ORDER.remove(windowId);
         Z_ORDER.add(windowId);
-        PacketDistributor.sendToServer(new SetNpcViewsPayload(ids));
+        PacketDistributor.sendToServer(new SetNpcViewsPayload(ids, openBuildingIds()));
+    }
+
+    private List<java.util.UUID> openBuildingIds() {
+        return menu instanceof ControlMenu controlMenu ? new ArrayList<>(controlMenu.buildingIds()) : new ArrayList<>();
+    }
+
+    /** Opens (or brings forward) the detail window of a building. */
+    void openBuildingView(java.util.UUID building) {
+        for (ContainerPanel panel : containerPanels) {
+            if (panel instanceof BuildingPanel bp && bp.building.equals(building)) {
+                bp.window().setVisible(true);
+                bringToFront(bp);
+                return;
+            }
+        }
+        List<java.util.UUID> ids = openBuildingIds();
+        if (ids.size() >= ControlMenu.MAX_BUILDINGS) {
+            ids.remove(0);
+        }
+        ids.add(building);
+        String windowId = BuildingPanel.windowId(building);
+        Z_ORDER.remove(windowId);
+        Z_ORDER.add(windowId);
+        PacketDistributor.sendToServer(new SetNpcViewsPayload(openViewIds(), ids));
+    }
+
+    private void closeBuildingView(java.util.UUID building) {
+        List<java.util.UUID> ids = openBuildingIds();
+        ids.remove(building);
+        List<Integer> npcIds = openViewIds();
+        if (ids.isEmpty() && npcIds.isEmpty()) {
+            returnToMap();
+        } else {
+            PacketDistributor.sendToServer(new SetNpcViewsPayload(npcIds, ids));
+        }
     }
 
     /** Detail key: the NPC under the cursor (world or portrait), else the single selected NPC. */
@@ -286,16 +324,21 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         List<GdynNpc> selected = ControlSelection.npcs();
         if (selected.size() == 1) {
             openView(selected.get(0).getId());
+            return;
+        }
+        var buildings = ControlSelection.buildingViews();
+        if (selected.isEmpty() && buildings.size() == 1) {
+            openBuildingView(buildings.get(0).id());
         }
     }
 
     private void closeView(int npcId) {
         List<Integer> ids = openViewIds();
         ids.remove((Integer) npcId);
-        if (ids.isEmpty()) {
+        if (ids.isEmpty() && openBuildingIds().isEmpty()) {
             returnToMap();
         } else {
-            PacketDistributor.sendToServer(new SetNpcViewsPayload(ids));
+            PacketDistributor.sendToServer(new SetNpcViewsPayload(ids, openBuildingIds()));
         }
     }
 
@@ -404,6 +447,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         topPos = 0;
         layoutSlots();
         updateDigMarks(mouseX, mouseY);
+        updateBuildingHover(mouseX, mouseY);
         ControlBuild.update(overUi(mouseX, mouseY) && ControlBuild.start == null ? null
                 : ControlCommands.hitUnderCursor(mouseX, mouseY, width, height), hasShiftDown());
 
@@ -431,6 +475,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             UiCursor.request(UiCursor.Shape.CROSSHAIR);
         }
         renderBuildStatus(g);
+        renderBuildingHoverLabel(g, mouseX, mouseY);
         renderMaterials(g, mouseX, mouseY);
         UiCursor.apply();
     }
@@ -546,6 +591,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             bringToFront(target);
             ContainerPanel panel = asContainer(target);
             if (panel != null && panel.window().isOpen() && panel.insideContent(mouseX, mouseY)) {
+                if (panel.contentClicked(mouseX, mouseY, button)) {
+                    return true; // the window's own controls (e.g. building buttons), not a slot
+                }
                 containerInteraction = true;
                 return super.mouseClicked(mouseX, mouseY, button); // vanilla slot logic
             }
@@ -630,6 +678,11 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        ControlWindow overWindow = windowAt(mouseX, mouseY);
+        if (overWindow != null) {
+            overWindow.mouseScrolled(mouseX, mouseY, scrollY); // the window under the mouse scrolls, never the camera
+            return true;
+        }
         if (ControlBuild.placeMode() && hasShiftDown()) {
             ControlBuild.rotate(scrollY); // Shift + scroll rotates the building
         } else if (ControlBuild.quickMode() && !overUi(mouseX, mouseY)) {
@@ -663,6 +716,14 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         // The inventory follows vanilla's own inventory key binding.
         if (Minecraft.getInstance().options.keyInventory.matches(keyCode, scanCode)) {
             toggleWindow(playerPanel);
+            return true;
+        }
+        if (ControlModeKeys.matchesKey(ControlModeKeys.BUILDINGS, keyCode, scanCode)) {
+            toggleWindow(buildingsPanel);
+            return true;
+        }
+        if (ControlModeKeys.matchesKey(ControlModeKeys.ABANDON_BUILDING, keyCode, scanCode) && ControlSelection.hasBuildings()) {
+            CommandPanel.abandonSelected();
             return true;
         }
         if (ControlModeKeys.matchesKey(ControlModeKeys.NPC_DETAIL, keyCode, scanCode)) {
@@ -828,15 +889,24 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             }
             return;
         }
-        // Right-click an unfinished or damaged building: the selection builds / repairs it.
-        if (block != null && !ControlSelection.isEmpty()) {
-            for (com.gaodynasty.gdynworld.internal.building.ClientBuildings.View b
-                    : com.gaodynasty.gdynworld.internal.building.ClientBuildings.buildings()) {
-                if (b.bounds().isInside(block) && b.completeness() < 0.9999F) {
-                    ControlCommands.workOnBuilding(b.id());
-                    return;
+        // Right-click a building: unfinished or damaged → the selection builds / repairs it;
+        // a working home → the selection moves in (Alt + right-click repairs a working home instead).
+        // Ctrl + right-click = take it down (see ControlBuildingHover for the colour/label shown beforehand).
+        var building = block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+        if (building != null && !ControlSelection.isEmpty()) {
+            switch (ControlBuildingHover.decide(building)) {
+                case DEMOLISH -> ControlCommands.buildingAction(
+                        com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH, building.id(), 0);
+                case REPAIR -> ControlCommands.workOnBuilding(building.id());
+                case ENTER -> ControlCommands.buildingAction(
+                        com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ENTER, building.id(), 0);
+                case FULL -> {
+                    // full: nothing to do
                 }
+                default -> orderMoveAt(x, y);
             }
+            ControlBuildingHover.flash(building);
+            return;
         }
         orderMoveAt(x, y);
     }
@@ -929,11 +999,42 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
     }
 
+    /** The building under the cursor (only when the cursor is on the world and no other gesture is running). */
+    private void updateBuildingHover(int mouseX, int mouseY) {
+        if (overUi(mouseX, mouseY) || ControlBuild.placeMode() || ControlBuild.quickMode() || digMode() || boxActive && isDragBox()
+                || ControlHover.id() >= 0) {
+            ControlBuildingHover.clear();
+            return;
+        }
+        BlockPos block = ControlCommands.blockUnderCursor(mouseX, mouseY, width, height);
+        if (block != null && ClientWorkSites.siteAt(block) != null) {
+            ControlBuildingHover.clear(); // a work site's own join/cancel takes the click
+            return;
+        }
+        ControlBuildingHover.update(block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null);
+    }
+
+    /** What a right-click on the hovered building would do, next to the cursor. */
+    private void renderBuildingHoverLabel(GuiGraphics g, int mouseX, int mouseY) {
+        Component label = ControlBuildingHover.label();
+        if (label == null) {
+            return;
+        }
+        int w = font.width(label) + 8;
+        int x = mouseX + 12, y = mouseY + 10;
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 400);
+        UiDraw.raised(g, x, y, w, 13, UiTheme.BODY, 1.0F);
+        g.fill(x + 1, y + 1, x + 3, y + 12, ControlBuildingHover.action.color);
+        g.drawString(font, label, x + 5, y + 3, UiTheme.TEXT, false);
+        g.pose().popPose();
+    }
+
     /** Hint line above the toolbar while building: height, material, or the building being placed. */
     private void renderBuildStatus(GuiGraphics g) {
         Component text;
         if (ControlBuild.placeMode()) {
-            text = Component.translatable("gui." + GdynWorld.MOD_ID + ".build.placing", ControlBuild.placing.name());
+            text = Component.translatable("gui." + GdynWorld.MOD_ID + ".build.placing", ControlBuild.placing.displayName());
         } else if (ControlBuild.quickMode()) {
             text = Component.translatable("gui." + GdynWorld.MOD_ID + ".build.quick", ControlBuild.height, ControlBuild.materialName());
         } else {
@@ -1052,6 +1153,22 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
     }
 
+    @Nullable
+    private java.util.UUID lastClickedBuilding;
+
+    /** Selects every building of this type whose tag is on screen. */
+    private void selectBuildingsOnScreen(net.minecraft.resources.ResourceLocation typeId) {
+        ControlSelection.clear();
+        for (var v : com.gaodynasty.gdynworld.internal.building.ClientBuildings.buildings()) {
+            if (v.typeId().equals(typeId)) {
+                double[] screen = ViewProjector.toScreen(v.bounds().getCenter().getCenter(), width, height);
+                if (screen != null && screen[0] >= 0 && screen[0] <= width && screen[1] >= 0 && screen[1] <= height) {
+                    ControlSelection.addBuilding(v.id());
+                }
+            }
+        }
+    }
+
     private void beginBox(double x, double y) {
         boxActive = true;
         boxStartX = boxEndX = x;
@@ -1076,10 +1193,30 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 lastClickedId = -1;
                 return;
             }
+            boolean quickRepeat = now - lastClickMillis < DOUBLE_PRESS_MILLIS;
             lastClickedId = hit != null ? hit.getId() : -1;
             lastClickMillis = now;
             if (hit != null) {
                 ControlSelection.add(hit);
+            } else {
+                // Clicking a building selects it (like a unit; Shift adds, double-click = all of that kind on screen).
+                BlockPos block = ControlCommands.blockUnderCursor(x, y, width, height);
+                var building = block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+                if (building != null) {
+                    if (building.id().equals(lastClickedBuilding) && quickRepeat) {
+                        selectBuildingsOnScreen(building.typeId());
+                        lastClickedBuilding = null;
+                        return;
+                    }
+                    if (hasShiftDown()) {
+                        ControlSelection.addBuilding(building.id());
+                    } else {
+                        ControlSelection.selectBuilding(building.id());
+                    }
+                    lastClickedBuilding = building.id();
+                } else {
+                    lastClickedBuilding = null;
+                }
             }
         }
     }
@@ -1179,6 +1316,11 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                     && my >= window.contentY() && my < window.contentY() + window.contentHeight();
         }
 
+        /** A click inside the content area on something that is not a slot. True if handled. */
+        boolean contentClicked(double mouseX, double mouseY, int button) {
+            return false;
+        }
+
         protected void slotWells(GuiGraphics g, int left, int top) {
             for (int i = start; i < end; i++) {
                 UiDraw.sunken(g, left + baseX[i] - 1, top + baseY[i] - 1, 18, 18, 1.0F);
@@ -1232,6 +1374,133 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 CRAFT_ARROW.draw(g, left + 135, top + 31);
             }
             g.drawString(font, playerInventoryTitle, left + 8, top + 72, UiTheme.TEXT_SUBTLE, false);
+        }
+    }
+
+    /**
+     * Detail window of a building: name, state (building / working / damaged), completeness,
+     * residents (click a face to let that one out; a button lets everyone out) and the building's
+     * own storage (real slots; usable within reach, or anywhere for ops).
+     */
+    private final class BuildingPanel extends ContainerPanel {
+        final java.util.UUID building;
+        private final ControlMenu.Section section;
+        private final List<int[]> residentHits = new ArrayList<>();
+        private int[] evictAllHit = new int[4];
+
+        static String windowId(java.util.UUID id) {
+            return "building_" + id;
+        }
+
+        BuildingPanel(ControlMenu.Section section, int cascade) {
+            super(new UiWindow(windowId(section.building()), Component.empty(),
+                    (ControlModeScreen.this.width - containerWindowWidth()) / 2 - 18 - cascade * 14,
+                    Math.max(0, (ControlModeScreen.this.height - section.height()) / 2 - UiWindow.TITLE_HEIGHT + cascade * 14),
+                    containerWindowWidth(), section.height() + PAD * 2, false, true, true, true),
+                    section.start(), section.end());
+            this.building = section.building();
+            this.section = section;
+            window.setVisible(true);
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            var view = com.gaodynasty.gdynworld.internal.building.ClientBuildings.building(building);
+            var type = view != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.type(view.typeId()) : null;
+            window.setTitle(type != null ? type.displayName() : Component.translatable("gui." + GdynWorld.MOD_ID + ".building.unknown"));
+            window.render(g, font, mouseX, mouseY);
+            residentHits.clear();
+            if (!window.isOpen() || view == null) {
+                return;
+            }
+            int left = originX(), top = originY();
+            // State + completeness bar.
+            boolean working = view.activated()
+                    && view.completeness() >= com.gaodynasty.gdynworld.internal.building.BuildingInstance.FUNCTIONAL_THRESHOLD;
+            String stateKey = view.demolishing() ? "building.state.demolishing"
+                    : !view.activated() ? "building.state.constructing" : working ? "building.state.working" : "building.state.damaged";
+            int stateColor = view.demolishing() ? 0xFFFF6A5F : !view.activated() ? 0xFFFFB347 : working ? 0xFF8BE08B : 0xFFFF6A5F;
+            g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + "." + stateKey), left + 8, top + 6, stateColor, false);
+            String percent = Math.round(view.completeness() * 100) + "%";
+            g.drawString(font, percent, left + 168 - font.width(percent), top + 6, UiTheme.TEXT_SUBTLE, false);
+            UiDraw.sunken(g, left + 8, top + 17, 160, 6, UiTheme.WELL_DARK, 1.0F);
+            g.fill(left + 9, top + 18, left + 9 + Math.round(158 * view.completeness()), top + 22, stateColor);
+
+            // Residents.
+            int housing = type != null ? type.housing() : 0;
+            int ry = top + 30;
+            if (housing > 0) {
+                g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.residents", view.residents(), housing),
+                        left + 8, ry, UiTheme.TEXT_SUBTLE, false);
+                for (int i = 0; i < housing; i++) {
+                    int fx = left + 8 + i * 20, fy = ry + 11;
+                    UiDraw.sunken(g, fx - 1, fy - 1, 18, 18, UiTheme.WELL_DARK, 1.0F);
+                    if (i < view.residents()) {
+                        net.minecraft.client.gui.components.PlayerFaceRenderer.draw(g,
+                                net.minecraft.client.resources.DefaultPlayerSkin.getDefaultTexture(), fx, fy, 16);
+                        if (mouseX >= fx && mouseX < fx + 16 && mouseY >= fy && mouseY < fy + 16) {
+                            g.fill(fx, fy, fx + 16, fy + 16, 0x50FFFFFF);
+                            g.renderTooltip(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.evict"), mouseX, mouseY);
+                        }
+                        residentHits.add(new int[] {fx, fy, i});
+                    }
+                }
+                if (view.residents() > 0) {
+                    Component all = Component.translatable("gui." + GdynWorld.MOD_ID + ".building.evict_all");
+                    int bw = font.width(all) + 10, bx = left + 168 - bw, by = ry + 11;
+                    boolean hot = mouseX >= bx && mouseX < bx + bw && mouseY >= by && mouseY < by + 16;
+                    UiDraw.button(g, bx, by, bw, 16, hot ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON, false);
+                    g.drawString(font, all, bx + 5, by + 4, UiTheme.TEXT, false);
+                    evictAllHit = new int[] {bx, by, bw, 16};
+                } else {
+                    evictAllHit = new int[4];
+                }
+            } else {
+                g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.no_housing"),
+                        left + 8, ry, UiTheme.TEXT_SUBTLE, false);
+                evictAllHit = new int[4];
+            }
+
+            // Storage.
+            int labelY = top + ControlMenu.STORAGE_Y - 10;
+            if (section.backpackSize() > 0) {
+                g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.storage"), left + 8, labelY, UiTheme.TEXT_SUBTLE, false);
+                slotWells(g, left, top);
+            } else {
+                Component note = Component.translatable(type != null && type.storage() > 0
+                        ? "gui." + GdynWorld.MOD_ID + ".building.storage_far" : "gui." + GdynWorld.MOD_ID + ".building.no_storage");
+                g.drawString(font, note, left + 8, labelY + 6, UiTheme.TEXT_SUBTLE, false);
+            }
+        }
+
+        @Override
+        boolean contentClicked(double mouseX, double mouseY, int button) {
+            if (button == 0 && window.isOpen()) {
+                for (int[] hit : residentHits) {
+                    if (mouseX >= hit[0] && mouseX < hit[0] + 16 && mouseY >= hit[1] && mouseY < hit[1] + 16) {
+                        ControlCommands.buildingAction(com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT, building, hit[2]);
+                        return true;
+                    }
+                }
+                if (evictAllHit[2] > 0 && mouseX >= evictAllHit[0] && mouseX < evictAllHit[0] + evictAllHit[2]
+                        && mouseY >= evictAllHit[1] && mouseY < evictAllHit[1] + evictAllHit[3]) {
+                    ControlCommands.buildingAction(com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT_ALL, building, 0);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            if (contentClicked(mouseX, mouseY, button)) {
+                return true;
+            }
+            boolean used = window.mouseClicked(mouseX, mouseY, button);
+            if (!window.isVisible()) {
+                closeBuildingView(building); // closed with ×
+            }
+            return used;
         }
     }
 

@@ -56,3 +56,41 @@ tasks.named('processResources', ProcessResources) {
         expand(metadata)
     }
 }
+
+// Runtime Java compiler for game-folder scripts (gdynworld/scripts). The game's bundled Java
+// usually has no javac, so ECJ ships inside the mod jar. Its META-INF/services entry (with a
+// comment) and signature files break the module loader, so they are stripped first.
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    ecj
+}
+
+dependencies {
+    ecj 'org.eclipse.jdt:ecj:3.38.0'
+}
+
+def stripEcj = tasks.register('stripEcj', Jar) {
+    archiveFileName = 'ecj-stripped.jar'
+    destinationDirectory = layout.buildDirectory.dir('ecj')
+    from({ zipTree(configurations.ecj.singleFile) }) {
+        exclude 'META-INF/**'
+    }
+    manifest {
+        attributes('Automatic-Module-Name': 'org.eclipse.jdt.core.compiler.batch')
+    }
+}
+
+dependencies {
+    implementation files(stripEcj)
+    additionalRuntimeClasspath files(stripEcj)
+}
+
+tasks.named('jar', Jar) {
+    dependsOn stripEcj
+    from({ zipTree(stripEcj.get().archiveFile) }) {
+        exclude 'META-INF/**'
+    }
+}

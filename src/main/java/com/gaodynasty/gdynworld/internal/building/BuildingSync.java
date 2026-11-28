@@ -105,7 +105,7 @@ public final class BuildingSync {
         List<ClientBuildings.View> views = new ArrayList<>();
         for (BuildingInstance b : BuildingManager.get(level).all()) {
             views.add(new ClientBuildings.View(b.id(), b.typeId(), b.bounds(), b.completeness(), b.activated(),
-                    b.origin(), b.rotation().ordinal()));
+                    b.origin(), b.rotation().ordinal(), b.residents().size(), b.demolishing()));
         }
         return new BuildingsPayload(views);
     }

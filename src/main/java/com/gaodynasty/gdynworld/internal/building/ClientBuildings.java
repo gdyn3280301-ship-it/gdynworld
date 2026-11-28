@@ -18,7 +18,7 @@ import java.util.UUID;
 public final class ClientBuildings {
     /** A building as the client sees it. */
     public record View(UUID id, ResourceLocation typeId, BoundingBox bounds, float completeness, boolean activated,
-                       net.minecraft.core.BlockPos origin, int rotation) {
+                       net.minecraft.core.BlockPos origin, int rotation, int residents, boolean demolishing) {
         public static final StreamCodec<RegistryFriendlyByteBuf, View> STREAM_CODEC = StreamCodec.of(
                 (buf, v) -> {
                     buf.writeUUID(v.id);
@@ -33,10 +33,12 @@ public final class ClientBuildings {
                     buf.writeBoolean(v.activated);
                     buf.writeBlockPos(v.origin);
                     buf.writeVarInt(v.rotation);
+                    buf.writeVarInt(v.residents);
+                    buf.writeBoolean(v.demolishing);
                 },
                 buf -> new View(buf.readUUID(), buf.readResourceLocation(),
                         new BoundingBox(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt()),
-                        buf.readFloat(), buf.readBoolean(), buf.readBlockPos(), buf.readVarInt()));
+                        buf.readFloat(), buf.readBoolean(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
     }
 
     private static volatile List<BuildingType> types = List.of();
@@ -69,6 +71,33 @@ public final class ClientBuildings {
         Map<ResourceLocation, List<BlueprintCells.Cell>> map = new java.util.HashMap<>();
         list.forEach(e -> map.put(e.typeId(), List.copyOf(e.cells())));
         blueprints = map;
+    }
+
+    @Nullable
+    public static View building(UUID id) {
+        for (View v : buildings) {
+            if (v.id().equals(id)) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /** The smallest building containing this block, or null. */
+    @Nullable
+    public static View at(net.minecraft.core.BlockPos pos) {
+        View best = null;
+        long bestVolume = Long.MAX_VALUE;
+        for (View v : buildings) {
+            if (v.bounds().isInside(pos)) {
+                long volume = (long) v.bounds().getXSpan() * v.bounds().getYSpan() * v.bounds().getZSpan();
+                if (volume < bestVolume) {
+                    best = v;
+                    bestVolume = volume;
+                }
+            }
+        }
+        return best;
     }
 
     public static List<View> buildings() {

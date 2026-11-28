@@ -1,0 +1,13 @@
+{
+  "script.Regeneration": "Regeneration",
+  "effect.Regeneration.regen": "Self-heal",
+  "effect.Regeneration.regen.desc": "While hurt, heals 1 HP every 5 seconds.",
+  "effect.Regeneration.LastStand": "Last Stand",
+  "effect.Regeneration.LastStand.desc": "Below 10 HP: strong regeneration and resistance for 5 seconds. 3 kills reset the cooldown.",
+  "effect.Regeneration.LastStand.reason": "Health must be below 10",
+  "script.EnergyOutput": "Energy Output",
+  "effect.EnergyOutput.produce": "Generate",
+  "effect.EnergyOutput.produce.desc": "While the building works, puts one redstone into its storage every 10 seconds.",
+  "effect.EnergyOutput.produce.reason": "The building isn't working",
+  "script.Empty": "Empty script"
+}

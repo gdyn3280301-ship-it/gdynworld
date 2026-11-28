@@ -24,6 +24,11 @@ interface ControlWindow {
 
     boolean mouseReleased(double mouseX, double mouseY, int button);
 
+    /** Wheel over this window. Returns true if it used it (the camera then doesn't zoom). */
+    default boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        return contains(mouseX, mouseY);
+    }
+
     default boolean contains(double mouseX, double mouseY) {
         return window().contains(mouseX, mouseY);
     }

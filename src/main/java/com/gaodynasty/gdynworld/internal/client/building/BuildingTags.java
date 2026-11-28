@@ -45,10 +45,13 @@ public final class BuildingTags {
             }
             float scale = (float) Mth.clamp(REFERENCE_DISTANCE / Math.max(distance, 1.0), 0.3, 1.6);
             BuildingType type = ClientBuildings.type(view.typeId());
-            String name = font.plainSubstrByWidth(type != null ? type.name() : view.typeId().getPath(), MAX_NAME_WIDTH);
+            String name = font.plainSubstrByWidth(type != null ? type.displayName().getString() : view.typeId().getPath(), MAX_NAME_WIDTH);
             String percent = Math.round(view.completeness() * 100) + "%";
             if (!view.activated()) {
                 percent = net.minecraft.network.chat.Component.translatable("gui.gdynworld.building.inactive", percent).getString();
+            } else if (type != null && type.housing() > 0) {
+                percent = net.minecraft.network.chat.Component.translatable("gui.gdynworld.building.tag_residents",
+                        percent, view.residents(), type.housing()).getString();
             }
 
             g.pose().pushPose();

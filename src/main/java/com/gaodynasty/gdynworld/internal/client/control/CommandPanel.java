@@ -38,7 +38,8 @@ import java.util.function.IntConsumer;
  * Hovering a portrait outlines that NPC in the world.
  */
 final class CommandPanel implements ControlWindow {
-    private static final int DEFAULT_WIDTH = 268;
+    private static final int DEFAULT_WIDTH = 380;
+    private static final int SCROLL_STEP = 12;
     private static final int DEFAULT_CONTENT_HEIGHT = 54;
     private static final int GAP_ABOVE_TOOLBAR = 2;
     private static final int WELL_INSET = 2;
@@ -55,7 +56,21 @@ final class CommandPanel implements ControlWindow {
     private static final int TILE_H = 19;
 
     /** Width of the command well, remembered for the session. */
-    private static int rightWidth = 3 * BUTTON + 2 * BUTTON_GAP + PADDING * 2;
+    private static int rightWidth = 6 * BUTTON + 5 * BUTTON_GAP + PADDING * 2;
+
+    /** Left well scroll (pixels) and right well scroll (button rows), with what was laid out last frame. */
+    private int leftScroll;
+    private int leftContent;
+    private int rightRowScroll;
+    private int rightRows;
+    private int rightVisibleRows = 1;
+    /** Last drawn well rectangles (x0, y0, x1, y1): hit tests only count inside them. */
+    private final int[] leftWell = new int[4];
+    private final int[] rightWell = new int[4];
+
+    private static boolean inside(int[] r, double mx, double my) {
+        return mx >= r[0] && mx < r[2] && my >= r[1] && my < r[3];
+    }
 
     private record Hit(int x0, int y0, int x1, int y1, int npcId, boolean portrait) {
         boolean contains(double mx, double my) {
@@ -65,15 +80,61 @@ final class CommandPanel implements ControlWindow {
 
     private final UiWindow window;
     private final List<CommandButton> commands;
+    /** Commands shown instead while buildings are selected. */
+    private final List<CommandButton> buildingCommands;
     private final List<Hit> hits = new ArrayList<>();
+
+    /** A building tile (resident -1) or a resident face in the building view. */
+    private record BHit(int x0, int y0, int x1, int y1, java.util.UUID building, int resident) {
+        boolean contains(double mx, double my) {
+            return mx >= x0 && mx < x1 && my >= y0 && my < y1;
+        }
+    }
+
+    private final List<BHit> buildingHits = new ArrayList<>();
+    private static final java.util.Map<net.minecraft.resources.ResourceLocation, net.minecraft.world.item.ItemStack> ICONS = new java.util.HashMap<>();
+
+    /** Selected buildings stop being buildings (the blocks stay). */
+    static void abandonSelected() {
+        ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
+                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ABANDON, v.id(), 0));
+        ControlSelection.clear();
+    }
+
+    private List<CommandButton> active() {
+        return ControlSelection.hasBuildings() ? buildingCommands : commands;
+    }
     private final IntConsumer onOpenView;
     private boolean draggingSplitter;
     private double splitterGrab;
     private int splitterStart;
 
     CommandPanel(int screenWidth, int screenHeight, Runnable onMove, Runnable onStop, Runnable onDig, Runnable onDetail,
-                 IntConsumer onOpenView, BooleanSupplier moveArmed, BooleanSupplier digArmed) {
+                 IntConsumer onOpenView, BooleanSupplier moveArmed, BooleanSupplier digArmed,
+                 java.util.function.Consumer<java.util.UUID> onOpenBuilding, Runnable onBuildings, BooleanSupplier buildingsOpen) {
         this.onOpenView = onOpenView;
+        buildingCommands = List.of(
+                new CommandButton(0, 0, BUTTON, UiIcons.INVENTORY,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.building_detail"),
+                        ControlModeKeys.NPC_DETAIL::getTranslatedKeyMessage, () -> {
+                            var views = ControlSelection.buildingViews();
+                            if (!views.isEmpty()) {
+                                onOpenBuilding.accept(views.get(0).id());
+                            }
+                        }, () -> false),
+                new CommandButton(0, 0, BUTTON, UiIcons.UNITS,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.evict_all"),
+                        Component::empty, () -> ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
+                                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT_ALL, v.id(), 0)),
+                        () -> false),
+                new CommandButton(0, 0, BUTTON, UiIcons.DIG,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.demolish"),
+                        Component::empty, () -> ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
+                                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH, v.id(), 0)),
+                        () -> false),
+                new CommandButton(0, 0, BUTTON, UiIcons.STOP,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.abandon"),
+                        () -> Component.literal("Del"), CommandPanel::abandonSelected, () -> false));
         int totalHeight = UiWindow.TITLE_HEIGHT + DEFAULT_CONTENT_HEIGHT + UiWindow.BORDER;
         window = new UiWindow("units", Component.empty(),
                 (screenWidth - DEFAULT_WIDTH) / 2, screenHeight - UiToolbar.HEIGHT - GAP_ABOVE_TOOLBAR - totalHeight,
@@ -89,9 +150,30 @@ final class CommandPanel implements ControlWindow {
                 new CommandButton(0, 0, BUTTON, UiIcons.DIG,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.dig"),
                         () -> shortKey(ControlModeKeys.DESTROY_MODIFIER), onDig, digArmed),
+                new CommandButton(0, 0, BUTTON, UiIcons.BUILD,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.build"),
+                        () -> shortKey(ControlModeKeys.BUILD_MODIFIER), ControlBuild::toggleArmed, () -> ControlBuild.armed),
+                new CommandButton(0, 0, BUTTON, UiIcons.BUILDINGS,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.buildings"),
+                        ControlModeKeys.BUILDINGS::getTranslatedKeyMessage, onBuildings, buildingsOpen),
                 new CommandButton(0, 0, BUTTON, UiIcons.DETAIL,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.detail"),
                         ControlModeKeys.NPC_DETAIL::getTranslatedKeyMessage, onDetail, () -> false));
+    }
+
+    /** Wheel over a well scrolls that well (the one under the mouse). */
+    @Override
+    public boolean mouseScrolled(double mx, double my, double amount) {
+        if (!window.isOpen()) {
+            return window.contains(mx, my);
+        }
+        if (inside(leftWell, mx, my)) {
+            int max = Math.max(0, leftContent - (leftWell[3] - leftWell[1]));
+            leftScroll = Mth.clamp(leftScroll - (int) Math.signum(amount) * SCROLL_STEP, 0, max);
+        } else if (inside(rightWell, mx, my)) {
+            rightRowScroll = Mth.clamp(rightRowScroll - (int) Math.signum(amount), 0, Math.max(0, rightRows - rightVisibleRows));
+        }
+        return window.contains(mx, my);
     }
 
     @Override
@@ -119,6 +201,9 @@ final class CommandPanel implements ControlWindow {
         if (!window.isOpen()) {
             return -1;
         }
+        if (!inside(leftWell, mx, my)) {
+            return -1;
+        }
         for (Hit hit : hits) {
             if (hit.contains(mx, my)) {
                 return hit.npcId;
@@ -135,9 +220,28 @@ final class CommandPanel implements ControlWindow {
         if (!window.isOpen()) {
             return window.contains(mx, my);
         }
-        for (CommandButton b : commands) {
-            if (b.mouseClicked(mx, my, button)) {
+        if (inside(rightWell, mx, my)) {
+            for (CommandButton b : active()) {
+                if (b.mouseClicked(mx, my, button)) {
+                    return true;
+                }
+            }
+            if (button == 0 && clickSkill(mx, my)) {
                 return true;
+            }
+        }
+        if (button == 0 && inside(leftWell, mx, my)) {
+            for (BHit hit : buildingHits) {
+                if (hit.contains(mx, my)) {
+                    if (hit.resident >= 0) {
+                        ControlCommands.buildingAction(com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT,
+                                hit.building, hit.resident);
+                    } else {
+                        ControlSelection.selectBuilding(hit.building);
+                    }
+                    Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                    return true;
+                }
             }
         }
         if (button == 0 && onSplitter(mx, my)) {
@@ -146,7 +250,7 @@ final class CommandPanel implements ControlWindow {
             splitterStart = rightWidth;
             return true;
         }
-        if (button == 0) {
+        if (button == 0 && inside(leftWell, mx, my)) {
             for (Hit hit : hits) {
                 if (hit.contains(mx, my) && Minecraft.getInstance().level != null
                         && Minecraft.getInstance().level.getEntity(hit.npcId) instanceof GdynNpc npc) {
@@ -174,7 +278,7 @@ final class CommandPanel implements ControlWindow {
 
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
-        for (CommandButton b : commands) {
+        for (CommandButton b : active()) {
             b.mouseReleased(mx, my, button);
         }
         boolean was = draggingSplitter;
@@ -187,9 +291,16 @@ final class CommandPanel implements ControlWindow {
         Font font = Minecraft.getInstance().font;
         hits.clear();
         List<GdynNpc> npcs = ControlSelection.npcs();
-        window.setTitle(npcs.size() <= 1
-                ? Component.translatable("gui." + GdynWorld.MOD_ID + ".window.unit")
-                : Component.translatable("gui." + GdynWorld.MOD_ID + ".window.units", npcs.size()));
+        List<com.gaodynasty.gdynworld.internal.building.ClientBuildings.View> selectedBuildings = ControlSelection.buildingViews();
+        if (!selectedBuildings.isEmpty()) {
+            window.setTitle(selectedBuildings.size() == 1
+                    ? Component.translatable("gui." + GdynWorld.MOD_ID + ".window.building")
+                    : Component.translatable("gui." + GdynWorld.MOD_ID + ".window.buildings_n", selectedBuildings.size()));
+        } else {
+            window.setTitle(npcs.size() <= 1
+                    ? Component.translatable("gui." + GdynWorld.MOD_ID + ".window.unit")
+                    : Component.translatable("gui." + GdynWorld.MOD_ID + ".window.units", npcs.size()));
+        }
         window.render(g, font, mouseX, mouseY);
         if (!window.isOpen()) {
             return;
@@ -211,29 +322,218 @@ final class CommandPanel implements ControlWindow {
             UiCursor.request(UiCursor.Shape.RESIZE_H);
         }
 
-        g.enableScissor(leftX + 1, wellTop + 1, sx - 1, wellBottom - 1);
+        // Left well: scrolls in pixels; content is laid out from (top - scroll) and clipped.
+        leftWell[0] = leftX + 1;
+        leftWell[1] = wellTop + 1;
+        leftWell[2] = sx - 1;
+        leftWell[3] = wellBottom - 1;
+        int wellH = wellBottom - wellTop;
         int areaX = leftX + PADDING;
-        int areaW = sx - PADDING - areaX;
-        if (npcs.isEmpty()) {
+        int areaW = sx - PADDING - areaX - 3; // room for the scroll bar
+        int cols0 = Math.max(1, areaW / TILE_W);
+        leftContent = !selectedBuildings.isEmpty()
+                ? (selectedBuildings.size() == 1 ? PADDING * 2 + PORTRAIT + 2 : tileRows(selectedBuildings.size(), cols0))
+                : npcs.size() <= 1 ? PADDING * 2 + PORTRAIT + 10 : tileRows(npcs.size(), cols0);
+        leftScroll = Mth.clamp(leftScroll, 0, Math.max(0, leftContent - wellH));
+        int top = wellTop - leftScroll;
+        g.enableScissor(leftWell[0], leftWell[1], leftWell[2], leftWell[3]);
+        buildingHits.clear();
+        if (!selectedBuildings.isEmpty()) {
+            if (selectedBuildings.size() == 1) {
+                buildingSingle(g, font, selectedBuildings.get(0), areaX, top, areaW, mouseX, mouseY);
+            } else {
+                buildingGroup(g, font, selectedBuildings, areaX, top, areaW, mouseX, mouseY);
+            }
+        } else if (npcs.isEmpty()) {
             Component none = Component.translatable("gui." + GdynWorld.MOD_ID + ".window.no_selection");
-            g.drawString(font, none, areaX, wellTop + (wellBottom - wellTop - font.lineHeight) / 2 + 1, UiTheme.TEXT_SUBTLE, false);
+            g.drawString(font, none, areaX, wellTop + (wellH - font.lineHeight) / 2 + 1, UiTheme.TEXT_SUBTLE, false);
         } else if (npcs.size() == 1) {
-            single(g, font, npcs.get(0), areaX, wellTop, areaW);
+            single(g, font, npcs.get(0), areaX, top, areaW);
         } else {
-            group(g, font, npcs, areaX, wellTop, areaW, wellBottom - wellTop, mouseX, mouseY);
+            group(g, font, npcs, areaX, top, areaW, mouseX, mouseY);
         }
         g.disableScissor();
+        scrollBar(g, leftWell, leftScroll, leftContent);
 
-        // Command buttons, reflowed in the right well; the ones that don't fit are hidden.
+        // Right well: commands then skills in a grid, scrolled by whole rows. A button is shown
+        // (and clickable) only if its whole row fits; everything else is hidden.
+        int rightEdge = cx + cw - WELL_INSET;
+        rightWell[0] = rightX + 1;
+        rightWell[1] = wellTop + 1;
+        rightWell[2] = rightEdge - 1;
+        rightWell[3] = wellBottom - 1;
         int bx0 = rightX + PADDING - 1;
-        int cols = Math.max(1, (cx + cw - WELL_INSET - rightX - PADDING * 2 + BUTTON_GAP + 2) / (BUTTON + BUTTON_GAP));
-        for (int i = 0; i < commands.size(); i++) {
-            CommandButton b = commands.get(i);
-            int by = wellTop + PADDING - 1 + (i / cols) * (BUTTON + BUTTON_GAP);
-            b.setPosition(bx0 + (i % cols) * (BUTTON + BUTTON_GAP), by);
-            b.visible = by + BUTTON <= wellBottom - 1;
-            b.render(g, mouseX, mouseY, partialTick);
+        int cols = Math.max(1, (rightEdge - rightX - PADDING * 2 - 3 + BUTTON_GAP + 2) / (BUTTON + BUTTON_GAP));
+        List<CommandButton> shown = active();
+        List<SkillGroup> groups = !ControlSelection.hasBuildings() && !npcs.isEmpty() ? skillGroups(npcs) : List.of();
+        int cells = shown.size() + groups.size();
+        rightRows = (cells + cols - 1) / cols;
+        rightVisibleRows = Math.max(1, (wellH - (PADDING - 1) * 2 + BUTTON_GAP) / (BUTTON + BUTTON_GAP));
+        rightRowScroll = Mth.clamp(rightRowScroll, 0, Math.max(0, rightRows - rightVisibleRows));
+        for (CommandButton b : commands) {
+            b.visible = false;
         }
+        for (CommandButton b : buildingCommands) {
+            b.visible = false;
+        }
+        skillTiles.clear();
+        for (int i = 0; i < cells; i++) {
+            int row = i / cols - rightRowScroll;
+            if (row < 0 || row >= rightVisibleRows) {
+                continue;
+            }
+            int bx = bx0 + (i % cols) * (BUTTON + BUTTON_GAP);
+            int by = wellTop + PADDING - 1 + row * (BUTTON + BUTTON_GAP);
+            if (by + BUTTON > wellBottom - 1) {
+                continue;
+            }
+            if (i < shown.size()) {
+                CommandButton b = shown.get(i);
+                b.setPosition(bx, by);
+                b.visible = true;
+                b.render(g, mouseX, mouseY, partialTick);
+            } else {
+                SkillGroup group = groups.get(i - shown.size());
+                drawSkill(g, font, group, bx, by, mouseX, mouseY);
+                skillTiles.add(new SkillTile(bx, by, group));
+            }
+        }
+        scrollBar(g, rightWell, rightRowScroll * (BUTTON + BUTTON_GAP), rightRows * (BUTTON + BUTTON_GAP) + (PADDING - 1) * 2);
+    }
+
+    private static int tileRows(int count, int cols) {
+        return ((count + cols - 1) / cols) * (TILE_H + 2) + PADDING * 2;
+    }
+
+    /** A thin bar on the right edge of a well when its content is taller than the well. */
+    private static void scrollBar(GuiGraphics g, int[] well, int scroll, int content) {
+        int h = well[3] - well[1];
+        if (content <= h || h <= 4) {
+            return;
+        }
+        int barH = Math.max(6, h * h / content);
+        int y = well[1] + (h - barH) * scroll / Math.max(1, content - h);
+        g.fill(well[2] - 3, well[1] + 1, well[2] - 1, well[3] - 1, 0x40000000);
+        g.fill(well[2] - 3, y, well[2] - 1, y + barH, UiTheme.BEVEL_LIGHT);
+    }
+
+    // ---- skills ----
+
+    /** One skill across the selected units: how many have it and how many can use it right now. */
+    private record SkillGroup(String key, boolean passive, int total, int usable, int cooldownLeft, int cooldownTotal,
+                              String reason, int mana) {}
+
+    private record SkillTile(int x, int y, SkillGroup group) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + BUTTON && my >= y && my < y + BUTTON;
+        }
+    }
+
+    private final List<SkillTile> skillTiles = new ArrayList<>();
+
+    private static List<SkillGroup> skillGroups(List<GdynNpc> npcs) {
+        java.util.Map<String, int[]> counts = new java.util.LinkedHashMap<>(); // total, usable, minCdLeft, cdTotal, mana, passive
+        java.util.Map<String, String> reasons = new java.util.HashMap<>();
+        var states = com.gaodynasty.gdynworld.internal.script.ScriptNet.clientStates();
+        for (GdynNpc npc : npcs) {
+            var list = states.get(npc.getId());
+            if (list == null) {
+                continue;
+            }
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (var s : list) {
+                int[] c = counts.computeIfAbsent(s.key(), k -> new int[] {0, 0, Integer.MAX_VALUE, 0, 0, 0});
+                boolean ready = s.ready() && s.usable();
+                if (seen.add(s.key())) {
+                    c[0]++;
+                    if (ready) {
+                        c[1]++;
+                    }
+                } else if (ready && c[1] < c[0]) {
+                    c[1]++; // a second copy of the skill on the same unit that is ready counts the unit as ready
+                }
+                if (!s.ready() && s.cooldownLeft() < c[2]) {
+                    c[2] = s.cooldownLeft();
+                    c[3] = Math.max(1, s.cooldownTotal());
+                }
+                c[4] = s.mana();
+                c[5] = s.passive() ? 1 : 0;
+                if (!s.usable() && !s.reason().isEmpty()) {
+                    reasons.putIfAbsent(s.key(), s.reason());
+                }
+            }
+        }
+        List<SkillGroup> out = new ArrayList<>();
+        counts.forEach((key, c) -> out.add(new SkillGroup(key, c[5] == 1, c[0], Math.min(c[0], c[1]),
+                c[2] == Integer.MAX_VALUE ? 0 : c[2], c[3], reasons.getOrDefault(key, ""), c[4])));
+        return out;
+    }
+
+    private void drawSkill(GuiGraphics g, Font font, SkillGroup s, int x, int y, int mouseX, int mouseY) {
+        boolean hot = mouseX >= x && mouseX < x + BUTTON && mouseY >= y && mouseY < y + BUTTON;
+        boolean available = !s.passive() && s.usable() > 0;
+        int body = s.passive() ? UiTheme.WELL_DARK : available ? (hot ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON) : UiTheme.BUTTON_PRESSED;
+        UiDraw.button(g, x, y, BUTTON, BUTTON, body, false);
+        String name = com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillName(s.key()).getString();
+        String label = name.codePointCount(0, name.length()) > 2 ? name.substring(0, name.offsetByCodePoints(0, 2)) : name;
+        int color = s.passive() ? 0xFF8BC4FF : available ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE;
+        g.drawString(font, label, x + (BUTTON - font.width(label)) / 2, y + 6, color, false);
+        // Cooldown: a dark shade that shrinks as the soonest unit gets ready.
+        if (s.usable() == 0 && s.cooldownLeft() > 0 && s.cooldownTotal() > 0) {
+            int h = Math.round((BUTTON - 2) * Math.min(1.0F, s.cooldownLeft() / (float) s.cooldownTotal()));
+            g.fill(x + 1, y + BUTTON - 1 - h, x + BUTTON - 1, y + BUTTON - 1, 0x90000000);
+        }
+        if (s.total() > 1 && !s.passive()) {
+            String count = s.usable() + "/" + s.total();
+            g.pose().pushPose();
+            g.pose().translate(x + BUTTON - 1 - font.width(count) * 0.5F, y + BUTTON - 5, 0);
+            g.pose().scale(0.5F, 0.5F, 1.0F);
+            g.drawString(font, count, 0, 0, available ? 0xFF8BE08B : 0xFFFF6A5F, false);
+            g.pose().popPose();
+        }
+        if (hot) {
+            List<Component> lines = new ArrayList<>();
+            lines.add(com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillName(s.key()).copy()
+                    .withStyle(net.minecraft.ChatFormatting.AQUA));
+            Component desc = com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillDescription(s.key());
+            if (desc != null) {
+                lines.add(desc.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+            }
+            lines.add(Component.translatable(s.passive() ? "gui.gdynworld.skill.passive" : "gui.gdynworld.skill.active")
+                    .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+            if (s.mana() > 0) {
+                lines.add(Component.translatable("gui.gdynworld.skill.mana", s.mana()).withStyle(net.minecraft.ChatFormatting.BLUE));
+            }
+            if (s.cooldownTotal() > 0 || s.cooldownLeft() > 0) {
+                lines.add(Component.translatable("gui.gdynworld.skill.cooldown_left", String.format("%.1f", s.cooldownLeft() / 20.0F)));
+            }
+            if (!s.passive()) {
+                lines.add(Component.translatable("gui.gdynworld.skill.usable", s.usable(), s.total())
+                        .withStyle(available ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED));
+            }
+            if (!s.reason().isEmpty()) {
+                lines.add(com.gaodynasty.gdynworld.internal.client.script.ScriptText.get(s.reason(), s.reason())
+                        .copy().withStyle(net.minecraft.ChatFormatting.RED));
+            }
+            g.renderComponentTooltip(font, lines, mouseX, mouseY);
+        }
+    }
+
+    /** Cast: every selected unit that can use it now does (skills without a target, SC2 style). */
+    private boolean clickSkill(double mx, double my) {
+        for (SkillTile tile : skillTiles) {
+            if (tile.contains(mx, my)) {
+                if (!tile.group().passive() && tile.group().usable() > 0) {
+                    List<Integer> ids = ControlSelection.ids();
+                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.script.ScriptNet.CastPayload(
+                            tile.group().key(), ids.size() > com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH
+                                    ? ids.subList(0, com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH) : ids));
+                    Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     private int splitterX() {
@@ -249,6 +549,96 @@ final class CommandPanel implements ControlWindow {
         int sx = splitterX();
         return window.isOpen() && mx >= sx - 1 && mx < sx + SPLITTER + 1
                 && my >= window.contentY() && my < window.contentY() + window.contentHeight();
+    }
+
+    /** The block a building type is mostly made of, as its icon. */
+    private static net.minecraft.world.item.ItemStack icon(net.minecraft.resources.ResourceLocation typeId) {
+        return ICONS.computeIfAbsent(typeId, id -> {
+            java.util.Map<net.minecraft.world.item.Item, Integer> counts = new java.util.HashMap<>();
+            for (var cell : com.gaodynasty.gdynworld.internal.building.ClientBuildings.blueprint(id)) {
+                var item = cell.state().getBlock().asItem();
+                if (item != net.minecraft.world.item.Items.AIR) {
+                    counts.merge(item, 1, Integer::sum);
+                }
+            }
+            return counts.entrySet().stream().max(java.util.Map.Entry.comparingByValue())
+                    .map(e -> new net.minecraft.world.item.ItemStack(e.getKey()))
+                    .orElse(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BRICKS));
+        });
+    }
+
+    private static boolean working(com.gaodynasty.gdynworld.internal.building.ClientBuildings.View v) {
+        return v.activated() && v.completeness() >= com.gaodynasty.gdynworld.internal.building.BuildingInstance.FUNCTIONAL_THRESHOLD;
+    }
+
+    private static int stateColor(com.gaodynasty.gdynworld.internal.building.ClientBuildings.View v) {
+        return !v.activated() ? 0xFFFFB347 : working(v) ? 0xFF8BE08B : 0xFFFF6A5F;
+    }
+
+    /** One building: big icon, name, state, completeness bar, residents (click a face = let out). */
+    private void buildingSingle(GuiGraphics g, Font font, com.gaodynasty.gdynworld.internal.building.ClientBuildings.View v,
+                                int areaX, int wellTop, int areaW, int mouseX, int mouseY) {
+        var type = com.gaodynasty.gdynworld.internal.building.ClientBuildings.type(v.typeId());
+        int top = wellTop + PADDING;
+        UiDraw.sunken(g, areaX - 1, top - 1, PORTRAIT + 2, PORTRAIT + 2, UiTheme.WELL_DARK, 1.0F);
+        g.pose().pushPose();
+        g.pose().translate(areaX + 2, top + 2, 0);
+        g.pose().scale(2.0F, 2.0F, 1.0F);
+        g.renderItem(icon(v.typeId()), 0, 0);
+        g.pose().popPose();
+
+        int infoX = areaX + PORTRAIT + 7;
+        int infoW = areaX + areaW - infoX;
+        if (infoW < 30) {
+            return;
+        }
+        String name = font.plainSubstrByWidth(type != null ? type.displayName().getString() : v.typeId().getPath(), infoW - 30);
+        g.drawString(font, name, infoX, top, UiTheme.TEXT, false);
+        String percent = Math.round(v.completeness() * 100) + "%";
+        g.drawString(font, percent, infoX + infoW - font.width(percent), top, UiTheme.TEXT_SUBTLE, false);
+        String stateKey = v.demolishing() ? "building.state.demolishing"
+                : !v.activated() ? "building.state.constructing" : working(v) ? "building.state.working" : "building.state.damaged";
+        g.drawString(font, font.plainSubstrByWidth(Component.translatable("gui." + GdynWorld.MOD_ID + "." + stateKey).getString(), infoW),
+                infoX, top + 10, stateColor(v), false);
+        NpcStatDraw.bar(g, infoX, top + 20, infoW, 3, v.completeness(), stateColor(v), 1.0F);
+        int housing = type != null ? type.housing() : 0;
+        if (housing > 0) {
+            int fy = top + 26;
+            for (int i = 0; i < Math.min(housing, Math.max(1, infoW / 12)); i++) {
+                int fx = infoX + i * 12;
+                UiDraw.sunken(g, fx - 1, fy - 1, 11, 11, UiTheme.WELL_DARK, 1.0F);
+                if (i < v.residents()) {
+                    PlayerFaceRenderer.draw(g, DefaultPlayerSkin.getDefaultTexture(), fx, fy, 9);
+                    BHit hit = new BHit(fx, fy, fx + 9, fy + 9, v.id(), i);
+                    buildingHits.add(hit);
+                    if (hit.contains(mouseX, mouseY)) {
+                        g.fill(fx, fy, fx + 9, fy + 9, 0x50FFFFFF);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Several buildings: tiles (icon + completeness bar); click one = select just it. */
+    private void buildingGroup(GuiGraphics g, Font font, List<com.gaodynasty.gdynworld.internal.building.ClientBuildings.View> views,
+                               int areaX, int wellTop, int areaW, int mouseX, int mouseY) {
+        int cols = Math.max(1, areaW / TILE_W);
+        int top = wellTop + PADDING - 1;
+        for (int i = 0; i < views.size(); i++) {
+            int tx = areaX + (i % cols) * TILE_W;
+            int ty = top + (i / cols) * (TILE_H + 2);
+            if (ty + TILE_H < leftWell[1] || ty > leftWell[3]) {
+                continue; // scrolled out of view
+            }
+            var v = views.get(i);
+            BHit hit = new BHit(tx, ty, tx + TILE_W, ty + TILE_H, v.id(), -1);
+            buildingHits.add(hit);
+            if (hit.contains(mouseX, mouseY)) {
+                g.fill(tx, ty - 1, tx + TILE_W - 1, ty + TILE_H, 0x30FFFFFF);
+            }
+            g.renderItem(icon(v.typeId()), tx, ty - 1);
+            NpcStatDraw.bar(g, tx + 1, ty + 16, 14, 2, v.completeness(), stateColor(v), 1.0F);
+        }
     }
 
     private void single(GuiGraphics g, Font font, GdynNpc npc, int areaX, int wellTop, int areaW) {
@@ -271,10 +661,11 @@ final class CommandPanel implements ControlWindow {
         int actionColor = npc.activity() == NpcActivity.IDLE ? UiTheme.TEXT_SUBTLE : UiTheme.ACCENT_HOVER;
         g.drawString(font, font.plainSubstrByWidth(actionLine(npc).getString(), infoW), infoX, top + 10, actionColor, false);
 
-        int row = top + 19;
+        int row = top + 18;
         NpcStatDraw.row(g, font, UiIcons.HEART, infoX, row, infoW, npc.getHealth(), npc.getMaxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
-        NpcStatDraw.row(g, font, UiIcons.FOOD, infoX, row + 8, infoW, npc.hunger(), GdynNpc.MAX_HUNGER, NpcStatDraw.COLOR_HUNGER, 1.0F);
-        NpcStatDraw.row(g, font, UiIcons.MORALE, infoX, row + 16, infoW, npc.morale(), GdynNpc.MAX_MORALE, NpcStatDraw.COLOR_MORALE, 1.0F);
+        NpcStatDraw.row(g, font, UiIcons.FOOD, infoX, row + 7, infoW, npc.hunger(), GdynNpc.MAX_HUNGER, NpcStatDraw.COLOR_HUNGER, 1.0F);
+        NpcStatDraw.row(g, font, UiIcons.MORALE, infoX, row + 14, infoW, npc.morale(), GdynNpc.MAX_MORALE, NpcStatDraw.COLOR_MORALE, 1.0F);
+        NpcStatDraw.row(g, font, UiIcons.MANA, infoX, row + 21, infoW, npc.mana(), GdynNpc.MAX_MANA, NpcStatDraw.COLOR_MANA, 1.0F);
     }
 
     /** "Idle", or "Moving · 12 blocks left". */
@@ -290,17 +681,16 @@ final class CommandPanel implements ControlWindow {
         return Component.translatable(activity.translationKey());
     }
 
-    private void group(GuiGraphics g, Font font, List<GdynNpc> npcs, int areaX, int wellTop, int areaW, int wellH,
+    private void group(GuiGraphics g, Font font, List<GdynNpc> npcs, int areaX, int wellTop, int areaW,
                        int mouseX, int mouseY) {
         int cols = Math.max(1, areaW / TILE_W);
-        int rows = Math.max(1, (wellH - PADDING) / (TILE_H + 2));
-        int capacity = cols * rows;
         int top = wellTop + PADDING - 1;
-        boolean overflow = npcs.size() > capacity;
-        int drawn = overflow ? capacity - 1 : npcs.size();
-        for (int i = 0; i < drawn; i++) {
+        for (int i = 0; i < npcs.size(); i++) {
             int tx = areaX + (i % cols) * TILE_W;
             int ty = top + (i / cols) * (TILE_H + 2);
+            if (ty + TILE_H < leftWell[1] || ty > leftWell[3]) {
+                continue; // scrolled out of view
+            }
             GdynNpc npc = npcs.get(i);
             Hit hit = new Hit(tx, ty, tx + TILE_W, ty + TILE_H, npc.getId(), false);
             hits.add(hit);
@@ -312,12 +702,6 @@ final class CommandPanel implements ControlWindow {
             if (npc.activity() != NpcActivity.IDLE) {
                 g.fill(tx + 12, ty, tx + 15, ty + 3, UiTheme.ACCENT_HOVER); // busy mark
             }
-        }
-        if (overflow) {
-            int tx = areaX + (drawn % cols) * TILE_W;
-            int ty = top + (drawn / cols) * (TILE_H + 2);
-            String more = "+" + (npcs.size() - drawn);
-            g.drawString(font, more, tx + (TILE_W - font.width(more)) / 2, ty + 4, UiTheme.TEXT_SUBTLE, false);
         }
     }
 }

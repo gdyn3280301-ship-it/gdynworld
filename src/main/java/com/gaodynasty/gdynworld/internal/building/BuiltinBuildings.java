@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.building;
 import com.gaodynasty.gdynworld.GdynWorld;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -43,9 +44,100 @@ public final class BuiltinBuildings {
         MinecraftServer server = event.getServer();
         Map<BlockPos, BlockState> blocks = basicEnergyStation();
         Vec3i size = register(server, BASIC_ENERGY_STATION_STRUCTURE, blocks);
-        BuildingTypes.get(server).put(new BuildingType(BASIC_ENERGY_STATION, "基础能源站",
-                BASIC_ENERGY_STATION_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, size));
+        BuildingTypes.get(server).put(new BuildingType(BASIC_ENERGY_STATION, "Basic Energy Station",
+                BASIC_ENERGY_STATION_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, size, 0, 9));
+        Map<BlockPos, BlockState> hut = basicHut();
+        Vec3i hutSize = register(server, BASIC_HUT_STRUCTURE, hut);
+        BuildingTypes.get(server).put(new BuildingType(BASIC_HUT, "Basic Hut",
+                BASIC_HUT_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, hutSize, 2, 9));
         BuildingSync.sendTypes(server);
+    }
+
+    public static final ResourceLocation BASIC_HUT =
+            ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "basic_hut");
+    private static final ResourceLocation BASIC_HUT_STRUCTURE =
+            ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "builtin/basic_hut");
+
+    /**
+     * Basic hut, 5×7×5, all wood (houses 2, 9 storage slots):
+     * <pre>
+     * y0    oak plank floor, log corners
+     * y1-3  log corner posts, plank walls, an oak door in the front (north) wall,
+     *       glass windows on the other three sides, a crafting table and a wall torch inside
+     * y4    spruce stair eaves all round, plank ceiling
+     * y5    inner ring of stairs, y6 a slab on top (a small hip roof)
+     * </pre>
+     */
+    private static Map<BlockPos, BlockState> basicHut() {
+        Map<BlockPos, BlockState> m = new LinkedHashMap<>();
+        BlockState log = Blocks.OAK_LOG.defaultBlockState();
+        BlockState planks = Blocks.OAK_PLANKS.defaultBlockState();
+        BlockState glass = Blocks.GLASS.defaultBlockState();
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 5; z++) {
+                boolean edgeX = x == 0 || x == 4, edgeZ = z == 0 || z == 4;
+                m.put(new BlockPos(x, 0, z), edgeX && edgeZ ? log : planks);
+                for (int y = 1; y <= 3; y++) {
+                    if (edgeX && edgeZ) {
+                        m.put(new BlockPos(x, y, z), log);
+                    } else if (edgeX || edgeZ) {
+                        m.put(new BlockPos(x, y, z), planks);
+                    }
+                }
+            }
+        }
+        // Door (front = north side, z = 0), opening into the hut.
+        BlockState door = Blocks.OAK_DOOR.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.SOUTH);
+        m.put(new BlockPos(2, 1, 0), door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
+        m.put(new BlockPos(2, 2, 0), door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        // Windows.
+        m.put(new BlockPos(0, 2, 2), glass);
+        m.put(new BlockPos(4, 2, 2), glass);
+        m.put(new BlockPos(2, 2, 4), glass);
+        // Inside.
+        m.put(new BlockPos(1, 1, 3), Blocks.CRAFTING_TABLE.defaultBlockState());
+        m.put(new BlockPos(2, 2, 3), Blocks.WALL_TORCH.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
+        // Roof: eaves of stairs facing up toward the middle, planks inside, then a smaller ring and a cap.
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 5; z++) {
+                Direction toward = roofFacing(x, z, 0, 4);
+                m.put(new BlockPos(x, 4, z), toward != null ? stairs(toward) : planks);
+            }
+        }
+        for (int x = 1; x <= 3; x++) {
+            for (int z = 1; z <= 3; z++) {
+                Direction toward = roofFacing(x, z, 1, 3);
+                m.put(new BlockPos(x, 5, z), toward != null ? stairs(toward) : planks);
+            }
+        }
+        m.put(new BlockPos(2, 6, 2), Blocks.SPRUCE_SLAB.defaultBlockState());
+        return m;
+    }
+
+    /** For a cell on the ring [lo, hi]: the direction toward the inside (stairs rise that way); null inside. */
+    @org.jetbrains.annotations.Nullable
+    private static Direction roofFacing(int x, int z, int lo, int hi) {
+        if (z == lo) {
+            return Direction.SOUTH;
+        }
+        if (z == hi) {
+            return Direction.NORTH;
+        }
+        if (x == lo) {
+            return Direction.EAST;
+        }
+        if (x == hi) {
+            return Direction.WEST;
+        }
+        return null;
+    }
+
+    private static BlockState stairs(Direction facing) {
+        return Blocks.SPRUCE_STAIRS.defaultBlockState().setValue(net.minecraft.world.level.block.StairBlock.FACING, facing);
     }
 
     /**

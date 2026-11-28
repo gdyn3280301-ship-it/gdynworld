@@ -32,7 +32,7 @@ import java.util.Set;
  * </ul>
  */
 public class DigTask implements NpcTask {
-    private static final double REACH = 4.5;
+
     private static final int STUCK_LIMIT = 100;
     private static final int REPATH_INTERVAL = 20;
 
@@ -76,7 +76,7 @@ public class DigTask implements NpcTask {
         }
         Vec3 center = Vec3.atCenterOf(current);
         double distance = npc.getEyePosition().distanceTo(center);
-        if (distance > REACH) {
+        if (distance > npc.blockReach()) {
             walkTowards(npc);
             return false;
         }

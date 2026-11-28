@@ -19,6 +19,7 @@ public final class GdynCreativeTabs {
                         output.accept(GdynItems.NPC_WAND.get());
                         output.accept(GdynItems.NPC_SPYGLASS.get());
                         output.accept(GdynItems.BUILDING_WAND.get());
+                        output.accept(GdynItems.SCRIPT_WAND.get());
                     })
                     .build());
 

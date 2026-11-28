@@ -14,7 +14,7 @@ import java.util.List;
  * Client → server: the full list of NPC views the player wants open (in window order).
  * Empty = close all views (back to the plain inventory).
  */
-public record SetNpcViewsPayload(List<Integer> npcIds) implements CustomPacketPayload {
+public record SetNpcViewsPayload(List<Integer> npcIds, List<java.util.UUID> buildingIds) implements CustomPacketPayload {
     public static final Type<SetNpcViewsPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "set_npc_views"));
 
@@ -24,6 +24,8 @@ public record SetNpcViewsPayload(List<Integer> npcIds) implements CustomPacketPa
     private void write(RegistryFriendlyByteBuf buf) {
         buf.writeVarInt(npcIds.size());
         npcIds.forEach(buf::writeVarInt);
+        buf.writeVarInt(buildingIds.size());
+        buildingIds.forEach(buf::writeUUID);
     }
 
     private static SetNpcViewsPayload read(RegistryFriendlyByteBuf buf) {
@@ -35,7 +37,15 @@ public record SetNpcViewsPayload(List<Integer> npcIds) implements CustomPacketPa
         for (int i = 0; i < count; i++) {
             ids.add(buf.readVarInt());
         }
-        return new SetNpcViewsPayload(ids);
+        int buildingCount = buf.readVarInt();
+        if (buildingCount < 0 || buildingCount > ControlMenu.MAX_BUILDINGS) {
+            throw new IllegalArgumentException("Too many building views: " + buildingCount);
+        }
+        List<java.util.UUID> buildings = new ArrayList<>(buildingCount);
+        for (int i = 0; i < buildingCount; i++) {
+            buildings.add(buf.readUUID());
+        }
+        return new SetNpcViewsPayload(ids, buildings);
     }
 
     @Override

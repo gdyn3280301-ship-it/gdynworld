@@ -111,14 +111,14 @@ public final class BuildingWand {
                 BuildingType t = typeOf(types, p.text());
                 String name = p.text2().trim();
                 if (t != null && !name.isEmpty()) {
-                    types.put(new BuildingType(t.id(), name, t.structure(), t.category(), t.size()));
+                    types.put(new BuildingType(t.id(), name, t.structure(), t.category(), t.size(), t.housing(), t.storage()));
                     BuildingSync.sendTypes(player.server);
                 }
             }
             case SET_CATEGORY -> {
                 BuildingType t = typeOf(types, p.text());
                 if (t != null) {
-                    types.put(new BuildingType(t.id(), t.name(), t.structure(), BuildingCategory.byId(p.value()), t.size()));
+                    types.put(new BuildingType(t.id(), t.name(), t.structure(), BuildingCategory.byId(p.value()), t.size(), t.housing(), t.storage()));
                     BuildingSync.sendTypes(player.server);
                 }
             }
@@ -201,7 +201,7 @@ public final class BuildingWand {
                 BlockPos min = new BlockPos(box.minX(), box.minY(), box.minZ());
                 Vec3i size = new Vec3i(box.getXSpan(), box.getYSpan(), box.getZSpan());
                 Blueprints.save(level, type.structure(), min, size, player.getGameProfile().getName());
-                types.put(new BuildingType(type.id(), type.name(), type.structure(), type.category(), size));
+                types.put(type.withSize(size));
                 buildings.remove(b.id());
                 buildings.add(new BuildingInstance(b.id(), b.typeId(), min, Rotation.NONE, b.owner(), box, 1.0F));
                 BuildingSync.sendTypes(player.server);

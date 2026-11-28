@@ -156,7 +156,7 @@ public final class BuildingWandClient {
         Component detail = switch (s.mode()) {
             case SELECT -> Component.translatable("gui.gdynworld.wand.hud_select");
             case PLACE -> s.building().map(ClientBuildings::type).map(t ->
-                            (Component) Component.translatable("gui.gdynworld.wand.hud_place", t.name(), s.rotation() * 90, s.offsetY()))
+                            (Component) Component.translatable("gui.gdynworld.wand.hud_place", t.displayName(), s.rotation() * 90, s.offsetY()))
                     .orElse(Component.translatable("gui.gdynworld.wand.hud_place_none"));
             case EDIT -> Component.translatable(s.target().isPresent() ? "gui.gdynworld.wand.hud_edit_target" : "gui.gdynworld.wand.hud_edit");
         };

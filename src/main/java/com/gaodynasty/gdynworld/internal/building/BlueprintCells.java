@@ -34,6 +34,22 @@ public final class BlueprintCells {
 
     private BlueprintCells() {}
 
+    /**
+     * The second half of a two-block block (upper door half, bed head, tall plant top): it comes
+     * with its first half (vanilla's {@code setPlacedBy} places it), so it is never built or paid for on its own.
+     */
+    public static boolean isSecondary(BlockState state) {
+        if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            return state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)
+                    == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER;
+        }
+        if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART)) {
+            return state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.BED_PART)
+                    == net.minecraft.world.level.block.state.properties.BedPart.HEAD;
+        }
+        return false;
+    }
+
     public static List<Cell> of(StructureTemplate template) {
         List<Cell> cells = new ArrayList<>();
         if (template.palettes.isEmpty()) {

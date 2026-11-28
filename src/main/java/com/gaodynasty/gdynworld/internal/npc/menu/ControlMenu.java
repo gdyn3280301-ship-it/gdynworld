@@ -45,22 +45,41 @@ public class ControlMenu extends AbstractContainerMenu {
     /**
      * Slots [start, end) of one window. {@code npcId} is -1 for the player's own inventory.
      */
-    public record Section(int npcId, int start, int end, int backpackSize, int height) {
+    public record Section(int npcId, int start, int end, int backpackSize, int height, @Nullable java.util.UUID building) {
         public boolean isPlayer() {
-            return npcId < 0;
+            return npcId < 0 && building == null;
+        }
+
+        public boolean isBuilding() {
+            return building != null;
         }
     }
+
+    /** Where a building view's storage slots start (the info area is above). */
+    public static final int STORAGE_Y = 76;
+    public static final int MAX_BUILDINGS = 8;
+
+    /** Server side: open buildings, in section order (after the NPCs). */
+    private final List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildings = new ArrayList<>();
+    private final List<Boolean> storageAccess = new ArrayList<>();
 
     private final List<Section> sections = new ArrayList<>();
     /** Server side: the NPCs, in section order. Client side: whatever is loaded (may contain nulls). */
     private final List<GdynNpc> npcs = new ArrayList<>();
 
     /** Server side. */
-    public ControlMenu(int containerId, Inventory playerInventory, List<GdynNpc> npcs) {
+    public ControlMenu(int containerId, Inventory playerInventory, List<GdynNpc> npcs,
+                       List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildingList) {
         super(GdynMenus.CONTROL.get(), containerId);
         addPlayerSection(playerInventory);
         for (GdynNpc npc : npcs) {
             addNpcSection(npc.getId(), npc.backpack().getSlots(), new NpcEquipmentContainer(npc), npc.backpack(), npc);
+        }
+        for (var b : buildingList) {
+            boolean access = canUseStorage(playerInventory.player, b);
+            addBuildingSection(b.id(), access ? b.storage().getSlots() : 0, b.storage());
+            buildings.add(b);
+            storageAccess.add(access);
         }
     }
 
@@ -75,15 +94,87 @@ public class ControlMenu extends AbstractContainerMenu {
             GdynNpc npc = playerInventory.player.level().getEntity(npcId) instanceof GdynNpc found ? found : null;
             addNpcSection(npcId, backpackSize, new SimpleContainer(NPC_EQUIPMENT.length), new ItemStackHandler(backpackSize), npc);
         }
+        int buildingCount = Math.min(buf.readVarInt(), MAX_BUILDINGS);
+        for (int i = 0; i < buildingCount; i++) {
+            java.util.UUID id = buf.readUUID();
+            int size = buf.readVarInt();
+            addBuildingSection(id, size, new ItemStackHandler(size));
+        }
     }
 
     /** Writes what the client constructor reads. */
-    public static void writeOpenData(RegistryFriendlyByteBuf buf, List<GdynNpc> npcs) {
+    public static void writeOpenData(RegistryFriendlyByteBuf buf, List<GdynNpc> npcs,
+                                     List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildingList, Player player) {
         buf.writeVarInt(npcs.size());
         for (GdynNpc npc : npcs) {
             buf.writeVarInt(npc.getId());
             buf.writeVarInt(npc.backpack().getSlots());
         }
+        buf.writeVarInt(buildingList.size());
+        for (var b : buildingList) {
+            buf.writeUUID(b.id());
+            buf.writeVarInt(canUseStorage(player, b) ? b.storage().getSlots() : 0);
+        }
+    }
+
+    /** Storage of a building is usable by ops anywhere, by others within reach of it. */
+    public static boolean canUseStorage(Player player, com.gaodynasty.gdynworld.internal.building.BuildingInstance b) {
+        if (player.hasPermissions(2)) {
+            return true;
+        }
+        var box = b.bounds();
+        net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(box.minX(), box.minY(), box.minZ(),
+                box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1).inflate(REACH);
+        return area.contains(player.position());
+    }
+
+    private void addBuildingSection(java.util.UUID id, int storageSize, IItemHandler storage) {
+        int start = slots.size();
+        for (int i = 0; i < storageSize; i++) {
+            addSlot(new SlotItemHandler(storage, i, 8 + (i % 9) * 18, STORAGE_Y + (i / 9) * 18));
+        }
+        int rows = (storageSize + 8) / 9;
+        sections.add(new Section(-2, start, slots.size(), storageSize, STORAGE_Y + Math.max(rows, 1) * 18 + 4, id));
+    }
+
+    public List<java.util.UUID> buildingIds() {
+        List<java.util.UUID> ids = new ArrayList<>();
+        for (Section s : sections) {
+            if (s.isBuilding()) {
+                ids.add(s.building());
+            }
+        }
+        return ids;
+    }
+
+    /** Server side: open buildings that still exist. */
+    public List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> liveBuildings(Player player) {
+        List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> live = new ArrayList<>();
+        if (player.level() instanceof net.minecraft.server.level.ServerLevel level) {
+            var manager = com.gaodynasty.gdynworld.internal.building.BuildingManager.get(level);
+            for (var b : buildings) {
+                if (manager.get(b.id()) == b) {
+                    live.add(b);
+                }
+            }
+        }
+        return live;
+    }
+
+    /** Server side: whether a building view must be rebuilt (gone, storage resized, came in/out of reach). */
+    public boolean buildingsStale(Player player) {
+        if (liveBuildings(player).size() != buildings.size()) {
+            return true;
+        }
+        for (int i = 0; i < buildings.size(); i++) {
+            var b = buildings.get(i);
+            boolean access = canUseStorage(player, b);
+            if (access != storageAccess.get(i)
+                    || (access && b.storage().getSlots() != sections.get(1 + npcs.size() + i).backpackSize())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Same layout as the vanilla inventory, without the 2x2 crafting grid. */
@@ -101,7 +192,7 @@ public class ControlMenu extends AbstractContainerMenu {
             addSlot(new Slot(inventory, col, 8 + col * 18, 142));
         }
         addSlot(new GearSlot(inventory, 40, 77, 62, EquipmentSlot.OFFHAND, inventory.player));
-        sections.add(new Section(-1, start, slots.size(), 0, PLAYER_SECTION_HEIGHT));
+        sections.add(new Section(-1, start, slots.size(), 0, PLAYER_SECTION_HEIGHT, null));
     }
 
     private void addNpcSection(int npcId, int backpackSize, Container equipment, IItemHandler backpack, @Nullable GdynNpc npc) {
@@ -117,7 +208,7 @@ public class ControlMenu extends AbstractContainerMenu {
         }
         int rows = (backpackSize + 8) / 9;
         int height = rows > 0 ? BACKPACK_Y + rows * 18 + 4 : BACKPACK_Y;
-        sections.add(new Section(npcId, start, slots.size(), backpackSize, height));
+        sections.add(new Section(npcId, start, slots.size(), backpackSize, height, null));
         npcs.add(npc);
     }
 
@@ -128,7 +219,7 @@ public class ControlMenu extends AbstractContainerMenu {
     public List<Integer> npcIds() {
         List<Integer> ids = new ArrayList<>();
         for (Section s : sections) {
-            if (!s.isPlayer()) {
+            if (!s.isPlayer() && !s.isBuilding()) {
                 ids.add(s.npcId());
             }
         }
@@ -188,8 +279,8 @@ public class ControlMenu extends AbstractContainerMenu {
             moved = moveItemStackTo(stack, playerSection.start() + 4, playerSection.end() - 1, true);
         } else if (sections.size() > 1) {
             Section first = sections.get(1);
-            moved = first.backpackSize() > 0
-                    && moveItemStackTo(stack, first.start() + NPC_EQUIPMENT.length, first.end(), false);
+            int from = first.isBuilding() ? first.start() : first.start() + NPC_EQUIPMENT.length;
+            moved = first.backpackSize() > 0 && moveItemStackTo(stack, from, first.end(), false);
         } else {
             moved = false;
         }

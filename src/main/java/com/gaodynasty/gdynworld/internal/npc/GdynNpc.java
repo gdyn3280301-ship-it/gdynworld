@@ -37,14 +37,18 @@ import java.util.Optional;
  * <p>
  * Behaviour runs through one custom goal ({@link NpcBrainGoal}) that executes the current task.
  */
-public class GdynNpc extends PathfinderMob {
+public class GdynNpc extends PathfinderMob implements com.gaodynasty.gdynworld.internal.api.InventoryHolder {
     public static final float MAX_HUNGER = 20.0F;
     public static final float MAX_MORALE = 100.0F;
+    /** Mana pool for skills. TODO: an attribute once levels/gear raise it. */
+    public static final float MAX_MANA = 100.0F;
+    private static final float MANA_PER_SECOND = 1.0F;
     /** Full to empty in 20 minutes. */
     private static final float HUNGER_PER_SECOND = MAX_HUNGER / (20.0F * 60.0F);
 
     private static final EntityDataAccessor<Float> DATA_HUNGER = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_MORALE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_MANA = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> DATA_LEVEL = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_BACKPACK_USED = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_BACKPACK_SIZE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
@@ -55,6 +59,11 @@ public class GdynNpc extends PathfinderMob {
     /** Current task (server only). Commands and jobs both end up here. */
     @Nullable
     private NpcTask task;
+    /** Names of the scripts attached to this NPC (saved; the same name may appear several times). */
+    private final java.util.List<String> scripts = new java.util.ArrayList<>();
+    /** The running scripts (server only; owned by the script runtime). Null when it has none. */
+    @Nullable
+    public Object scriptHost;
 
     public GdynNpc(EntityType<? extends GdynNpc> type, Level level) {
         super(type, level);
@@ -71,6 +80,9 @@ public class GdynNpc extends PathfinderMob {
                 .add(Attributes.MOVEMENT_SPEED, 0.3)
                 .add(Attributes.ATTACK_DAMAGE, 1.0)
                 .add(Attributes.FOLLOW_RANGE, 64.0)
+                // Reach like a player's (vanilla attributes, so gear, effects and other mods can change it).
+                .add(Attributes.BLOCK_INTERACTION_RANGE)
+                .add(Attributes.ENTITY_INTERACTION_RANGE)
                 // Vanilla mining attributes, so Efficiency, Haste etc. affect NPC digging like a player's.
                 .add(Attributes.MINING_EFFICIENCY)
                 .add(Attributes.BLOCK_BREAK_SPEED)
@@ -83,6 +95,7 @@ public class GdynNpc extends PathfinderMob {
         super.defineSynchedData(builder);
         builder.define(DATA_HUNGER, MAX_HUNGER);
         builder.define(DATA_MORALE, 80.0F);
+        builder.define(DATA_MANA, MAX_MANA);
         builder.define(DATA_LEVEL, 1);
         builder.define(DATA_BACKPACK_USED, 0);
         builder.define(DATA_BACKPACK_SIZE, 9);
@@ -101,13 +114,27 @@ public class GdynNpc extends PathfinderMob {
     @Override
     public void tick() {
         super.tick();
-        if (!level().isClientSide && tickCount % 20 == 0) {
-            serverSecond();
+        if (!level().isClientSide) {
+            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.tickNpc(this);
+            if (tickCount % 20 == 0) {
+                serverSecond();
+            }
+        }
+    }
+
+    @Override
+    public void onRemovedFromLevel() {
+        super.onRemovedFromLevel();
+        if (!level().isClientSide) {
+            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.detachNpc(this);
         }
     }
 
     private void serverSecond() {
         setHunger(hunger() - HUNGER_PER_SECOND);
+        if (mana() < MAX_MANA) {
+            setMana(mana() + MANA_PER_SECOND);
+        }
         syncBackpackSize();
     }
 
@@ -213,6 +240,10 @@ public class GdynNpc extends PathfinderMob {
         tag.putFloat("Hunger", hunger());
         tag.putFloat("Morale", morale());
         tag.putInt("NpcLevel", npcLevel());
+        tag.putFloat("Mana", mana());
+        net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+        scripts.forEach(s -> list.add(net.minecraft.nbt.StringTag.valueOf(s)));
+        tag.put("Scripts", list);
     }
 
     @Override
@@ -230,9 +261,24 @@ public class GdynNpc extends PathfinderMob {
         if (tag.contains("NpcLevel")) {
             entityData.set(DATA_LEVEL, Math.max(1, tag.getInt("NpcLevel")));
         }
+        if (tag.contains("Mana")) {
+            setMana(tag.getFloat("Mana"));
+        }
+        scripts.clear();
+        tag.getList("Scripts", net.minecraft.nbt.Tag.TAG_STRING).forEach(t -> scripts.add(t.getAsString()));
     }
 
     // ---- accessors (valid on both sides) ----
+
+    @Override
+    public net.neoforged.neoforge.items.IItemHandlerModifiable inventory() {
+        return backpack();
+    }
+
+    /** How far it reaches blocks: the vanilla block_interaction_range attribute (4.5 by default, like a player). */
+    public double blockReach() {
+        return getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.BLOCK_INTERACTION_RANGE);
+    }
 
     public NpcBackpack backpack() {
         return backpack;
@@ -244,6 +290,28 @@ public class GdynNpc extends PathfinderMob {
 
     public void setHunger(float value) {
         entityData.set(DATA_HUNGER, Mth.clamp(value, 0.0F, MAX_HUNGER));
+    }
+
+    public float mana() {
+        return entityData.get(DATA_MANA);
+    }
+
+    public void setMana(float value) {
+        entityData.set(DATA_MANA, Mth.clamp(value, 0.0F, MAX_MANA));
+    }
+
+    public void useMana(float amount) {
+        setMana(mana() - amount);
+    }
+
+    /** Attached script names (server). */
+    public java.util.List<String> scripts() {
+        return java.util.Collections.unmodifiableList(scripts);
+    }
+
+    public void setScripts(java.util.List<String> names) {
+        scripts.clear();
+        scripts.addAll(names);
     }
 
     public float morale() {

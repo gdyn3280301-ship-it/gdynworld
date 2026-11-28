@@ -6,8 +6,12 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Containers;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -18,7 +22,8 @@ import java.util.UUID;
 
 /**
  * All buildings of one dimension (saved with that dimension). Buildings have their own slow tick
- * here, independent of NPCs: completeness is recomputed a few buildings per second, round-robin.
+ * here, independent of NPCs: completeness is recomputed a few buildings per second, round-robin;
+ * storage follows the type's size; a building that stops working sends its residents out.
  */
 public final class BuildingManager extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_buildings";
@@ -26,19 +31,24 @@ public final class BuildingManager extends SavedData {
     private static final int CHECKS_PER_INTERVAL = 4;
 
     private final Map<UUID, BuildingInstance> buildings = new LinkedHashMap<>();
+    @Nullable
+    private ServerLevel level;
     private int cursor;
     private boolean syncDirty = true;
 
     public static BuildingManager get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(
+        BuildingManager manager = level.getDataStorage().computeIfAbsent(
                 new SavedData.Factory<>(BuildingManager::new, BuildingManager::load, null), NAME);
+        manager.level = level;
+        return manager;
     }
 
     private static BuildingManager load(CompoundTag tag, HolderLookup.Provider registries) {
         BuildingManager manager = new BuildingManager();
         ListTag list = tag.getList("Buildings", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
-            BuildingInstance b = BuildingInstance.load(list.getCompound(i));
+            BuildingInstance b = BuildingInstance.load(list.getCompound(i), registries);
+            manager.hook(b);
             manager.buildings.put(b.id(), b);
         }
         return manager;
@@ -47,9 +57,19 @@ public final class BuildingManager extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
-        buildings.values().forEach(b -> list.add(b.save()));
+        buildings.values().forEach(b -> list.add(b.save(registries)));
         tag.put("Buildings", list);
         return tag;
+    }
+
+    private void hook(BuildingInstance b) {
+        b.onChange = this::changed;
+    }
+
+    /** Building data changed (storage, residents): save, and resync. */
+    void changed() {
+        setDirty();
+        syncDirty = true;
     }
 
     public Collection<BuildingInstance> all() {
@@ -57,18 +77,18 @@ public final class BuildingManager extends SavedData {
     }
 
     public void add(BuildingInstance building) {
+        hook(building);
         buildings.put(building.id(), building);
-        setDirty();
-        syncDirty = true;
+        changed();
     }
 
-    @org.jetbrains.annotations.Nullable
+    @Nullable
     public BuildingInstance get(UUID id) {
         return buildings.get(id);
     }
 
     /** The building whose bounds contain this position (smallest if several), or null. */
-    @org.jetbrains.annotations.Nullable
+    @Nullable
     public BuildingInstance at(net.minecraft.core.BlockPos pos) {
         BuildingInstance best = null;
         long bestVolume = Long.MAX_VALUE;
@@ -86,16 +106,33 @@ public final class BuildingManager extends SavedData {
 
     /** Removes every building of a type (when the type is deleted). */
     public void removeType(net.minecraft.resources.ResourceLocation typeId) {
-        if (buildings.values().removeIf(b -> b.typeId().equals(typeId))) {
-            setDirty();
-            syncDirty = true;
-        }
+        new ArrayList<>(buildings.values()).stream().filter(b -> b.typeId().equals(typeId)).forEach(b -> remove(b.id()));
     }
 
+    /** Removes a building: residents come out, stored items drop where it stood. */
     public void remove(UUID id) {
-        if (buildings.remove(id) != null) {
-            setDirty();
-            syncDirty = true;
+        BuildingInstance b = buildings.remove(id);
+        if (b == null) {
+            return;
+        }
+        if (level != null) {
+            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.buildingRemoved(level, b.id());
+            Housing.evictAll(level, b);
+            List<ItemStack> items = new ArrayList<>();
+            for (int i = 0; i < b.storage().getSlots(); i++) {
+                items.add(b.storage().getStackInSlot(i));
+            }
+            dropAll(level, b, items);
+        }
+        changed();
+    }
+
+    private static void dropAll(ServerLevel level, BuildingInstance b, List<ItemStack> items) {
+        Vec3 at = Vec3.atBottomCenterOf(Housing.exitSpot(level, b));
+        for (ItemStack stack : items) {
+            if (!stack.isEmpty()) {
+                Containers.dropItemStack(level, at.x, at.y, at.z, stack.copy());
+            }
         }
     }
 
@@ -110,14 +147,32 @@ public final class BuildingManager extends SavedData {
                 cursor = (cursor + 1) % list.size();
                 BuildingInstance b = list.get(cursor);
                 BuildingType type = types.get(b.typeId());
-                StructureTemplate template = type != null ? Blueprints.get(level, type.structure()) : null;
-                if (template == null) {
+                if (type == null) {
                     continue;
                 }
-                float value = Blueprints.completeness(level, template, b.origin(), b.rotation());
-                if (value >= 0.0F && b.setCompleteness(value)) {
-                    setDirty();
-                    syncDirty = true;
+                dropAll(level, b, b.resizeStorage(type.storage()));
+                StructureTemplate template = Blueprints.get(level, type.structure());
+                if (template != null) {
+                    float value = Blueprints.completeness(level, template, b.origin(), b.rotation());
+                    if (value >= 0.0F && b.setCompleteness(value)) {
+                        changed();
+                    }
+                }
+                // Being demolished: gone once nothing is left; if the dig site was cancelled, it stays.
+                if (b.demolishing()) {
+                    boolean digging = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).all().stream().anyMatch(s ->
+                            s instanceof com.gaodynasty.gdynworld.internal.npc.task.DigOrder d && b.id().equals(d.building()) && !s.isFinished());
+                    if (b.completeness() <= 0.0001F) {
+                        remove(b.id());
+                        continue;
+                    }
+                    if (!digging) {
+                        b.setDemolishing(false);
+                    }
+                }
+                // Not working (damaged / unfinished) or over capacity: residents come out.
+                while (!b.residents().isEmpty() && (!b.functional() || b.residents().size() > type.housing())) {
+                    Housing.evict(level, b, b.residents().size() - 1);
                 }
             }
         }

@@ -51,6 +51,9 @@ public final class Materials {
     public static Map<Item, Integer> required(Collection<BlockState> states) {
         Map<Item, Integer> need = new LinkedHashMap<>();
         for (BlockState s : states) {
+            if (BlueprintCells.isSecondary(s)) {
+                continue; // comes with its first half
+            }
             Item item = s.getBlock().asItem();
             if (item != Items.AIR) {
                 need.merge(item, 1, Integer::sum);

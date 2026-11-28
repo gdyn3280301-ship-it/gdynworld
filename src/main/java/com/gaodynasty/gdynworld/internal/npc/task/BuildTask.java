@@ -32,10 +32,17 @@ import java.util.Map;
  * cells themselves.
  */
 public class BuildTask implements NpcTask {
-    /** Horizontal distance from a cell within which a builder works on it. */
-    static final double WORK_RANGE = 6.0;
+    /**
+     * Horizontal distance from a cell within which a builder works on it: its vanilla block reach
+     * (block_interaction_range attribute) plus this much, since a construction site is worked as a whole.
+     */
+    static final double SITE_EXTRA = 1.5;
     /** Vertical distance a builder works across (tall buildings). */
     static final double WORK_HEIGHT = 24.0;
+    static double workRange(GdynNpc npc) {
+        return npc.blockReach() + SITE_EXTRA;
+    }
+
     /** Ticks between two blocks of one builder. */
     private static final int PLACE_INTERVAL = 8;
     private static final int STUCK_LIMIT = 60;
@@ -90,7 +97,7 @@ public class BuildTask implements NpcTask {
 
         // While the place animation runs, keep the chosen cell (no rescan every tick).
         BlockPos next = working && cooldown > 1 && current != null && order.isPending(current)
-                ? current : order.next(npc, skipUntil, WORK_RANGE, WORK_HEIGHT);
+                ? current : order.next(npc, skipUntil, workRange(npc), WORK_HEIGHT);
         current = next;
         if (next != null) {
             working = true;
@@ -144,7 +151,7 @@ public class BuildTask implements NpcTask {
         }
         if (--repathIn <= 0 || npc.getNavigation().isDone()) {
             repathIn = REPATH_INTERVAL;
-            Path path = npc.getNavigation().createPath(cell, (int) WORK_RANGE - 2);
+            Path path = npc.getNavigation().createPath(cell, Math.max(1, (int) workRange(npc) - 2));
             npc.getNavigation().moveTo(path, 1.0);
         }
     }

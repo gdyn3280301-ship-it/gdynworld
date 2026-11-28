@@ -67,11 +67,15 @@ public final class ControlModeKeys {
     // The inventory window uses vanilla's own inventory key (whatever the player bound it to).
     public static final KeyMapping UNITS_WINDOW = controlKey("units_window", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_U);
     /** Collapse/expand the window under the cursor. */
-    public static final KeyMapping WINDOW_COLLAPSE = controlKey("window_collapse", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C);
+    public static final KeyMapping WINDOW_COLLAPSE = controlKey("window_collapse", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_X);
+    /** Building list (pick a building to place). */
+    public static final KeyMapping BUILDINGS = controlKey("buildings", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C);
     /** Reset the window under the cursor to its initial position and size. */
     public static final KeyMapping WINDOW_RESET = controlKey("window_reset", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z);
     /** Opens the detail window (equipment + backpack) of the single selected NPC. */
     public static final KeyMapping NPC_DETAIL = controlKey("npc_detail", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I);
+    /** With buildings selected: they stop being buildings (blocks stay). */
+    public static final KeyMapping ABANDON_BUILDING = controlKey("abandon_building", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_DELETE);
 
     /** Control groups: press to recall (twice quickly = also move the camera there), Ctrl+key to assign. */
     public static final KeyMapping[] GROUPS = new KeyMapping[9];
@@ -138,6 +142,8 @@ public final class ControlModeKeys {
         event.register(WINDOW_COLLAPSE);
         event.register(WINDOW_RESET);
         event.register(NPC_DETAIL);
+        event.register(ABANDON_BUILDING);
+        event.register(BUILDINGS);
         for (KeyMapping group : GROUPS) {
             event.register(group);
         }

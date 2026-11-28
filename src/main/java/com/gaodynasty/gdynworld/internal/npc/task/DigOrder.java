@@ -28,6 +28,21 @@ public final class DigOrder implements WorkSite {
     private final Set<BlockPos> claimed = new HashSet<>();
     private final Set<Integer> workers = new HashSet<>();
 
+    /** The building this site takes down, or null. */
+    @Nullable
+    private UUID building;
+
+    @Nullable
+    public UUID building() {
+        return building;
+    }
+
+    /** A dig site that demolishes a building. */
+    public DigOrder(ServerLevel level, Collection<BlockPos> blocks, UUID building) {
+        this(level, blocks);
+        this.building = building;
+    }
+
     public DigOrder(ServerLevel level, Collection<BlockPos> blocks) {
         this.level = level;
         for (BlockPos pos : blocks) {

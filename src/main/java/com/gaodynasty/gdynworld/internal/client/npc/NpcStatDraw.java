@@ -12,6 +12,7 @@ public final class NpcStatDraw {
     public static final int COLOR_HEALTH = 0xFFFF453A;
     public static final int COLOR_HUNGER = 0xFFFF9F0A;
     public static final int COLOR_MORALE = 0xFF0A84FF;
+    public static final int COLOR_MANA = 0xFFB07CFF;
     public static final int COLOR_SUBTLE = 0xFF8E8E93;
     private static final int TRACK = 0x33FFFFFF;
     private static final int ICON_SLOT = 9;

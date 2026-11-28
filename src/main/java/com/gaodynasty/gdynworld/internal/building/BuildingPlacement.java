@@ -40,7 +40,7 @@ public final class BuildingPlacement {
         }
         StructurePlaceSettings settings = Blueprints.settings(rotation);
         for (StructureTemplate.StructureBlockInfo info : template.palettes.get(0).blocks()) {
-            if (info.state().isAir()) {
+            if (info.state().isAir() || BlueprintCells.isSecondary(info.state())) {
                 continue;
             }
             BlockPos pos = origin.offset(StructureTemplate.calculateRelativePosition(settings, info.pos()));

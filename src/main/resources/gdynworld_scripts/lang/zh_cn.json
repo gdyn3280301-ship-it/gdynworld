@@ -1,0 +1,13 @@
+{
+  "script.Regeneration": "再生",
+  "effect.Regeneration.regen": "自愈",
+  "effect.Regeneration.regen.desc": "受伤时每 5 秒回复 1 点生命。",
+  "effect.Regeneration.LastStand": "背水一战",
+  "effect.Regeneration.LastStand.desc": "生命低于 10 时可用：5 秒内大幅回血并减伤。击杀 3 个敌人会重置冷却。",
+  "effect.Regeneration.LastStand.reason": "生命值需低于 10",
+  "script.EnergyOutput": "能源产出",
+  "effect.EnergyOutput.produce": "发电",
+  "effect.EnergyOutput.produce.desc": "建筑运作时，每 10 秒往仓库里放一个红石粉。",
+  "effect.EnergyOutput.produce.reason": "建筑没有在运作",
+  "script.Empty": "空脚本"
+}

@@ -274,7 +274,7 @@ public final class BuildingWandScreen extends Screen {
                 } else {
                     BuildingType type = ClientBuildings.type(target.typeId());
                     var b = target.bounds();
-                    g.drawString(font, type != null ? type.name() : target.typeId().toString(), x, body + 4, UiTheme.TEXT, false);
+                    g.drawString(font, type != null ? type.displayName().getString() : target.typeId().toString(), x, body + 4, UiTheme.TEXT, false);
                     g.drawString(font, t("edit_info", Math.round(target.completeness() * 100), b.minX(), b.minY(), b.minZ()),
                             x, body + 16, UiTheme.TEXT_SUBTLE, false);
                     g.drawString(font, t("edit_update_note"), x, body + 28, UiTheme.TEXT_SUBTLE, false);
@@ -305,7 +305,7 @@ public final class BuildingWandScreen extends Screen {
             } else if (hover) {
                 g.fill(x + 2, ry, x + w - 2, ry + ROW, 0x30FFFFFF);
             }
-            g.drawString(font, font.plainSubstrByWidth(type.name(), 110), x + 5, ry + 2, UiTheme.TEXT, false);
+            g.drawString(font, font.plainSubstrByWidth(type.displayName().getString(), 110), x + 5, ry + 2, UiTheme.TEXT, false);
             Component info = Component.translatable(type.category().translationKey()).copy()
                     .append("  " + type.size().getX() + "×" + type.size().getY() + "×" + type.size().getZ());
             g.drawString(font, info, x + w - 5 - font.width(info), ry + 2, picked ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE, false);

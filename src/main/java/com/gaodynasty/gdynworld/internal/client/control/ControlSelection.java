@@ -19,8 +19,44 @@ import java.util.Set;
  */
 public final class ControlSelection {
     private static final Set<Integer> selected = new LinkedHashSet<>();
+    /**
+     * Selected buildings (StarCraft style: units and buildings are never selected together;
+     * selecting one kind clears the other). {@link #isEmpty()} is about units only.
+     */
+    private static final Set<java.util.UUID> buildings = new LinkedHashSet<>();
 
     private ControlSelection() {}
+
+    public static boolean hasBuildings() {
+        return !buildings.isEmpty();
+    }
+
+    public static boolean isBuildingSelected(java.util.UUID id) {
+        return buildings.contains(id);
+    }
+
+    /** Selects one building (units are deselected). */
+    static void selectBuilding(java.util.UUID id) {
+        selected.clear();
+        buildings.clear();
+        buildings.add(id);
+    }
+
+    /** Shift-click: adds a building (units are deselected). */
+    static void addBuilding(java.util.UUID id) {
+        selected.clear();
+        buildings.add(id);
+    }
+
+    /** Selected buildings that still exist; drops the others. */
+    public static List<com.gaodynasty.gdynworld.internal.building.ClientBuildings.View> buildingViews() {
+        List<com.gaodynasty.gdynworld.internal.building.ClientBuildings.View> result = new ArrayList<>();
+        buildings.removeIf(id -> com.gaodynasty.gdynworld.internal.building.ClientBuildings.building(id) == null);
+        for (java.util.UUID id : buildings) {
+            result.add(com.gaodynasty.gdynworld.internal.building.ClientBuildings.building(id));
+        }
+        return result;
+    }
 
     public static boolean isSelected(Entity entity) {
         return !selected.isEmpty() && selected.contains(entity.getId());
@@ -32,14 +68,17 @@ public final class ControlSelection {
 
     static void clear() {
         selected.clear();
+        buildings.clear();
     }
 
     static void selectOnly(Entity entity) {
         selected.clear();
+        buildings.clear();
         selected.add(entity.getId());
     }
 
     static void add(Entity entity) {
+        buildings.clear();
         selected.add(entity.getId());
     }
 
@@ -66,6 +105,7 @@ public final class ControlSelection {
             return false;
         }
         selected.clear();
+        buildings.clear();
         selected.addAll(members);
         npcs(); // drops members that died or unloaded
         return !selected.isEmpty();
