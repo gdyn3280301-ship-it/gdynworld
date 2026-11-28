@@ -42,18 +42,32 @@ public final class ControlWorldMarkers {
     /** Sites with more remaining blocks than this are drawn as one box instead of per block. */
     private static final int PER_BLOCK_OUTLINE_LIMIT = 512;
     private static final int WAYPOINT_COLOR = 0xB464FF8C;
+    private static final int QUEUE_COLOR = 0x7864D2FF;
     private static final float WAYPOINT_WIDTH = 0.08F;
     private static final float DASH_LENGTH = 0.5F;
     private static final float DASH_PERIOD = 0.9F;
 
-    private record Ping(Vec3 pos, long start) {}
+    private record Ping(Vec3 pos, long start, int color) {}
 
     private static final List<Ping> pings = new ArrayList<>();
 
     private ControlWorldMarkers() {}
 
     static void ping(Vec3 pos) {
-        pings.add(new Ping(pos, Util.getMillis()));
+        pings.add(new Ping(pos, Util.getMillis(), PING_COLOR));
+    }
+
+    /** Red ping where an attack order was given. */
+    static void attackPing(Vec3 pos) {
+        pings.add(new Ping(pos, Util.getMillis(), ATTACK_COLOR & 0x00FFFFFF));
+    }
+
+    private static final int ATTACK_COLOR = 0xD2FF453A;
+    /** Clearing moves (dig / bridge through): amber. */
+    private static final int CLEARING_COLOR = 0xD2FFB020;
+
+    static void clearingPing(Vec3 pos) {
+        pings.add(new Ping(pos, Util.getMillis(), CLEARING_COLOR & 0x00FFFFFF));
     }
 
     @SubscribeEvent
@@ -85,8 +99,25 @@ public final class ControlWorldMarkers {
                 float tx = (float) (target.getX() + 0.5 - cam.x);
                 float ty = (float) (target.getY() - cam.y) + LIFT;
                 float tz = (float) (target.getZ() + 0.5 - cam.z);
-                dashedLine(vc, m, x, y, z, tx, ty, tz, WAYPOINT_COLOR);
-                frame(vc, m, tx, ty, tz, 0.35F, WAYPOINT_COLOR);
+                int wayColor = switch (npc.activity()) {
+                    case ATTACKING -> ATTACK_COLOR;
+                    case CLEARING -> CLEARING_COLOR;
+                    default -> WAYPOINT_COLOR;
+                };
+                dashedLine(vc, m, x, y, z, tx, ty, tz, wayColor);
+                frame(vc, m, tx, ty, tz, 0.35F, wayColor);
+                // Shift-queued orders: the rest of the route, fainter, stop by stop.
+                float px = tx, py = ty, pz = tz;
+                for (BlockPos next : npc.queuedTargets()) {
+                    float nx = (float) (next.getX() + 0.5 - cam.x);
+                    float ny = (float) (next.getY() - cam.y) + LIFT;
+                    float nz = (float) (next.getZ() + 0.5 - cam.z);
+                    dashedLine(vc, m, px, py, pz, nx, ny, nz, QUEUE_COLOR);
+                    frame(vc, m, nx, ny, nz, 0.3F, QUEUE_COLOR);
+                    px = nx;
+                    py = ny;
+                    pz = nz;
+                }
             }
         }
 
@@ -97,7 +128,15 @@ public final class ControlWorldMarkers {
             float half = Mth.lerp(t, 0.9F, 0.25F);
             int alpha = (int) ((1.0F - t) * 230.0F);
             frame(vc, m, (float) (p.pos.x - cam.x), (float) (p.pos.y - cam.y) + LIFT, (float) (p.pos.z - cam.z),
-                    half, (alpha << 24) | PING_COLOR);
+                    half, (alpha << 24) | p.color);
+        }
+        // The unit an attack click would hit: a red frame under its feet.
+        if (ControlAttack.hoveredTarget >= 0 && mc.level != null
+                && mc.level.getEntity(ControlAttack.hoveredTarget) instanceof net.minecraft.world.entity.LivingEntity target) {
+            float tx = (float) (Mth.lerp(partialTick, target.xo, target.getX()) - cam.x);
+            float ty = (float) (Mth.lerp(partialTick, target.yo, target.getY()) - cam.y) + LIFT;
+            float tz = (float) (Mth.lerp(partialTick, target.zo, target.getZ()) - cam.z);
+            frame(vc, m, tx, ty, tz, target.getBbWidth() / 2.0F + 0.3F, ATTACK_COLOR);
         }
 
         buffers.endBatch(RenderType.debugQuads());
@@ -165,6 +204,28 @@ public final class ControlWorldMarkers {
                     digBox(BoundingBox.fromCorners(ControlDigMarks.hovered, ControlDigMarks.hovered), cam, 0.01), 1.0F, 0.35F, 0.3F, 1.0F);
         }
         buffers.endBatch(RenderType.lines());
+
+        // The same marks again, faint and through terrain, so boxes that reach underground stay
+        // readable; a dig box also shows each of its layers as a flat outline.
+        VertexConsumer xray = buffers.getBuffer(XrayRenderTypes.LINES);
+        if (ControlDigMarks.dragging != null) {
+            BoundingBox box = ControlDigMarks.dragging;
+            LevelRenderer.renderLineBox(poseStack, xray, digBox(box, cam, 0.01), 1.0F, 0.35F, 0.3F, 0.45F);
+            if (box.getYSpan() > 1 && box.getYSpan() <= 64) {
+                for (int y = box.minY() + 1; y <= box.maxY(); y++) {
+                    AABB layer = new AABB(box.minX(), y, box.minZ(), box.maxX() + 1, y, box.maxZ() + 1).move(-cam.x, -cam.y, -cam.z);
+                    LevelRenderer.renderLineBox(poseStack, xray, layer, 1.0F, 0.55F, 0.45F, 0.3F);
+                }
+            }
+        }
+        if (ControlDigMarks.hovered != null) {
+            LevelRenderer.renderLineBox(poseStack, xray,
+                    digBox(BoundingBox.fromCorners(ControlDigMarks.hovered, ControlDigMarks.hovered), cam, 0.01), 1.0F, 0.35F, 0.3F, 0.45F);
+        }
+        for (BlockPos pos : ControlDigMarks.vein) {
+            LevelRenderer.renderLineBox(poseStack, xray, digBox(BoundingBox.fromCorners(pos, pos), cam, 0.008), 1.0F, 0.65F, 0.2F, 0.35F);
+        }
+        buffers.endBatch(XrayRenderTypes.LINES);
     }
 
     /**

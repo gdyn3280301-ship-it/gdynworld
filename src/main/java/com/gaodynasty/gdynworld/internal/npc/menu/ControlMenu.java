@@ -119,6 +119,9 @@ public class ControlMenu extends AbstractContainerMenu {
 
     /** Storage of a building is usable by ops anywhere, by others within reach of it. */
     public static boolean canUseStorage(Player player, com.gaodynasty.gdynworld.internal.building.BuildingInstance b) {
+        if (!b.functional() || b.demolishing()) {
+            return false; // unfinished, damaged or being torn down: its storage is out of use
+        }
         if (player.hasPermissions(2)) {
             return true;
         }
@@ -266,6 +269,65 @@ public class ControlMenu extends AbstractContainerMenu {
      */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
+        return quickMove(player, index);
+    }
+
+    /**
+     * The drop key (Q, or Ctrl+Q for the stack) over an NPC's or a building's slot drops the item
+     * from that NPC / building, not from the player. Everything else is vanilla.
+     */
+    @Override
+    public void clicked(int slotId, int button, net.minecraft.world.inventory.ClickType clickType, Player player) {
+        if (clickType == net.minecraft.world.inventory.ClickType.THROW && getCarried().isEmpty()
+                && slotId >= sections.get(0).end() && slotId < slots.size()) {
+            Slot slot = slots.get(slotId);
+            if (slot.hasItem() && slot.mayPickup(player)) {
+                ItemStack taken = slot.safeTake(button == 0 ? 1 : slot.getItem().getCount(), Integer.MAX_VALUE, player);
+                if (!player.level().isClientSide && !taken.isEmpty()) {
+                    dropFromOwner(sectionOf(slotId), taken, player);
+                }
+            }
+            return;
+        }
+        super.clicked(slotId, button, clickType, player);
+    }
+
+    @Nullable
+    private Section sectionOf(int slotId) {
+        for (Section s : sections) {
+            if (slotId >= s.start() && slotId < s.end()) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private void dropFromOwner(@Nullable Section section, ItemStack stack, Player player) {
+        if (section != null && !section.isBuilding()) {
+            GdynNpc npc = npcOf(section);
+            if (npc != null && npc.isAlive()) {
+                net.minecraft.world.entity.item.ItemEntity item = npc.spawnAtLocation(stack, npc.getEyeHeight() - 0.3F);
+                if (item != null) {
+                    // Thrown forward like a player's drop.
+                    float yaw = npc.getYRot() * ((float) Math.PI / 180.0F);
+                    item.setDeltaMovement(-Math.sin(yaw) * 0.3, 0.1, Math.cos(yaw) * 0.3);
+                    item.setPickUpDelay(40);
+                }
+                return;
+            }
+        }
+        if (section != null && section.isBuilding() && player.level() instanceof net.minecraft.server.level.ServerLevel level) {
+            var building = com.gaodynasty.gdynworld.internal.building.BuildingManager.get(level).get(section.building());
+            if (building != null) {
+                net.minecraft.core.BlockPos at = com.gaodynasty.gdynworld.internal.building.Housing.exitSpot(level, building);
+                net.minecraft.world.Containers.dropItemStack(level, at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5, stack);
+                return;
+            }
+        }
+        player.drop(stack, true); // owner gone: fall back to vanilla
+    }
+
+    private ItemStack quickMove(Player player, int index) {
         Slot slot = slots.get(index);
         if (!slot.hasItem()) {
             return ItemStack.EMPTY;

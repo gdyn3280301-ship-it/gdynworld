@@ -70,6 +70,9 @@ public final class BuildingManager extends SavedData {
     void changed() {
         setDirty();
         syncDirty = true;
+        if (level != null) {
+            com.gaodynasty.gdynworld.internal.territory.Territory.invalidate(level);
+        }
     }
 
     public Collection<BuildingInstance> all() {
@@ -153,10 +156,27 @@ public final class BuildingManager extends SavedData {
                 dropAll(level, b, b.resizeStorage(type.storage()));
                 StructureTemplate template = Blueprints.get(level, type.structure());
                 if (template != null) {
+                    float before = b.completeness();
                     float value = Blueprints.completeness(level, template, b.origin(), b.rotation());
+                    if (value >= 0.0F && (b.lastProgress < 0 || value > before + 0.001F)) {
+                        b.lastProgress = level.getGameTime();
+                        setDirty();
+                    }
                     if (value >= 0.0F && b.setCompleteness(value)) {
                         changed();
                     }
+                }
+                if (b.activated() && !b.functional()) {
+                    if (b.brokenSince < 0) {
+                        b.brokenSince = level.getGameTime();
+                    }
+                } else {
+                    b.brokenSince = -1;
+                }
+                if (Expiry.expired(level, b)) {
+                    Expiry.notifyOwner(level, b, type);
+                    remove(b.id());
+                    continue;
                 }
                 // Being demolished: gone once nothing is left; if the dig site was cancelled, it stays.
                 if (b.demolishing()) {

@@ -5,7 +5,11 @@ public enum NpcActivity {
     IDLE,
     MOVING,
     DIGGING,
-    BUILDING;
+    BUILDING,
+    ATTACKING,
+    HOLDING,
+    /** Moving with leave to dig / bridge through (Ctrl + right-click). */
+    CLEARING;
 
     public String translationKey() {
         return "gui.gdynworld.activity." + name().toLowerCase(java.util.Locale.ROOT);

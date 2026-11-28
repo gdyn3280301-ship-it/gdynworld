@@ -24,6 +24,10 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
     private final UUID owner;
     private BoundingBox bounds;
     private float completeness;
+    /** Game time of the last building progress (or of the declaration); -1 = not known yet. */
+    long lastProgress = -1;
+    /** Game time it stopped working after having worked; -1 while working or never activated. */
+    long brokenSince = -1;
     /** Set the first time the building is 100% complete; only then does it ever work. */
     private boolean activated;
 
@@ -177,6 +181,8 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         tag.putFloat("Completeness", completeness);
         tag.putBoolean("Activated", activated);
         tag.putBoolean("Demolishing", demolishing);
+        tag.putLong("LastProgress", lastProgress);
+        tag.putLong("BrokenSince", brokenSince);
         tag.put("Storage", storage.serializeNBT(registries));
         net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
         list.addAll(residents);
@@ -193,6 +199,8 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
                 bounds, tag.getFloat("Completeness"));
         building.activated = tag.getBoolean("Activated");
         building.demolishing = tag.getBoolean("Demolishing");
+        building.lastProgress = tag.contains("LastProgress") ? tag.getLong("LastProgress") : -1;
+        building.brokenSince = tag.contains("BrokenSince") ? tag.getLong("BrokenSince") : -1;
         if (tag.contains("Storage")) {
             building.storage.deserializeNBT(registries, tag.getCompound("Storage"));
         }

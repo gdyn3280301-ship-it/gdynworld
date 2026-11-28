@@ -62,6 +62,7 @@ public class BuildTask implements NpcTask {
     @Nullable
     private BlockPos current;
     private boolean working;
+    private String phase = "";
     private int cooldown;
     private int stuckTicks;
     private int repathIn;
@@ -78,6 +79,7 @@ public class BuildTask implements NpcTask {
 
     @Override
     public void start(GdynNpc npc) {
+        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // workers clear their way
         order.join(npc);
     }
 
@@ -89,6 +91,7 @@ public class BuildTask implements NpcTask {
 
         // Never stand in a cell that still has to be built.
         if (order.overlapsPending(npc.getBoundingBox()) || (aside != null && !npc.getNavigation().isDone())) {
+            phase = "phase.gdynworld.making_way";
             stepAside(npc);
             working = false;
             return false;
@@ -100,6 +103,7 @@ public class BuildTask implements NpcTask {
                 ? current : order.next(npc, skipUntil, workRange(npc), WORK_HEIGHT);
         current = next;
         if (next != null) {
+            phase = "phase.gdynworld.placing";
             working = true;
             walkTarget = null;
             npc.getNavigation().stop();
@@ -109,6 +113,9 @@ public class BuildTask implements NpcTask {
             }
             cooldown = PLACE_INTERVAL;
             BlockState target = order.target(next);
+            if (target != null && order.canPlaceNow(next, target) && order.needsSwap(next, target)) {
+                DigTask.breakBlock(npc, level, next, level.getBlockState(next)); // wrong block out first
+            }
             if (target != null && order.canPlaceNow(next, target) && place(npc, level, next, target)) {
                 order.done(next);
                 lastPlaced = next;
@@ -126,9 +133,11 @@ public class BuildTask implements NpcTask {
         // Nothing placeable nearby: walk toward the nearest cell that is placeable.
         BlockPos far = order.nearestPlaceable(npc, skipUntil);
         if (far == null) {
+            phase = "phase.gdynworld.waiting";
             npc.getNavigation().stop(); // wait (e.g. someone stands in the way)
             return false;
         }
+        phase = "phase.gdynworld.walking_to_site";
         walkToward(npc, far, now);
         return false;
     }
@@ -141,7 +150,9 @@ public class BuildTask implements NpcTask {
             repathIn = 0;
         }
         double distance = horizontal(npc.position(), cell);
-        if (distance < bestDistance - 0.25) {
+        boolean clearing = npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav
+                && nav.currentAction() != null;
+        if (clearing || distance < bestDistance - 0.25) { // clearing the way counts as progress
             bestDistance = distance;
             stuckTicks = 0;
         } else if (++stuckTicks > STUCK_LIMIT) {
@@ -203,11 +214,11 @@ public class BuildTask implements NpcTask {
     }
 
     /** Takes one item from the backpack and places the block. Returns false if it couldn't. */
-    private static boolean place(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
+    public static boolean place(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         var backpack = npc.backpack();
         int slot = -1;
         for (int i = 0; i < backpack.getSlots(); i++) {
-            if (backpack.getStackInSlot(i).is(state.getBlock().asItem())) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.fits(backpack.getStackInSlot(i), state)) {
                 slot = i;
                 break;
             }
@@ -240,6 +251,11 @@ public class BuildTask implements NpcTask {
     }
 
     /** Building animation only while actually at work; walking otherwise. */
+    @Override
+    public String phase() {
+        return phase;
+    }
+
     @Override
     public NpcActivity activity() {
         return working ? NpcActivity.BUILDING : NpcActivity.MOVING;

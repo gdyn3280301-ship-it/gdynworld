@@ -135,7 +135,11 @@ public final class BuildOrder implements WorkSite {
 
     /** Placeable right now, ignoring materials. */
     public boolean canPlaceNow(BlockPos pos, BlockState state) {
-        if (!level.isLoaded(pos) || !level.getBlockState(pos).canBeReplaced()) {
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
+        BlockState current = level.getBlockState(pos);
+        if (!current.canBeReplaced() && !needsSwap(pos, state)) {
             return false;
         }
         if (!level.isUnobstructed(state, pos, CollisionContext.empty()) || !state.canSurvive(level, pos)) {
@@ -177,7 +181,7 @@ public final class BuildOrder implements WorkSite {
         for (Map.Entry<BlockPos, BlockState> entry : pending.entrySet()) {
             BlockPos pos = entry.getKey();
             BlockState state = entry.getValue();
-            if (level.isLoaded(pos) && level.getBlockState(pos).is(state.getBlock())) {
+            if (level.isLoaded(pos) && com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(pos), state)) {
                 satisfied.add(pos);
                 continue;
             }
@@ -215,6 +219,19 @@ public final class BuildOrder implements WorkSite {
                 com.gaodynasty.gdynworld.internal.building.Materials.carried(crew));
     }
 
+    /**
+     * A building cell holding the wrong block: it is taken out first (vanilla break, drops to the
+     * worker's backpack), then the right one goes in. Never blocks with contents (chests...) or unbreakable ones.
+     */
+    public boolean needsSwap(BlockPos pos, BlockState target) {
+        if (building == null) {
+            return false;
+        }
+        BlockState current = level.getBlockState(pos);
+        return !current.canBeReplaced() && !com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, target) && !current.hasBlockEntity()
+                && current.getDestroySpeed(level, pos) >= 0.0F;
+    }
+
     /** Whether any remaining cell is one this worker has material for. */
     public boolean hasWorkFor(GdynNpc npc) {
         for (BlockState state : pending.values()) {
@@ -229,7 +246,7 @@ public final class BuildOrder implements WorkSite {
         Item item = state.getBlock().asItem();
         var backpack = npc.backpack();
         for (int i = 0; i < backpack.getSlots(); i++) {
-            if (backpack.getStackInSlot(i).is(item)) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.fits(backpack.getStackInSlot(i), state)) {
                 return true;
             }
         }

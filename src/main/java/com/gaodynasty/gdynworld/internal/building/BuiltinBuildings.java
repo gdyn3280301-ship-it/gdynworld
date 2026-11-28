@@ -49,7 +49,7 @@ public final class BuiltinBuildings {
         Map<BlockPos, BlockState> hut = basicHut();
         Vec3i hutSize = register(server, BASIC_HUT_STRUCTURE, hut);
         BuildingTypes.get(server).put(new BuildingType(BASIC_HUT, "Basic Hut",
-                BASIC_HUT_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, hutSize, 2, 9));
+                BASIC_HUT_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, hutSize, 2, 9, 0)); // a hut claims only its own chunk
         BuildingSync.sendTypes(server);
     }
 

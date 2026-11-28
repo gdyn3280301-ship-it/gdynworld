@@ -78,7 +78,13 @@ public final class Materials {
     /** Needed vs. carried, missing ones first. */
     public static List<Entry> compare(Map<Item, Integer> need, Map<Item, Integer> have) {
         List<Entry> out = new ArrayList<>();
-        need.forEach((item, n) -> out.add(new Entry(item, n, Math.min(n, have.getOrDefault(item, 0)))));
+        need.forEach((item, n) -> {
+            // Coloured kinds (wool...): any colour carried counts.
+            String family = Dyeables.family(item);
+            int carried = family == null ? have.getOrDefault(item, 0)
+                    : have.entrySet().stream().filter(e -> family.equals(Dyeables.family(e.getKey()))).mapToInt(Map.Entry::getValue).sum();
+            out.add(new Entry(item, n, Math.min(n, carried)));
+        });
         out.sort((a, b) -> Boolean.compare(b.short_(), a.short_()));
         return out;
     }
@@ -131,7 +137,7 @@ public final class Materials {
         var rotation = net.minecraft.world.level.block.Rotation.values()[Math.floorMod(payload.rotation(), 4)];
         List<BlockState> todo = new ArrayList<>();
         BlueprintCells.placed(BlueprintCells.of(template), payload.origin(), rotation).forEach((pos, state) -> {
-            if (!level.isLoaded(pos) || !level.getBlockState(pos).is(state.getBlock())) {
+            if (!level.isLoaded(pos) || !com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(pos), state)) {
                 todo.add(state);
             }
         });

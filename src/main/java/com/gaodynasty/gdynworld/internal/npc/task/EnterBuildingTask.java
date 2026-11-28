@@ -26,7 +26,9 @@ public class EnterBuildingTask implements NpcTask {
     }
 
     @Override
-    public void start(GdynNpc npc) {}
+    public void start(GdynNpc npc) {
+        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
+    }
 
     @Override
     public boolean tick(GdynNpc npc) {
@@ -60,6 +62,11 @@ public class EnterBuildingTask implements NpcTask {
         if (!npc.isRemoved()) {
             npc.getNavigation().stop();
         }
+    }
+
+    @Override
+    public String phase() {
+        return "phase.gdynworld.walking_to_door";
     }
 
     @Override

@@ -5,6 +5,7 @@ import com.gaodynasty.gdynworld.internal.network.DigSitePayload;
 import com.gaodynasty.gdynworld.internal.network.NpcCommandPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -65,6 +66,7 @@ final class ControlCommands {
         List<Integer> ids = selectionIds();
         if (!ids.isEmpty()) {
             PacketDistributor.sendToServer(new DigOrderPayload(DigOrderPayload.Mode.BOX, ids, from, to));
+            bark("order_dig");
         }
     }
 
@@ -73,6 +75,7 @@ final class ControlCommands {
         List<Integer> ids = selectionIds();
         if (!ids.isEmpty()) {
             PacketDistributor.sendToServer(new DigOrderPayload(DigOrderPayload.Mode.VEIN, ids, start, start));
+            bark("order_dig");
         }
     }
 
@@ -89,6 +92,7 @@ final class ControlCommands {
         List<Integer> ids = selectionIds();
         if (!ids.isEmpty()) {
             PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.building.BuildingWorkPayload(building, ids));
+            bark("order_build");
         }
     }
 
@@ -97,6 +101,9 @@ final class ControlCommands {
         List<Integer> ids = action == com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ENTER
                 || action == com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH ? selectionIds() : List.of();
         PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.building.BuildingActionPayload(action, building, ids, index));
+        if (action == com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ENTER) {
+            bark("order_enter");
+        }
     }
 
     /** Cancels a dig site (all its workers stop). */
@@ -105,14 +112,64 @@ final class ControlCommands {
     }
 
     /** Orders the selection to walk to {@code target}. Returns false if nothing is selected. */
+    /** Move that may dig through natural blocks and bridge on the way (Ctrl + right-click). */
+    static void clearMove(Vec3 target) {
+        List<Integer> ids = selectionIds();
+        if (!ids.isEmpty()) {
+            PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.CLEAR_MOVE, ids, target, -1, queued()));
+            bark("order_move");
+            ControlWorldMarkers.clearingPing(target);
+        }
+    }
+
     static boolean move(Vec3 target) {
         List<Integer> ids = selectionIds();
         if (ids.isEmpty()) {
             return false;
         }
-        PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.MOVE, ids, target));
+        PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.MOVE, ids, target, -1, queued()));
+        bark("order_move");
         ControlWorldMarkers.ping(target);
         return true;
+    }
+
+    /** Attack this unit (until it dies or the order is replaced). */
+    static void attack(Entity target) {
+        List<Integer> ids = selectionIds();
+        if (!ids.isEmpty()) {
+            PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.ATTACK, ids, target.position(), target.getId(), queued()));
+            bark("order_attack");
+            ControlWorldMarkers.attackPing(target.position());
+        }
+    }
+
+    /** Attack-move: walk there, fighting enemies met on the way. */
+    static void attackMove(Vec3 target) {
+        List<Integer> ids = selectionIds();
+        if (!ids.isEmpty()) {
+            PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.ATTACK_MOVE, ids, target, -1, queued()));
+            bark("order_attack");
+            ControlWorldMarkers.attackPing(target);
+        }
+    }
+
+    /** One selected unit acknowledges the order with a line. */
+    static void bark(String event) {
+        com.gaodynasty.gdynworld.internal.client.bark.Barks.order(ControlSelection.npcs(), event);
+    }
+
+    /** Shift held: the order waits in the units' queue instead of replacing what they do (RTS style). */
+    private static boolean queued() {
+        return net.minecraft.client.gui.screens.Screen.hasShiftDown();
+    }
+
+    /** Hold position: stay, attack only what comes into reach. */
+    static void hold() {
+        List<Integer> ids = selectionIds();
+        if (!ids.isEmpty()) {
+            PacketDistributor.sendToServer(new NpcCommandPayload(NpcCommandPayload.Kind.HOLD, ids, Vec3.ZERO, -1, queued()));
+            bark("order_hold");
+        }
     }
 
     static void stop() {

@@ -29,6 +29,16 @@ public interface NpcTask {
         return null;
     }
 
+    /** Lang key of the step it is on right now (shown as "Activity › Phase"), or "". */
+    default String phase() {
+        return "";
+    }
+
+    /** True for tasks the NPC took by itself (reflexes); any order replaces them, and they never queue. */
+    default boolean automatic() {
+        return false;
+    }
+
     /** Where the task is headed, shown to players as a waypoint line. Null if it has no place. */
     @Nullable
     default BlockPos displayTarget() {

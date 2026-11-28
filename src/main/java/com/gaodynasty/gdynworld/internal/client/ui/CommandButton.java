@@ -51,7 +51,8 @@ public class CommandButton extends AbstractButton {
 
         Font font = Minecraft.getInstance().font;
         String key = hotkey.get().getString();
-        if (!key.isEmpty() && key.length() <= 4) {
+        if (!key.isEmpty() && key.length() <= 4 && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.basicButtons()
+                != com.gaodynasty.gdynworld.internal.config.GdynClientConfig.BasicButtons.COMPACT) {
             g.pose().pushPose();
             g.pose().translate(getX() + getWidth() - 2.5F, getY() + getHeight() - 2.5F, 0.0F);
             g.pose().scale(0.5F, 0.5F, 1.0F);

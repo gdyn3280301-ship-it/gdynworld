@@ -94,6 +94,32 @@ final class CommandPanel implements ControlWindow {
     private final List<BHit> buildingHits = new ArrayList<>();
     private static final java.util.Map<net.minecraft.resources.ResourceLocation, net.minecraft.world.item.ItemStack> ICONS = new java.util.HashMap<>();
 
+    static void evictSelected() {
+        ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
+                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT_ALL, v.id(), 0));
+    }
+
+    static void demolishSelected() {
+        ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
+                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH, v.id(), 0));
+    }
+
+    /** Skill slot hotkey: casts the {@code slot}-th skill shown for the selection (if any unit can). */
+    void castSlot(int slot) {
+        List<SkillGroup> groups = skillGroups(ControlSelection.npcs());
+        if (slot < groups.size() && !groups.get(slot).passive() && groups.get(slot).usable() > 0) {
+            cast(groups.get(slot));
+        }
+    }
+
+    private static void cast(SkillGroup group) {
+        List<Integer> ids = ControlSelection.ids();
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.script.ScriptNet.CastPayload(
+                group.key(), ids.size() > com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH
+                        ? ids.subList(0, com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH) : ids));
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
     /** Selected buildings stop being buildings (the blocks stay). */
     static void abandonSelected() {
         ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
@@ -124,17 +150,13 @@ final class CommandPanel implements ControlWindow {
                         }, () -> false),
                 new CommandButton(0, 0, BUTTON, UiIcons.UNITS,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.evict_all"),
-                        Component::empty, () -> ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
-                                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT_ALL, v.id(), 0)),
-                        () -> false),
+                        ControlModeKeys.EVICT_ALL::getTranslatedKeyMessage, CommandPanel::evictSelected, () -> false),
                 new CommandButton(0, 0, BUTTON, UiIcons.DIG,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.demolish"),
-                        Component::empty, () -> ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
-                                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH, v.id(), 0)),
-                        () -> false),
+                        ControlModeKeys.DEMOLISH::getTranslatedKeyMessage, CommandPanel::demolishSelected, () -> false),
                 new CommandButton(0, 0, BUTTON, UiIcons.STOP,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.abandon"),
-                        () -> Component.literal("Del"), CommandPanel::abandonSelected, () -> false));
+                        () -> shortKey(ControlModeKeys.ABANDON_BUILDING), CommandPanel::abandonSelected, () -> false));
         int totalHeight = UiWindow.TITLE_HEIGHT + DEFAULT_CONTENT_HEIGHT + UiWindow.BORDER;
         window = new UiWindow("units", Component.empty(),
                 (screenWidth - DEFAULT_WIDTH) / 2, screenHeight - UiToolbar.HEIGHT - GAP_ABOVE_TOOLBAR - totalHeight,
@@ -147,6 +169,12 @@ final class CommandPanel implements ControlWindow {
                 new CommandButton(0, 0, BUTTON, UiIcons.STOP,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.stop"),
                         ControlModeKeys.STOP::getTranslatedKeyMessage, onStop, () -> false),
+                new CommandButton(0, 0, BUTTON, UiIcons.ATTACK,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.attack"),
+                        ControlModeKeys.ATTACK::getTranslatedKeyMessage, ControlAttack::toggle, () -> ControlAttack.armed),
+                new CommandButton(0, 0, BUTTON, UiIcons.HOLD,
+                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.hold"),
+                        ControlModeKeys.HOLD::getTranslatedKeyMessage, ControlCommands::hold, () -> false),
                 new CommandButton(0, 0, BUTTON, UiIcons.DIG,
                         Component.translatable("gui." + GdynWorld.MOD_ID + ".command.dig"),
                         () -> shortKey(ControlModeKeys.DESTROY_MODIFIER), onDig, digArmed),
@@ -364,7 +392,8 @@ final class CommandPanel implements ControlWindow {
         rightWell[3] = wellBottom - 1;
         int bx0 = rightX + PADDING - 1;
         int cols = Math.max(1, (rightEdge - rightX - PADDING * 2 - 3 + BUTTON_GAP + 2) / (BUTTON + BUTTON_GAP));
-        List<CommandButton> shown = active();
+        List<CommandButton> shown = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.basicButtons()
+                == com.gaodynasty.gdynworld.internal.config.GdynClientConfig.BasicButtons.HIDDEN ? List.of() : active();
         List<SkillGroup> groups = !ControlSelection.hasBuildings() && !npcs.isEmpty() ? skillGroups(npcs) : List.of();
         int cells = shown.size() + groups.size();
         rightRows = (cells + cols - 1) / cols;
@@ -394,7 +423,7 @@ final class CommandPanel implements ControlWindow {
                 b.render(g, mouseX, mouseY, partialTick);
             } else {
                 SkillGroup group = groups.get(i - shown.size());
-                drawSkill(g, font, group, bx, by, mouseX, mouseY);
+                drawSkill(g, font, group, i - shown.size(), bx, by, mouseX, mouseY);
                 skillTiles.add(new SkillTile(bx, by, group));
             }
         }
@@ -469,7 +498,7 @@ final class CommandPanel implements ControlWindow {
         return out;
     }
 
-    private void drawSkill(GuiGraphics g, Font font, SkillGroup s, int x, int y, int mouseX, int mouseY) {
+    private void drawSkill(GuiGraphics g, Font font, SkillGroup s, int slot, int x, int y, int mouseX, int mouseY) {
         boolean hot = mouseX >= x && mouseX < x + BUTTON && mouseY >= y && mouseY < y + BUTTON;
         boolean available = !s.passive() && s.usable() > 0;
         int body = s.passive() ? UiTheme.WELL_DARK : available ? (hot ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON) : UiTheme.BUTTON_PRESSED;
@@ -477,19 +506,27 @@ final class CommandPanel implements ControlWindow {
         String name = com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillName(s.key()).getString();
         String label = name.codePointCount(0, name.length()) > 2 ? name.substring(0, name.offsetByCodePoints(0, 2)) : name;
         int color = s.passive() ? 0xFF8BC4FF : available ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE;
-        g.drawString(font, label, x + (BUTTON - font.width(label)) / 2, y + 6, color, false);
+        g.drawString(font, label, x + (BUTTON - font.width(label)) / 2, y + 4, color, false);
         // Cooldown: a dark shade that shrinks as the soonest unit gets ready.
         if (s.usable() == 0 && s.cooldownLeft() > 0 && s.cooldownTotal() > 0) {
             int h = Math.round((BUTTON - 2) * Math.min(1.0F, s.cooldownLeft() / (float) s.cooldownTotal()));
             g.fill(x + 1, y + BUTTON - 1 - h, x + BUTTON - 1, y + BUTTON - 1, 0x90000000);
         }
+        // Bottom row, one baseline: usable/selected on the left, the slot hotkey on the right.
         if (s.total() > 1 && !s.passive()) {
-            String count = s.usable() + "/" + s.total();
-            g.pose().pushPose();
-            g.pose().translate(x + BUTTON - 1 - font.width(count) * 0.5F, y + BUTTON - 5, 0);
-            g.pose().scale(0.5F, 0.5F, 1.0F);
-            g.drawString(font, count, 0, 0, available ? 0xFF8BE08B : 0xFFFF6A5F, false);
-            g.pose().popPose();
+            smallText(g, font, s.usable() + "/" + s.total(), x + 2.5F, y + BUTTON - 2.5F, false,
+                    available ? 0xFF8BE08B : 0xFFFF6A5F);
+        }
+        if (!s.passive() && slot < ControlModeKeys.SKILLS.length) {
+            String key = ControlModeKeys.SKILLS[slot].getTranslatedKeyMessage().getString();
+            boolean armed = ControlModeKeys.isHeld(ControlModeKeys.SKILL_MODIFIER);
+            if (armed) {
+                // Skill key held: the slot keys light up, usable buttons get a gold frame.
+                g.renderOutline(x, y, BUTTON, BUTTON, available ? 0xFFFFD866 : 0x80FFD866);
+            }
+            if (key.length() <= 4) {
+                smallText(g, font, key, x + BUTTON - 2.5F, y + BUTTON - 2.5F, true, armed ? 0xFFFFD866 : UiTheme.TEXT_SUBTLE);
+            }
         }
         if (hot) {
             List<Component> lines = new ArrayList<>();
@@ -507,6 +544,10 @@ final class CommandPanel implements ControlWindow {
             if (s.cooldownTotal() > 0 || s.cooldownLeft() > 0) {
                 lines.add(Component.translatable("gui.gdynworld.skill.cooldown_left", String.format("%.1f", s.cooldownLeft() / 20.0F)));
             }
+            if (!s.passive() && slot < ControlModeKeys.SKILLS.length) {
+                lines.add(Component.translatable("gui.gdynworld.skill.hotkey", ControlModeKeys.SKILL_MODIFIER.getTranslatedKeyMessage(),
+                        ControlModeKeys.SKILLS[slot].getTranslatedKeyMessage()).withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+            }
             if (!s.passive()) {
                 lines.add(Component.translatable("gui.gdynworld.skill.usable", s.usable(), s.total())
                         .withStyle(available ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED));
@@ -519,16 +560,21 @@ final class CommandPanel implements ControlWindow {
         }
     }
 
+    /** Half-size text whose bottom sits on {@code bottom}; anchored at its left or right end. */
+    private static void smallText(GuiGraphics g, Font font, String text, float x, float bottom, boolean rightAligned, int color) {
+        g.pose().pushPose();
+        g.pose().translate(x, bottom, 0);
+        g.pose().scale(0.5F, 0.5F, 1.0F);
+        g.drawString(font, text, rightAligned ? -font.width(text) : 0, -font.lineHeight + 1, color, false);
+        g.pose().popPose();
+    }
+
     /** Cast: every selected unit that can use it now does (skills without a target, SC2 style). */
     private boolean clickSkill(double mx, double my) {
         for (SkillTile tile : skillTiles) {
             if (tile.contains(mx, my)) {
                 if (!tile.group().passive() && tile.group().usable() > 0) {
-                    List<Integer> ids = ControlSelection.ids();
-                    net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.script.ScriptNet.CastPayload(
-                            tile.group().key(), ids.size() > com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH
-                                    ? ids.subList(0, com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH) : ids));
-                    Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                    cast(tile.group());
                 }
                 return true;
             }
@@ -678,7 +724,9 @@ final class CommandPanel implements ControlWindow {
             int left = Mth.ceil(Math.sqrt(dx * dx + dz * dz));
             return Component.translatable("gui." + GdynWorld.MOD_ID + ".activity.moving_detail", left);
         }
-        return Component.translatable(activity.translationKey());
+        Component base = Component.translatable(activity.translationKey());
+        String phase = npc.phase();
+        return phase.isEmpty() ? base : Component.empty().append(base).append(" › ").append(Component.translatable(phase));
     }
 
     private void group(GuiGraphics g, Font font, List<GdynNpc> npcs, int areaX, int wellTop, int areaW,

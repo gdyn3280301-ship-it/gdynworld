@@ -98,6 +98,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
 
     private UiToolbar toolbar;
     private BuildingsPanel buildingsPanel;
+    private ChunkPanel chunkPanel;
     private CommandPanel unitPanel;
     private PlayerPanel playerPanel;
     private final List<ContainerPanel> containerPanels = new ArrayList<>();
@@ -120,6 +121,19 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     private boolean moveArmed;
     /** Dig order armed from the command button: the next select-click/drag picks the blocks. */
     private boolean digArmed;
+    /**
+     * Destroy + scroll: extra layers for dig orders (positive = up from the box, negative = down
+     * into the ground). Kept until changed, like the wall height for quick build.
+     */
+    private static int digExtra;
+    private static final int MAX_DIG_EXTRA = 32;
+
+    /** The dig box with the extra layers applied. */
+    private static BoundingBox withExtra(BoundingBox box) {
+        return digExtra >= 0
+                ? new BoundingBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY() + digExtra, box.maxZ())
+                : new BoundingBox(box.minX(), box.minY() + digExtra, box.minZ(), box.maxX(), box.maxY(), box.maxZ());
+    }
     /** Corner where a dig box drag started (destroy modifier + select). */
     @Nullable
     private BlockPos digStart;
@@ -158,10 +172,12 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 this::openView, () -> moveArmed, () -> digArmed, this::openBuildingView,
                 () -> toggleWindow(buildingsPanel), () -> buildingsPanel != null && buildingsPanel.window().isVisible());
         buildingsPanel = new BuildingsPanel(width, height);
+        chunkPanel = new ChunkPanel(width, height);
         containerPanels.clear();
         windows.clear();
         windows.add(unitPanel);
         windows.add(buildingsPanel);
+        windows.add(chunkPanel);
         if (menu instanceof ControlMenu controlMenu) {
             int cascade = 0;
             for (ControlMenu.Section section : controlMenu.sections()) {
@@ -197,6 +213,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 () -> toggleWindow(playerPanel), () -> playerPanel.window().isVisible());
         toolbar.addButton(UiIcons.BUILDINGS, withHotkey("toolbar.buildings", ControlModeKeys.BUILDINGS),
                 () -> toggleWindow(buildingsPanel), () -> buildingsPanel.window().isVisible());
+        toolbar.addButton(UiIcons.CHUNKS, withHotkey("toolbar.chunks", ControlModeKeys.CHUNK_VIEW),
+                ControlChunkView::toggle, () -> ControlChunkView.active);
         toolbar.buttons().forEach(this::addRenderableWidget);
     }
 
@@ -446,6 +464,15 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         leftPos = 0;
         topPos = 0;
         layoutSlots();
+        // Letting go of the modifier cancels the drag it started (unless the order was armed from its button).
+        if (digStart != null && !digArmed && !ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER)) {
+            digStart = null;
+            ControlDigMarks.dragging = null;
+        }
+        if (ControlBuild.start != null && !ControlBuild.armed && !ControlModeKeys.isHeld(ControlModeKeys.BUILD_MODIFIER)) {
+            ControlBuild.start = null;
+            ControlBuild.preview = List.of();
+        }
         updateDigMarks(mouseX, mouseY);
         updateBuildingHover(mouseX, mouseY);
         ControlBuild.update(overUi(mouseX, mouseY) && ControlBuild.start == null ? null
@@ -468,7 +495,14 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 g.renderOutline(x0, y0, x1 - x0, y1 - y0, UiTheme.SELECTION_BORDER);
             }
         }
-        if (moveArmed) {
+        if (moveArmed || ControlAttack.armed) {
+            UiCursor.request(UiCursor.Shape.CROSSHAIR);
+        }
+        // What an attack click would hit (red frame under it): with A armed any unit, otherwise enemies.
+        Entity attackable = !ControlSelection.isEmpty() && !overUi(mouseX, mouseY)
+                ? targetAt(mouseX, mouseY, ControlAttack.armed || ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER)) : null;
+        ControlAttack.hoveredTarget = attackable != null ? attackable.getId() : -1;
+        if (attackable != null) {
             UiCursor.request(UiCursor.Shape.CROSSHAIR);
         }
         if ((digMode() || ControlBuild.quickMode() || ControlBuild.placeMode()) && !overUi(mouseX, mouseY)) {
@@ -685,6 +719,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
         if (ControlBuild.placeMode() && hasShiftDown()) {
             ControlBuild.rotate(scrollY); // Shift + scroll rotates the building
+        } else if (digMode() && !overUi(mouseX, mouseY)) {
+            digExtra = net.minecraft.util.Mth.clamp(digExtra + (scrollY > 0 ? 1 : -1), -MAX_DIG_EXTRA, MAX_DIG_EXTRA); // destroy + scroll: layers
         } else if (ControlBuild.quickMode() && !overUi(mouseX, mouseY)) {
             ControlBuild.scroll(scrollY); // build + scroll: wall height
         } else {
@@ -699,6 +735,10 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && (ControlBuild.armed || ControlBuild.busy())) {
             ControlBuild.cancel();
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && ControlAttack.armed) {
+            ControlAttack.armed = false;
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && moveArmed) {
@@ -716,6 +756,36 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         // The inventory follows vanilla's own inventory key binding.
         if (Minecraft.getInstance().options.keyInventory.matches(keyCode, scanCode)) {
             toggleWindow(playerPanel);
+            return true;
+        }
+        // Skill slots: skill modifier (second mouse side button) + slot key; checked before control groups.
+        if (ControlModeKeys.isHeld(ControlModeKeys.SKILL_MODIFIER)) {
+            for (int i = 0; i < ControlModeKeys.SKILLS.length; i++) {
+                if (ControlModeKeys.sameKey(ControlModeKeys.SKILLS[i], keyCode, scanCode)) {
+                    unitPanel.castSlot(i);
+                    return true;
+                }
+            }
+        }
+        if (!ControlSelection.isEmpty() && ControlModeKeys.matchesKey(ControlModeKeys.ATTACK, keyCode, scanCode)) {
+            ControlAttack.toggle();
+            moveArmed = false;
+            return true;
+        }
+        if (!ControlSelection.isEmpty() && ControlModeKeys.matchesKey(ControlModeKeys.HOLD, keyCode, scanCode)) {
+            ControlCommands.hold();
+            return true;
+        }
+        if (ControlSelection.hasBuildings() && ControlModeKeys.matchesKey(ControlModeKeys.EVICT_ALL, keyCode, scanCode)) {
+            CommandPanel.evictSelected();
+            return true;
+        }
+        if (ControlSelection.hasBuildings() && ControlModeKeys.matchesKey(ControlModeKeys.DEMOLISH, keyCode, scanCode)) {
+            CommandPanel.demolishSelected();
+            return true;
+        }
+        if (ControlModeKeys.matchesKey(ControlModeKeys.CHUNK_VIEW, keyCode, scanCode)) {
+            ControlChunkView.toggle();
             return true;
         }
         if (ControlModeKeys.matchesKey(ControlModeKeys.BUILDINGS, keyCode, scanCode)) {
@@ -850,12 +920,37 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             }
             return;
         }
+        if (ControlAttack.armed) {
+            // A + click: a unit = attack it (forced, any unit); the ground = attack-move there.
+            ControlAttack.armed = false;
+            Entity target = targetAt(x, y, true);
+            if (target != null) {
+                ControlCommands.attack(target);
+            } else {
+                Vec3 ground = ControlCommands.groundUnderCursor(x, y, width, height);
+                if (ground != null) {
+                    ControlCommands.attackMove(ground);
+                }
+            }
+            return;
+        }
         if (moveArmed) {
             orderMoveAt(x, y);
             moveArmed = false;
         } else {
             beginBox(x, y);
         }
+    }
+
+    /**
+     * The living thing under the cursor that an attack would target: enemies, or (forced) any
+     * living entity that isn't one of the selected units. Null if none.
+     */
+    @Nullable
+    private Entity targetAt(double x, double y, boolean forced) {
+        return entityAt(x, y, e -> e instanceof net.minecraft.world.entity.LivingEntity living && living.isAlive()
+                && !(e instanceof net.minecraft.world.entity.player.Player) && !ControlSelection.isSelected(e)
+                && (forced || e instanceof net.minecraft.world.entity.monster.Enemy));
     }
 
     private void onRotatePressed() {
@@ -876,6 +971,18 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         if (ControlBuild.placeMode() || ControlBuild.armed) {
             ControlBuild.cancel(); // right-click cancels a pending placement
             return;
+        }
+        if (ControlAttack.armed) {
+            ControlAttack.armed = false; // right-click cancels a pending attack order
+            return;
+        }
+        // Right-click an enemy = attack it; Ctrl + right-click any unit = forced attack.
+        if (!ControlSelection.isEmpty()) {
+            Entity target = targetAt(x, y, ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER));
+            if (target != null) {
+                ControlCommands.attack(target);
+                return;
+            }
         }
         BlockPos block = ControlCommands.blockUnderCursor(x, y, width, height);
         WorkSites.SyncPayload.Site site = block != null ? ClientWorkSites.siteAt(block) : null;
@@ -914,7 +1021,11 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     private void orderMoveAt(double x, double y) {
         Vec3 ground = ControlCommands.groundUnderCursor(x, y, width, height);
         if (ground != null) {
-            ControlCommands.move(ground);
+            if (ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER)) {
+                ControlCommands.clearMove(ground); // Ctrl + right-click: go there, digging / bridging through
+            } else {
+                ControlCommands.move(ground);
+            }
         }
     }
 
@@ -1035,6 +1146,11 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         Component text;
         if (ControlBuild.placeMode()) {
             text = Component.translatable("gui." + GdynWorld.MOD_ID + ".build.placing", ControlBuild.placing.displayName());
+        } else if (digMode()) {
+            Component layers = digExtra == 0 ? Component.translatable("gui." + GdynWorld.MOD_ID + ".dig.layers_none")
+                    : digExtra > 0 ? Component.translatable("gui." + GdynWorld.MOD_ID + ".dig.layers_up", digExtra)
+                    : Component.translatable("gui." + GdynWorld.MOD_ID + ".dig.layers_down", -digExtra);
+            text = Component.translatable("gui." + GdynWorld.MOD_ID + ".dig.status", layers);
         } else if (ControlBuild.quickMode()) {
             text = Component.translatable("gui." + GdynWorld.MOD_ID + ".build.quick", ControlBuild.height, ControlBuild.materialName());
         } else {
@@ -1063,7 +1179,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         digArmed = false;
         ControlDigMarks.dragging = null;
         if (start != null) {
-            ControlCommands.dig(start, end != null ? end : start);
+            BoundingBox box = withExtra(BoundingBox.fromCorners(start, end != null ? end : start));
+            ControlCommands.dig(new BlockPos(box.minX(), box.minY(), box.minZ()), new BlockPos(box.maxX(), box.maxY(), box.maxZ()));
         }
     }
 
@@ -1077,7 +1194,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         WorkSites.SyncPayload.Site hoveredSite = block != null ? ClientWorkSites.siteAt(block) : null;
         ControlDigMarks.hoveredSite = hoveredSite != null ? hoveredSite.id() : null;
         if (digStart != null) {
-            ControlDigMarks.dragging = BoundingBox.fromCorners(digStart, block != null ? block : digStart);
+            ControlDigMarks.dragging = withExtra(BoundingBox.fromCorners(digStart, block != null ? block : digStart));
             ControlDigMarks.hovered = null;
             ControlDigMarks.previewVein(null);
         } else if (digMode() && hasShiftDown()) {
@@ -1085,8 +1202,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             ControlDigMarks.hovered = null;
             ControlDigMarks.dragging = null;
         } else if (digMode()) {
-            ControlDigMarks.hovered = block;
-            ControlDigMarks.dragging = null;
+            // With extra layers the single block already shows as the column it would dig.
+            ControlDigMarks.hovered = digExtra == 0 ? block : null;
+            ControlDigMarks.dragging = digExtra != 0 && block != null ? withExtra(BoundingBox.fromCorners(block, block)) : null;
             ControlDigMarks.previewVein(null);
         } else {
             ControlDigMarks.hovered = null;
@@ -1216,6 +1334,14 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                     lastClickedBuilding = building.id();
                 } else {
                     lastClickedBuilding = null;
+                    // Chunk view: a click on open ground selects that chunk.
+                    if (ControlChunkView.active) {
+                        Vec3 ground = ControlCommands.groundUnderCursor(x, y, width, height);
+                        if (ground != null) {
+                            ControlChunkView.selected = new net.minecraft.world.level.ChunkPos(BlockPos.containing(ground));
+                            bringToFront(chunkPanel);
+                        }
+                    }
                 }
             }
         }
@@ -1246,6 +1372,10 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     /** The selectable NPC under the cursor, not hidden behind blocks, or null. */
     @Nullable
     private Entity entityAt(double mouseX, double mouseY) {
+        return entityAt(mouseX, mouseY, ControlModeScreen::isSelectable);
+    }
+
+    private Entity entityAt(double mouseX, double mouseY, java.util.function.Predicate<Entity> filter) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             return null;
@@ -1258,7 +1388,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
 
         Entity best = null;
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!isSelectable(entity)) {
+            if (!filter.test(entity)) {
                 continue;
             }
             AABB box = entity.getBoundingBox().inflate(entity.getPickRadius() + 0.1);
@@ -1467,10 +1597,78 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.storage"), left + 8, labelY, UiTheme.TEXT_SUBTLE, false);
                 slotWells(g, left, top);
             } else {
-                Component note = Component.translatable(type != null && type.storage() > 0
-                        ? "gui." + GdynWorld.MOD_ID + ".building.storage_far" : "gui." + GdynWorld.MOD_ID + ".building.no_storage");
-                g.drawString(font, note, left + 8, labelY + 6, UiTheme.TEXT_SUBTLE, false);
+                String key = type == null || type.storage() <= 0 ? "no_storage"
+                        : !working || view.demolishing() ? "storage_locked" : "storage_far";
+                g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building." + key), left + 8, labelY + 6, UiTheme.TEXT_SUBTLE, false);
             }
+            if (view.completeness() < 0.9999F) {
+                drawMissing(g, view, mouseX, mouseY);
+            }
+        }
+
+        /** Missing blocks of the blueprint (cached, refreshed twice a second): item → {missing, blocked by other blocks}. */
+        private java.util.Map<net.minecraft.world.item.Item, int[]> missing = java.util.Map.of();
+        private long missingAt = -1;
+
+        /** A side panel on the window's left: what the building still lacks, as item icons with counts. */
+        private void drawMissing(GuiGraphics g, com.gaodynasty.gdynworld.internal.building.ClientBuildings.View view, int mouseX, int mouseY) {
+            var level = Minecraft.getInstance().level;
+            if (level == null) {
+                return;
+            }
+            if (missingAt < 0 || level.getGameTime() - missingAt >= 10) {
+                missingAt = level.getGameTime();
+                java.util.Map<net.minecraft.world.item.Item, int[]> map = new java.util.LinkedHashMap<>();
+                var cells = com.gaodynasty.gdynworld.internal.building.BlueprintCells.placed(
+                        com.gaodynasty.gdynworld.internal.building.ClientBuildings.blueprint(view.typeId()), view.origin(),
+                        net.minecraft.world.level.block.Rotation.values()[Math.floorMod(view.rotation(), 4)]);
+                cells.forEach((pos, state) -> {
+                    if (com.gaodynasty.gdynworld.internal.building.BlueprintCells.isSecondary(state)) {
+                        return;
+                    }
+                    var current = level.getBlockState(pos);
+                    if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, state)) {
+                        return;
+                    }
+                    int[] c = map.computeIfAbsent(state.getBlock().asItem(), k -> new int[2]);
+                    c[current.canBeReplaced() ? 0 : 1]++;
+                });
+                missing = map;
+            }
+            if (missing.isEmpty()) {
+                return;
+            }
+            final int rowH = 18, pw = 92;
+            int ph = 16 + missing.size() * rowH + 4;
+            int px = window.contentX() - UiWindow.BORDER - pw - 2;
+            int py = window.contentY() - UiWindow.TITLE_HEIGHT;
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 50);
+            UiDraw.raised(g, px, py, pw, ph, UiTheme.BODY, 1.0F);
+            g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".building.missing"), px + 5, py + 4, 0xFFFF6A5F, false);
+            UiDraw.sunken(g, px + 3, py + 14, pw - 6, ph - 17, UiTheme.WELL, 1.0F);
+            int i = 0;
+            for (var e : missing.entrySet()) {
+                int ry = py + 16 + i++ * rowH;
+                g.renderItem(new net.minecraft.world.item.ItemStack(e.getKey()), px + 5, ry);
+                int[] c = e.getValue();
+                String text = "×" + (c[0] + c[1]);
+                g.drawString(font, text, px + 24, ry + 5, UiTheme.TEXT, false);
+                if (c[1] > 0) {
+                    String blocked = Component.translatable("gui." + GdynWorld.MOD_ID + ".building.missing_blocked", c[1]).getString();
+                    g.drawString(font, blocked, px + pw - 6 - font.width(blocked), ry + 5, 0xFFFF6A5F, false);
+                }
+                if (mouseX >= px && mouseX < px + pw && mouseY >= ry && mouseY < ry + rowH) {
+                    List<Component> tip = new ArrayList<>();
+                    tip.add(e.getKey().getDescription());
+                    if (c[1] > 0) {
+                        tip.add(Component.translatable("gui." + GdynWorld.MOD_ID + ".building.missing_blocked_tip", c[1])
+                                .withStyle(net.minecraft.ChatFormatting.RED));
+                    }
+                    g.renderComponentTooltip(font, tip, mouseX, mouseY);
+                }
+            }
+            g.pose().popPose();
         }
 
         @Override

@@ -41,6 +41,7 @@ public class DigTask implements NpcTask {
     private final Set<BlockPos> unreachable = new HashSet<>();
     @Nullable
     private BlockPos current;
+    private String phase = "";
     private float progress;
     private int lastStage = -1;
     private int stuckTicks;
@@ -62,6 +63,7 @@ public class DigTask implements NpcTask {
 
     @Override
     public void start(GdynNpc npc) {
+        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // workers clear their way
         order.join(npc);
     }
 
@@ -76,6 +78,7 @@ public class DigTask implements NpcTask {
         }
         Vec3 center = Vec3.atCenterOf(current);
         double distance = npc.getEyePosition().distanceTo(center);
+        phase = distance > npc.blockReach() ? "phase.gdynworld.walking_to_block" : "phase.gdynworld.mining";
         if (distance > npc.blockReach()) {
             walkTowards(npc);
             return false;
@@ -101,7 +104,9 @@ public class DigTask implements NpcTask {
 
     private void walkTowards(GdynNpc npc) {
         double distance = npc.position().distanceTo(Vec3.atCenterOf(current));
-        if (distance < bestDistance - 0.25) {
+        boolean clearing = npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav
+                && nav.currentAction() != null;
+        if (clearing || distance < bestDistance - 0.25) { // clearing the way counts as progress
             bestDistance = distance;
             stuckTicks = 0;
         } else if (++stuckTicks > STUCK_LIMIT) {
@@ -131,7 +136,7 @@ public class DigTask implements NpcTask {
     }
 
     /** Same formula as {@code Player.getDigSpeed} / {@code getDestroyProgress}, for an NPC. */
-    static float progressPerTick(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
+    public static float progressPerTick(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         float hardness = state.getDestroySpeed(level, pos);
         if (hardness < 0.0F) {
             return 0.0F;
@@ -169,7 +174,7 @@ public class DigTask implements NpcTask {
         return !state.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(state);
     }
 
-    private static void breakBlock(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
+    public static void breakBlock(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         ItemStack tool = npc.getMainHandItem();
         BlockEntity blockEntity = level.getBlockEntity(pos);
         boolean harvest = canHarvest(tool, state);
@@ -201,6 +206,11 @@ public class DigTask implements NpcTask {
     @Override
     public NpcActivity activity() {
         return NpcActivity.DIGGING;
+    }
+
+    @Override
+    public String phase() {
+        return phase;
     }
 
     @Override

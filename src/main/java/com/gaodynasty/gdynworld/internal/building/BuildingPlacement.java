@@ -74,16 +74,17 @@ public final class BuildingPlacement {
         }
         Map<BlockPos, BlockState> targets = targets(template, payload.origin(), rotation);
         Map<BlockPos, BlockState> todo = new LinkedHashMap<>();
+        net.minecraft.world.item.DyeColor color = com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server).of(player.getUUID());
         for (Map.Entry<BlockPos, BlockState> e : targets.entrySet()) {
             BlockState current = level.getBlockState(e.getKey());
-            if (current.is(e.getValue().getBlock())) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, e.getValue())) {
                 continue;
             }
             if (!level.isLoaded(e.getKey()) || !current.canBeReplaced()) {
                 player.displayClientMessage(Component.translatable("message.gdynworld.building_blocked"), true);
                 return;
             }
-            todo.put(e.getKey(), e.getValue());
+            todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // coloured blocks in the faction colour
         }
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(), payload.origin(), rotation, player.getUUID(), bounds, 0.0F);
         buildings.add(building);
@@ -128,17 +129,18 @@ public final class BuildingPlacement {
             return;
         }
         Map<BlockPos, BlockState> todo = new LinkedHashMap<>();
+        net.minecraft.world.item.DyeColor color = com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server).of(building.owner());
         int blocked = 0;
         for (Map.Entry<BlockPos, BlockState> e : targets(template, building.origin(), building.rotation()).entrySet()) {
             if (!level.isLoaded(e.getKey())) {
                 continue;
             }
             BlockState current = level.getBlockState(e.getKey());
-            if (current.is(e.getValue().getBlock())) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, e.getValue())) {
                 continue;
             }
-            if (current.canBeReplaced()) {
-                todo.put(e.getKey(), e.getValue());
+            if (current.canBeReplaced() || !current.hasBlockEntity() && current.getDestroySpeed(level, e.getKey()) >= 0.0F) {
+                todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // wrong blocks are swapped by the builders
             } else {
                 blocked++;
             }

@@ -125,6 +125,7 @@ final class ControlBuild {
         List<Integer> ids = ids();
         if (!ids.isEmpty()) {
             PacketDistributor.sendToServer(new BuildOrderPayload(shape, ids, a, b, height, material));
+            ControlCommands.bark("order_build");
         }
     }
 
@@ -169,6 +170,7 @@ final class ControlBuild {
             return;
         }
         PacketDistributor.sendToServer(new DeclareBuildingPayload(placing.id(), placeOrigin, rotation, ids()));
+        ControlCommands.bark("order_build");
         placing = null;
         clearTransient();
     }
@@ -242,7 +244,7 @@ final class ControlBuild {
     /** A cell of the blueprint can be built: empty/replaceable, or already the right block. */
     static boolean cellFree(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState target) {
         var current = level.getBlockState(pos);
-        return current.canBeReplaced() || current.is(target.getBlock());
+        return current.canBeReplaced() || com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, target);
     }
 
     /** Advisory check (the server checks exactly): no other building overlaps, no blueprint cell is blocked. */

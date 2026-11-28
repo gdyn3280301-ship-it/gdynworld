@@ -196,9 +196,33 @@ public final class NpcCommands {
                 if (target.distanceToSqr(player.position()) > COMMAND_RANGE * COMMAND_RANGE) {
                     return;
                 }
-                move(npcs, target);
+                move(npcs, target, payload.queued(), com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
+            }
+            case CLEAR_MOVE -> {
+                Vec3 target = payload.target();
+                if (target.distanceToSqr(player.position()) > COMMAND_RANGE * COMMAND_RANGE) {
+                    return;
+                }
+                move(npcs, target, payload.queued(), com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE);
             }
             case STOP -> npcs.forEach(npc -> npc.setTask(null));
+            case HOLD -> npcs.forEach(npc -> order(npc, new com.gaodynasty.gdynworld.internal.npc.task.HoldTask(), payload.queued()));
+            case ATTACK -> {
+                if (player.serverLevel().getEntity(payload.entity()) instanceof net.minecraft.world.entity.LivingEntity target
+                        && target.isAlive() && target.distanceToSqr(player) < COMMAND_RANGE * COMMAND_RANGE) {
+                    npcs.forEach(npc -> {
+                        if (npc != target) {
+                            order(npc, new com.gaodynasty.gdynworld.internal.npc.task.AttackTask(target, false), payload.queued());
+                        }
+                    });
+                }
+            }
+            case ATTACK_MOVE -> {
+                Vec3 target = payload.target();
+                if (target.distanceToSqr(player.position()) <= COMMAND_RANGE * COMMAND_RANGE) {
+                    npcs.forEach(npc -> order(npc, new com.gaodynasty.gdynworld.internal.npc.task.AttackMoveTask(target), payload.queued()));
+                }
+            }
         }
     }
 
@@ -206,11 +230,20 @@ public final class NpcCommands {
      * Sends a group to one point, spread over a square grid so they don't fight for the same
      * block. Closer NPCs take the spots nearer the target.
      */
-    private static void move(List<GdynNpc> npcs, Vec3 target) {
+    private static void move(List<GdynNpc> npcs, Vec3 target, boolean queued, com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy policy) {
         npcs.sort(Comparator.comparingDouble(npc -> npc.distanceToSqr(target)));
         List<Vec3> spots = formation(target, npcs.size());
         for (int i = 0; i < npcs.size(); i++) {
-            npcs.get(i).setTask(new MoveTask(spots.get(i)));
+            order(npcs.get(i), new MoveTask(spots.get(i), policy), queued);
+        }
+    }
+
+    /** An order replaces what the NPC is doing, or (Shift) waits in its queue. */
+    private static void order(GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task, boolean queued) {
+        if (queued) {
+            npc.queueTask(task);
+        } else {
+            npc.setTask(task);
         }
     }
 

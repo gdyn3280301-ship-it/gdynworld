@@ -111,14 +111,14 @@ public final class BuildingWand {
                 BuildingType t = typeOf(types, p.text());
                 String name = p.text2().trim();
                 if (t != null && !name.isEmpty()) {
-                    types.put(new BuildingType(t.id(), name, t.structure(), t.category(), t.size(), t.housing(), t.storage()));
+                    types.put(new BuildingType(t.id(), name, t.structure(), t.category(), t.size(), t.housing(), t.storage(), t.claimRadius()));
                     BuildingSync.sendTypes(player.server);
                 }
             }
             case SET_CATEGORY -> {
                 BuildingType t = typeOf(types, p.text());
                 if (t != null) {
-                    types.put(new BuildingType(t.id(), t.name(), t.structure(), BuildingCategory.byId(p.value()), t.size(), t.housing(), t.storage()));
+                    types.put(new BuildingType(t.id(), t.name(), t.structure(), BuildingCategory.byId(p.value()), t.size(), t.housing(), t.storage(), t.claimRadius()));
                     BuildingSync.sendTypes(player.server);
                 }
             }

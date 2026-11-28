@@ -66,7 +66,7 @@ public final class GhostBlocks {
         if (placing) {
             for (Map.Entry<BlockPos, BlockState> e : ControlBuild.placeCells.entrySet()) {
                 boolean free = ControlBuild.cellFree(level, e.getKey(), e.getValue());
-                if (free && level.getBlockState(e.getKey()).is(e.getValue().getBlock())) {
+                if (free && com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(e.getKey()), e.getValue())) {
                     continue;
                 }
                 draw(pose, buffers, type, dispatcher, cam, e.getKey(), e.getValue(),
@@ -86,7 +86,7 @@ public final class GhostBlocks {
             }
             for (Map.Entry<BlockPos, BlockState> e : cells(view).entrySet()) {
                 BlockState current = level.getBlockState(e.getKey());
-                if (current.is(e.getValue().getBlock()) || !current.canBeReplaced()) {
+                if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, e.getValue()) || !current.canBeReplaced()) {
                     continue;
                 }
                 draw(pose, buffers, type, dispatcher, cam, e.getKey(), e.getValue(), 0.6F, 0.85F, 1.0F, 90, budget);

@@ -78,6 +78,42 @@ public final class UiIcons {
             "g......",
             "g......");
 
+    /** Attack: a sword. */
+    public static final PixelIcon ATTACK = new PixelIcon(PALETTE,
+            "........##",
+            ".......#w#",
+            "......#w#.",
+            ".....#w#..",
+            "r...#w#...",
+            ".r.#w#....",
+            "..rr#.....",
+            "..rr......",
+            ".n..r.....",
+            "n.........");
+
+    /** Hold position: a shield. */
+    public static final PixelIcon HOLD = new PixelIcon(PALETTE,
+            "#########",
+            "#aaaaaaa#",
+            "#aaawaaa#",
+            "#aawwwaa#",
+            "#aaawaaa#",
+            ".#aaaaa#.",
+            "..#aaa#..",
+            "...###...");
+
+    /** Chunk view: a grid. */
+    public static final PixelIcon CHUNKS = new PixelIcon(PALETTE,
+            "#####.#####",
+            "#...#.#aaa#",
+            "#...#.#aaa#",
+            "#####.#####",
+            "...........",
+            "#####.#####",
+            "#ooo#.#...#",
+            "#ooo#.#...#",
+            "#####.#####");
+
     /** Mana: a droplet. */
     public static final PixelIcon MANA = new PixelIcon(Map.of('p', 0xFFB07CFF, 'w', 0xFFF2F2F7),
             "...p...",

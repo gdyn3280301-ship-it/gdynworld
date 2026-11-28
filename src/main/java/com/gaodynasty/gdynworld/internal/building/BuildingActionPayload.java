@@ -115,7 +115,7 @@ public record BuildingActionPayload(Action action, UUID buildingId, List<Integer
         List<net.minecraft.core.BlockPos> blocks = new java.util.ArrayList<>();
         if (template != null) {
             BlueprintCells.placed(BlueprintCells.of(template), building.origin(), building.rotation()).forEach((pos, state) -> {
-                if (!BlueprintCells.isSecondary(state) && level.isLoaded(pos) && level.getBlockState(pos).is(state.getBlock())
+                if (!BlueprintCells.isSecondary(state) && level.isLoaded(pos) && com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(pos), state)
                         && com.gaodynasty.gdynworld.internal.npc.task.DigOrder.breakable(level, pos)) {
                     blocks.add(pos);
                 }

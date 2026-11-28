@@ -11,8 +11,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Client → server: an order for a group of NPCs (from control mode). */
-public record NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target) implements CustomPacketPayload {
-    public enum Kind { MOVE, STOP }
+public record NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target, int entity, boolean queued) implements CustomPacketPayload {
+    /** ATTACK uses {@code entity}; MOVE and ATTACK_MOVE use {@code target}. Append only. */
+    public enum Kind { MOVE, STOP, ATTACK, ATTACK_MOVE, HOLD, CLEAR_MOVE }
+
+    public NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target) {
+        this(kind, npcIds, target, -1, false);
+    }
 
     /** Hard cap so a bad client can't make the server iterate millions of ids. */
     public static final int MAX_NPCS = 512;
@@ -32,6 +37,8 @@ public record NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target) im
         buf.writeDouble(target.x);
         buf.writeDouble(target.y);
         buf.writeDouble(target.z);
+        buf.writeVarInt(entity);
+        buf.writeBoolean(queued);
     }
 
     private static NpcCommandPayload read(RegistryFriendlyByteBuf buf) {
@@ -44,7 +51,7 @@ public record NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target) im
         for (int i = 0; i < count; i++) {
             ids.add(buf.readVarInt());
         }
-        return new NpcCommandPayload(kind, ids, new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()));
+        return new NpcCommandPayload(kind, ids, new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()), buf.readVarInt(), buf.readBoolean());
     }
 
     @Override

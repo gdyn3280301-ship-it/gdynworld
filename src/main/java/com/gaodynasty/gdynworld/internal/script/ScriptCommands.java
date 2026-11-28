@@ -15,8 +15,7 @@ public final class ScriptCommands {
     @SubscribeEvent
     static void onRegister(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("gdyn")
-                .requires(s -> s.hasPermission(2))
-                .then(Commands.literal("scripts")
+                .then(Commands.literal("scripts").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("reload").executes(ctx -> {
                             ScriptRuntime.reload(ctx.getSource().getServer());
                             return ScriptRuntime.types().size();

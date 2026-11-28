@@ -62,7 +62,7 @@ public final class Blueprints {
                 continue;
             }
             cursor.setWithOffset(origin, StructureTemplate.calculateRelativePosition(settings, info.pos()));
-            if (level.isLoaded(cursor) && level.getBlockState(cursor).is(info.state().getBlock())) {
+            if (level.isLoaded(cursor) && com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(cursor), info.state())) {
                 level.setBlock(cursor, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
             }
         }
@@ -90,7 +90,7 @@ public final class Blueprints {
                 return -1.0F;
             }
             expected++;
-            if (level.getBlockState(cursor).is(info.state().getBlock())) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(cursor), info.state())) {
                 present++;
             }
         }
