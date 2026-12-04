@@ -766,5 +766,6 @@
   "npc.gdynworld.blood_clone": "Blood Clone",
   "fail.gdynworld.blood_god.offering_health": "Requires more than 25% health",
   "fail.gdynworld.blood_god.offering_space": "There is not enough room nearby to summon",
-  "fail.gdynworld.blood_god.not_in_combat": "Drains blood only during combat"
+  "fail.gdynworld.blood_god.not_in_combat": "Drains blood only during combat",
+  "hud.gdynworld.control.mspt": "%s ms/tick"
 }
