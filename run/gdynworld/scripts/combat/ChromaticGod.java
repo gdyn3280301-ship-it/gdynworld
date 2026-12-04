@@ -1141,12 +1141,16 @@ public class ChromaticGod extends NpcScript {
         private void shoot(ServerLevel level, GdynNpc npc, int round) {
             boolean first = shots.isEmpty();
             launchCenter = npc.position().add(0, npc.getBbHeight() * 0.56, 0);
+            var random = npc.getRandom();
             for (int i = 0; i < HEIGHTS.length && shots.size() < MAX_SHOTS; i++) {
                 int layer = (i + round) % HEIGHTS.length;
                 int spoke = (round * 5 + layer * 3) % SPOKES;
-                double angle = Math.TAU * (orientation + (double) spoke / SPOKES);
-                Vec3 heading = new Vec3(Math.cos(angle), 0, Math.sin(angle));
-                Vec3 start = launchCenter.add(heading.scale(0.16)).add(0, HEIGHTS[layer], 0);
+                double yaw = Math.TAU * (orientation + (double) spoke / SPOKES)
+                        + Math.toRadians(random.nextDouble() * 24.0 - 12.0);
+                double pitch = Math.toRadians(random.nextDouble() * 12.0 - 6.0);
+                Vec3 radial = new Vec3(Math.cos(yaw), 0, Math.sin(yaw));
+                Vec3 heading = radial.scale(Math.cos(pitch)).add(0, Math.sin(pitch), 0);
+                Vec3 start = launchCenter.add(radial.scale(0.16)).add(0, HEIGHTS[layer], 0);
                 shots.add(new AirSeed(npc, start, heading, SPEEDS[layer], layer));
                 fired = true;
             }
