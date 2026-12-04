@@ -766,5 +766,6 @@
   "npc.gdynworld.blood_clone": "血分身",
   "fail.gdynworld.blood_god.offering_health": "生命值必须高于 25% 才能献祭",
   "fail.gdynworld.blood_god.offering_space": "附近没有足够空间召唤",
-  "fail.gdynworld.blood_god.not_in_combat": "仅在战斗中吸血"
+  "fail.gdynworld.blood_god.not_in_combat": "仅在战斗中吸血",
+  "script.gdynworld.compile_started": "正在编译中"
 }
