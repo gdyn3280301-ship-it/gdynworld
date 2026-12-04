@@ -269,6 +269,6 @@
   "fail.gdynworld.blood_god.not_in_combat": "仅在战斗中吸血",
   "script.NpcOnlyTargeting": "优先阵营交战",
   "script.NpcOnlyTargeting.desc": "空闲寻敌和攻击移动只会自动搜寻敌对阵营的 NPC。",
-  "script.NpcNoCollisionBenchmark": "压测：关闭 NPC 碰撞",
-  "script.NpcNoCollisionBenchmark.desc": "关闭 NPC 的原版碰撞与推挤。NPC 会穿墙、穿地。仅用于压测，默认关闭。"
+  "script.NpcNoCollisionBenchmark": "压测：关闭实体碰撞",
+  "script.NpcNoCollisionBenchmark.desc": "只关闭此 NPC 与其他实体的碰撞和推挤。方块碰撞与投射物命中沿用原规则。"
 }

@@ -269,6 +269,6 @@
   "fail.gdynworld.blood_god.not_in_combat": "Drains blood only during combat",
   "script.NpcOnlyTargeting": "Faction Combat Targeting",
   "script.NpcOnlyTargeting.desc": "Idle searches and attack-move automatically target only NPCs from hostile factions.",
-  "script.NpcNoCollisionBenchmark": "Benchmark: Disable NPC Collisions",
-  "script.NpcNoCollisionBenchmark.desc": "Disables vanilla NPC collisions and pushing. NPCs can pass through walls and floors. Disabled by default."
+  "script.NpcNoCollisionBenchmark": "Benchmark: Disable Entity Collisions",
+  "script.NpcNoCollisionBenchmark.desc": "Disables entity collisions and pushing for this NPC. Block collision and projectile hits follow the normal rules."
 }
