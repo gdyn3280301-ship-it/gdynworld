@@ -21,10 +21,10 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
 import java.util.Set;
 
-/** Game-bus hooks for control mode: toggling, and hiding first-person-only visuals. */
+/** 用于控制模式的Game-bus悬钩：拖拽，以及隐藏第一人称独占视觉。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class ControlModeClientEvents {
-    /** Set when an NPC detail screen goes away; see {@link #onClientTick}. */
+    /** 设置当 NPC细节屏幕消失时。参见 {@link #onClientTick}. */
     static boolean returnToMapPending;
 
     private ControlModeClientEvents() {}
@@ -38,26 +38,26 @@ public final class ControlModeClientEvents {
                 mc.setScreen(ControlModeScreen.map(mc.player));
             }
         }
-        // The server closed an NPC detail container: back to the map instead of leaving control mode.
+        // 服务器关闭了一个 NPC详细容器：回到地图，而不是离开控制模式。
         if (returnToMapPending) {
             returnToMapPending = false;
             if (ControlCamera.isActive() && mc.screen == null && mc.player != null && mc.player.isAlive()) {
                 mc.setScreen(ControlModeScreen.map(mc.player));
             }
         }
-        // Safety net: control mode lives only while one of its screens is open (death screen, disconnect...).
-        // Switching between control-mode screens (e.g. to the inventory) keeps it alive.
+        // 安全网：控制模式只能在其中一个屏幕开放时使用 (死亡屏幕，断电...).
+        // 在控制模式屏幕之间切换 (e.g.到物品栏) 保持其活跃。
         if (ControlCamera.isActive() && (!(mc.screen instanceof ControlLayer) || mc.player == null)) {
             exitControlMode();
         }
         syncListener(mc);
     }
 
-    /** Last focus sent to the server (null = told it we're not in control mode). */
+    /** 最后的焦点发送到服务器 (null = 告诉它我们不在控制模式). */
     @Nullable
     private static Vec3 sentFocus;
 
-    /** Tells the server where we listen in control mode, so it sends us the sounds there. */
+    /** 在控制模式下告诉服务器我们在哪里倾听， */
     private static void syncListener(Minecraft mc) {
         if (mc.getConnection() == null) {
             sentFocus = null;
@@ -75,7 +75,7 @@ public final class ControlModeClientEvents {
         }
     }
 
-    /** Narrow RTS field of view while in control mode (world view only, not the hand). */
+    /** 在控制模式中(只看世界，不看手)时，缩小 RTS 视图域。 */
     @SubscribeEvent
     static void onComputeFov(ViewportEvent.ComputeFov event) {
         if (ControlCamera.isActive() && event.usedConfiguredFov()) {
@@ -85,13 +85,13 @@ public final class ControlModeClientEvents {
 
     @SubscribeEvent
     static void onRenderLevelStage(RenderLevelStageEvent event) {
-        // Always captured (cheap): control mode and the building wand both project world points.
+        // 每次都采集这项轻量数据，控制模式和建筑法杖都需要投影世界坐标。
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             ViewProjector.capture(event.getProjectionMatrix(), event.getCamera());
         }
     }
 
-    /** Survival HUD that means nothing to a commander. Chat, effects, boss bars, titles etc. stay. */
+    /** 生存HUD,对于指挥官来说毫无意义。聊天，效果，老板酒吧，爵位等等都留下。 */
     private static final Set<ResourceLocation> HIDDEN_LAYERS = Set.of(
             VanillaGuiLayers.CROSSHAIR,
             VanillaGuiLayers.HOTBAR,
@@ -106,14 +106,14 @@ public final class ControlModeClientEvents {
             VanillaGuiLayers.EXPERIENCE_LEVEL,
             VanillaGuiLayers.SPECTATOR_TOOLTIP);
 
-    /** Leaves control mode completely (camera, selection, hover). */
+    /** 退出控制模式，并清理摄像机、选择和悬停状态。 */
     static void exitControlMode() {
         ControlCamera.exit();
         ControlSelection.clear();
         ControlHover.clear();
     }
 
-    /** True while the view is not the player's own eyes (control mode or peeking at an NPC). */
+    /** 正确，而视图不是玩家自己的眼睛( 控制模式或偷看 NPC)。 */
     public static boolean isRemoteView() {
         return ControlCamera.isActive() || NpcPeek.isActive();
     }
@@ -134,7 +134,7 @@ public final class ControlModeClientEvents {
 
     @SubscribeEvent
     static void onRenderBlockHighlight(RenderHighlightEvent.Block event) {
-        // The vanilla highlight follows the body's crosshair, which means nothing in control mode.
+        // 原版的亮点跟随身体的十字架，这在控制模式中毫无意义。
         if (ControlCamera.isActive()) {
             event.setCanceled(true);
         }

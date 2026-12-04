@@ -27,11 +27,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Material lists for building: what is needed vs. what the builders carry. */
+/** 建筑材料列表：需要什么与建筑者携带什么。 */
 public final class Materials {
     private Materials() {}
 
-    /** One material: the item, how many are needed, how many the builders carry. */
+    /** 一个材料：物品，需要多少，建造者携带多少。 */
     public record Entry(Item item, int need, int have) {
         public static final StreamCodec<RegistryFriendlyByteBuf, Entry> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.registry(Registries.ITEM), Entry::item,
@@ -52,7 +52,7 @@ public final class Materials {
         Map<Item, Integer> need = new LinkedHashMap<>();
         for (BlockState s : states) {
             if (BlueprintCells.isSecondary(s)) {
-                continue; // comes with its first half
+                continue; // 带着第一半球
             }
             Item item = s.getBlock().asItem();
             if (item != Items.AIR) {
@@ -75,11 +75,11 @@ public final class Materials {
         return have;
     }
 
-    /** Needed vs. carried, missing ones first. */
+    /** 列出所需材料与携带量，缺少的材料排在前面。 */
     public static List<Entry> compare(Map<Item, Integer> need, Map<Item, Integer> have) {
         List<Entry> out = new ArrayList<>();
         need.forEach((item, n) -> {
-            // Coloured kinds (wool...): any colour carried counts.
+            // 颜色类型 (羊毛...):任何颜色都会被运输。
             String family = Dyeables.family(item);
             int carried = family == null ? have.getOrDefault(item, 0)
                     : have.entrySet().stream().filter(e -> family.equals(Dyeables.family(e.getKey()))).mapToInt(Map.Entry::getValue).sum();
@@ -89,9 +89,9 @@ public final class Materials {
         return out;
     }
 
-    // ---- placement preview: ask the server what the selected NPCs carry ----
+    // ---- 配置预览：询问服务器所选的NPC带有什么 ----
 
-    /** Client → server: materials of this building type vs. these NPCs' backpacks. */
+    /** 客户端 →服务器：这种建筑类型的材料与这些NPC的背包。 */
     public record QueryPayload(ResourceLocation typeId, BlockPos origin, int rotation, List<Integer> npcIds) implements CustomPacketPayload {
         public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "material_query"));
         public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> STREAM_CODEC = StreamCodec.composite(
@@ -107,7 +107,7 @@ public final class Materials {
         }
     }
 
-    /** Server → client: the answer to a {@link QueryPayload}. */
+    /** 服务器 →客户端：对 {@link QueryPayload}的答案。 */
     public record ReportPayload(ResourceLocation typeId, List<Entry> entries) implements CustomPacketPayload {
         public static final Type<ReportPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "material_report"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ReportPayload> STREAM_CODEC = StreamCodec.composite(
@@ -121,7 +121,7 @@ public final class Materials {
         }
     }
 
-    /** Latest report, read by the client UI (plain data). */
+    /** 最新报告，由客户阅读 UI (简单数据). */
     public static volatile ReportPayload lastReport = new ReportPayload(ResourceLocation.withDefaultNamespace("air"), List.of());
 
     public static void onQuery(QueryPayload payload, IPayloadContext context) {

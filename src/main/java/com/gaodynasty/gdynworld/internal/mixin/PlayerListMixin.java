@@ -19,9 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 
 /**
- * Positional broadcasts (sounds, block-break effects...) also reach players in control mode whose
- * camera focus is within range, not only players whose body is. Players already reached by
- * vanilla's check are skipped, so nobody gets a packet twice.
+ * 带位置的广播（例如声音和方块破坏特效）也会发送给摄像机焦点处于范围内的控制模式玩家。原版已按玩家实体位置发过的包不会再发一次。
  */
 @Mixin(PlayerList.class)
 public abstract class PlayerListMixin {
@@ -39,7 +37,7 @@ public abstract class PlayerListMixin {
             }
             Vec3 focus = ControlListeners.focusOf(player);
             if (focus == null || player.distanceToSqr(x, y, z) < r2) {
-                continue; // not in control mode, or vanilla already sent it
+                continue; // 不在控制模式下，或者 原版已经发送
             }
             if (focus.distanceToSqr(x, y, z) < r2) {
                 player.connection.send(packet);

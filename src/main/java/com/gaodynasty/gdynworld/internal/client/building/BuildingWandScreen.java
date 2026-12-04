@@ -27,13 +27,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Building wand window (LDLib2 style) with one tab per wand mode:
+ * 构建法杖窗口( LDLib2 样式),每法杖模式有一个标签 :
  * <ul>
- *   <li>Select: selection size, name + category, save as building, clear.</li>
- *   <li>Place: saved buildings (pick one), rotation, height, register-or-paste, and rename /
- *       change category / delete for the picked type.</li>
- *   <li>Edit: the building picked in the world: update its blueprint from what stands now,
- *       unregister it (blocks stay), or demolish it.</li>
+ * <li>选择：选择尺寸，名称+类别，保存为建筑，清除。</li>
+ * <li>位置：保存的建筑物 (选择一),转换，高度，注册或粘贴，以及改名/更改类别/删除所选类型。</li>
+ * <li>编辑：世界所选择的建筑：从现在的状态更新其蓝图，解除其注册(屏障停留),或拆除。</li>
  * </ul>
  */
 public final class BuildingWandScreen extends Screen {
@@ -114,7 +112,7 @@ public final class BuildingWandScreen extends Screen {
         nameBox.setHint(t("name_hint"));
         addRenderableWidget(nameBox);
 
-        // Select tab.
+        // 选择一个表格。
         categoryButton = add(selectWidgets, new TextButton(0, 0, 86, 14, () -> Component.translatable(category.translationKey()),
                 () -> category = BuildingCategory.byId((category.ordinal() + 1) % BuildingCategory.values().length), () -> false));
         saveButton = add(selectWidgets, new TextButton(0, 0, 122, 14, t("save"),
@@ -122,7 +120,7 @@ public final class BuildingWandScreen extends Screen {
         clearButton = add(selectWidgets, new TextButton(0, 0, 122, 14, t("clear_selection"),
                 () -> send(new WandActionPayload(Action.CLEAR_SELECTION))));
 
-        // Place tab.
+        // 放一个表格。
         rotLeft = add(placeWidgets, new TextButton(0, 0, 16, 14, Component.literal("<"), () -> send(new WandActionPayload(Action.ROTATE, -1))));
         rotRight = add(placeWidgets, new TextButton(0, 0, 16, 14, Component.literal(">"), () -> send(new WandActionPayload(Action.ROTATE, 1))));
         down = add(placeWidgets, new TextButton(0, 0, 16, 14, Component.literal("-"), () -> send(new WandActionPayload(Action.OFFSET_Y, -1))));
@@ -159,7 +157,7 @@ public final class BuildingWandScreen extends Screen {
                     }
                 }, () -> confirmDelete));
 
-        // Edit tab.
+        // 编辑表格。
         updateButton = add(editWidgets, new TextButton(0, 0, 122, 14, t("update_blueprint"),
                 () -> send(new WandActionPayload(Action.UPDATE_BLUEPRINT))));
         unregisterButton = add(editWidgets, new TextButton(0, 0, 122, 14, t("unregister"),
@@ -171,7 +169,7 @@ public final class BuildingWandScreen extends Screen {
         layout();
     }
 
-    /** Positions follow the (draggable) window; only the current tab's widgets are shown. */
+    /** 位置遵循 (拖拉式) 窗口。只有当前选项表的 widgets 显示。 */
     private void layout() {
         int x = window.contentX() + PAD, y = window.contentY() + PAD;
         WandState s = state();

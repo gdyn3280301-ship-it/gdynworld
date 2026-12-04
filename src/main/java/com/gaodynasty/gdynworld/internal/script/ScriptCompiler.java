@@ -28,41 +28,59 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Compiles script sources in memory with ECJ (shipped in the mod, since the game's Java usually has
- * no javac). Referenced classes (Minecraft, NeoForge, this mod, the JDK) are read straight from the
- * running game's class loader, so scripts compile against exactly what is running.
+ * 使用 ECJ 在内存中编译脚本源码。游戏随附的 Java 通常没有 javac，因此模组内置了 ECJ。Minecraft、NeoForge、本模组和 JDK 的依赖类直接从运行中的类加载器读取，
+ * 脚本因此会针对当前游戏环境编译。
  */
 final class ScriptCompiler {
-    record Result(Map<String, byte[]> classes, Map<Path, List<String>> errors) {}
+    /** 一个要编译的源文件：脚本 ID、显示用的文件名（带包路径，唯一）、源码。 */
+    record Unit(String id, String fileName, String text) {}
+
+    /** 每个脚本编出来的类（类名 → 字节码）和它的错误（行号 + 信息）。 */
+    record Result(Map<String, Map<String, byte[]>> classes, Map<String, List<String>> errors) {}
 
     private ScriptCompiler() {}
 
-    static Result compile(List<Path> sources, Path root, ClassLoader loader) throws IOException {
-        List<ICompilationUnit> units = new ArrayList<>();
+    /**
+     * 编译这些脚本。没改的脚本不在 {@code units} 里，它们上次编好的类放在 {@code cached}（类名 → 字节码），
+     * 编译时当作已有的类引用，不重编。
+     */
+    static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader) {
+        List<ICompilationUnit> ecjUnits = new ArrayList<>();
         Set<String> ownTypes = new HashSet<>();
-        Map<String, Path> fileByName = new HashMap<>();
-        for (Path source : sources) {
-            String text = Files.readString(source, StandardCharsets.UTF_8);
-            String fileName = root.relativize(source).toString().replace('\\', '/');
-            units.add(new CompilationUnit(text.toCharArray(), fileName, "UTF-8"));
-            fileByName.put(fileName, source);
-            String pkg = packageOf(text);
-            String simple = source.getFileName().toString().replace(".java", "");
+        // 编译结果按编译单元对象本身对回脚本（不靠文件名：ECJ 报回来的文件名可能和传进去的写法不一样）
+        Map<ICompilationUnit, String> idByUnit = new java.util.IdentityHashMap<>();
+        Map<String, String> idByFile = new HashMap<>();
+        for (Unit u : units) {
+            ICompilationUnit cu = new CompilationUnit(u.text().toCharArray(), u.fileName(), "UTF-8");
+            ecjUnits.add(cu);
+            idByUnit.put(cu, u.id());
+            idByFile.put(u.fileName(), u.id());
+            String pkg = packageOf(u.text());
+            String file = u.fileName().substring(u.fileName().lastIndexOf('/') + 1);
+            String simple = file.endsWith(".java") ? file.substring(0, file.length() - 5) : file;
             ownTypes.add(pkg.isEmpty() ? simple : pkg + "." + simple);
         }
 
-        Map<String, byte[]> classes = new HashMap<>();
-        Map<Path, List<String>> errors = new HashMap<>();
+        Map<String, Map<String, byte[]>> classes = new HashMap<>();
+        Map<String, List<String>> errors = new HashMap<>();
         ICompilerRequestor requestor = (CompilationResult result) -> {
-            Path file = fileByName.get(new String(result.getFileName()));
+            String id = idByUnit.get(result.getCompilationUnit());
+            if (id == null) {
+                id = idByFile.get(new String(result.getFileName()).replace('\\', '/'));
+            }
+            if (id == null) {
+                com.mojang.logging.LogUtils.getLogger().warn("Script compiler returned a result for an unknown file {}", new String(result.getFileName()));
+                return;
+            }
+            final String sid = id;
             if (result.hasErrors()) {
                 for (CategorizedProblem p : result.getErrors()) {
-                    errors.computeIfAbsent(file, f -> new ArrayList<>())
+                    errors.computeIfAbsent(sid, f -> new ArrayList<>())
                             .add("line " + p.getSourceLineNumber() + ": " + p.getMessage());
                 }
             }
             for (ClassFile cf : result.getClassFiles()) {
-                classes.put(join(cf.getCompoundName(), '.'), cf.getBytes());
+                classes.computeIfAbsent(sid, k -> new HashMap<>()).put(join(cf.getCompoundName(), '.'), cf.getBytes());
             }
         };
 
@@ -80,9 +98,9 @@ final class ScriptCompiler {
         settings.put(CompilerOptions.OPTION_ReportUncheckedTypeOperation, CompilerOptions.IGNORE);
         CompilerOptions options = new CompilerOptions(settings);
 
-        Compiler compiler = new Compiler(new Environment(loader, ownTypes), DefaultErrorHandlingPolicies.proceedWithAllProblems(),
+        Compiler compiler = new Compiler(new Environment(loader, ownTypes, cached), DefaultErrorHandlingPolicies.proceedWithAllProblems(),
                 options, requestor, new DefaultProblemFactory(Locale.ENGLISH));
-        compiler.compile(units.toArray(new ICompilationUnit[0]));
+        compiler.compile(ecjUnits.toArray(new ICompilationUnit[0]));
         return new Result(classes, errors);
     }
 
@@ -103,16 +121,18 @@ final class ScriptCompiler {
         return sb.toString();
     }
 
-    /** Finds referenced classes in the running game (and the JDK's modules as a fallback). */
+    /** 从运行中的游戏查找引用的类，找不到时再查 JDK 模块。 */
     private static final class Environment implements INameEnvironment {
         private final ClassLoader loader;
         private final Set<String> ownTypes;
+        private final Map<String, byte[]> cached;
         private final Map<String, NameEnvironmentAnswer> cache = new HashMap<>();
         private final Set<String> missing = new HashSet<>();
 
-        Environment(ClassLoader loader, Set<String> ownTypes) {
+        Environment(ClassLoader loader, Set<String> ownTypes, Map<String, byte[]> cached) {
             this.loader = loader;
             this.ownTypes = ownTypes;
+            this.cached = cached;
         }
 
         @Override
@@ -128,7 +148,7 @@ final class ScriptCompiler {
 
         private NameEnvironmentAnswer find(String internalName) {
             if (ownTypes.contains(internalName.replace('/', '.'))) {
-                return null; // being compiled right now
+                return null; // 此类正在本次编译中。
             }
             if (cache.containsKey(internalName)) {
                 return cache.get(internalName);
@@ -152,6 +172,10 @@ final class ScriptCompiler {
         }
 
         private byte[] read(String resource) {
+            byte[] mine = cached.get(resource.substring(0, resource.length() - 6).replace('/', '.'));   // 没重编的脚本类
+            if (mine != null) {
+                return mine;
+            }
             try (InputStream in = loader.getResourceAsStream(resource)) {
                 if (in != null) {
                     return in.readAllBytes();
@@ -176,7 +200,7 @@ final class ScriptCompiler {
             if (packageName.length == 0 || Character.isUpperCase(packageName[0])) {
                 return false;
             }
-            return find(name) == null; // a lower-case name that is not a class: treat as a package
+            return find(name) == null; // 将小写开头且未找到对应类的名称视为包名。
         }
 
         @Override

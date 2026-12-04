@@ -1,0 +1,89 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = 'com.gaodynasty.lordera'
+version = '0.1.0'
+
+def curios = 'top.theillusivec4.curios:curios-neoforge:9.6.1+1.21.1'
+def coreJar = providers.gradleProperty('coreJar')
+
+repositories {
+    maven {
+        name = 'Illusive Soulworks'
+        url = uri('https://maven.theillusivec4.top/')
+        content {
+            includeGroup 'top.theillusivec4.curios'
+        }
+    }
+}
+
+dependencies {
+    compileOnly "${curios}:api"
+}
+
+def curiosMod = configurations.create('curiosMod') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(curiosMod.name, curios)
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('jar', Jar) {
+    manifest.attributes('Implementation-Version': project.version.toString())
+}
+
+neoForge {
+    version = '21.1.267'
+
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run/standalone')
+        }
+        if (coreJar.isPresent()) {
+            combinedClient {
+                client()
+                gameDirectory = project.file('run/combined')
+            }
+        }
+    }
+    mods {
+        lordera_vanilla {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+def stageStandaloneMods = tasks.register('stageStandaloneMods', Copy) {
+    from(curiosMod)
+    into(layout.projectDirectory.dir('run/standalone/mods'))
+}
+tasks.named('prepareClientRun') {
+    dependsOn(stageStandaloneMods)
+}
+
+if (coreJar.isPresent()) {
+    def artifact = project.file(coreJar.get())
+    if (!artifact.isFile() || !artifact.name.endsWith('.jar')) {
+        throw new GradleException('coreJar must point to an existing mod JAR.')
+    }
+    def stageCombinedMods = tasks.register('stageCombinedMods', Copy) {
+        from(curiosMod)
+        from(artifact) {
+            rename { 'gdynworld-dev.jar' }
+        }
+        into(layout.projectDirectory.dir('run/combined/mods'))
+    }
+    tasks.named('prepareCombinedClientRun') {
+        dependsOn(stageCombinedMods)
+    }
+}

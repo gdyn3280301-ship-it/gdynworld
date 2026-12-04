@@ -7,20 +7,19 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Mouse cursor shape for our screens. Each frame: {@link #beginFrame()}, any number of
- * {@link #request} (the highest-priority request wins), then {@link #apply()}.
+ * 每个框：{@link #beginFrame()},任何数量的 {@link #request} (最高优先级的请求赢得),然后 {@link #apply()}.
  */
 public final class UiCursor {
-    /** In increasing priority. */
+    /** 按优先级从低到高排列。 */
     public enum Shape {
         ARROW(0, null),
         CROSSHAIR(GLFW.GLFW_CROSSHAIR_CURSOR, null),
         MOVE(GLFW.GLFW_RESIZE_ALL_CURSOR, null),
         RESIZE_H(GLFW.GLFW_HRESIZE_CURSOR, null),
         RESIZE_V(GLFW.GLFW_VRESIZE_CURSOR, null),
-        /** "\" diagonal (top-left / bottom-right corners). Falls back if the platform lacks it. */
+        /** "\"对角 (左上/右下角角) 如果平台缺乏它，就会倒退。 */
         RESIZE_NWSE(GLFW.GLFW_RESIZE_NWSE_CURSOR, RESIZE_H),
-        /** "/" diagonal (top-right / bottom-left corners). */
+        /** 方向为「/」的对角线，连接右上角和左下角。 */
         RESIZE_NESW(GLFW.GLFW_RESIZE_NESW_CURSOR, RESIZE_H);
 
         final int glfwShape;
@@ -54,7 +53,7 @@ public final class UiCursor {
         }
     }
 
-    /** Back to the normal arrow (call when the screen closes). */
+    /** 返回正常箭头 (当屏幕关闭时打电话). */
     public static void reset() {
         requested = Shape.ARROW;
         set(Shape.ARROW);

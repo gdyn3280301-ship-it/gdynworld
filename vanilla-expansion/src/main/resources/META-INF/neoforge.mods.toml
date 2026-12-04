@@ -1,0 +1,30 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "lordera_vanilla"
+version = "${file.jarVersion}"
+displayName = "领主纪元-原版扩展"
+authors = "GaoDynasty"
+
+[[dependencies.lordera_vanilla]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.267,21.2)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.lordera_vanilla]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.lordera_vanilla]]
+modId = "curios"
+type = "required"
+versionRange = "[9.6.1,10)"
+ordering = "NONE"
+side = "BOTH"

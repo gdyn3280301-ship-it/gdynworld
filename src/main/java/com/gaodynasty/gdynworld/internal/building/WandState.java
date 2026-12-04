@@ -15,9 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Building wand state, stored on the item as a data component (saved and synced like any item
- * data): mode, selection corners, the building picked for placing with its rotation and height
- * offset, whether placing registers a building, and the building being edited.
+ * 建筑法杖 条款，存储在物品中作为数据组件 (存储和同步像任何物品数据):模式，选择角落，选择放置的建筑物及其旋转和高度抵消，是否放置建筑物注册，以及正在编辑的建筑物。
  */
 public record WandState(Mode mode, Optional<BlockPos> pos1, Optional<BlockPos> pos2, Optional<ResourceLocation> building,
                         int rotation, int offsetY, boolean register, Optional<UUID> target) {

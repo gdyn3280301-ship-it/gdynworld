@@ -13,9 +13,7 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Peek mode: see through an NPC's eyes. Uses vanilla's camera-entity mechanism (the same one
- * spectators use), so nothing is sent to the server and the player's body simply stands still
- * (it can still be hurt). Shift, the NPC dying/unloading, or entering control mode ends it.
+ * 观察模式可从 NPC 的视角看世界。使用原版旁观者也用的摄像机实体机制，玩家身体留在原地，仍可能受伤。此模式仅在本地处理，按 Shift、NPC 死亡或卸载，以及进入控制模式都会结束观察。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class NpcPeek {
@@ -33,7 +31,7 @@ public final class NpcPeek {
         return target;
     }
 
-    /** Called from the spyglass on right-click. Returns true if peeking started. */
+    /** 从右键点击的间谍镜中调用。如果偷看开始，返回 true。 */
     public static boolean tryStartFromCrosshair() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || isActive()) {
@@ -73,7 +71,7 @@ public final class NpcPeek {
         }
     }
 
-    /** While peeking, attack/use/pick-block must not act on the world from the NPC's view. */
+    /** 在观察时，attack/use/pick-block不能从 NPC的角度对世界产生影响。 */
     @SubscribeEvent
     static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
         if (isActive()) {

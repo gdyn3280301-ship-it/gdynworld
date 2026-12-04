@@ -1,14 +1,13 @@
 package com.gaodynasty.gdynworld.internal.npc.task;
 
-/** Coarse "what is it doing" state, synced to clients for the UI. Append only (ordinal is synced). */
+/** 粗糙的"它在做什么"状态，同步到客户端为UI. 仅追加(普通语是同步的)。 */
 public enum NpcActivity {
     IDLE,
     MOVING,
     DIGGING,
     BUILDING,
     ATTACKING,
-    HOLDING,
-    /** Moving with leave to dig / bridge through (Ctrl + right-click). */
+    /** 通过 (Ctrl+右键) 进行挖掘。 */
     CLEARING;
 
     public String translationKey() {

@@ -1,0 +1,18 @@
+{
+  "script.CombatForestry": "Forestry",
+  "script.CombatStats": "Combat Stats",
+  "effect.CombatForestry.FellTree": "Fell Nearby Trees",
+  "effect.CombatForestry.FellTree.desc": "Select NPCs and press Ctrl+T to have them harvest trees within a 20-block radius.",
+  "fail.lordera_combat.forestry.no_trees": "There are no suitable trees nearby.",
+  "fail.lordera_combat.forestry.no_access": "There is no reachable position for the remaining trees.",
+  "stat.lordera_combat.hunger": "Food",
+  "stat.lordera_combat.morale": "Morale",
+  "stat.lordera_combat.level": "Level",
+  "script.CombatEnergy": "Energy Rules",
+  "script.ResidentialRest": "Residential Rest",
+  "stat.lordera_combat.energy": "Energy",
+  "stat.lordera_combat.xp": "Experience",
+  "stat.lordera_combat.comfort": "Comfort",
+  "param.ResidentialRest.comfort": "Comfort",
+  "building.lordera_combat.dirt_house": "Dirt House"
+}

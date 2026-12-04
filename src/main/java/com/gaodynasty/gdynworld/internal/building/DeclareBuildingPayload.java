@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Client → server: declare a building here (it exists from now on, completeness 0) and have these NPCs build it. */
+/** 客户端 →服务器：在这里宣布一个建筑物 (从现在开始，完整性为0),并让这些NPC建造它。 */
 public record DeclareBuildingPayload(ResourceLocation typeId, BlockPos origin, int rotation, List<Integer> npcIds)
         implements CustomPacketPayload {
     public static final Type<DeclareBuildingPayload> TYPE =

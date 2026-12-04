@@ -19,13 +19,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Vanilla ground navigation that also carries out the world-changing steps its path finder
- * ({@link NpcNodeEvaluator}) planned. Before walking into such a step it stops and does it — digs
- * the blocks in the way (vanilla dig speed, crack animation and drops into the backpack), places a
- * block below to bridge, or jumps and places one under itself — then walks on. While it works,
- * {@link #currentAction()} tells the UI (and the animation) what it is doing.
+ * 原版地面导航同样执行它计划中的改变世界的寻路器({@link NpcNodeEvaluator}),在走进这样的一步之前，
+ * 它会停下来并做它的工作——在路上挖块(原版挖掘速度、裂解动画和掉进背包),在下面放置一个方块来桥，或者跳跃，然后在下面放置一个块——然后走下去。它工作的同时，
+ * {@link #currentAction()}告诉了UI(和动画)它在做什么。
  */
 public class NpcNavigation extends GroundPathNavigation {
+    // 原版默认用 FOLLOW_RANGE 定寻路范围和搜索预算。NPC 的索敌距离单独调整。
+    private static final int PATH_RANGE = 64;
     private final GdynNpc npc;
     private NpcNodeEvaluator evaluator;
     private Map<Long, Clearing.Action> actions = new HashMap<>();
@@ -41,27 +41,50 @@ public class NpcNavigation extends GroundPathNavigation {
         this.npc = npc;
     }
 
+    /** 这一次寻路能不能开门（寻路事件定）。 */
+    public void setOpenDoors(boolean open) {
+        if (evaluator != null) {
+            evaluator.setCanOpenDoors(open);
+        }
+    }
+
     @Override
-    protected PathFinder createPathFinder(int maxVisitedNodes) {
+    protected PathFinder createPathFinder(int ignoredMaxVisitedNodes) {
         evaluator = new NpcNodeEvaluator();
         evaluator.setCanPassDoors(true);
         nodeEvaluator = evaluator;
-        return new PathFinder(evaluator, maxVisitedNodes);
+        return new PathFinder(evaluator, PATH_RANGE * 16);
+    }
+
+    @Override
+    @Nullable
+    protected Path createPath(Set<BlockPos> targets, int regionOffset, boolean offsetUpward, int accuracy) {
+        return createPath(targets, regionOffset, offsetUpward, accuracy, PATH_RANGE);
     }
 
     @Override
     @Nullable
     protected Path createPath(Set<BlockPos> targets, int regionOffset, boolean offsetUpward, int accuracy, float followRange) {
         Path path = super.createPath(targets, regionOffset, offsetUpward, accuracy, followRange);
-        // Always a fresh mutable map: a block change while clearing can trigger a re-plan mid-step.
+        // 清除过程中的方块变化可能会引发重定计划。
         actions = path != null && evaluator != null ? evaluator.actions() : new HashMap<>();
         return path;
     }
 
-    /** What the NPC is doing to clear its way right now, or null while it just walks. */
+    /** 现在 NPC正在做什么来清理自己的道路，或者 null当它只是走路。 */
     @Nullable
     public Clearing.Action currentAction() {
         return current;
+    }
+
+    /**
+     * 挖障碍、垫方块要用手：管身体部位的移动节点（{@code Moves.goTo}）拿到手以后才放行，没拿到就原地等。
+     * 不管这个的调用方保持默认 true。
+     */
+    private boolean handsGranted = true;
+
+    public void allowHands(boolean granted) {
+        handsGranted = granted;
     }
 
     @Override
@@ -73,12 +96,12 @@ public class NpcNavigation extends GroundPathNavigation {
     @Override
     public void tick() {
         if (level instanceof ServerLevel server && !isDone() && clearing(server)) {
-            return; // busy clearing the way; walk on once done
+            return; // 忙于清理道路。一旦完成，就继续走
         }
         super.tick();
     }
 
-    /** Does the action of the next path node, if it has one. Returns true while still busy with it. */
+    /** 返回 true,同时还忙于它。 */
     private boolean clearing(ServerLevel server) {
         Path path = getPath();
         if (path == null || path.isDone()) {
@@ -92,8 +115,11 @@ public class NpcNavigation extends GroundPathNavigation {
             return false;
         }
         current = action;
+        if (!handsGranted) {
+            return true;   // 等手：先让移动节点按新的部位申请，拿到了再动手
+        }
         boolean busy = switch (action) {
-            case DIG -> dig(server, next);
+            case DIG, DIG_DOWN -> dig(server, next);   // 往下挖：next 就是脚下那格，头上那格是自己站的地方
             case BRIDGE -> bridge(server, next);
             case PILLAR -> pillar(server, next);
         };
@@ -104,14 +130,14 @@ public class NpcNavigation extends GroundPathNavigation {
         return busy;
     }
 
-    /** Digs the feet cell, then the head cell, of the next node (only diggable blocks; otherwise gives up the path). */
+    /** 挖掘下一个节点的脚格位，然后是头格位 (仅挖掘的方块。否则会放弃路径). */
     private boolean dig(ServerLevel server, BlockPos next) {
         for (BlockPos p : new BlockPos[] {next, next.above()}) {
             if (Clearing.passable(server, p)) {
                 continue;
             }
             if (!Clearing.diggable(server, server, p)) {
-                stop(); // something not ours to dig got in the way: plan again later
+                stop(); // 我们不需要挖掘的东西妨碍了我们：
                 return false;
             }
             holdStill(p);
@@ -127,9 +153,7 @@ public class NpcNavigation extends GroundPathNavigation {
                 server.destroyBlockProgress(npc.getId(), p, stage);
                 lastStage = stage;
             }
-            if (npc.tickCount % 5 == 0) {
-                npc.swing(InteractionHand.MAIN_HAND);
-            }
+            DigTask.digEffects(npc, server, p, state);
             if (digProgress >= 1.0F) {
                 DigTask.breakBlock(npc, server, p, state);
                 server.destroyBlockProgress(npc.getId(), p, -1);
@@ -140,11 +164,11 @@ public class NpcNavigation extends GroundPathNavigation {
         return false;
     }
 
-    /** Places a bridge block under the next node. */
+    /** 在下一个路径节点下方放置用于搭桥的方块。 */
     private boolean bridge(ServerLevel server, BlockPos next) {
         BlockPos below = next.below();
         if (!server.getBlockState(below).canBeReplaced()) {
-            return false; // already has a floor
+            return false; // 此处已经有可站立的地面。
         }
         holdStill(below);
         BlockState block = Clearing.bridgeBlock(npc);
@@ -156,16 +180,25 @@ public class NpcNavigation extends GroundPathNavigation {
         return false;
     }
 
-    /** Jumps and, once above its old cell, places a block there to stand on. */
+    /** 跳起来，一旦高于旧的格位， */
     private boolean pillar(ServerLevel server, BlockPos next) {
         BlockPos under = next.below();
         if (!server.getBlockState(under).canBeReplaced()) {
-            return false; // block is there: step done
+            return false; // 方块已经完成：步骤完成
         }
+        double cx = under.getX() + 0.5, cz = under.getZ() + 0.5;
         if (npc.onGround()) {
+            // 首先进入格位中部，然后直接跳上去 (没有跑步，没有漂移).
+            if (Math.hypot(npc.getX() - cx, npc.getZ() - cz) > 0.15) {
+                npc.getMoveControl().setWantedPosition(cx, npc.getY(), cz, 0.6);
+                return true;
+            }
+            npc.setDeltaMovement(0.0, npc.getDeltaMovement().y, 0.0);
             npc.getJumpControl().jump();
             return true;
         }
+        npc.setDeltaMovement(0.0, npc.getDeltaMovement().y, 0.0); // 在空中，直升
+        npc.getMoveControl().setWantedPosition(cx, npc.getY(), cz, 0.0);
         if (npc.getY() >= under.getY() + 1.0 - 0.05) {
             BlockState block = Clearing.bridgeBlock(npc);
             if (block == null || !BuildTask.place(npc, server, under, block)) {
@@ -175,7 +208,7 @@ public class NpcNavigation extends GroundPathNavigation {
             npc.swing(InteractionHand.MAIN_HAND);
             return false;
         }
-        return true; // still rising
+        return true; // 还在上升
     }
 
     private void holdStill(BlockPos lookAt) {
@@ -193,7 +226,7 @@ public class NpcNavigation extends GroundPathNavigation {
         lastStage = -1;
     }
 
-    /** Copy so actions can be removed as they are done. */
+    /** 复制，以便在完成时删除操作。 */
     @Override
     public boolean moveTo(@Nullable Path path, double speed) {
         boolean ok = super.moveTo(path, speed);

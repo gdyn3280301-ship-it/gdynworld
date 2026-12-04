@@ -13,11 +13,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
- * Square LDLib2-style command button: chunky raised bevel, presses in while held, the icon at
- * GUI scale and the bound hotkey in the corner. Click sound from vanilla.
+ * LDLib2 风格的方形指令按钮，带较厚的凸起斜边，按住时呈下陷效果。图标随 GUI 缩放，快捷键显示在角落，点击播放原版音效。
  */
 public class CommandButton extends AbstractButton {
+    @org.jetbrains.annotations.Nullable
     private final PixelIcon icon;
+    /** 没有像素图标时画这个物品（脚本登记的按钮）。 */
+    private net.minecraft.world.item.ItemStack item = net.minecraft.world.item.ItemStack.EMPTY;
     private final Runnable onPress;
     private final BooleanSupplier selected;
     private final Supplier<Component> hotkey;
@@ -30,6 +32,12 @@ public class CommandButton extends AbstractButton {
         this.selected = selected;
         this.hotkey = hotkey;
         setTooltip(Tooltip.create(tooltip));
+    }
+
+    /** 用物品当图标（脚本登记的按钮）。 */
+    public CommandButton withItem(net.minecraft.world.item.ItemStack stack) {
+        this.item = stack;
+        return this;
     }
 
     @Override
@@ -46,8 +54,12 @@ public class CommandButton extends AbstractButton {
         UiDraw.button(g, getX(), getY(), getWidth(), getHeight(), body, held || on);
 
         boolean down = held || on;
-        UiDraw.iconCentered(g, icon, UiDraw.faceCenter(getX(), getWidth(), down), UiDraw.faceCenter(getY(), getHeight(), down),
-                on ? UiTheme.TEXT_ON_ACCENT : 0);
+        if (icon != null) {
+            UiDraw.iconCentered(g, icon, UiDraw.faceCenter(getX(), getWidth(), down), UiDraw.faceCenter(getY(), getHeight(), down),
+                    on ? UiTheme.TEXT_ON_ACCENT : 0);
+        } else if (!item.isEmpty()) {
+            g.renderItem(item, getX() + (getWidth() - 16) / 2, getY() + (getHeight() - 16) / 2);
+        }
 
         Font font = Minecraft.getInstance().font;
         String key = hotkey.get().getString();

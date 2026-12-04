@@ -12,24 +12,19 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * LDLib2-style desktop window: outlined + bevelled frame with slightly cut corners, a dark title
- * bar you drag to move it, all four edges and corners draggable to resize it (with matching
- * cursors), and chunky title buttons (collapse, close). Everything follows the mouse 1:1.
+ * LDLib2-风格的桌面窗口：外观轮廓 + 铃声框，稍有剪切的角，拖动它时要拖动的深色标题栏，所有四个边角可以拖动以调整大小( 带有匹配的光标), 以及块状标题按钮( 拼接，关闭)。每件事都跟随鼠标 1: 1。
  * <p>
- * Collapsing shrinks the window to a compact title strip at its right end, and expanding grows
- * it back to the left, so the title buttons stay under the mouse. The strip can be dragged
- * anywhere (also to the far left); near a screen edge the expanded window is pushed back on screen. {@link #resetLayout()} puts
- * the window back to its initial position and size.
+ * 折叠将窗口缩窄到右端的紧凑标题条，并扩展到左侧，所以标题按钮会留在鼠标下。条可以拖拽到任何地方(同样拖拽到左侧);在屏幕边缘附近，扩展窗口会被推回屏幕上。
+ * {@link #resetLayout()}将窗口放回初始位置和大小。
  * <p>
- * Position, size, collapsed and open state are remembered per window id for the session.
- * Hit-testing uses exactly the rectangle that was last drawn.
+ * 位置、 大小、 崩溃和打开状态会被记住每个会话的窗口 ID。 Hit-testing 精确使用上次绘制的矩形。
  */
 public class UiWindow {
-    /** Outline + lit line (2) + 12 rows of title area + separator row. */
+    /** 大纲+点字行(2)+12行标题区+分隔行。 */
     public static final int TITLE_HEIGHT = 15;
-    /** Outline + bevel on the left/right/bottom. */
+    /** 提纲 + bevel on left/right/bottom。 */
     public static final int BORDER = 2;
-    /** Space kept free at the bottom of the screen (the status bar), set by the owning screen. */
+    /** 屏幕底部(状态栏)的空间保持自由，由自有屏幕设置。 */
     public static int bottomReserve = 0;
     private static final int BUTTON = 10;
     private static final int EDGE = 3;
@@ -68,12 +63,12 @@ public class UiWindow {
     private final int defaultX, defaultY, defaultWidth, defaultContentHeight;
 
     private int x, y, width, contentHeight;
-    /** Left edge of the title strip while collapsed. */
+    /** 标题条的左边缘在崩溃时。 */
     private int stripX;
     private boolean visible;
     private boolean collapsed;
 
-    /** Last drawn frame rectangle (what hit-testing uses). */
+    /** 最后绘制的框架矩形 (试验使用的方法). */
     private int fx, fy, fw, fh;
 
     private Edge mode = Edge.NONE;
@@ -113,7 +108,7 @@ public class UiWindow {
         updateFrameRect(Minecraft.getInstance().font);
     }
 
-    // ---- state ----
+    // ---- 国家 ----
 
     public String id() {
         return id;
@@ -139,7 +134,7 @@ public class UiWindow {
         setVisible(!visible);
     }
 
-    /** Visible and not collapsed: the content is on screen and usable. */
+    /** 可见且未崩溃：内容在屏幕上，可用。 */
     public boolean isOpen() {
         return visible && !collapsed;
     }
@@ -154,8 +149,8 @@ public class UiWindow {
         }
         Font font = Minecraft.getInstance().font;
         if (collapsed) {
-            // Keep the strip's right end (where the buttons are) in place: the window grows to the
-            // left. Only if that would leave the screen does it get pushed right / up.
+            // 保持条的右端( 按钮所在的地方) 位置：窗口长到
+            // 只有当它离开屏幕时，它会被推向右上。
             int cw = collapsedWidth(font);
             collapsed = false;
             x = stripX + cw - width;
@@ -173,7 +168,7 @@ public class UiWindow {
         updateFrameRect(font);
     }
 
-    /** Back to the initial position and size, expanded. */
+    /** 展开窗口，并恢复初始位置和大小。 */
     public void resetLayout() {
         x = defaultX;
         y = defaultY;
@@ -184,7 +179,7 @@ public class UiWindow {
         updateFrameRect(Minecraft.getInstance().font);
     }
 
-    // ---- geometry ----
+    // ---- 几何 ----
 
     public int contentX() {
         return x + BORDER;
@@ -210,7 +205,7 @@ public class UiWindow {
         return inFrame || edgeAt(mx, my) != Edge.NONE;
     }
 
-    /** Keeps the window (or its strip) on screen. */
+    /** 保持窗户 (或其条纹) 在屏幕上。 */
     public void clampTo(int screenWidth, int screenHeight) {
         int maxY = Math.max(0, screenHeight - bottomReserve - TITLE_HEIGHT);
         if (collapsed) {
@@ -250,7 +245,7 @@ public class UiWindow {
         return (collapsible ? 1 : 0) + (closable ? 1 : 0);
     }
 
-    // ---- rendering ----
+    // ---- 翻译 ----
 
     public void render(GuiGraphics g, Font font, int mouseX, int mouseY) {
         updateFrameRect(font);
@@ -259,7 +254,7 @@ public class UiWindow {
         }
         UiDraw.raised(g, fx, fy, fw, fh, UiTheme.BODY, 1.0F);
 
-        // Title bar inside the outline/bevel, with a dark separator row under it.
+        // 标题条在outline/bevel内，其下面有一个黑暗的分隔行。
         boolean hot = mode == Edge.MOVE || onTitle(mouseX, mouseY);
         int tTop = fy + 2, tBottom = fy + TITLE_HEIGHT - 1;
         g.fill(fx + 2, tTop, fx + fw - 2, tBottom, hot ? UiTheme.TITLE_HOT : UiTheme.TITLE);
@@ -291,7 +286,7 @@ public class UiWindow {
         }
     }
 
-    /** Title buttons sit centred in the title area: the same 1px gap above and below. */
+    /** 标题按钮坐落在标题区中心：上下同1px间隙。 */
     private int buttonY() {
         int tTop = fy + 2, tBottom = fy + TITLE_HEIGHT - 1;
         return tTop + (tBottom - tTop - BUTTON) / 2;
@@ -304,9 +299,9 @@ public class UiWindow {
         UiDraw.iconCentered(g, icon, UiDraw.faceCenter(bx, BUTTON, held), UiDraw.faceCenter(by, BUTTON, held), 0);
     }
 
-    // ---- input ----
+    // ---- 输入 ----
 
-    /** Title buttons, title drag, edge resize. Returns true if consumed. */
+    /** 标题按钮、 标题拖拽、 边缘大小调整。如果已耗尽，返回 true。 */
     public boolean mouseClicked(double mx, double my, int button) {
         if (!visible || button != 0) {
             return false;
@@ -365,7 +360,7 @@ public class UiWindow {
             }
             if (left) {
                 int newW = Math.max(minWidth, startW - dx);
-                x = startX + startW - newW; // the opposite edge stays put
+                x = startX + startW - newW; // 相反边缘保持在位置
                 width = newW;
             }
             if (bottom) {
@@ -405,7 +400,7 @@ public class UiWindow {
         return visible && mx >= fx && mx < buttonsLeft && my >= top && my < fy + TITLE_HEIGHT;
     }
 
-    /** Which resize edge/corner is under the mouse. The top edge is the outermost 3px of the title. */
+    /** 鼠标下面是哪个 edge/corner。 顶端是标题的最外侧 3px。 */
     private Edge edgeAt(double mx, double my) {
         if (!visible || !resizable || collapsed) {
             return Edge.NONE;

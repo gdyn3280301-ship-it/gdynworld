@@ -26,9 +26,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Server side of placing a building from control mode: the building is declared right away
- * (exists with completeness 0) and its blueprint's blocks become a build work site for the
- * selected NPCs. Blocked cells (solid terrain in the way) refuse the placement.
+ * 服务端从控制模式下放置建筑物：建筑物立即被宣布 (完全存在0) 并且其蓝图的块成为选定的NPC的建筑工地。封锁的格位 (路上固体地形) 拒绝放置。
  */
 public final class BuildingPlacement {
     private BuildingPlacement() {}
@@ -59,6 +57,12 @@ public final class BuildingPlacement {
                 || Vec3.atCenterOf(payload.origin()).distanceTo(player.position()) > NpcCommands.COMMAND_RANGE) {
             return;
         }
+        // 建造资格（科技、阵营条件……由规则脚本定），提交时复核
+        var allowed = com.gaodynasty.gdynworld.internal.script.ScriptRuntime.buildable(player, type);
+        if (!allowed.isReady()) {
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, allowed.reason().isEmpty() ? "fail.gdynworld.build_locked" : allowed.reason());
+            return;
+        }
         StructureTemplate template = Blueprints.get(level, type.structure());
         if (template == null) {
             return;
@@ -68,7 +72,7 @@ public final class BuildingPlacement {
         BuildingManager buildings = BuildingManager.get(level);
         for (BuildingInstance other : buildings.all()) {
             if (other.bounds().intersects(bounds)) {
-                player.displayClientMessage(Component.translatable("message.gdynworld.building_overlap"), true);
+                com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "message.gdynworld.building_overlap");
                 return;
             }
         }
@@ -81,10 +85,10 @@ public final class BuildingPlacement {
                 continue;
             }
             if (!level.isLoaded(e.getKey()) || !current.canBeReplaced()) {
-                player.displayClientMessage(Component.translatable("message.gdynworld.building_blocked"), true);
+                com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "message.gdynworld.building_blocked");
                 return;
             }
-            todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // coloured blocks in the faction colour
+            todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // 在分派颜色的彩色块
         }
         BuildingInstance building = new BuildingInstance(UUID.randomUUID(), type.id(), payload.origin(), rotation, player.getUUID(), bounds, 0.0F);
         buildings.add(building);
@@ -95,12 +99,11 @@ public final class BuildingPlacement {
         }
         BuildOrder order = new BuildOrder(level, todo, building.id());
         WorkSites.get(level).add(order);
-        npcs.forEach(npc -> npc.setTask(new BuildTask(order)));
+        com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, order, payload.origin());
     }
 
     /**
-     * Selected NPCs work on a building: join its running build site, or start one for whatever is
-     * missing (unfinished or damaged). Cells taken by foreign solid blocks are left out (reported).
+     * 选择的NPC在建筑物上工作：加入正在运行的建设现场，或为任何缺失 (未完成或损坏的) 开始一个。外来固体块所取的格位被遗弃 (报告).
      */
     public static void work(BuildingWorkPayload payload, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) {
@@ -112,14 +115,17 @@ public final class BuildingPlacement {
         if (building == null || npcs.isEmpty()) {
             return;
         }
+        // 修 / 接着建：自己的、无主的、盟友的都行；别人的不行（要先占领）。
+        var factions = com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server);
+        var rel = factions.relation(factions.ownerKey(player.getUUID()), building.ownerKey(factions));
+        if (!player.hasPermissions(2) && !rel.friendly() && rel != com.gaodynasty.gdynworld.api.script.Relation.NONE) {
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "fail.gdynworld.not_your_building");
+            return;
+        }
         WorkSites sites = WorkSites.get(level);
         for (var site : sites.all()) {
             if (site instanceof BuildOrder existing && building.id().equals(existing.building()) && !existing.isFinished()) {
-                npcs.forEach(npc -> {
-                    if (npc.currentTask() == null || npc.currentTask().workSite() != existing) {
-                        npc.setTask(new BuildTask(existing));
-                    }
-                });
+                com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, existing, building.origin());
                 return;
             }
         }
@@ -129,9 +135,9 @@ public final class BuildingPlacement {
             return;
         }
         Map<BlockPos, BlockState> todo = new LinkedHashMap<>();
-        net.minecraft.world.item.DyeColor color = com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server).of(building.owner());
+        net.minecraft.world.item.DyeColor color = building.faction(com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server));
         int blocked = 0;
-        for (Map.Entry<BlockPos, BlockState> e : targets(template, building.origin(), building.rotation()).entrySet()) {
+        for (Map.Entry<BlockPos, BlockState> e : BuildingUpgrades.shape(level, building, targets(template, building.origin(), building.rotation())).entrySet()) {
             if (!level.isLoaded(e.getKey())) {
                 continue;
             }
@@ -140,7 +146,7 @@ public final class BuildingPlacement {
                 continue;
             }
             if (current.canBeReplaced() || !current.hasBlockEntity() && current.getDestroySpeed(level, e.getKey()) >= 0.0F) {
-                todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // wrong blocks are swapped by the builders
+                todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color)); // 由建造者替换放错的方块。
             } else {
                 blocked++;
             }
@@ -149,17 +155,54 @@ public final class BuildingPlacement {
             player.displayClientMessage(Component.translatable("message.gdynworld.building_cells_blocked", blocked), false);
         }
         if (todo.isEmpty()) {
-            if (blocked == 0) {
-                player.displayClientMessage(Component.translatable("message.gdynworld.building_complete"), true);
-            }
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player,
+                    blocked == 0 ? "message.gdynworld.building_complete" : "fail.gdynworld.build_all_blocked");
             return;
         }
         BuildOrder order = new BuildOrder(level, todo, building.id());
         sites.add(order);
-        npcs.forEach(npc -> npc.setTask(new BuildTask(order)));
+        com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, order, building.origin());
     }
 
-    /** Tells the player which materials the builders don't carry enough of. */
+    /**
+     * 这座建筑的修理工地：已经在修就返回那个，否则把缺的 / 错的格子做成一个新工地（交给调度派来的建筑工）。没什么可修的返回 null。
+     */
+    @org.jetbrains.annotations.Nullable
+    public static BuildOrder repairOrder(ServerLevel level, BuildingInstance building) {
+        WorkSites sites = WorkSites.get(level);
+        for (var site : sites.all()) {
+            if (site instanceof BuildOrder existing && building.id().equals(existing.building()) && !existing.isFinished()) {
+                return existing;
+            }
+        }
+        BuildingType type = BuildingTypes.get(level.getServer()).get(building.typeId());
+        StructureTemplate template = type != null ? Blueprints.get(level, type.structure()) : null;
+        if (template == null) {
+            return null;
+        }
+        Map<BlockPos, BlockState> todo = new LinkedHashMap<>();
+        net.minecraft.world.item.DyeColor color = building.faction(com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer()));
+        for (Map.Entry<BlockPos, BlockState> e : BuildingUpgrades.shape(level, building, targets(template, building.origin(), building.rotation())).entrySet()) {
+            if (!level.isLoaded(e.getKey())) {
+                continue;
+            }
+            BlockState current = level.getBlockState(e.getKey());
+            if (Dyeables.matches(current, e.getValue())) {
+                continue;
+            }
+            if (current.canBeReplaced() || !current.hasBlockEntity() && current.getDestroySpeed(level, e.getKey()) >= 0.0F) {
+                todo.put(e.getKey(), Dyeables.recolor(e.getValue(), color));
+            }
+        }
+        if (todo.isEmpty()) {
+            return null;
+        }
+        BuildOrder order = new BuildOrder(level, todo, building.id());
+        sites.add(order);
+        return order;
+    }
+
+    /** 告诉玩家建造者不需要什么材料。 */
     private static void reportMissing(ServerPlayer player, Map<BlockPos, BlockState> todo, List<GdynNpc> npcs) {
         Map<Item, Integer> need = new LinkedHashMap<>();
         todo.values().forEach(s -> need.merge(s.getBlock().asItem(), 1, Integer::sum));

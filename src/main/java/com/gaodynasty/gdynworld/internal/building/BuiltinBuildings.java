@@ -26,9 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Buildings that ship with the mod. Their blueprints are defined in code and loaded into the vanilla
- * structure template manager on server start (in memory, not written to disk), so they behave exactly
- * like player-saved blueprints. The type is (re)registered each start so changes here take effect.
+ * 它们的蓝图在服务器启动时被定义为代码，并在服务器启动时加载到 原版结构模板管理器中 (在内存中，而不是写入磁盘中),因此它们表现就像玩家保存的 蓝图一样。每次启动时，类型都会 (重新) 注册，
+ * 因此在这里的变化生效。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class BuiltinBuildings {
@@ -45,12 +44,48 @@ public final class BuiltinBuildings {
         Map<BlockPos, BlockState> blocks = basicEnergyStation();
         Vec3i size = register(server, BASIC_ENERGY_STATION_STRUCTURE, blocks);
         BuildingTypes.get(server).put(new BuildingType(BASIC_ENERGY_STATION, "Basic Energy Station",
-                BASIC_ENERGY_STATION_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, size, 0, 9));
+                BASIC_ENERGY_STATION_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, size, 0, 0));
         Map<BlockPos, BlockState> hut = basicHut();
         Vec3i hutSize = register(server, BASIC_HUT_STRUCTURE, hut);
         BuildingTypes.get(server).put(new BuildingType(BASIC_HUT, "Basic Hut",
-                BASIC_HUT_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, hutSize, 2, 9, 0)); // a hut claims only its own chunk
+                BASIC_HUT_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, hutSize, 2, 0, 0)); // 一个小屋只要求自己的 区块
+        Vec3i warehouseSize = register(server, WAREHOUSE_STRUCTURE, warehouse());
+        BuildingTypes.get(server).put(new BuildingType(WAREHOUSE, "Warehouse",
+                WAREHOUSE_STRUCTURE, BuildingCategory.CONSTRUCTIBLE, warehouseSize, 0, 0, 1));
         BuildingSync.sendTypes(server);
+    }
+
+    public static final ResourceLocation WAREHOUSE = ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "warehouse");
+    private static final ResourceLocation WAREHOUSE_STRUCTURE = ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "builtin/warehouse");
+
+    /**
+     * 仓库，7×5×7:石床，木柱，板墙，前面有宽的门口 (北),内部有六个存储箱 (存储箱),一层天花板。
+     */
+    private static Map<BlockPos, BlockState> warehouse() {
+        Map<BlockPos, BlockState> m = new LinkedHashMap<>();
+        BlockState floor = Blocks.STONE_BRICKS.defaultBlockState();
+        BlockState log = Blocks.SPRUCE_LOG.defaultBlockState();
+        BlockState planks = Blocks.SPRUCE_PLANKS.defaultBlockState();
+        BlockState crate = com.gaodynasty.gdynworld.internal.registry.GdynBlocks.STORAGE_CRATE.get().defaultBlockState();
+        for (int x = 0; x < 7; x++) {
+            for (int z = 0; z < 7; z++) {
+                m.put(new BlockPos(x, 0, z), floor);
+                boolean edgeX = x == 0 || x == 6, edgeZ = z == 0 || z == 6;
+                for (int y = 1; y <= 3; y++) {
+                    boolean doorway = z == 0 && x >= 2 && x <= 4 && y <= 2;
+                    if (edgeX && edgeZ) {
+                        m.put(new BlockPos(x, y, z), log);
+                    } else if ((edgeX || edgeZ) && !doorway) {
+                        m.put(new BlockPos(x, y, z), planks);
+                    }
+                }
+                m.put(new BlockPos(x, 4, z), Blocks.SPRUCE_SLAB.defaultBlockState());
+            }
+        }
+        for (int[] c : new int[][] {{1, 5}, {2, 5}, {4, 5}, {5, 5}, {1, 3}, {5, 3}}) {
+            m.put(new BlockPos(c[0], 1, c[1]), crate);
+        }
+        return m;
     }
 
     public static final ResourceLocation BASIC_HUT =
@@ -59,13 +94,13 @@ public final class BuiltinBuildings {
             ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "builtin/basic_hut");
 
     /**
-     * Basic hut, 5×7×5, all wood (houses 2, 9 storage slots):
+     * 基本小屋，5×7×5,全部木材 (房屋2,9个存储槽):
      * <pre>
-     * y0    oak plank floor, log corners
-     * y1-3  log corner posts, plank walls, an oak door in the front (north) wall,
-     *       glass windows on the other three sides, a crafting table and a wall torch inside
-     * y4    spruce stair eaves all round, plank ceiling
-     * y5    inner ring of stairs, y6 a slab on top (a small hip roof)
+     * y0    橡木木板地面，四角用原木
+     * y1–3  原木角柱与木板墙，正面（北侧）有一扇橡木门
+     *       其余三面是玻璃窗，室内有工作台和墙上火把
+     * y4    一圈云杉楼梯组成屋檐，天花板使用木板
+     * y5    内圈楼梯，y6 用台阶封顶，形成小型四坡屋顶
      * </pre>
      */
     private static Map<BlockPos, BlockState> basicHut() {
@@ -86,22 +121,24 @@ public final class BuiltinBuildings {
                 }
             }
         }
-        // Door (front = north side, z = 0), opening into the hut.
+        // 门 (前面=北侧，z=0),进入小屋。
         BlockState door = Blocks.OAK_DOOR.defaultBlockState()
                 .setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.SOUTH);
         m.put(new BlockPos(2, 1, 0), door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
                 net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
         m.put(new BlockPos(2, 2, 0), door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
                 net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
-        // Windows.
+        // 窗户。
         m.put(new BlockPos(0, 2, 2), glass);
         m.put(new BlockPos(4, 2, 2), glass);
         m.put(new BlockPos(2, 2, 4), glass);
-        // Inside.
+        // 在里面。
         m.put(new BlockPos(1, 1, 3), Blocks.CRAFTING_TABLE.defaultBlockState());
+        m.put(new BlockPos(3, 1, 3), Blocks.CHEST.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH)); // 屋子的仓库
         m.put(new BlockPos(2, 2, 3), Blocks.WALL_TORCH.defaultBlockState()
                 .setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
-        // Roof: eaves of stairs facing up toward the middle, planks inside, then a smaller ring and a cap.
+        // 屋顶：楼梯面向中方，内面有板块，然后有一个较小的戒指和帽子。
         for (int x = 0; x < 5; x++) {
             for (int z = 0; z < 5; z++) {
                 Direction toward = roofFacing(x, z, 0, 4);
@@ -118,7 +155,7 @@ public final class BuiltinBuildings {
         return m;
     }
 
-    /** For a cell on the ring [lo, hi]: the direction toward the inside (stairs rise that way); null inside. */
+    /** 环上的格位 (lo,hi):向内方向 (楼梯朝着那个方向上升); null内面。 */
     @org.jetbrains.annotations.Nullable
     private static Direction roofFacing(int x, int z, int lo, int hi) {
         if (z == lo) {
@@ -141,12 +178,12 @@ public final class BuiltinBuildings {
     }
 
     /**
-     * Basic energy station, 5×7×5:
+     * 基本能源站，5×7×5:
      * <pre>
-     * y0  5×5 iron base, deepslate corner stones
-     * y1-2  3×3 redstone core; iron-bar posts on the corners; redstone lamps (lit by the core) mid-side
-     * y3  3×3 iron cap with polished deepslate corners of the ring as slabs
-     * y4-5  iron chimney, y6 lightning rod
+     * y0    5×5 的铁块底座，四角使用深板岩
+     * y1–2  3×3 的红石核心，四角是铁栏杆，每侧中间的红石灯由核心点亮
+     * y3    3×3 的铁块顶盖，外圈角落使用磨制深板岩台阶
+     * y4–5  铁块烟囱，y6 放置避雷针
      * </pre>
      */
     private static Map<BlockPos, BlockState> basicEnergyStation() {
@@ -190,10 +227,12 @@ public final class BuiltinBuildings {
         m.put(new BlockPos(2, 4, 2), iron);
         m.put(new BlockPos(2, 5, 2), iron);
         m.put(new BlockPos(2, 6, 2), Blocks.LIGHTNING_ROD.defaultBlockState());
+        // 建筑仓储使用南侧原红石灯柱位置上的仓储箱。
+        m.put(new BlockPos(2, 1, 4), com.gaodynasty.gdynworld.internal.registry.GdynBlocks.STORAGE_CRATE.get().defaultBlockState());
         return m;
     }
 
-    /** Loads the blocks as a vanilla structure template (vanilla .nbt layout); returns its size. */
+    /** 将方块加载为原版结构模板 (原版 .nbt布局);返回其尺寸。 */
     private static Vec3i register(MinecraftServer server, ResourceLocation id, Map<BlockPos, BlockState> blocks) {
         int sx = 0, sy = 0, sz = 0;
         List<BlockState> palette = new ArrayList<>();

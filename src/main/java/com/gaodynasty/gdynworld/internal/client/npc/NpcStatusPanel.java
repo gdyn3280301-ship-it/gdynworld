@@ -21,10 +21,9 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Compact NPC status card: name, level, health, hunger, morale, backpack.
+ * 契约NPC状态卡：姓名，级别，健康，饥饿，士气，背包。
  * <p>
- * Shown at the right edge of the screen when the player wears or holds the NPC spyglass and looks at an
- * NPC, and while peeking. Fades and slides in and out.
+ * 当玩家佩戴或持有 NPC 的间谍镜并查看 NPC 时，在屏幕的右边缘显示，并在偷看时显示。 外观和滑动进出。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class NpcStatusPanel {
@@ -68,7 +67,7 @@ public final class NpcStatusPanel {
             return;
         }
 
-        // Out of the way at the right edge; slides in slightly as it fades in.
+        // 在右边，从路上移动，随着它消退而稍微滑动。
         int x = g.guiWidth() - WIDTH - MARGIN + Math.round((1.0F - fade) * 12.0F);
         int y = g.guiHeight() / 2 - HEIGHT / 2;
         draw(g, mc.font, shown, x, y, fade);
@@ -92,23 +91,15 @@ public final class NpcStatusPanel {
         UiDraw.raised(g, x, y, WIDTH, HEIGHT, UiTheme.WINDOW_BG, alpha);
         g.fill(x + 1, y + 1, x + 3, y + HEIGHT - 1, UiDraw.withAlpha(UiTheme.ACCENT, alpha));
 
-        // Header: name left, level right.
+        // 标题：名字左，水平右。
         int textColor = UiDraw.withAlpha(UiTheme.TEXT, alpha);
         int subtle = UiDraw.withAlpha(NpcStatDraw.COLOR_SUBTLE, alpha);
-        Component level = Component.translatable("gui." + GdynWorld.MOD_ID + ".npc.level", npc.npcLevel());
-        int levelWidth = font.width(level);
-        String name = font.plainSubstrByWidth(npc.getDisplayName().getString(), WIDTH - PADDING * 2 - levelWidth - 4);
+        String name = font.plainSubstrByWidth(npc.getDisplayName().getString(), WIDTH - PADDING * 2);
         g.drawString(font, name, x + PADDING, y + PADDING, textColor, false);
-        g.drawString(font, level, x + WIDTH - PADDING - levelWidth, y + PADDING, subtle, false);
 
         int rowY = y + PADDING + HEADER + 4;
         int rowW = WIDTH - PADDING * 2;
-        NpcStatDraw.row(g, font, UiIcons.HEART, x + PADDING, rowY, rowW, npc.getHealth(), npc.getMaxHealth(), NpcStatDraw.COLOR_HEALTH, alpha);
-        rowY += ROW;
-        NpcStatDraw.row(g, font, UiIcons.FOOD, x + PADDING, rowY, rowW, npc.hunger(), GdynNpc.MAX_HUNGER, NpcStatDraw.COLOR_HUNGER, alpha);
-        rowY += ROW;
-        NpcStatDraw.row(g, font, UiIcons.MORALE, x + PADDING, rowY, rowW, npc.morale(), GdynNpc.MAX_MORALE, NpcStatDraw.COLOR_MORALE, alpha);
-        rowY += ROW;
+        rowY += NpcStatDraw.rows(g, font, npc, x + PADDING, rowY, rowW, ROW, 3) * ROW;   // 生命值 + 注册的数值（最多 3 行）
 
         UiIcons.BACKPACK.drawShaded(g, x + PADDING, rowY + 1, alpha);
         Component backpack = Component.translatable("gui." + GdynWorld.MOD_ID + ".npc.backpack", npc.backpackUsed(), npc.backpackSize());

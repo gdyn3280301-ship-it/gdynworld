@@ -15,10 +15,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Server side: where players in control mode are listening. Vanilla only sends a sound to players
- * whose body is near it; {@code PlayerListMixin} also sends it to players whose control-mode
- * focus is near it. The focus must stay within the player's view distance of their body (the
- * same area the client can see), so this can't be used to listen across the map.
+ * 服务端：在控制模式中的玩家正在听。原版只发出声音给身体接近的玩家。{@code PlayerListMixin}也发送给控制模式的玩家。
+ * 重点必须保持在玩家对身体的视距离 (客户可以看到相同的区域),因此不能用此来听到整个地图。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ControlListeners {
@@ -44,7 +42,7 @@ public final class ControlListeners {
         }
     }
 
-    /** The control-mode listening point of this player, or null if not in control mode. */
+    /** 该播放器的控制模式听力点，或 null如果不是控制模式。 */
     @Nullable
     public static Vec3 focusOf(ServerPlayer player) {
         return FOCUS.isEmpty() ? null : FOCUS.get(player.getUUID());

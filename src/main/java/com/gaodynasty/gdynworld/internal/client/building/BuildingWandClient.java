@@ -40,9 +40,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Client side of the building wand while it is held: draws the selection (yellow), the placement
- * preview (cyan), every nearby building's outline (colour by category; the edit target bright),
- * building tags, and a small hint panel with the current mode and its controls.
+ * 持有时大楼的客户端：绘制选择(黄色),放置预览(青色),每个附近大楼的大纲(按类别排列颜色。编辑目标亮度),建筑标记，以及一个带有当前模式及其控制的小提示面板。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class BuildingWandClient {
@@ -70,7 +68,7 @@ public final class BuildingWandClient {
         return null;
     }
 
-    /** Bounds a building type would occupy at this origin and rotation (same maths as vanilla placement). */
+    /** 计算该建筑类型在指定原点和朝向下占据的范围，沿用原版放置的计算方式。 */
     static AABB previewBox(BuildingType type, BlockPos origin, WandState state) {
         BlockPos c0 = StructureTemplate.transform(BlockPos.ZERO, Mirror.NONE, state.rotationValue(), BlockPos.ZERO);
         BlockPos c1 = StructureTemplate.transform(new BlockPos(type.size().getX() - 1, type.size().getY() - 1, type.size().getZ() - 1),
@@ -82,7 +80,7 @@ public final class BuildingWandClient {
 
     @SubscribeEvent
     static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || com.gaodynasty.gdynworld.internal.client.control.ControlCamera.isActive()) {
             return;
         }
         ItemStack wand = heldWand();
@@ -96,7 +94,7 @@ public final class BuildingWandClient {
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         VertexConsumer lines = buffers.getBuffer(RenderType.lines());
 
-        // Existing buildings nearby.
+        // 附近的现有建筑。
         UUID target = state.target().orElse(null);
         for (ClientBuildings.View view : ClientBuildings.buildings()) {
             BoundingBox b = view.bounds();
@@ -113,7 +111,7 @@ public final class BuildingWandClient {
                     view.id().equals(target) ? 1.0F : 0.55F);
         }
 
-        // Selection.
+        // 选择。
         if (state.pos1().isPresent() || state.pos2().isPresent()) {
             BlockPos a = state.pos1().or(state::pos2).orElseThrow();
             BlockPos b = state.pos2().orElse(a);
@@ -122,7 +120,7 @@ public final class BuildingWandClient {
             LevelRenderer.renderLineBox(poseStack, lines, box.move(-cam.x, -cam.y, -cam.z).inflate(0.002), 1.0F, 0.85F, 0.25F, 1.0F);
         }
 
-        // Placement preview.
+        // 位置预览。
         if (state.mode() == WandState.Mode.PLACE && state.building().isPresent()) {
             BuildingType type = ClientBuildings.type(state.building().get());
             BlockHitResult hit = BuildingWandInput.target();

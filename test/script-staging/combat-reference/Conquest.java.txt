@@ -1,0 +1,333 @@
+package com.gaodynasty.gdynworld.internal.building;
+
+import com.gaodynasty.gdynworld.api.script.Relation;
+import com.gaodynasty.gdynworld.internal.faction.Factions;
+import com.gaodynasty.gdynworld.internal.network.FailPayload;
+import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.npc.ai.Moves;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
+import com.gaodynasty.gdynworld.internal.npc.ai.Nodes;
+import com.gaodynasty.gdynworld.internal.npc.ai.TreeTask;
+import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
+import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 别的方的建筑：占领（变成自己的）和袭扰（把住户吓出来）。两个都是普通的建筑交互，所以能排队、能多选一起去。
+ * <ul>
+ *   <li>占领：无主的、中立的、敌对的都行（盟友的不行）。NPC 守在门口，没有守军就慢慢涨进度，几个人一起更快；
+ *       满了建筑换成这一方（换主人、换阵营色），原来的住户被请出来。</li>
+ *   <li>袭扰：中立 / 敌对、有住户、脚本没说不行的建筑。在门口闹一会儿，住户全被吓出来；之后这座建筑一分钟内不能再袭扰。</li>
+ * </ul>
+ */
+final class Conquest {
+    /** 占领要的进度（刻）：基础 10 秒，建筑越大越久，最多 30 秒。几个人一起每刻各加一点。 */
+    private static final int CAPTURE_BASE = 200;
+    private static final int CAPTURE_MAX = 600;
+    /** 这么久没人占领，进度清零。 */
+    private static final int CAPTURE_DECAY = 60;
+    /** 守军在这么远内就占领不了。 */
+    private static final double DEFEND_RANGE = 10;
+    /** 离开建筑这么远就算放弃。 */
+    private static final double STAY_RANGE = 6;
+    private static final int HARASS_TICKS = 100;
+    private static final int HARASS_COOLDOWN = 20 * 60;
+    static final int CAPTURE_COLOR = 0xFFFF8A3D;
+    static final int HARASS_COLOR = 0xFFE05AA0;
+
+    private record Progress(String side, int ticks, long last) {}
+
+    private static final Map<UUID, Progress> PROGRESS = new HashMap<>();
+    private static final Map<UUID, Long> HARASSED = new HashMap<>();
+
+    private Conquest() {}
+
+    static void register() {
+        Interactions.register(new Interactions.Interaction() {
+            @Override
+            public String id() {
+                return "capture";
+            }
+
+            @Override
+            public boolean appliesTo(ServerLevel level, BuildingInstance b, BuildingType type) {
+                return b.activated(); // 建好过的才算建筑；还在打地基的工地拆掉就行
+            }
+
+            @Override
+            public NpcTask task(GdynNpc npc, BuildingInstance b) {
+                return captureTask((ServerLevel) npc.level(), b);
+            }
+
+            @Override
+            public int color() {
+                return CAPTURE_COLOR;
+            }
+
+            @Override
+            public int relations(ServerLevel level, BuildingInstance b) {
+                return Relation.mask(Relation.NONE, Relation.NEUTRAL, Relation.HOSTILE);
+            }
+
+            @Override
+            public boolean evenWhenBroken() {
+                return true;
+            }
+        });
+        Interactions.register(new Interactions.Interaction() {
+            @Override
+            public String id() {
+                return "harass";
+            }
+
+            @Override
+            public boolean appliesTo(ServerLevel level, BuildingInstance b, BuildingType type) {
+                return type.housing() > 0 && com.gaodynasty.gdynworld.internal.script.ScriptRuntime.harassable(level, b);
+            }
+
+            @Override
+            public NpcTask task(GdynNpc npc, BuildingInstance b) {
+                return harassTask((ServerLevel) npc.level(), b);
+            }
+
+            @Override
+            public String reason(ServerLevel level, BuildingInstance b) {
+                if (b.residents().isEmpty()) {
+                    return "fail.gdynworld.harass_empty";
+                }
+                Long until = HARASSED.get(b.id());
+                return until != null && until > level.getGameTime() ? "fail.gdynworld.harass_cooldown" : null;
+            }
+
+            @Override
+            public int color() {
+                return HARASS_COLOR;
+            }
+
+            @Override
+            public int relations(ServerLevel level, BuildingInstance b) {
+                return Relation.mask(Relation.NEUTRAL, Relation.HOSTILE);
+            }
+
+            @Override
+            public boolean evenWhenBroken() {
+                return true;
+            }
+        });
+    }
+
+    private static Relation relation(ServerLevel level, GdynNpc npc, BuildingInstance b) {
+        Factions f = Factions.get(level.getServer());
+        return f.relation(npc.ownerKey(), b.ownerKey(f));
+    }
+
+    private static Vec3 door(ServerLevel level, BuildingInstance b) {
+        return Vec3.atBottomCenterOf(Housing.exitSpot(level, b));
+    }
+
+    private static boolean near(GdynNpc npc, BuildingInstance b) {
+        return AABB.of(b.bounds()).inflate(STAY_RANGE).contains(npc.position());
+    }
+
+    private static int needed(BuildingInstance b) {
+        int area = (b.bounds().getXSpan()) * (b.bounds().getZSpan());
+        return Math.min(CAPTURE_MAX, CAPTURE_BASE + area * 2);
+    }
+
+    /** 建筑这一方有没有人守着（和占领的人敌对、活着、离建筑不远）。 */
+    private static boolean defended(ServerLevel level, BuildingInstance b, GdynNpc attacker) {
+        Factions f = Factions.get(level.getServer());
+        String side = b.ownerKey(f);
+        if (side == null) {
+            return false; // 无主的没人守
+        }
+        return !level.getEntitiesOfClass(GdynNpc.class, AABB.of(b.bounds()).inflate(DEFEND_RANGE),
+                n -> n.isAlive() && side.equals(n.ownerKey()) && com.gaodynasty.gdynworld.internal.npc.ai.Fight.hostile(n, attacker)).isEmpty();
+    }
+
+    // ---- 占领 ----
+
+    private static NpcTask captureTask(ServerLevel level, BuildingInstance b) {
+        Vec3 door = door(level, b);
+        Node hold = Nodes.action("capturing", npc -> {
+            BuildingInstance now = BuildingManager.get(level).get(b.id());
+            if (now == null || now.demolishing()) {
+                npc.fail("fail.gdynworld.interact_gone");
+                return Node.Status.FAILURE;
+            }
+            Relation rel = relation(level, npc, now);
+            if (rel == Relation.SELF) {
+                return Node.Status.SUCCESS; // 已经是我们的了（别人先占下来了）
+            }
+            if (rel == Relation.ALLY) {
+                npc.fail("fail.gdynworld.capture_ally");
+                return Node.Status.FAILURE;
+            }
+            if (!near(npc, now)) {
+                npc.fail("fail.gdynworld.capture_left");
+                return Node.Status.FAILURE;
+            }
+            if (defended(level, now, npc)) {
+                return Node.Status.RUNNING; // 有守军：进度不涨（NPC 自己会还手）
+            }
+            long t = level.getGameTime();
+            Progress p = PROGRESS.get(now.id());
+            String side = npc.ownerKey();
+            if (p == null || !p.side.equals(side) || t - p.last > CAPTURE_DECAY) {
+                p = new Progress(side, 0, t); // 换了一方来占，或者断了太久：从头来
+            }
+            p = new Progress(side, p.ticks + 1, t);
+            if (p.ticks % 40 == 0) {
+                com.gaodynasty.gdynworld.internal.fx.FxLibrary.playAt(level, Vec3.atCenterOf(now.bounds().getCenter()),
+                        com.gaodynasty.gdynworld.api.script.Fx.PING, CAPTURE_COLOR);
+            }
+            if (p.ticks >= needed(now)) {
+                PROGRESS.remove(now.id());
+                capture(level, now, npc);
+                return Node.Status.SUCCESS;
+            }
+            PROGRESS.put(now.id(), p);
+            return Node.Status.RUNNING;
+        });
+        return new TreeTask(Nodes.sequence(Moves.goTo(door), hold)) {
+            @Override
+            public void start(GdynNpc npc) {
+                npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
+                super.start(npc);
+            }
+
+            @Override
+            public NpcActivity activity() {
+                return NpcActivity.MOVING;
+            }
+
+            @Override
+            public BlockPos displayTarget() {
+                return BlockPos.containing(door);
+            }
+
+            @Override
+            public int color() {
+                return CAPTURE_COLOR;
+            }
+        };
+    }
+
+    /** 把建筑变成这个 NPC 那一方的：换主人和阵营，原来的住户出来，原来的工地作废，可变色的方块换成新阵营色。 */
+    static void capture(ServerLevel level, BuildingInstance b, GdynNpc by) {
+        Factions f = Factions.get(level.getServer());
+        String oldSide = b.ownerKey(f);
+        Housing.evictAll(level, b);
+        var sites = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level);
+        for (var site : new java.util.ArrayList<>(sites.all())) {
+            if (site instanceof com.gaodynasty.gdynworld.internal.npc.task.BuildOrder o && b.id().equals(o.building())) {
+                sites.cancel(site.id());
+            }
+        }
+        b.setOwner(by.owner());
+        b.setFactionOverride(by.factionOverrideValue());
+        recolor(level, b, b.faction(f));
+        BuildingManager.get(level).setDirty();
+        com.gaodynasty.gdynworld.internal.territory.Territory.invalidate(level);
+        BuildingSync.sendBuildings(level);
+        com.gaodynasty.gdynworld.internal.fx.FxLibrary.playAt(level, Vec3.atCenterOf(b.bounds().getCenter()),
+                com.gaodynasty.gdynworld.api.script.Fx.BURST, CAPTURE_COLOR);
+        BuildingType type = BuildingTypes.get(level.getServer()).get(b.typeId());
+        var name = type != null ? type.displayName() : net.minecraft.network.chat.Component.literal(b.typeId().getPath());
+        // 告诉两边的玩家。
+        for (var p : level.players()) {
+            String side = f.ownerKey(p.getUUID());
+            if (side.equals(by.ownerKey())) {
+                p.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.captured", name)
+                        .withColor(0x8BE08B), true);
+            } else if (side.equals(oldSide)) {
+                p.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.lost_building", name).withColor(0xFF6A5F), true);
+            }
+        }
+    }
+
+    private static void recolor(ServerLevel level, BuildingInstance b, @org.jetbrains.annotations.Nullable DyeColor color) {
+        BuildingType type = BuildingTypes.get(level.getServer()).get(b.typeId());
+        var template = type != null ? Blueprints.get(level, type.structure()) : null;
+        if (template == null) {
+            return;
+        }
+        BlueprintCells.placed(BlueprintCells.of(template), b.origin(), b.rotation()).forEach((pos, target) -> {
+            if (level.isLoaded(pos)) {
+                var now = level.getBlockState(pos);
+                var want = Dyeables.recolor(target, color);
+                if (now != want && Dyeables.matches(now, target)) {
+                    level.setBlock(pos, want, 2);
+                }
+            }
+        });
+    }
+
+    // ---- 袭扰 ----
+
+    private static NpcTask harassTask(ServerLevel level, BuildingInstance b) {
+        Vec3 door = door(level, b);
+        Node scare = Nodes.action("harassing", new java.util.function.Function<>() {
+            private int left = HARASS_TICKS;
+
+            @Override
+            public Node.Status apply(GdynNpc npc) {
+                BuildingInstance now = BuildingManager.get(level).get(b.id());
+                if (now == null || now.residents().isEmpty()) {
+                    return Node.Status.SUCCESS; // 已经没人了
+                }
+                Relation rel = relation(level, npc, now);
+                if (rel != Relation.HOSTILE && rel != Relation.NEUTRAL) {
+                    npc.fail("fail.gdynworld.not_for_you");
+                    return Node.Status.FAILURE;
+                }
+                if (!near(npc, now)) {
+                    npc.fail("fail.gdynworld.capture_left");
+                    return Node.Status.FAILURE;
+                }
+                if (left % 20 == 0) {
+                    npc.swing(net.minecraft.world.InteractionHand.MAIN_HAND); // 砸门
+                    level.playSound(null, BlockPos.containing(door), net.minecraft.sounds.SoundEvents.ZOMBIE_ATTACK_WOODEN_DOOR,
+                            net.minecraft.sounds.SoundSource.HOSTILE, 0.8F, 1.0F);
+                }
+                if (--left > 0) {
+                    return Node.Status.RUNNING;
+                }
+                Housing.evictAll(level, now);
+                HARASSED.put(now.id(), level.getGameTime() + HARASS_COOLDOWN);
+                BuildingSync.sendBuildings(level);
+                return Node.Status.SUCCESS;
+            }
+        });
+        return new TreeTask(Nodes.sequence(Moves.goTo(door), scare)) {
+            @Override
+            public void start(GdynNpc npc) {
+                npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
+                super.start(npc);
+            }
+
+            @Override
+            public NpcActivity activity() {
+                return NpcActivity.MOVING;
+            }
+
+            @Override
+            public BlockPos displayTarget() {
+                return BlockPos.containing(door);
+            }
+
+            @Override
+            public int color() {
+                return HARASS_COLOR;
+            }
+        };
+    }
+}

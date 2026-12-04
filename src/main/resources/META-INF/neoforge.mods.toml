@@ -7,7 +7,7 @@ modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
 authors = "${mod_authors}"
-description = "GdynWorld"
+description = "${mod_name}"
 
 [[dependencies.${mod_id}]]
 modId = "neoforge"

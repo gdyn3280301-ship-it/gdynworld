@@ -7,18 +7,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pixel-art icon defined directly in code: one string per row, one character per pixel,
- * '.' is transparent, every other character is looked up in the palette.
+ * 像素艺术图标直接定义在代码中：每行一个字符串，每像素一个字符，'.' 是透明的，其他字符都会在调色板中查看。
  * <p>
- * Besides the flat look, a shaded "3D" variant is precomputed: pixels on a top edge are lit,
- * pixels on a bottom edge are darkened, and {@link #drawShaded} adds a 1px drop shadow.
+ * 除了平面外观之外，还预计了阴影的3D变体：上边的像素被点亮，下边的像素被暗色，{@link #drawShaded}增加了1px的落影。
  */
 public final class PixelIcon {
     private static final int SHADOW = 0x99000000;
 
     private final int width;
     private final int height;
-    /** Horizontal runs of same-colored pixels: {x, y, length, color}. */
+    /** 同颜色的像素的水平行程：{x, y,长度，颜色}. */
     private final List<int[]> runs;
     private final List<int[]> shadedRuns;
 
@@ -94,23 +92,27 @@ public final class PixelIcon {
         fillRuns(g, runs, x, y, 1.0F, 0);
     }
 
-    /** Draws with all colors faded by {@code alpha} (0..1). */
+    /** 所有颜色的绘图被{@code alpha}(0.1)淡出。 */
     public void draw(GuiGraphics g, int x, int y, float alpha) {
         fillRuns(g, runs, x, y, alpha, 0);
     }
 
-    /** "3D" version: 1px drop shadow, lit top edges, shaded bottom edges. */
+    /** 立体样式：1 像素投影，上边缘提亮，下边缘加阴影。 */
     public void drawShaded(GuiGraphics g, int x, int y, float alpha) {
         fillRuns(g, runs, x + 1, y + 1, alpha, SHADOW);
         fillRuns(g, shadedRuns, x, y, alpha, 0);
     }
 
-    /** Draws every opaque pixel in one color (e.g. white on an accent background). */
+    /** 将每个不透明的像素以一个颜色绘制(e.g. 白色在重音背景上)。 */
     public void drawTinted(GuiGraphics g, int x, int y, int color) {
         fillRuns(g, runs, x, y, 1.0F, color);
     }
 
     private static void fillRuns(GuiGraphics g, List<int[]> runs, int x, int y, float alpha, int overrideColor) {
+        com.gaodynasty.gdynworld.internal.client.ui.UiDraw.batch(g, () -> fillRuns0(g, runs, x, y, alpha, overrideColor));
+    }
+
+    private static void fillRuns0(GuiGraphics g, List<int[]> runs, int x, int y, float alpha, int overrideColor) {
         for (int[] run : runs) {
             int color = overrideColor != 0 ? overrideColor : run[3];
             g.fill(x + run[0], y + run[1], x + run[0] + run[2], y + run[1] + 1, alpha >= 1.0F ? color : UiDraw.withAlpha(color, alpha));

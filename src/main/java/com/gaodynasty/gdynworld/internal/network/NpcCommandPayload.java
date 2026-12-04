@@ -10,16 +10,17 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Client → server: an order for a group of NPCs (from control mode). */
+/** 客户端 →服务器：对一组NPC的订单 (从控制模式). */
 public record NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target, int entity, boolean queued) implements CustomPacketPayload {
-    /** ATTACK uses {@code entity}; MOVE and ATTACK_MOVE use {@code target}. Append only. */
-    public enum Kind { MOVE, STOP, ATTACK, ATTACK_MOVE, HOLD, CLEAR_MOVE }
+    /** ATTACK 使用 {@code entity}。MOVE 和 ATTACK_MOVE 使用 {@code target}。只允许在现有列表末尾追加。 */
+    /** 只剩改队列和开关的控制命令；移动、攻击、巡逻、挖掘、快速建造都是 core:BasicCommands 的技能。 */
+    public enum Kind { STOP, OBEY, PATROL_LOOP, UNQUEUE, SKIP }
 
     public NpcCommandPayload(Kind kind, List<Integer> npcIds, Vec3 target) {
         this(kind, npcIds, target, -1, false);
     }
 
-    /** Hard cap so a bad client can't make the server iterate millions of ids. */
+    /** 所以一个坏客户端不能让服务器重复数百万个ID. */
     public static final int MAX_NPCS = 512;
 
     public static final Type<NpcCommandPayload> TYPE =

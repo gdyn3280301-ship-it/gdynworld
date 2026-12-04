@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.npc.ai;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
@@ -11,30 +12,51 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Comparator;
 
 /**
- * Fighting as steps. A fight is: "repeat { if the target is in reach of my weapon → attack it
- * (the weapon's own cycle), otherwise → approach it }" — written below exactly like that.
+ * 战斗作为步骤，战斗是："重复{如果目标在我的武器到达处 }攻击它(武器本身的循环),否则——接近它 ——下面写得完全一样。
  */
 public final class Fight {
-    /** How far units notice enemies on their own. */
-    public static final double NOTICE_RANGE = 10.0;
-
     private Fight() {}
 
-    /** Who counts as an enemy. TODO: faction attack relations once factions exist. */
+    public static double noticeRange(GdynNpc npc) {
+        return npc.getAttributeValue(Attributes.FOLLOW_RANGE);
+    }
+
+    /** 谁算敌人。TODO:派系一旦存在派系就攻击关系。 */
     public static boolean isEnemy(GdynNpc npc, Entity e) {
-        return e instanceof LivingEntity living && living.isAlive() && e instanceof Enemy && !(e instanceof GdynNpc)
-                && !(e instanceof Player);
+        if (!(e instanceof LivingEntity living) || !living.isAlive() || e instanceof Player) {
+            return false;
+        }
+        if (e instanceof GdynNpc other) {
+            return hostile(npc, other);
+        }
+        return isHostileKind(e);
     }
 
-    @Nullable
-    public static LivingEntity nearestEnemy(GdynNpc npc, double range) {
-        AABB box = npc.getBoundingBox().inflate(range);
-        return npc.level().getEntitiesOfClass(LivingEntity.class, box, e -> isEnemy(npc, e) && npc.hasLineOfSight(e)
-                        && e.distanceToSqr(npc) <= range * range).stream()
-                .min(Comparator.comparingDouble(e -> e.distanceToSqr(npc))).orElse(null);
+    /**
+     * 两个 NPC 是不是敌对：两方的关系是 {@link com.gaodynasty.gdynworld.api.script.Relation#HOSTILE}（不同的两方默认敌对，
+     * 结盟 / 中立的不打）。无主的不和任何人敌对。
+     */
+    public static boolean hostile(GdynNpc a, GdynNpc b) {
+        if (a.level().isClientSide) {
+            return a.faction() != null && b.faction() != null && com.gaodynasty.gdynworld.internal.faction.PlayerInfoSync.relation(
+                    com.gaodynasty.gdynworld.internal.faction.Factions.sideOf(a.faction()),
+                    com.gaodynasty.gdynworld.internal.faction.Factions.sideOf(b.faction()))
+                    == com.gaodynasty.gdynworld.api.script.Relation.HOSTILE;
+        }
+        return relation(a, b) == com.gaodynasty.gdynworld.api.script.Relation.HOSTILE;
     }
 
-    /** A target that may come and go (picked by a scan, or fixed by an order). */
+    /** 两个 NPC 两方的关系（服务端）。 */
+    public static com.gaodynasty.gdynworld.api.script.Relation relation(GdynNpc a, GdynNpc b) {
+        return com.gaodynasty.gdynworld.internal.faction.Factions.get(a.getServer()).relation(a.ownerKey(), b.ownerKey());
+    }
+
+    /** 原版的敌对生物，史莱姆和岩浆怪暂时不算（它们满地乱跳，NPC 会一直追着跑）。 */
+    public static boolean isHostileKind(Entity e) {
+        return e instanceof Enemy && !(e instanceof net.minecraft.world.entity.monster.Slime);
+    }
+
+    /** 一个可能会出现或消失的目标 (通过扫描选择，或通过指令确定). */
     public static final class Target {
         private int id = -1;
 
@@ -53,43 +75,18 @@ public final class Fight {
     }
 
     /**
-     * Fight the target: attack when in reach, otherwise approach ({@code mayMove = false}: only
-     * attack, never approach — hold position). Runs while the target lives; never succeeds by itself.
+     * 与目标战斗：在到达时进行攻击，否则会靠近({@code mayMove = false}:只有攻击，从不接近——保持位置),在目标存在时进行跑步。从不自己成功。
      */
     public static Node engage(Target target, boolean mayMove) {
-        Node weaponCycle = new Node() {
-            private Node current;
-
-            @Override
-            public void start(GdynNpc npc) {
-                current = Weapons.of(npc).attack(target::get); // weapon picked fresh for every attack
-                current.start(npc);
-            }
-
-            @Override
-            public Node.Status tick(GdynNpc npc) {
-                return current.tick(npc);
-            }
-
-            @Override
-            public void stop(GdynNpc npc) {
-                if (current != null) {
-                    current.stop(npc);
-                }
-            }
-
-            @Override
-            public String phase() {
-                return current != null ? current.phase() : "";
-            }
-        };
-        Nodes.Branch inReach = Nodes.when(npc -> {
-            LivingEntity t = target.get(npc);
-            return t != null && Weapons.of(npc).inReach(npc, t);
-        }, weaponCycle);
-        Node behaviour = mayMove
-                ? Nodes.select(inReach, Nodes.otherwise(Moves.approach(target::get)))
-                : Nodes.select(inReach, Nodes.otherwise(Moves.guard()));
-        return Nodes.repeat(behaviour);
+        Node fallback = mayMove ? Moves.approach(target::get) : Moves.guard();
+        var choices = new UtilitySelector<>(LivingEntity.class, target::get, fallback, 10, "lordera:combat/utility")
+                .withCandidate((npc, enemy) -> {
+                    Weapons.Weapon weapon = Weapons.of(npc);
+                    return weapon.inReach(npc, enemy)
+                            ? new UtilitySelector.Choice(1, () -> Nodes.uses(
+                                    com.gaodynasty.gdynworld.api.script.BodyParts.HANDS.bit(), weapon.attack(target::get)))
+                            : null;
+                });
+        return Nodes.repeat(choices);
     }
 }

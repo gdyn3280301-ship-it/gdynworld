@@ -12,69 +12,176 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 /**
- * NPCs living in buildings. Inside, an NPC is not an entity at all: it is kept as its saved entity
- * data in the building (no ticking, no rendering, no pathfinding — the cheap "data record" form).
- * Coming out recreates the very same NPC (same UUID, items, stats) next to the building.
+ * 管理入住建筑的 NPC。入住后将实体数据保存在建筑中，暂停实体更新、渲染和寻路。住户离开时会在建筑附近恢复成同一个 NPC，保留 UUID、物品和属性。
  * <p>
- * Only buildings that work ({@link BuildingInstance#functional()}) and have free {@code housing}
- * accept residents; a building that stops working sends everyone out.
+ * 仅当前可运作（{@link BuildingInstance#functional()}）且还有 {@code housing} 名额的建筑可接收住户。建筑停止运作时将所有住户送出。
  */
 public final class Housing {
+    /** 住户进屋前收起来的室外命令（UUID → 任务），出屋时放回。只在内存里（重启服务器就没了）。 */
+    private static final java.util.Map<java.util.UUID, java.util.List<com.gaodynasty.gdynworld.internal.npc.task.NpcTask>> STASHED = new java.util.HashMap<>();
+
     private Housing() {}
 
+    /** 住户存档里记职位 ID 的键。 */
+    public static final String ROLE_TAG = "LorderaRole";
+
+    /** 职位表（建筑脚本声明的并集）。 */
+    public static java.util.List<com.gaodynasty.gdynworld.api.script.Role> roles(ServerLevel level, BuildingInstance building) {
+        return com.gaodynasty.gdynworld.internal.script.ScriptRuntime.roles(level, building);
+    }
+
+    /** 所有职位的容量加起来。 */
     public static int capacity(ServerLevel level, BuildingInstance building) {
-        BuildingType type = BuildingTypes.get(level.getServer()).get(building.typeId());
-        return type != null ? type.housing() : 0;
+        int sum = 0;
+        for (var r : roles(level, building)) {
+            sum += r.capacity();
+        }
+        return sum;
     }
 
+    /** 这个职位的容量（没有这个职位是 0）。 */
+    public static int capacity(ServerLevel level, BuildingInstance building, String role) {
+        for (var r : roles(level, building)) {
+            if (r.id().equals(role)) {
+                return r.capacity();
+            }
+        }
+        return 0;
+    }
+
+    /** 住户的职位（老存档没记的算默认住户）。 */
+    public static String roleOf(CompoundTag resident) {
+        String r = resident.getString(ROLE_TAG);
+        return r.isEmpty() ? com.gaodynasty.gdynworld.api.script.Role.RESIDENT : r;
+    }
+
+    /** 这个职位现在有几个人。 */
+    public static int occupants(BuildingInstance building, String role) {
+        int n = 0;
+        for (CompoundTag t : building.residents()) {
+            if (roleOf(t).equals(role)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 有没有哪个职位还有空位。 */
     public static boolean hasRoom(ServerLevel level, BuildingInstance building) {
-        return building.functional() && !building.demolishing() && building.residents().size() < capacity(level, building);
-    }
-
-    /** Moves the NPC inside (it stops being an entity). Returns false if there is no room. */
-    public static boolean enter(ServerLevel level, BuildingInstance building, GdynNpc npc) {
-        if (!hasRoom(level, building) || !npc.isAlive()) {
+        if (!building.functional() || building.demolishing()) {
             return false;
         }
-        npc.setTask(null);
+        for (var r : roles(level, building)) {
+            if (occupants(building, r.id()) < r.capacity()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 这个职位还有没有空位（容量缩小时已有的人不动，只是不再收新的）。 */
+    public static boolean hasRoom(ServerLevel level, BuildingInstance building, String role) {
+        return building.functional() && !building.demolishing() && occupants(building, role) < capacity(level, building, role);
+    }
+
+    /** 第一个还有空位的职位，没有就是 null。 */
+    @org.jetbrains.annotations.Nullable
+    public static String freeRole(ServerLevel level, BuildingInstance building) {
+        for (var r : roles(level, building)) {
+            if (hasRoom(level, building, r.id())) {
+                return r.id();
+            }
+        }
+        return null;
+    }
+
+    public static boolean canEnter(ServerLevel level, BuildingInstance building, GdynNpc npc) {
+        String role = freeRole(level, building);
+        return role != null && canEnter(level, building, npc, role);
+    }
+
+    public static boolean canEnter(ServerLevel level, BuildingInstance building, GdynNpc npc, String role) {
+        return npc.isAlive() && hasRoom(level, building, role) && mayLive(level, building, npc)
+                && com.gaodynasty.gdynworld.internal.script.ScriptRuntime.canResidentEnter(level, building, npc);
+    }
+
+    /** 这一方的 NPC 能不能住这里：默认只有建筑自己这一方（无主建筑谁都能住），脚本可以放宽（{@code BuildingScript.residents}）。 */
+    public static boolean mayLive(ServerLevel level, BuildingInstance building, GdynNpc npc) {
+        var factions = com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer());
+        var rel = factions.relation(npc.ownerKey(), building.ownerKey(factions));
+        return com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentUse(level, building).allows(rel);
+    }
+
+    /** 让 NPC 入住第一个有空位的职位。 */
+    public static boolean enter(ServerLevel level, BuildingInstance building, GdynNpc npc) {
+        String role = freeRole(level, building);
+        return role != null && enter(level, building, npc, role);
+    }
+
+    /** 让 NPC 以这个职位入住，将其从实体转为建筑内的存档数据（记下职位）。没有空位时返回 false。 */
+    public static boolean enter(ServerLevel level, BuildingInstance building, GdynNpc npc, String role) {
+        if (!canEnter(level, building, npc, role)) {
+            return false;
+        }
+        // 室外的命令和队列先收起来（按 UUID 记在内存里），出屋后接着做
+        STASHED.put(npc.getUUID(), npc.stashOrders());
         CompoundTag tag = new CompoundTag();
         if (!npc.save(tag)) {
             return false;
         }
+        tag.putString(ROLE_TAG, role);
         building.residents().add(tag);
         building.onChange.run();
         npc.discard();
+        com.gaodynasty.gdynworld.internal.npc.data.NpcTable.setHome(npc.getUUID(), building.id());   // 行留着，记下住哪
         com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentEntered(level, building, tag);
         return true;
     }
 
-    /** Lets resident {@code index} out next to the building. */
-    public static void evict(ServerLevel level, BuildingInstance building, int index) {
+    /** 让索引为 {@code index} 的住户离开，并在建筑附近恢复其实例。 */
+    /** 返回出来的实体（没出来就是 null）。 */
+    @org.jetbrains.annotations.Nullable
+    public static net.minecraft.world.entity.Entity evict(ServerLevel level, BuildingInstance building, int index) {
         if (index < 0 || index >= building.residents().size()) {
-            return;
+            return null;
         }
         CompoundTag tag = building.residents().remove(index);
         building.onChange.run();
         BlockPos spot = exitSpot(level, building);
-        EntityType.create(tag, level).ifPresent(entity -> {
-            entity.moveTo(spot.getX() + 0.5, spot.getY(), spot.getZ() + 0.5, entity.getYRot(), entity.getXRot());
-            entity.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
-            if (level.getEntity(entity.getUUID()) == null) {
-                level.addFreshEntity(entity);
-                com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentLeft(level, building, entity);
+        var made = EntityType.create(tag, level).orElse(null);
+        if (made == null) {
+            return null;
+        }
+        made.moveTo(spot.getX() + 0.5, spot.getY(), spot.getZ() + 0.5, made.getYRot(), made.getXRot());
+        made.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        if (level.getEntity(made.getUUID()) != null) {
+            return null;
+        }
+        level.addFreshEntity(made);
+        if (made instanceof GdynNpc out) {
+            var orders = STASHED.remove(out.getUUID());
+            if (orders != null && !orders.isEmpty()) {
+                out.resumeOrders(orders);   // 进屋前的事接着做
             }
-        });
+        }
+        com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentLeft(level, building, made);
+        return made;
     }
 
-    public static void evictAll(ServerLevel level, BuildingInstance building) {
+    /** 全部请出来，返回出来的实体。 */
+    public static java.util.List<net.minecraft.world.entity.Entity> evictAll(ServerLevel level, BuildingInstance building) {
+        java.util.List<net.minecraft.world.entity.Entity> out = new java.util.ArrayList<>();
         while (!building.residents().isEmpty()) {
-            evict(level, building, building.residents().size() - 1);
+            var e = evict(level, building, building.residents().size() - 1);
+            if (e != null) {
+                out.add(e);
+            }
         }
+        return out;
     }
 
     /**
-     * Where residents go in and come out: the spot in front of the building's door (outside), if
-     * its blueprint has a door and that spot can be stood on; otherwise the best spot around it.
+     * 居民进出的地方：建筑门前的位置 (外部),如果其蓝图有门，那个位置可以站起来。否则它周围的最佳位置。
      */
     public static BlockPos exitSpot(ServerLevel level, BuildingInstance building) {
         BlockPos door = doorFront(level, building);
@@ -91,7 +198,7 @@ public final class Housing {
         for (var e : BlueprintCells.placed(BlueprintCells.of(template), building.origin(), building.rotation()).entrySet()) {
             BlockState state = e.getValue();
             if (state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
-                // A door faces the way its placer looked: the outside is behind that.
+                // 一扇门面向它的位置看起来像：外面在后面。
                 BlockPos front = e.getKey().relative(state.getValue(DoorBlock.FACING).getOpposite());
                 for (int dy = 0; dy >= -1; dy--) {
                     if (standable(level, front.above(dy))) {
@@ -103,7 +210,7 @@ public final class Housing {
         return null;
     }
 
-    /** A spot to stand on just outside the building (ground level first), or its roof as a fallback. */
+    /** 一个站立于建筑物外面的位置 (首先是地面层),或其屋顶作为倒塌。 */
     private static BlockPos aroundSpot(ServerLevel level, BuildingInstance building) {
         BoundingBox box = building.bounds();
         BlockPos best = null;
@@ -121,7 +228,7 @@ public final class Housing {
                     if (!standable(level, feet)) {
                         continue;
                     }
-                    // Prefer ground level near the building's front (its origin side), then the middle of a side.
+                    // 最好在建筑的前面 (其原始侧面) 附近的地面水平，然后在一侧的中间。
                     double score = Math.abs(y - box.minY()) * 100.0 + feet.distToCenterSqr(cx, feet.getY(), cz)
                             + feet.distSqr(building.origin()) * 0.25;
                     if (score < bestScore) {
@@ -145,7 +252,7 @@ public final class Housing {
                 && level.getFluidState(feet).isEmpty();
     }
 
-    /** Whether an entity is close enough to the building to go in. */
+    /** 一个实体是否足够接近建筑物进入。 */
     public static boolean atDoor(Entity entity, BuildingInstance building) {
         BoundingBox box = building.bounds();
         return entity.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(

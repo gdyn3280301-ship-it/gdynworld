@@ -12,10 +12,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Places the render camera at the RTS camera while control mode is on.
- * The camera entity stays the player, so the server, chunk tracking and everything else
- * keep treating the body normally. Marking the camera detached makes vanilla render the
- * player's body like in third person.
+ * 将渲染摄像机放置在 RTS 摄像机上，而控制模式正在运行。 摄像机实体会保留播放器，因此服务器、 块跟踪和所有其它东西都会继续正常地处理此机体。 标记摄像机的脱落会像第三人称一样使播放器的身体变成原版。
  */
 @Mixin(Camera.class)
 public abstract class CameraMixin {
@@ -37,7 +34,7 @@ public abstract class CameraMixin {
         ControlCamera.updateFrame();
         this.setRotation(ControlCamera.yaw(), ControlCamera.pitch(), 0.0F);
         this.setPosition(ControlCamera.position());
-        // Only draw the body once the camera is clear of it (avoids seeing inside the head while zooming out).
+        // 只需摄像机清除身体 (在放大时避免看到头部内部)
         this.detached = ControlCamera.shouldRenderBody();
     }
 }

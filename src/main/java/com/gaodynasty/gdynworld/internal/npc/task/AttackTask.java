@@ -9,8 +9,7 @@ import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Attack one target until it dies or gets away: {@code until(target gone, fight(target))}.
- * {@code automatic} marks fights the NPC picked itself (a reflex); orders replace those at once.
+ * 攻击一个目标，直到它死亡或逃脱：{@code until(target gone, fight(target))}. {@code automatic}标记与自己选择的 NPC战斗 (反射);指令立即取代这些。
  */
 public class AttackTask extends TreeTask {
     private static final double GIVE_UP_DISTANCE = 48.0;
@@ -26,7 +25,18 @@ public class AttackTask extends TreeTask {
     private AttackTask(Fight.Target target, boolean automatic, BlockPos at) {
         super(Nodes.until(npc -> {
             LivingEntity t = target.get(npc);
-            return t == null || t.distanceTo(npc) > GIVE_UP_DISTANCE;
+            if (t == null) {
+                return true;
+            }
+            if (automatic) {
+                return !com.gaodynasty.gdynworld.api.script.Targeting.keep(npc, t);   // 自己找的：还追不追由寻敌策略定
+            }
+            double distanceSquared = t.distanceToSqr(npc);
+            if (distanceSquared <= GIVE_UP_DISTANCE * GIVE_UP_DISTANCE) {
+                return false;
+            }
+            double pursuitRange = Fight.noticeRange(npc) * 1.25;
+            return distanceSquared > pursuitRange * pursuitRange;
         }, Fight.engage(target, true)));
         this.target = target;
         this.automatic = automatic;
@@ -50,7 +60,20 @@ public class AttackTask extends TreeTask {
         if (t != null) {
             shown = t.blockPosition();
         }
+        if (npc.level() instanceof net.minecraft.server.level.ServerLevel level) {
+            if (TargetIndex.get(level).lock(npc.getUUID(), t) && t != null) {   // 实际锁定谁（没变不动）
+                com.gaodynasty.gdynworld.api.script.Chunks.wake(npc);   // 锁定了新目标：叫醒所在区块的区块脚本
+            }
+        }
         return super.tick(npc);
+    }
+
+    @Override
+    public void stop(GdynNpc npc) {
+        if (npc.level() instanceof net.minecraft.server.level.ServerLevel level) {
+            TargetIndex.get(level).unlock(npc.getUUID());
+        }
+        super.stop(npc);
     }
 
     @Override

@@ -1,0 +1,249 @@
+package com.gaodynasty.gdynworld.internal.script;
+
+import com.gaodynasty.gdynworld.GdynWorld;
+import com.mojang.logging.LogUtils;
+import net.neoforged.fml.ModList;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * 所有脚本的源码和编译产物。
+ * <ul>
+ *   <li>来源：本体内置（{@code core}）、附属模组内置（模组 ID）、服务器外置（{@code server}）。内置脚本以源码放在模组的
+ *       {@code lordera_scripts/} 下，外置放在 {@code <游戏目录>/gdynworld/scripts}。</li>
+ *   <li>脚本 ID：{@code 来源:相对路径}（不带 .java），比如 {@code core:Builder}、{@code server:custom/BackpackTnt}。</li>
+ *   <li>增量：只重编哈希变了的、引用了它们的（按类名粗查，宁多勿漏）。没变的直接用上次的字节码。</li>
+ *   <li>编译失败的脚本保留上一份能用的字节码，只报错。</li>
+ * </ul>
+ * 换类必须换类加载器，所以每次重载都会生成新一代加载器；但没改的脚本不调用编译器，只是把缓存的字节码装进去。
+ */
+final class ScriptLibrary {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    static final String CORE = "core";
+    static final String SERVER = "server";
+    private static final String RESOURCE_DIR = "lordera_scripts";
+
+    /** 一个脚本源文件和它上次编译成功的结果。 */
+    static final class Entry {
+        final String id;
+        final String origin;
+        final String fileName;
+        String text;
+        long hash;
+        /** 上次编译成功的类（类名 → 字节码）；从没成功过就是空的。 */
+        Map<String, byte[]> classes = Map.of();
+        List<String> errors = List.of();
+        /** 改写诊断（这个脚本作为改写方，哪些锚点没生效）。不影响它自己加载。 */
+        List<String> notes = List.of();
+        /** 作为目标，上次改写时的锚点集合。 */
+        Set<String> anchors = Set.of();
+
+        Entry(String id, String origin, String fileName) {
+            this.id = id;
+            this.origin = origin;
+            this.fileName = fileName;
+        }
+
+        /** 主类名（包名 + 文件名）。 */
+        String mainClass() {
+            String pkg = packageOf(text);
+            String simple = fileName.substring(fileName.lastIndexOf('/') + 1).replace(".java", "");
+            return pkg.isEmpty() ? simple : pkg + "." + simple;
+        }
+
+        String simpleName() {
+            return fileName.substring(fileName.lastIndexOf('/') + 1).replace(".java", "");
+        }
+    }
+
+    /** 服务端编译（去掉客户端部分）；客户端的库编完整的。 */
+    private final boolean server;
+
+    ScriptLibrary() {
+        this(true);
+    }
+
+    ScriptLibrary(boolean server) {
+        this.server = server;
+    }
+
+    private final Map<String, Entry> entries = new LinkedHashMap<>();
+    /** 语言文件所在的目录（每个来源一个）。 */
+    private final List<Path> langDirs = new ArrayList<>();
+
+    Map<String, Entry> entries() {
+        return entries;
+    }
+
+    List<Path> langDirs() {
+        return langDirs;
+    }
+
+    /** 重新扫描所有来源，增量编译，返回这次重编了哪些脚本。 */
+    Set<String> reload(Path serverRoot, ClassLoader parent) {
+        Map<String, Found> found = scan(serverRoot);
+        Set<String> dirty = new HashSet<>();
+        // 删掉的：记下类名，引用了它们的脚本要重编（报出找不到类的错）
+        Set<String> changedNames = new HashSet<>();
+        for (var it = entries.values().iterator(); it.hasNext(); ) {
+            Entry e = it.next();
+            if (!found.containsKey(e.id)) {
+                changedNames.add(e.simpleName());
+                it.remove();
+            }
+        }
+        // 新的、改的
+        for (Found f : found.values()) {
+            Entry e = entries.get(f.id);
+            String text = server ? ClientParts.strip(f.text) : f.text;
+            long hash = text.hashCode() * 31L + text.length();
+            if (e == null) {
+                e = new Entry(f.id, f.origin, f.fileName);
+                entries.put(f.id, e);
+            } else if (e.hash == hash) {
+                continue;
+            }
+            e.text = text;
+            e.hash = hash;
+            dirty.add(f.id);
+        }
+        // 编译期改写：解析所有源码找锚点。目标只在需要新的点时重编：已经生成过的点（函数池里有编号）直接复用，
+        // 改写方加、删、改方法体都只改运行时绑定；没人改了的点留在字节码里，空链直接走原逻辑，也不重编。
+        Map<String, String> texts = new LinkedHashMap<>();
+        entries.values().forEach(e -> texts.put(e.id, e.text));
+        ScriptRewriter.Result rw = ScriptRewriter.run(texts);
+        for (Entry e : entries.values()) {
+            Set<String> now = rw.anchorsByTarget().getOrDefault(e.id, Set.of());
+            if (!e.anchors.containsAll(now)) {
+                dirty.add(e.id);
+            }
+            e.notes = rw.problems().getOrDefault(e.id, List.of());
+        }
+        // 引用了改动（或删掉）的脚本的也要重编，一直传下去（A 引用 B、B 引用 C，C 改了 A、B 都重编）。
+        // 类名当整词出现就算引用（宁多勿漏）。每轮只拿新加进来的类名去匹配。
+        for (String id : dirty) {
+            changedNames.add(entries.get(id).simpleName());
+        }
+        Set<String> frontier = new HashSet<>(changedNames);
+        while (!frontier.isEmpty()) {
+            Pattern p = Pattern.compile("\\b(" + String.join("|", frontier.stream().map(Pattern::quote).toList()) + ")\\b");
+            Set<String> next = new HashSet<>();
+            for (Entry e : entries.values()) {
+                if (!dirty.contains(e.id) && p.matcher(e.text).find()) {
+                    dirty.add(e.id);
+                    if (changedNames.add(e.simpleName())) {
+                        next.add(e.simpleName());
+                    }
+                }
+            }
+            frontier = next;
+        }
+        if (dirty.isEmpty()) {
+            return dirty;
+        }
+        List<ScriptCompiler.Unit> units = new ArrayList<>();
+        Map<String, byte[]> cached = new HashMap<>();
+        for (Entry e : entries.values()) {
+            if (dirty.contains(e.id)) {
+                units.add(new ScriptCompiler.Unit(e.id, e.fileName, rw.rewritten().getOrDefault(e.id, e.text)));
+            } else {
+                cached.putAll(e.classes);
+            }
+        }
+        ScriptCompiler.Result r = ScriptCompiler.compile(units, cached, parent);
+        for (String id : dirty) {
+            Entry e = entries.get(id);
+            List<String> errs = r.errors().getOrDefault(id, List.of());
+            e.errors = List.copyOf(errs);
+            if (errs.isEmpty()) {
+                e.classes = Map.copyOf(r.classes().getOrDefault(id, Map.of()));
+                e.anchors = rw.anchorsByTarget().getOrDefault(id, Set.of());   // 这次编进去的点
+            } else if (!e.classes.isEmpty()) {
+                LOGGER.warn("Script {} failed to compile; keeping the previous version", id);
+            }
+        }
+        return dirty;
+    }
+
+    /** 新一代类加载器：所有脚本最后一次编译成功的字节码。 */
+    ScriptClassLoader newGeneration(ClassLoader parent) {
+        Map<String, byte[]> all = new HashMap<>();
+        for (Entry e : entries.values()) {
+            all.putAll(e.classes);
+        }
+        return new ScriptClassLoader(all, parent);
+    }
+
+    // ---- 扫描 ----
+
+    private record Found(String id, String origin, String fileName, String text) {}
+
+    private Map<String, Found> scan(Path serverRoot) {
+        Map<String, Found> out = new LinkedHashMap<>();
+        langDirs.clear();
+        // 模组内置：每个模组 JAR 的 lordera_scripts/
+        for (var info : ModList.get().getModFiles()) {
+            if (info.getMods().isEmpty()) {
+                continue;
+            }
+            String modId = info.getMods().get(0).getModId();
+            String origin = modId.equals(GdynWorld.MOD_ID) ? CORE : modId;
+            Path dir = info.getFile().findResource(RESOURCE_DIR);
+            if (Files.isDirectory(dir)) {
+                collect(dir, origin, out);
+            }
+        }
+        // 服务器外置
+        if (Files.isDirectory(serverRoot)) {
+            collect(serverRoot, SERVER, out);
+        }
+        return out;
+    }
+
+    private void collect(Path root, String origin, Map<String, Found> out) {
+        Path lang = root.resolve("lang");
+        if (Files.isDirectory(lang)) {
+            langDirs.add(lang);
+        }
+        try (var walk = Files.walk(root)) {
+            for (Path p : (Iterable<Path>) walk::iterator) {
+                if (!p.toString().endsWith(".java") || ScriptFiles.isIgnored(root, p)) {
+                    continue;
+                }
+                String rel = root.relativize(p).toString().replace('\\', '/');
+                String id = origin + ":" + rel.substring(0, rel.length() - 5);
+                out.put(id, new Found(id, origin, origin + "/" + rel, Files.readString(p, StandardCharsets.UTF_8)));
+            }
+        } catch (IOException e) {
+            LOGGER.error("Could not read scripts under {}", root, e);
+        }
+    }
+
+    @Nullable
+    Entry byMainClass(String className) {
+        for (Entry e : entries.values()) {
+            if (e.mainClass().equals(className)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    static String packageOf(String source) {
+        var m = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE).matcher(source);
+        return m.find() ? m.group(1) : "";
+    }
+}

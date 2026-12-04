@@ -27,16 +27,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Server side of the building wand (operators only). The client turns mouse/keyboard input into
- * {@link WandActionPayload}s (see {@code BuildingWandInput}); every action is applied here, to the
- * wand's {@link WandState} or to the world.
+ * 建筑法杖的服务端逻辑，仅管理员可使用。客户端将鼠标、键盘输入封装为 {@link WandActionPayload}，见 {@code BuildingWandInput}。
+ * 这里把每个操作应用到法杖的 {@link WandState} 或游戏世界。
  * <p>
- * Modes: SELECT (corners, expand, save), PLACE (pick, rotate, raise/lower, place), EDIT (pick a
- * building, then update its blueprint from the world, unregister or demolish it).
+ * 模式：SELECT (角落，扩展，保存), PLACE (选择，旋转，raise/lower,地点), EDIT (选择建筑物，然后更新其 蓝图从世界，注册或拆除它).
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class BuildingWand {
-    /** Largest selection per axis that can be saved. */
+    /** 可保存的选区在各坐标轴上的最大长度。 */
     public static final int MAX_SIZE = 96;
 
     private BuildingWand() {}
@@ -64,7 +62,7 @@ public final class BuildingWand {
         return null;
     }
 
-    /** The wand never breaks blocks (its left click is a wand action, handled on the client). */
+    /** 棒子永远不会打破块 (其左键是棒子操作，处理客户端). */
     @SubscribeEvent
     static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
         if (event.getItemStack().is(GdynItems.BUILDING_WAND.get())) {
@@ -148,7 +146,7 @@ public final class BuildingWand {
         return rl != null ? types.get(rl) : null;
     }
 
-    /** Grows (or shrinks) the selection by one block on the given side. */
+    /** 增加 (或缩小) 选项在给定的侧面的一个方块。 */
     private static WandState expand(WandState s, Direction side, int amount) {
         if (s.pos1().isEmpty() || s.pos2().isEmpty()) {
             return s;
@@ -163,7 +161,7 @@ public final class BuildingWand {
             min = min.offset(step);
         }
         if (max.getX() < min.getX() || max.getY() < min.getY() || max.getZ() < min.getZ()) {
-            return s; // can't shrink below one block
+            return s; // 不能缩小到一个方块以下
         }
         return s.withSelection(min, max);
     }
@@ -195,8 +193,8 @@ public final class BuildingWand {
                 if (type == null) {
                     return s;
                 }
-                // Recapture the building as it stands now. The capture is axis-aligned, so the
-                // record is re-anchored at the box corner with no rotation.
+                // 捕获是轴的，所以
+                // 记录在盒子角重新锁定，没有旋转。
                 BoundingBox box = b.bounds();
                 BlockPos min = new BlockPos(box.minX(), box.minY(), box.minZ());
                 Vec3i size = new Vec3i(box.getXSpan(), box.getYSpan(), box.getZSpan());
@@ -243,7 +241,7 @@ public final class BuildingWand {
             BoundingBox bounds = Blueprints.bounds(template, origin, s.rotationValue());
             float completeness = Math.max(0.0F, Blueprints.completeness(level, template, origin, s.rotationValue()));
             BuildingManager.get(level).add(new BuildingInstance(UUID.randomUUID(), type.id(), origin, s.rotationValue(),
-                    player.getUUID(), bounds, completeness));
+                    type.category() == BuildingCategory.NATURAL ? null : player.getUUID(), bounds, completeness));
         }
         tell(player, s.register() ? "placed_building" : "pasted", type.name());
     }
@@ -270,7 +268,7 @@ public final class BuildingWand {
         tell(player, "saved", trimmed);
     }
 
-    /** A resource-location-safe id from the name ("building_N" for names with no Latin letters). */
+    /** 从名称中获取一个资源位置安全的ID ("无拉丁字母的名称_N" build_N). */
     private static ResourceLocation uniqueId(BuildingTypes types, String name) {
         String base = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_").replaceAll("^_+|_+$", "");
         if (base.isEmpty()) {

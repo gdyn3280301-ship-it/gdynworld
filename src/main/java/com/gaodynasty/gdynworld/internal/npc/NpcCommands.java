@@ -1,8 +1,8 @@
 package com.gaodynasty.gdynworld.internal.npc;
 
+import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
 import com.gaodynasty.gdynworld.internal.network.NpcCommandPayload;
 import com.gaodynasty.gdynworld.internal.npc.task.MoveTask;
-import com.gaodynasty.gdynworld.internal.network.DigOrderPayload;
 import com.gaodynasty.gdynworld.internal.npc.task.DigOrder;
 import com.gaodynasty.gdynworld.internal.npc.task.DigTask;
 import com.gaodynasty.gdynworld.internal.npc.task.WorkSites;
@@ -10,7 +10,6 @@ import com.gaodynasty.gdynworld.internal.npc.task.WorkSite;
 import com.gaodynasty.gdynworld.internal.npc.task.BuildOrder;
 import com.gaodynasty.gdynworld.internal.npc.task.BuildTask;
 import com.gaodynasty.gdynworld.internal.npc.task.QuickBuild;
-import com.gaodynasty.gdynworld.internal.network.BuildOrderPayload;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.BlockItem;
@@ -36,132 +35,95 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Server side of player orders. Orders become tasks, the same thing jobs will become.
+ * 服务器一方的玩家指令，指令成为任务，任务也会变成同样的事情。
  * <p>
- * Validation: the NPCs must exist in the player's dimension and be within command range.
- * TODO: once factions exist, also require the NPC to belong to the player's faction.
+ * 验证：NPC必须存在于玩家的维度，并且在指令范围内。TODO:一旦派系存在，则要求 NPC也属于玩家的派系。
  */
 public final class NpcCommands {
     public static final double COMMAND_RANGE = 512.0;
-    /** Spacing between NPCs when a group is sent to one point. */
+    /** 在一个点发送一个组时，在NPC之间进行间距。 */
     private static final double FORMATION_SPACING = 1.4;
 
     private NpcCommands() {}
 
-    /** Largest dig order (blocks in the box). */
+    /** 最大的挖掘顺序 (盒子中的块). */
     public static final int MAX_DIG_VOLUME = 4096;
 
-    public static List<GdynNpc> commandable(ServerPlayer player, List<Integer> ids) {
-        ServerLevel level = player.serverLevel();
+    /** 每个玩家「接下来的命令」（客户端在每个命令前用 OrderModePayload 告诉；规则脚本可以改）。 */
+    private static final Map<java.util.UUID, com.gaodynasty.gdynworld.api.script.Command> COMMANDS = new HashMap<>();
+
+    public static void setCommand(ServerPlayer player, com.gaodynasty.gdynworld.api.script.Command command) {
+        COMMANDS.put(player.getUUID(), com.gaodynasty.gdynworld.internal.script.ScriptRuntime.prepareCommand(command));
+    }
+
+    /** 这个玩家现在的命令（入队方式、修饰、批次）。 */
+    public static com.gaodynasty.gdynworld.api.script.Command command(ServerPlayer player) {
+        return COMMANDS.getOrDefault(player.getUUID(), com.gaodynasty.gdynworld.api.script.Command.player(player.getUUID(),
+                com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE, java.util.Set.of(), 0));
+    }
+
+    /** 排队（队尾或队首），不是替换。 */
+    public static boolean queued(ServerPlayer player) {
+        return command(player).enqueue() != com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE;
+    }
+
+    /** 给 NPC 一个命令：这个玩家现在是排队模式就排到队尾，否则替换当前的。所有命令都走这里，所以都能排队。 */
+    public static void order(ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task) {
+        order(player, npc, task, null);
+    }
+
+    /** 同上，{@code where} 是这一步排队时在地图上画在哪（比如挖掘框的第一块）。 */
+    public static void order(ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task,
+                             @org.jetbrains.annotations.Nullable BlockPos where) {
+        npc.markTask(task, command(player).modifiers());   // 客户端按修饰画目标点样式
+        switch (command(player).enqueue()) {   // 三种入队方式共用这一个入口
+            case APPEND -> npc.queueByBody(task, where);   // 按身体部位排：和前面的不冲突就马上做
+            case FRONT -> npc.queueFront(task);
+            default -> npc.setTask(task);
+        }
+    }
+
+    /** 指令范围内活着的这些 NPC（不管是哪一方的；能不能用由调用的人按 {@code Use} 判断）。 */
+    public static List<GdynNpc> inRange(ServerPlayer player, List<Integer> ids) {
         List<GdynNpc> npcs = new ArrayList<>();
         for (int id : ids) {
-            Entity entity = level.getEntity(id);
-            if (entity instanceof GdynNpc npc && npc.isAlive() && npc.distanceToSqr(player) < COMMAND_RANGE * COMMAND_RANGE) {
+            if (player.serverLevel().getEntity(id) instanceof GdynNpc npc && npc.isAlive()
+                    && npc.distanceToSqr(player) < COMMAND_RANGE * COMMAND_RANGE) {
                 npcs.add(npc);
             }
         }
         return npcs;
     }
 
-    /**
-     * Dig order: the blocks (a box, or the vein connected to a block) become one shared dig site
-     * ({@link DigOrder}, registered in {@link WorkSites}); each NPC takes a {@link DigTask} on it.
-     * Must be within command range and not too big.
-     */
-    public static void dig(DigOrderPayload payload, IPayloadContext context) {
-        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) {
-            return;
-        }
-        List<GdynNpc> npcs = commandable(player, payload.npcIds());
-        if (npcs.isEmpty() || Vec3.atCenterOf(payload.from()).distanceTo(player.position()) > COMMAND_RANGE) {
-            return;
-        }
+    public static List<GdynNpc> commandable(ServerPlayer player, List<Integer> ids) {
         ServerLevel level = player.serverLevel();
-        List<BlockPos> blocks = new ArrayList<>();
-        switch (payload.mode()) {
-            case BOX -> {
-                BoundingBox box = BoundingBox.fromCorners(payload.from(), payload.to());
-                long volume = (long) box.getXSpan() * box.getYSpan() * box.getZSpan();
-                if (volume > MAX_DIG_VOLUME) {
-                    player.displayClientMessage(Component.translatable("message.gdynworld.dig_too_big", MAX_DIG_VOLUME), true);
-                    return;
-                }
-                for (BlockPos pos : BlockPos.betweenClosed(payload.from(), payload.to())) {
-                    if (level.isLoaded(pos) && DigOrder.breakable(level, pos)) {
-                        blocks.add(pos.immutable());
-                    }
-                }
-            }
-            case VEIN -> {
-                if (level.isLoaded(payload.from())) {
-                    blocks.addAll(Veins.collect(level, payload.from(), Veins.MAX_BLOCKS));
-                }
+        List<GdynNpc> npcs = new ArrayList<>();
+        for (int id : ids) {
+            Entity entity = level.getEntity(id);
+            if (entity instanceof GdynNpc npc && npc.isAlive() && npc.distanceToSqr(player) < COMMAND_RANGE * COMMAND_RANGE
+                    && canCommand(player, npc)) {
+                npcs.add(npc);
             }
         }
-        if (blocks.isEmpty()) {
-            return;
+        if (npcs.isEmpty() && !ids.isEmpty()) {
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "fail.gdynworld.no_commandable");
         }
-        DigOrder order = new DigOrder(level, blocks);
-        WorkSites.get(level).add(order);
-        npcs.forEach(npc -> npc.setTask(new DigTask(order)));
+        return npcs;
     }
 
-    /**
-     * Quick build with plain blocks (wall / floor-bridge / single). Uses the requested block, or the
-     * block item the selected NPCs carry most of. Only empty cells are targeted.
-     */
-    public static void build(BuildOrderPayload payload, IPayloadContext context) {
-        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) {
-            return;
+    /** 能不能指挥这个 NPC：OP 都能；无主的谁都能；否则要和它同一方（同阵营，或者没阵营时是它的主人）。 */
+    public static boolean canCommand(ServerPlayer player, GdynNpc npc) {
+        if (npc.disobeying()) {
+            return false;   // 临时不听令：谁都下不了命令（队列保留，恢复后接着做）
         }
-        List<GdynNpc> npcs = commandable(player, payload.npcIds());
-        if (npcs.isEmpty() || Vec3.atCenterOf(payload.from()).distanceTo(player.position()) > COMMAND_RANGE) {
-            return;
+        if (player.hasPermissions(2)) {
+            return true;
         }
-        BlockItem material = material(payload.material(), npcs);
-        if (material == null) {
-            player.displayClientMessage(Component.translatable("message.gdynworld.build_no_material"), true);
-            return;
-        }
-        ServerLevel level = player.serverLevel();
-        BlockState state = material.getBlock().defaultBlockState();
-        Map<BlockPos, BlockState> targets = new LinkedHashMap<>();
-        for (BlockPos pos : QuickBuild.cells(payload.shape(), payload.from(), payload.to(), payload.height())) {
-            if (level.isLoaded(pos) && level.getBlockState(pos).canBeReplaced()) {
-                targets.put(pos, state);
-            }
-        }
-        if (targets.isEmpty()) {
-            return;
-        }
-        BuildOrder order = new BuildOrder(level, targets);
-        WorkSites.get(level).add(order);
-        npcs.forEach(npc -> npc.setTask(new BuildTask(order)));
+        String key = npc.ownerKey();
+        return key.isEmpty() || key.equals(com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server).ownerKey(player.getUUID()));
     }
 
-    /** The requested block item, or the one these NPCs carry most of; null if none. */
-    @org.jetbrains.annotations.Nullable
-    private static BlockItem material(String requested, List<GdynNpc> npcs) {
-        if (!requested.isEmpty()) {
-            ResourceLocation id = ResourceLocation.tryParse(requested);
-            if (id != null && BuiltInRegistries.ITEM.get(id) instanceof BlockItem item) {
-                return item;
-            }
-        }
-        Map<Item, Integer> counts = new HashMap<>();
-        for (GdynNpc npc : npcs) {
-            for (int i = 0; i < npc.backpack().getSlots(); i++) {
-                ItemStack stack = npc.backpack().getStackInSlot(i);
-                if (stack.getItem() instanceof BlockItem) {
-                    counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
-                }
-            }
-        }
-        return counts.entrySet().stream().max(Map.Entry.comparingByValue())
-                .map(e -> (BlockItem) e.getKey()).orElse(null);
-    }
-
-    /** Join selected NPCs to an existing dig site, or cancel a site. */
+    /** 加入已有的挖掘地点或取消网站。 */
     public static void digSite(DigSitePayload payload, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) {
             return;
@@ -172,11 +134,7 @@ public final class NpcCommands {
             return;
         }
         switch (payload.action()) {
-            case JOIN -> commandable(player, payload.npcIds()).forEach(npc -> {
-                if (npc.currentTask() == null || npc.currentTask().workSite() != site) {
-                    npc.setTask(site.newTask());
-                }
-            });
+            case JOIN -> TaskManager.orderJoin(player, commandable(player, payload.npcIds()), (com.gaodynasty.gdynworld.internal.npc.task.Task) site, null);
             case CANCEL -> sites.cancel(payload.siteId());
         }
     }
@@ -191,73 +149,30 @@ public final class NpcCommands {
         }
 
         switch (payload.kind()) {
-            case MOVE -> {
-                Vec3 target = payload.target();
-                if (target.distanceToSqr(player.position()) > COMMAND_RANGE * COMMAND_RANGE) {
-                    return;
-                }
-                move(npcs, target, payload.queued(), com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
-            }
-            case CLEAR_MOVE -> {
-                Vec3 target = payload.target();
-                if (target.distanceToSqr(player.position()) > COMMAND_RANGE * COMMAND_RANGE) {
-                    return;
-                }
-                move(npcs, target, payload.queued(), com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE);
-            }
             case STOP -> npcs.forEach(npc -> npc.setTask(null));
-            case HOLD -> npcs.forEach(npc -> order(npc, new com.gaodynasty.gdynworld.internal.npc.task.HoldTask(), payload.queued()));
-            case ATTACK -> {
-                if (player.serverLevel().getEntity(payload.entity()) instanceof net.minecraft.world.entity.LivingEntity target
-                        && target.isAlive() && target.distanceToSqr(player) < COMMAND_RANGE * COMMAND_RANGE) {
-                    npcs.forEach(npc -> {
-                        if (npc != target) {
-                            order(npc, new com.gaodynasty.gdynworld.internal.npc.task.AttackTask(target, false), payload.queued());
-                        }
-                    });
+            case UNQUEUE -> npcs.forEach(GdynNpc::removeLastQueued);
+            case SKIP -> npcs.forEach(GdynNpc::skipCurrent);
+            case PATROL_LOOP -> npcs.forEach(npc -> {
+                // 把现在的路线（当前任务 + 排队的）变成一圈巡逻。
+                List<Vec3> points = new ArrayList<>();
+                points.add(npc.position());
+                for (var t : npc.plannedTasks()) {
+                    if (t.displayTarget() != null) {
+                        points.add(Vec3.atBottomCenterOf(t.displayTarget()));
+                    }
                 }
-            }
-            case ATTACK_MOVE -> {
-                Vec3 target = payload.target();
-                if (target.distanceToSqr(player.position()) <= COMMAND_RANGE * COMMAND_RANGE) {
-                    npcs.forEach(npc -> order(npc, new com.gaodynasty.gdynworld.internal.npc.task.AttackMoveTask(target), payload.queued()));
+                if (points.size() < 2) {
+                    npc.fail("fail.gdynworld.patrol_no_route");
+                    return;
                 }
+                npc.setTask(new com.gaodynasty.gdynworld.internal.npc.task.PatrolTask(points));
+            });
+            // 听令开关（H）：有一个没在听令就全部听令，否则全部解除。不排队，马上生效。
+            case OBEY -> {
+                boolean on = npcs.stream().anyMatch(npc -> !npc.obeying());
+                npcs.forEach(npc -> npc.setObeying(on));
             }
         }
     }
 
-    /**
-     * Sends a group to one point, spread over a square grid so they don't fight for the same
-     * block. Closer NPCs take the spots nearer the target.
-     */
-    private static void move(List<GdynNpc> npcs, Vec3 target, boolean queued, com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy policy) {
-        npcs.sort(Comparator.comparingDouble(npc -> npc.distanceToSqr(target)));
-        List<Vec3> spots = formation(target, npcs.size());
-        for (int i = 0; i < npcs.size(); i++) {
-            order(npcs.get(i), new MoveTask(spots.get(i), policy), queued);
-        }
-    }
-
-    /** An order replaces what the NPC is doing, or (Shift) waits in its queue. */
-    private static void order(GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task, boolean queued) {
-        if (queued) {
-            npc.queueTask(task);
-        } else {
-            npc.setTask(task);
-        }
-    }
-
-    /** Grid offsets around the target, nearest first. */
-    private static List<Vec3> formation(Vec3 center, int count) {
-        List<Vec3> spots = new ArrayList<>(count);
-        int side = (int) Math.ceil(Math.sqrt(count));
-        double start = -(side - 1) / 2.0;
-        for (int row = 0; row < side; row++) {
-            for (int col = 0; col < side; col++) {
-                spots.add(center.add((start + col) * FORMATION_SPACING, 0.0, (start + row) * FORMATION_SPACING));
-            }
-        }
-        spots.sort(Comparator.comparingDouble(p -> p.distanceToSqr(center)));
-        return spots.subList(0, count);
-    }
 }

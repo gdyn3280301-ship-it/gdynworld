@@ -11,13 +11,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 /**
- * NPC spyglass.
+ * NPC间谍镜。
  * <ul>
- *   <li>Worn on the head or held: looking at an NPC shows its status panel.</li>
- *   <li>Held + right-click on an NPC: enter its point of view ("peek mode"); Shift leaves.</li>
+ * <li> Worn在头部或被扣：看NPC显示其状态面板。</li>
+ * <li>Hold + right-click on a NPC:输入其视角 ("peek mode"); Shift leaves.</li>
  * </ul>
- * Wearable through vanilla {@link Equipable}, so it goes in the helmet slot like any head item.
- * Everything here is visual, so the work happens on the client.
+ * 通过原版 {@link Equipable} 装备到头盔槽，行为与其他头部物品相同。这里的视觉效果在客户端处理。
  */
 public class NpcSpyglassItem extends Item implements Equipable {
     public NpcSpyglassItem(Properties properties) {

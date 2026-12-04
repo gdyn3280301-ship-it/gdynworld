@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:slime_ball" },
+    { "item": "minecraft:wheat" },
+    { "item": "minecraft:sugar" }
+  ],
+  "result": { "id": "lordera_vanilla:slime_cake", "count": 1 }
+}

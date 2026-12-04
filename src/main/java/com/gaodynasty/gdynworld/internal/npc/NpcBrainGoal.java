@@ -6,8 +6,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import java.util.EnumSet;
 
 /**
- * The single custom goal: runs the NPC's current {@link NpcTask}. All NPC behaviour beyond
- * vanilla basics (swimming, looking around) goes through tasks, so this stays tiny.
+ * 单个定制目标：运行 NPC当前的 {@link NpcTask}. 所有 NPC行为超出 原版基础 (游泳，周围看) 通过任务，所以这保持小。
  */
 public class NpcBrainGoal extends Goal {
     private final GdynNpc npc;
@@ -19,12 +18,12 @@ public class NpcBrainGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        return npc.currentTask() != null;
+        return npc.currentTask() != null || npc.hasConcurrent();
     }
 
     @Override
     public boolean canContinueToUse() {
-        return npc.currentTask() != null;
+        return canUse();
     }
 
     @Override
@@ -34,10 +33,7 @@ public class NpcBrainGoal extends Goal {
 
     @Override
     public void tick() {
-        NpcTask task = npc.currentTask();
-        if (task != null && task.tick(npc)) {
-            npc.finishTask(task);
-        }
+        npc.tickTasks();   // 仲裁身体部位、推进并发项和主任务（出错统一清理）
         npc.refreshTaskTarget();
     }
 }

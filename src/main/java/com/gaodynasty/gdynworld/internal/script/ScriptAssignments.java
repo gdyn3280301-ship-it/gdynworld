@@ -14,7 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Scripts attached to building types (saved with the world; every building of a type runs them). */
+/** 保存挂到建筑类型上的脚本。同类型的每座建筑都会运行这些脚本，配置随世界存档。 */
 public final class ScriptAssignments extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_script_assignments";
 
@@ -50,12 +50,15 @@ public final class ScriptAssignments extends SavedData {
         return byType.getOrDefault(typeId, List.of());
     }
 
-    public void set(ResourceLocation typeId, List<String> names) {
-        if (names.isEmpty()) {
-            byType.remove(typeId);
-        } else {
-            byType.put(typeId, List.copyOf(names));
+    /** 首次注册建筑类型时设默认脚本，保留存档中已有的挂载选择。 */
+    public void setDefault(ResourceLocation typeId, String name) {
+        if (!byType.containsKey(typeId)) {
+            set(typeId, List.of(name));
         }
+    }
+
+    public void set(ResourceLocation typeId, List<String> names) {
+        byType.put(typeId, List.copyOf(names));
         setDirty();
     }
 }

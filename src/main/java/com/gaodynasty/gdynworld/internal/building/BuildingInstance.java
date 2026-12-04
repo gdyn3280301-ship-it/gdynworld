@@ -11,9 +11,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * One building in the world. It exists from the moment it is declared (placed); how much of it is
- * actually standing is its {@link #completeness()} (0..1), recomputed from the real blocks.
- * Buildings are plain data owned by the {@link BuildingManager}, independent of any NPC.
+ * 世界上一个建筑物。它自被宣布 (放置) 的时刻起存在。它实际上在站立的数量是其{@link #completeness()} (0..1),从实际块中重新计算。建筑物是单纯的数据，
+ * 属于{@link BuildingManager},独立于任何NPC.
  */
 public final class BuildingInstance implements com.gaodynasty.gdynworld.internal.api.InventoryHolder {
     private final UUID id;
@@ -21,21 +20,42 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
     private final BlockPos origin;
     private final Rotation rotation;
     @Nullable
-    private final UUID owner;
+    private UUID owner;
     private BoundingBox bounds;
     private float completeness;
-    /** Game time of the last building progress (or of the declaration); -1 = not known yet. */
+    /** 最后的建筑工程进展时间 (或声明); -1 =尚未知晓。 */
     long lastProgress = -1;
-    /** Game time it stopped working after having worked; -1 while working or never activated. */
+    /** 建筑曾运作后停止运作时的世界时间。当前在运作或从未激活时为 −1。 */
     long brokenSince = -1;
-    /** Set the first time the building is 100% complete; only then does it ever work. */
+    /** 设置第一次建筑物100%完工。 */
     private boolean activated;
 
-    /** The building's own inventory (the same interface as an NPC backpack); sized by its type. */
+    /** 建筑物自己的物品栏 (与 NPC背包相同的接口);按其类型进行尺寸。 */
     private final Storage storage = new Storage();
-    /** NPCs living inside, as saved entity data (no entities while inside). */
+    /** 在内部生活的NPC,作为保存的实体数据 (在内部没有实体). */
     private final java.util.List<CompoundTag> residents = new java.util.ArrayList<>();
-    /** Called when stored data changes (set by the manager, so it saves). */
+    /** 自定义资源的库存（Res.custom，比如研究点），存档。 */
+    private final java.util.Map<String, Long> custom = new java.util.HashMap<>();
+
+    /** 挂在这座建筑上的脚本（带持久 ID、参数、状态）。 */
+    private final com.gaodynasty.gdynworld.internal.script.AttachmentList attachments = new com.gaodynasty.gdynworld.internal.script.AttachmentList();
+
+    public com.gaodynasty.gdynworld.internal.script.AttachmentList attachments() {
+        return attachments;
+    }
+
+    public long customStock(String id) {
+        return custom.getOrDefault(id, 0L);
+    }
+
+    public void setCustomStock(String id, long amount) {
+        if (amount <= 0) {
+            custom.remove(id);
+        } else {
+            custom.put(id, amount);
+        }
+    }
+    /** 在存储数据变化时调用 (由管理者设置，因此保存). */
     Runnable onChange = () -> {};
 
     private final class Storage extends net.neoforged.neoforge.items.ItemStackHandler {
@@ -48,7 +68,7 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
             onChange.run();
         }
 
-        /** Grows/shrinks to {@code size}; returns what no longer fits. */
+        /** Grows/shrinks至 {@code size};返回不再合适的东西。 */
         java.util.List<net.minecraft.world.item.ItemStack> resize(int size) {
             java.util.List<net.minecraft.world.item.ItemStack> overflow = new java.util.ArrayList<>();
             if (size == stacks.size()) {
@@ -69,16 +89,31 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         }
     }
 
+    /** 它所在的维度( 由其管理器设置); null 在此之前。 */
+    @org.jetbrains.annotations.Nullable
+    transient net.minecraft.server.level.ServerLevel level;
+
+    /** 它所在的维度（还没加入管理器时是 null）。 */
+    @org.jetbrains.annotations.Nullable
+    public net.minecraft.server.level.ServerLevel level() {
+        return level;
+    }
+
+    /** 最后向客户发送的互动ID (当它们改变时重新发送). */
+    transient java.util.List<InteractionInfo> sentInteractions = java.util.List.of();
+
+    /** 其存储：其蓝图的容器，实时读取(见 {@link BuildingStorage})。 */
     @Override
     public net.neoforged.neoforge.items.IItemHandlerModifiable inventory() {
-        return storage;
+        return level != null ? BuildingStorage.of(level, this) : new net.neoforged.neoforge.items.ItemStackHandler(0);
     }
 
+    /** 与{@link #inventory()}相同。 */
     public net.neoforged.neoforge.items.IItemHandlerModifiable storage() {
-        return storage;
+        return inventory();
     }
 
-    /** Matches the storage to the type; returns items that no longer fit (to drop). */
+    /** 旧存储器在建筑物本身里保存了物品：它们出来 (返回它们，然后清除它). */
     java.util.List<net.minecraft.world.item.ItemStack> resizeStorage(int size) {
         return storage.resize(size);
     }
@@ -87,7 +122,7 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         return residents;
     }
 
-    /** Once activated, a damaged building keeps working down to this completeness. TODO: config. */
+    /** 建筑激活后即使受损，也会运作到完成度降至该阈值。TODO：将阈值移入配置。 */
     public static final float FUNCTIONAL_THRESHOLD = 0.75F;
 
     public BuildingInstance(UUID id, ResourceLocation typeId, BlockPos origin, Rotation rotation, @Nullable UUID owner,
@@ -122,6 +157,37 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         return owner;
     }
 
+    /** 已完成的升级（稳定 ID，存档）。 */
+    private final java.util.Set<String> upgrades = new java.util.LinkedHashSet<>();
+    /** 正在施工的结构升级（施工完成算完成）。 */
+    @org.jetbrains.annotations.Nullable
+    String pendingUpgrade;
+
+    public boolean hasUpgrade(String id) {
+        return upgrades.contains(id);
+    }
+
+    public java.util.Set<String> upgrades() {
+        return java.util.Collections.unmodifiableSet(upgrades);
+    }
+
+    @org.jetbrains.annotations.Nullable
+    public String pendingUpgrade() {
+        return pendingUpgrade;
+    }
+
+    void completeUpgrade(String id) {
+        upgrades.add(id);
+        if (id.equals(pendingUpgrade)) {
+            pendingUpgrade = null;
+        }
+    }
+
+    /** 换主人（占领）。阵营另外用 {@link #setFactionOverride} 设。 */
+    public void setOwner(@Nullable UUID owner) {
+        this.owner = owner;
+    }
+
     public BoundingBox bounds() {
         return bounds;
     }
@@ -134,7 +200,7 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         return activated;
     }
 
-    /** Being taken down: the record goes away once nothing of it is left (cancelling keeps it). */
+    /** 被取消：一旦没有任何东西留下，记录就会消失 (取消会保留它). */
     private boolean demolishing;
 
     public boolean demolishing() {
@@ -148,12 +214,12 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         }
     }
 
-    /** Whether the building works now: it was completed once, and isn't too damaged. */
+    /** 建筑是否现在工作：它曾经完成一次，并没有太多损坏。 */
     public boolean functional() {
         return activated && completeness >= FUNCTIONAL_THRESHOLD;
     }
 
-    /** Returns true if the value changed noticeably (worth syncing). */
+    /** 数值变化足够显著、需要同步时返回 true。 */
     boolean setCompleteness(float value) {
         boolean changed = Math.abs(value - completeness) >= 0.005F;
         completeness = value;
@@ -168,8 +234,39 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         this.bounds = bounds;
     }
 
+    /** 单独指定的阵营（OP 改阵营），null 表示跟随主人。 */
+    @org.jetbrains.annotations.Nullable
+    private net.minecraft.world.item.DyeColor factionOverride;
+
+    public void setFactionOverride(@org.jetbrains.annotations.Nullable net.minecraft.world.item.DyeColor color) {
+        this.factionOverride = color;
+    }
+
+    @org.jetbrains.annotations.Nullable
+    public net.minecraft.world.item.DyeColor factionOverride() {
+        return factionOverride;
+    }
+
+    /** 所属阵营：单独指定的，否则主人的；都没有就是 null。 */
+    @org.jetbrains.annotations.Nullable
+    public net.minecraft.world.item.DyeColor faction(com.gaodynasty.gdynworld.internal.faction.Factions factions) {
+        return factionOverride != null ? factionOverride : factions.of(owner);
+    }
+
+    /** 归属键（领地、仓库归属用）："f:颜色"，没阵营是 "p:主人"；无主且没指定阵营是 null。 */
+    @org.jetbrains.annotations.Nullable
+    public String ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions factions) {
+        if (factionOverride != null) {
+            return "f:" + factionOverride.getName();
+        }
+        return owner != null ? factions.ownerKey(owner) : null;
+    }
+
     CompoundTag save(net.minecraft.core.HolderLookup.Provider registries) {
         CompoundTag tag = new CompoundTag();
+        if (factionOverride != null) {
+            tag.putString("Faction", factionOverride.getName());
+        }
         tag.putUUID("Id", id);
         tag.putString("Type", typeId.toString());
         tag.put("Origin", NbtUtils.writeBlockPos(origin));
@@ -187,6 +284,16 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
         list.addAll(residents);
         tag.put("Residents", list);
+        CompoundTag customTag = new CompoundTag();
+        custom.forEach(customTag::putLong);
+        tag.put("Custom", customTag);
+        net.minecraft.nbt.ListTag ups = new net.minecraft.nbt.ListTag();
+        upgrades.forEach(u -> ups.add(net.minecraft.nbt.StringTag.valueOf(u)));
+        tag.put("Upgrades", ups);
+        if (pendingUpgrade != null) {
+            tag.putString("PendingUpgrade", pendingUpgrade);
+        }
+        tag.put("Scripts", attachments.save());
         return tag;
     }
 
@@ -198,6 +305,11 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
                 Rotation.values()[Math.floorMod(tag.getInt("Rotation"), 4)], tag.hasUUID("Owner") ? tag.getUUID("Owner") : null,
                 bounds, tag.getFloat("Completeness"));
         building.activated = tag.getBoolean("Activated");
+        net.minecraft.nbt.ListTag ups = tag.getList("Upgrades", net.minecraft.nbt.Tag.TAG_STRING);
+        for (int i = 0; i < ups.size(); i++) {
+            building.upgrades.add(ups.getString(i));
+        }
+        building.pendingUpgrade = tag.contains("PendingUpgrade") ? tag.getString("PendingUpgrade") : null;
         building.demolishing = tag.getBoolean("Demolishing");
         building.lastProgress = tag.contains("LastProgress") ? tag.getLong("LastProgress") : -1;
         building.brokenSince = tag.contains("BrokenSince") ? tag.getLong("BrokenSince") : -1;
@@ -208,6 +320,14 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         for (int i = 0; i < list.size(); i++) {
             building.residents.add(list.getCompound(i));
         }
+        if (tag.contains("Faction")) {
+            building.factionOverride = net.minecraft.world.item.DyeColor.byName(tag.getString("Faction"), null);
+        }
+        CompoundTag customTag = tag.getCompound("Custom");
+        for (String k : customTag.getAllKeys()) {
+            building.custom.put(k, customTag.getLong(k));
+        }
+        building.attachments.load(tag.getCompound("Scripts"));
         return building;
     }
 }

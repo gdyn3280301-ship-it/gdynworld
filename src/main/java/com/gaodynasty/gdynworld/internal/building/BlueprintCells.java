@@ -17,12 +17,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A blueprint as a plain list of non-air blocks (template-relative), shared by server and client:
- * the client uses it for ghost blocks and material lists, the server for build sites. Placement
- * goes through the same vanilla transform as {@link Blueprints}.
+ * 一个 蓝图作为空气方块的简单列表 (模板相关),由服务器和客户端共享：客户端使用它用于鬼方块和材料列表，服务器用于构建网站。放置通过相同的 原版转换 {@link Blueprints}.
  */
 public final class BlueprintCells {
-    /** Biggest blueprint sent to clients. */
+    /** 向客户发送的最大的蓝图。 */
     public static final int MAX_CELLS = 32768;
 
     public record Cell(BlockPos pos, BlockState state) {
@@ -35,8 +33,7 @@ public final class BlueprintCells {
     private BlueprintCells() {}
 
     /**
-     * The second half of a two-block block (upper door half, bed head, tall plant top): it comes
-     * with its first half (vanilla's {@code setPlacedBy} places it), so it is never built or paid for on its own.
+     * 跨两格方块的第二部分，例如门上半部、床头和高大植物顶部。原版 {@code setPlacedBy} 会随第一部分放置它，因此建造时无需分别放置或扣除材料。
      */
     public static boolean isSecondary(BlockState state) {
         if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF)) {
@@ -66,7 +63,7 @@ public final class BlueprintCells {
         return cells;
     }
 
-    /** World positions and (rotated) states of the blueprint placed at origin with rotation. */
+    /** 世界立场和(轮换的)蓝图的原型是轮流的。 */
     public static Map<BlockPos, BlockState> placed(List<Cell> cells, BlockPos origin, Rotation rotation) {
         StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rotation).setMirror(Mirror.NONE);
         Map<BlockPos, BlockState> out = new LinkedHashMap<>();

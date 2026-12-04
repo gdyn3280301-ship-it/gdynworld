@@ -1,0 +1,13 @@
+{
+  "effect.CombatForestry.FellTree": "一键伐木",
+  "fail.lordera_combat.forestry.no_trees": "附近没有可伐的树木。",
+  "fail.lordera_combat.forestry.no_access": "找不到通往剩余树木的站位。",
+  "stat.lordera_combat.hunger": "饱食度",
+  "stat.lordera_combat.morale": "士气",
+  "stat.lordera_combat.level": "等级",
+  "stat.lordera_combat.energy": "精力",
+  "stat.lordera_combat.xp": "经验值",
+  "stat.lordera_combat.comfort": "舒适度",
+  "param.ResidentialRest.comfort": "舒适度",
+  "building.lordera_combat.dirt_house": "泥土屋"
+}

@@ -9,8 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * What the client knows about work sites (dig/build) in its dimension, filled by
- * {@link WorkSites.SyncPayload}. Plain data, no client-only classes.
+ * 客户知道的 工地 (dig/build) 在它的尺寸，填写的 {@link WorkSites.SyncPayload}. 简单的数据，没有客户类。
  */
 public final class ClientWorkSites {
     private static volatile List<WorkSites.SyncPayload.Site> sites = List.of();
@@ -22,7 +21,7 @@ public final class ClientWorkSites {
         return sites;
     }
 
-    /** The site this block belongs to, or null. */
+    /** 方块属于的地点，或 null. */
     @Nullable
     public static WorkSites.SyncPayload.Site siteAt(BlockPos pos) {
         return byBlock.get(pos);

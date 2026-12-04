@@ -17,8 +17,7 @@ import net.minecraft.sounds.SoundEvents;
 import java.util.List;
 
 /**
- * Building window of control mode: every building type players may place. Click one to place it
- * (preview follows the cursor; see {@link ControlBuild}).
+ * 建筑控制模式窗口：每个建筑类型的播放器都可以放置。点击一个来放置它 (预览遵循线程表。参见{@link ControlBuild}).
  */
 final class BuildingsPanel implements ControlWindow {
     private static final int WIDTH = 150;
@@ -27,6 +26,8 @@ final class BuildingsPanel implements ControlWindow {
     private static final int INSET = 2;
 
     private final UiWindow window;
+    /** 列表滚过的像素（滚轮）。 */
+    private int scroll;
 
     BuildingsPanel(int screenWidth, int screenHeight) {
         window = new UiWindow("buildings", Component.translatable("gui." + GdynWorld.MOD_ID + ".window.buildings"),
@@ -39,8 +40,27 @@ final class BuildingsPanel implements ControlWindow {
         return window;
     }
 
-    private static List<BuildingType> types() {
+    /** 用途筛选（null = 全部）。 */
+    private static String purpose;
+
+    private static List<BuildingType> placeable() {
         return ClientBuildings.types().stream().filter(t -> t.category().placeableByPlayers()).toList();
+    }
+
+    private static List<BuildingType> types() {
+        return placeable().stream().filter(t -> purpose == null || purpose.equals(t.purpose())).toList();
+    }
+
+    /** 点筛选行：在「全部」和现有的用途之间轮换。 */
+    private static void nextPurpose() {
+        List<String> all = placeable().stream().map(BuildingType::purpose).distinct().sorted().toList();
+        int i = purpose == null ? -1 : all.indexOf(purpose);
+        purpose = i + 1 < all.size() ? all.get(i + 1) : null;
+    }
+
+    private static Component purposeName(String p) {
+        return p == null ? Component.translatable("gui." + GdynWorld.MOD_ID + ".building_purpose.all")
+                : Component.translatableWithFallback("building_purpose." + GdynWorld.MOD_ID + "." + p, p);
     }
 
     @Override
@@ -53,15 +73,27 @@ final class BuildingsPanel implements ControlWindow {
         int x = window.contentX() + INSET, y = window.contentY() + INSET;
         int w = window.contentWidth() - INSET * 2, h = window.contentHeight() - INSET * 2;
         UiDraw.sunken(g, x, y, w, h, UiTheme.WELL, 1.0F);
+        // 第一行：用途筛选
+        boolean filterHot = mouseX >= x + 2 && mouseX < x + w - 2 && mouseY >= y + 2 && mouseY < y + ROW;
+        UiDraw.button(g, x + 2, y + 2, w - 4, ROW - 2, filterHot ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON_DARK, false);
+        Component filterText = Component.translatable("gui." + GdynWorld.MOD_ID + ".building_purpose.filter", purposeName(purpose));
+        g.drawString(font, font.plainSubstrByWidth(filterText.getString(), w - 12), x + 6, y + 6, UiTheme.TEXT_SUBTLE, false);
+        y += ROW;
+        h -= ROW;
         List<BuildingType> types = types();
         if (types.isEmpty()) {
             g.drawString(font, Component.translatable("gui." + GdynWorld.MOD_ID + ".window.no_buildings"), x + 5, y + 6, UiTheme.TEXT_SUBTLE, false);
             return;
         }
+        int maxScroll = Math.max(0, types.size() * ROW + 2 - h);
+        scroll = Math.max(0, Math.min(scroll, maxScroll));
         g.enableScissor(x + 1, y + 1, x + w - 1, y + h - 1);
         for (int i = 0; i < types.size(); i++) {
             BuildingType type = types.get(i);
-            int ry = y + 2 + i * ROW;
+            int ry = y + 2 + i * ROW - scroll;
+            if (ry + ROW < y || ry > y + h) {
+                continue;   // 看不见的行不画
+            }
             boolean active = ControlBuild.placing != null && ControlBuild.placing.id().equals(type.id());
             boolean hover = mouseX >= x + 2 && mouseX < x + w - 2 && mouseY >= ry && mouseY < ry + ROW - 2;
             int body = active ? UiTheme.ACCENT : hover ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON;
@@ -72,6 +104,19 @@ final class BuildingsPanel implements ControlWindow {
             g.drawString(font, size, x + w - 6 - font.width(size), ry + 4, UiTheme.TEXT_SUBTLE, false);
         }
         g.disableScissor();
+        if (maxScroll > 0) {   // 右边一道细滚动条
+            int barH = Math.max(8, h * h / (types.size() * ROW + 2));
+            int by = y + (h - barH) * scroll / maxScroll;
+            g.fill(x + w - 3, by, x + w - 1, by + barH, UiTheme.BUTTON_LIGHT);
+        }
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        if (window.isOpen()) {
+            scroll -= (int) Math.signum(amount) * ROW;   // 一格一行，画的时候夹到范围里
+        }
+        return true;
     }
 
     @Override
@@ -84,9 +129,18 @@ final class BuildingsPanel implements ControlWindow {
         }
         int x = window.contentX() + INSET, y = window.contentY() + INSET;
         int w = window.contentWidth() - INSET * 2;
+        if (mx >= x + 2 && mx < x + w - 2 && my >= y + 2 && my < y + ROW) {
+            nextPurpose();
+            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            return true;
+        }
+        y += ROW;
         List<BuildingType> types = types();
         for (int i = 0; i < types.size(); i++) {
-            int ry = y + 2 + i * ROW;
+            int ry = y + 2 + i * ROW - scroll;
+            if (my < y || my > window.contentY() + window.contentHeight()) {
+                break;
+            }
             if (mx >= x + 2 && mx < x + w - 2 && my >= ry && my < ry + ROW - 2) {
                 ControlBuild.beginPlacing(types.get(i));
                 Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));

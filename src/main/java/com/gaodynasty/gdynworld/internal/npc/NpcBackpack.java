@@ -9,11 +9,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * NPC backpack. A plain NeoForge {@code IItemHandler}, which is the unified inventory interface
- * shared with buildings later; hoppers, pipes and other mods can use it through the entity
- * item-handler capability. Stacks keep all their data (durability, enchantments, components).
+ * NPC 背包使用标准 NeoForge {@code IItemHandler}，与建筑共用物品栏接口。漏斗、管道和其他模组可通过实体的物品处理能力访问。物品堆保留耐久度、附魔和组件等数据。
  * <p>
- * Unlike {@link ItemStackHandler#setSize}, {@link #resize} keeps the items.
+ * 与{@link ItemStackHandler#setSize}不同，{@link #resize}保留物品。
  */
 public class NpcBackpack extends ItemStackHandler {
     private final Runnable onChange;
@@ -24,10 +22,9 @@ public class NpcBackpack extends ItemStackHandler {
     }
 
     /**
-     * Changes the number of slots, keeping items. Items from removed slots move into free
-     * slots where possible.
+     * 移动到免费的机场，尽可能。
      *
-     * @return stacks that no longer fit (the caller decides what to do with them)
+     * @return 不再适合的堆栈(由呼叫者决定如何处理)
      */
     public List<ItemStack> resize(int newSize) {
         NonNullList<ItemStack> old = stacks;
@@ -49,7 +46,7 @@ public class NpcBackpack extends ItemStackHandler {
         return overflow;
     }
 
-    /** Inserts as much as possible, stacking onto existing stacks first. Returns what didn't fit. */
+    /** 尽量插入，先堆叠到已有的堆栈上。 返回不符合的。 */
     public ItemStack insert(ItemStack stack) {
         return ItemHandlerHelper.insertItemStacked(this, stack, false);
     }
@@ -64,7 +61,7 @@ public class NpcBackpack extends ItemStackHandler {
         return used;
     }
 
-    /** Removes and returns all contents. */
+    /** 删除和返回所有内容。 */
     public List<ItemStack> takeAll() {
         List<ItemStack> all = new ArrayList<>();
         for (int i = 0; i < stacks.size(); i++) {

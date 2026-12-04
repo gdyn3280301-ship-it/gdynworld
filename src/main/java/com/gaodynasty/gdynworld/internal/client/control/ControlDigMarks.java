@@ -1,54 +1,46 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
-import com.gaodynasty.gdynworld.internal.npc.task.Veins;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.UUID;
 
 /**
- * Client-side, transient dig marks (what the cursor is about to do). Ordered sites themselves come
- * from the server ({@code ClientWorkSites}), so they vanish exactly when the real site ends.
+ * 挖掘输入的客户端状态（光标下的方块、正在拖的框、光标下的工地）。只是数据：怎么画由内置客户端脚本 core:BasicCommands 决定。
+ * 提交后的工地来自服务端同步（{@code ClientWorkSites}），工地结束时自然消失。
  */
 public final class ControlDigMarks {
-    /** Block under the cursor in dig mode. */
+    /** 挖掘模式下光标下的方块。 */
     @Nullable
     static BlockPos hovered;
-    /** Box being dragged. */
+    /** 正在拖的框。 */
     @Nullable
     static BoundingBox dragging;
-    /** Vein that a chain-mine click would take. */
-    static List<BlockPos> vein = List.of();
-    /** Dig site under the cursor (highlighted; right-click joins, destroy+right-click cancels). */
+    /** 光标下的挖掘工地（高亮；Ctrl 左键加入，Ctrl+Shift 右键取消）。 */
     @Nullable
     static UUID hoveredSite;
-
-    @Nullable
-    private static BlockPos veinFor;
 
     private ControlDigMarks() {}
 
     static void clearTransient() {
         hovered = null;
         dragging = null;
-        vein = List.of();
-        veinFor = null;
         hoveredSite = null;
     }
 
-    /** Vein preview for a block, recomputed only when the block changes. */
-    static void previewVein(@Nullable BlockPos start) {
-        if (start == null) {
-            vein = List.of();
-            veinFor = null;
-            return;
-        }
-        if (!start.equals(veinFor) && Minecraft.getInstance().level != null) {
-            vein = Veins.collect(Minecraft.getInstance().level, start, Veins.MAX_BLOCKS);
-            veinFor = start;
-        }
+    @Nullable
+    public static BlockPos hovered() {
+        return hovered;
+    }
+
+    @Nullable
+    public static BoundingBox dragging() {
+        return dragging;
+    }
+
+    @Nullable
+    public static UUID hoveredSite() {
+        return hoveredSite;
     }
 }

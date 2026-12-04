@@ -1,0 +1,13 @@
+{
+  "effect.CombatForestry.FellTree": "Fell Nearby Trees",
+  "fail.lordera_combat.forestry.no_trees": "There are no suitable trees nearby.",
+  "fail.lordera_combat.forestry.no_access": "There is no reachable position for the remaining trees.",
+  "stat.lordera_combat.hunger": "Food",
+  "stat.lordera_combat.morale": "Morale",
+  "stat.lordera_combat.level": "Level",
+  "stat.lordera_combat.energy": "Energy",
+  "stat.lordera_combat.xp": "Experience",
+  "stat.lordera_combat.comfort": "Comfort",
+  "param.ResidentialRest.comfort": "Comfort",
+  "building.lordera_combat.dirt_house": "Dirt House"
+}

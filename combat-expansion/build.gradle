@@ -1,0 +1,15 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.gaodynasty.lordera'
+version = '0.1.0'
+
+tasks.named('jar', Jar) {
+    manifest.attributes('Implementation-Version': project.version.toString())
+}
+
+tasks.register('stageCombinedMod', Copy) {
+    from(tasks.named('jar', Jar).flatMap { it.archiveFile })
+    into(layout.projectDirectory.dir('../vanilla-expansion/run/combined/mods'))
+}

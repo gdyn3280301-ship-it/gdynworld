@@ -8,8 +8,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Map;
 
 /**
- * Client lookup of script text: the scripts' lang files (sent by the server) in the player's
- * language, then English, then the game's own lang files, then the fallback.
+ * 客户端搜索脚本文本：脚本的lang文件 (由服务器发送) 在玩家的语言，然后是英语，然后是游戏的lang文件，然后是 fallback.
  */
 public final class ScriptText {
     private ScriptText() {}
@@ -19,21 +18,32 @@ public final class ScriptText {
         return raw != null ? Component.literal(raw) : Component.translatableWithFallback(key, fallback);
     }
 
-    /** Name of a skill ("Script.effectId"). */
+    /** 技能名称 ("Script.effectId"). */
     public static Component skillName(String key) {
         int dot = key.indexOf('.');
         String id = dot >= 0 ? key.substring(dot + 1) : key;
         return get("effect." + key, id);
     }
 
-    /** Description of a skill, or null if the scripts give none. */
+    /** 返回技能说明。脚本未提供说明时返回 null。 */
     @Nullable
     public static Component skillDescription(String key) {
         String raw = lookup("effect." + key + ".desc");
         return raw != null ? Component.literal(raw) : null;
     }
 
-    /** Name of a script (falls back to its class name). */
+    /** 建筑交互菜单项的名字：交互名（脚本语言表优先），按职位分开的接上「：职位名 人数」。 */
+    public static Component interaction(com.gaodynasty.gdynworld.internal.building.InteractionInfo info) {
+        String key = com.gaodynasty.gdynworld.internal.building.Interactions.langKey(info.id());
+        String base = key.substring(key.lastIndexOf('.') + 1);
+        Component name = get(key, base);
+        if (info.label().isEmpty()) {
+            return name;
+        }
+        return Component.empty().append(name).append("：").append(get(info.label(), info.label())).append(" " + info.detail());
+    }
+
+    /** 一个脚本的名称 (回归于其类名字). */
     public static Component scriptName(String name) {
         return get("script." + name, name);
     }

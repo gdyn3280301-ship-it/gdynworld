@@ -14,9 +14,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Chain ("vein") selection: every block of the same kind connected to the start block, including
- * diagonal neighbours (ore veins and tree trunks are often only diagonally connected). Used by the
- * server for the dig order and by the client for the preview, so both agree.
+ * 链 ("矿脉") 选择：每个同类的块连接到起点方块，包括对角邻居 (或矿脉和树干通常只连接于对角). 服务器用于挖掘顺序和客户端用于预览，所以双方都同意。
  */
 public final class Veins {
     public static final int MAX_BLOCKS = 256;

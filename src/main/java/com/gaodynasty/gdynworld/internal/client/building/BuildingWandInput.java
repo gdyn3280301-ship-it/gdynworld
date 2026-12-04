@@ -26,15 +26,14 @@ import org.lwjgl.glfw.GLFW;
 import java.util.List;
 
 /**
- * Turns mouse input into building-wand actions while the wand is held (and no screen is open).
- * Vanilla's attack / use / pick-block are cancelled for the wand, so it never breaks or uses
- * anything. Targets are picked up to {@link #REACH} blocks away.
+ * 将鼠标输入在握着法杖时转换为建筑物宽的动作(而屏幕没有打开)。 Vanilla 的攻击 / 使用 / pick- block 取消用于法杖，因此它从不中断或使用任何东西。
+ * 目标被拾到 {@link #REACH} 方块。
  *
  * <pre>
- * Any mode:  Shift+Right = wand window · Side button (forward) = next mode · Middle = pick building
- * SELECT:    Left = corner 1 · Right = corner 2 · Ctrl+Left = clear · Ctrl+Scroll = grow/shrink toward you look
- * PLACE:     Right = place · Left / Ctrl+Left = next / previous building · Ctrl+Scroll = rotate · Shift+Scroll = up/down
- * EDIT:      Right or Middle = pick the building to edit · Ctrl+Left = drop it · edit actions in the window
+ * 任意模式：Shift + 右键打开法杖窗口，鼠标前进侧键切换到下一模式，中键选取建筑。
+ * 选择模式：左键取角点一，右键取角点二，Ctrl + 左键清除，Ctrl + 滚轮沿视线方向扩大或缩小。
+ * 放置模式：右键放置，左键选下一个建筑，Ctrl + 左键选上一个，Ctrl + 滚轮旋转，Shift + 滚轮升降。
+ * 编辑模式：右键或中键选中建筑，Ctrl + 左键取消选择，在法杖窗口内执行编辑操作。
  * </pre>
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
@@ -47,7 +46,7 @@ public final class BuildingWandInput {
         PacketDistributor.sendToServer(payload);
     }
 
-    /** Block under the crosshair within {@link #REACH}, or null. */
+    /** 返回准星指向且在 {@link #REACH} 范围内的方块，没有目标时返回 null。 */
     @Nullable
     static BlockHitResult target() {
         Minecraft mc = Minecraft.getInstance();
@@ -58,7 +57,7 @@ public final class BuildingWandInput {
         return hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK ? block : null;
     }
 
-    /** Where a building would be placed for this hit (before the height offset). */
+    /** 在此次撞击时将放置建筑物 (高度抵消之前). */
     static BlockPos placeOrigin(BlockHitResult hit) {
         Minecraft mc = Minecraft.getInstance();
         BlockPos clicked = hit.getBlockPos();
@@ -134,7 +133,7 @@ public final class BuildingWandInput {
         send(new WandActionPayload(Action.SELECT_TYPE, types.get(next).id().toString(), 0));
     }
 
-    /** Side button (forward / mouse 5) cycles the mode. */
+    /** 侧键 (前进/鼠标5) 循环模式。 */
     @SubscribeEvent
     static void onMouseButton(InputEvent.MouseButton.Pre event) {
         if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_5 || event.getAction() != GLFW.GLFW_PRESS || !active()) {
@@ -145,13 +144,13 @@ public final class BuildingWandInput {
         event.setCanceled(true);
     }
 
-    /** Ctrl/Shift + scroll: grow/shrink the selection, or rotate / raise the placement. */
+    /** Ctrl/Shift +滚动：grow/shrink选择，或旋转/升级放置。 */
     @SubscribeEvent
     static void onScroll(InputEvent.MouseScrollingEvent event) {
         if (!active() || !(Screen.hasControlDown() || Screen.hasShiftDown())) {
             return;
         }
-        event.setCanceled(true); // don't change the hotbar slot
+        event.setCanceled(true); // 不要改变热巴插位
         int step = event.getScrollDeltaY() > 0 ? 1 : -1;
         WandState s = BuildingWand.state(BuildingWandClient.heldWand());
         switch (s.mode()) {

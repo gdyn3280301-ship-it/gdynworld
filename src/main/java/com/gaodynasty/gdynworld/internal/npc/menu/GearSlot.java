@@ -13,9 +13,7 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * An equipment slot (armor or hand) with the same rules as the player's own armor slots:
- * only items that can be equipped there, one at a time, Curse of Binding respected, and
- * vanilla's empty-slot outline icons.
+ * 一个装备槽位(armor或手),其规则与玩家自己的装甲槽位相同：只有可以在那里装备的物品，一次一个，捆绑的诅咒被尊重，以及原版的空槽位大纲图标。
  */
 public class GearSlot extends Slot {
     private final EquipmentSlot type;

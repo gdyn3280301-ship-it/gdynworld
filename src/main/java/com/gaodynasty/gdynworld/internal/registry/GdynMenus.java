@@ -11,7 +11,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public final class GdynMenus {
     public static final DeferredRegister<MenuType<?>> REGISTER = DeferredRegister.create(Registries.MENU, GdynWorld.MOD_ID);
 
-    /** Control mode with unit views open: player inventory + any number of NPCs. */
+    /** 控制模式，开放的单元视图：玩家物品栏+任何数量的NPC. */
     public static final DeferredHolder<MenuType<?>, MenuType<ControlMenu>> CONTROL = REGISTER.register("control",
             () -> IMenuTypeExtension.create(ControlMenu::new));
 

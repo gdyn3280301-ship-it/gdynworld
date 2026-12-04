@@ -18,9 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Server side of unit views: opens the {@link ControlMenu} with the requested NPCs, and every tick
- * drops NPCs that can no longer be viewed (died, unloaded, out of range, backpack resized) by
- * reopening the menu without them.
+ * 单位视图的服务器侧：用请求的NPC打开{@link ControlMenu},每个tick通过重新打开菜单而不再能够查看的NPC(死亡，卸下，超出范围，背包调整大小)。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class NpcViews {
@@ -55,7 +53,7 @@ public final class NpcViews {
         open(player, npcs, buildings);
     }
 
-    /** Opens the control menu with these NPCs and buildings, or goes back to the plain inventory if there are none. */
+    /** 为指定的 NPC 和建筑打开控制菜单。列表都为空时，回到普通玩家物品栏。 */
     static void open(ServerPlayer player, List<GdynNpc> npcs, List<BuildingInstance> buildings) {
         if (npcs.isEmpty() && buildings.isEmpty()) {
             if (player.containerMenu instanceof ControlMenu) {
@@ -64,8 +62,8 @@ public final class NpcViews {
             return;
         }
         if (player.containerMenu instanceof ControlMenu) {
-            // Swap menus without a close packet in between, so the client goes straight from the
-            // old control screen to the new one (no flicker, mouse stays where it is).
+            // 客户直接从
+            // 旧控制屏幕到新屏幕(不闪烁，鼠标留在原处)。
             player.doCloseContainer();
         }
         player.openMenu(new SimpleMenuProvider((id, inventory, p) -> new ControlMenu(id, inventory, npcs, buildings),

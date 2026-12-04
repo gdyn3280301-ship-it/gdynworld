@@ -1,0 +1,316 @@
+package com.gaodynasty.gdynworld.internal.script;
+
+import com.gaodynasty.gdynworld.api.script.After;
+import com.gaodynasty.gdynworld.api.script.Args;
+import com.gaodynasty.gdynworld.api.script.Around;
+import com.gaodynasty.gdynworld.api.script.Before;
+import com.gaodynasty.gdynworld.api.script.Orig;
+import com.gaodynasty.gdynworld.api.script.Replace;
+import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import org.jetbrains.annotations.Nullable;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+/**
+ * NPC 原版回调的钩子。
+ * <ul>
+ *   <li>能挂的回调在这里登记（{@link #register}），每个有一个编号。NPC 实体覆盖这个回调，调 {@link #call}：
+ *       没有钩子时直接走原来的实现（一次判空），有就按优先级走钩子链。</li>
+ *   <li>脚本里写 {@code @Before("hurt")} 等。规则、维度脚本的钩子对所有 NPC（维度：这个维度的）生效，NPC 脚本的只对它挂着的 NPC。</li>
+ *   <li>新的回调按同一个模板加：这里 {@code register} 一行，NPC 实体里覆盖一个方法（见 {@code GdynNpc} 里的现成例子）。</li>
+ * </ul>
+ */
+public final class Hooks {
+    /** 一个能挂钩子的原版回调。 */
+    public record Spec(int id, String name, Class<?>[] params, Class<?> returns) {}
+
+    private static final List<Spec> SPECS = new ArrayList<>();
+
+    private Hooks() {}
+
+    /** 登记一个能挂钩子的回调（NPC 实体的类初始化时调）。 */
+    public static int register(String name, Class<?> returns, Class<?>... params) {
+        Spec s = new Spec(SPECS.size(), name, params, returns);
+        SPECS.add(s);
+        return s.id;
+    }
+
+    public static int count() {
+        return SPECS.size();
+    }
+
+    /** 按名字和参数类型找回调。{@code params} 为空时名字必须唯一。 */
+    @Nullable
+    static Spec find(String name, Class<?>[] params) {
+        Spec found = null;
+        for (Spec s : SPECS) {
+            if (!s.name.equals(name)) {
+                continue;
+            }
+            if (params.length > 0 && !Arrays.equals(params, s.params)) {
+                continue;
+            }
+            if (found != null) {
+                throw new IllegalArgumentException("hook target " + name + " is overloaded; give params = {...}");
+            }
+            found = s;
+        }
+        return found;
+    }
+
+    // ---- 钩子的定义（解析脚本类时得到）----
+
+    enum Op { BEFORE, AFTER, AROUND, REPLACE, REMOVE }
+
+    /** 脚本类里的一个钩子方法。 */
+    /** {@code target} 是原版回调（钩子）；{@code key} 是脚本改写的点（改写）。两者只有一个。 */
+    record Def(Op op, @Nullable Spec target, String key, Method method, int priority) {}
+
+    /** 解析脚本类里挂原版回调的钩子方法（值里不带 # 的）。签名不对直接报错。 */
+    static List<Def> parse(Class<?> cls, Class<?> host) {
+        List<Def> out = new ArrayList<>();
+        for (Method m : cls.getDeclaredMethods()) {
+            Op op;
+            String value;
+            Class<?>[] params;
+            int priority;
+            if (m.getAnnotation(Before.class) instanceof Before a) {
+                op = Op.BEFORE; value = a.value(); params = a.params(); priority = a.priority();
+            } else if (m.getAnnotation(After.class) instanceof After a) {
+                op = Op.AFTER; value = a.value(); params = a.params(); priority = a.priority();
+            } else if (m.getAnnotation(Around.class) instanceof Around a) {
+                op = Op.AROUND; value = a.value(); params = a.params(); priority = a.priority();
+            } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
+                op = Op.REPLACE; value = a.value(); params = a.params(); priority = a.priority();
+            } else {
+                continue;
+            }
+            if (value.contains("#") || value.contains(":")) {
+                continue; // 改写别的脚本（编译期），不在这里
+            }
+            Spec target = find(value, params);
+            if (target == null) {
+                throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): no such hookable callback on NPCs");
+            }
+            check(m, op, target, host);
+            m.setAccessible(true);
+            out.add(new Def(op, target, "", m, priority));
+        }
+        return out;
+    }
+
+    /**
+     * 解析脚本类里改写别的脚本的方法（值里带 # 的，加上 {@code @Remove}）。第一个参数是宿主（改写生效的那个 NPC / 建筑 / 服务器 / 维度）。
+     */
+    static List<Def> parsePatches(Class<?> cls) {
+        List<Def> out = new ArrayList<>();
+        for (Method m : cls.getDeclaredMethods()) {
+            Op op;
+            String value;
+            com.gaodynasty.gdynworld.api.script.At at;
+            int priority;
+            if (m.getAnnotation(Before.class) instanceof Before a) {
+                op = Op.BEFORE; value = a.value(); at = a.at(); priority = a.priority();
+            } else if (m.getAnnotation(After.class) instanceof After a) {
+                op = Op.AFTER; value = a.value(); at = a.at(); priority = a.priority();
+            } else if (m.getAnnotation(Around.class) instanceof Around a) {
+                op = Op.AROUND; value = a.value(); at = a.at(); priority = a.priority();
+            } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
+                op = Op.REPLACE; value = a.value(); at = a.at(); priority = a.priority();
+            } else if (m.getAnnotation(com.gaodynasty.gdynworld.api.script.Remove.class) instanceof com.gaodynasty.gdynworld.api.script.Remove a) {
+                op = Op.REMOVE; value = a.value(); at = a.at(); priority = a.priority();
+            } else {
+                continue;
+            }
+            boolean tree = value.startsWith("tree:");   // 行为树节点包装
+            if (!value.contains("#") && !tree) {
+                continue;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            boolean ok = switch (op) {
+                case BEFORE, REPLACE -> p.length == 2 && p[1] == Args.class;
+                case AFTER -> (p.length == 2 || p.length == 3) && p[1] == Args.class;
+                case AROUND -> p.length == 2 && p[1] == Orig.class;
+                case REMOVE -> p.length <= 1 && (m.getReturnType() == void.class || m.getReturnType() == boolean.class);
+            };
+            if (!ok) {
+                throw new IllegalArgumentException("@" + op + "(\"" + value + "\") on " + m.getName() + ": wrong signature, see the README");
+            }
+            m.setAccessible(true);
+            String key = tree ? value : ScriptRewriter.keyOf(value, at.call(), at.step(), at.ordinal(), op == Op.REMOVE);
+            out.add(new Def(op, null, key, m, priority));
+        }
+        return out;
+    }
+
+    private static void check(Method m, Op op, Spec t, Class<?> host) {
+        Class<?>[] p = m.getParameterTypes();
+        boolean ok = p.length >= 2 && (p[0].isAssignableFrom(GdynNpc.class));
+        boolean isVoid = t.returns == void.class;
+        switch (op) {
+            case BEFORE -> ok &= p.length == 2 && p[1] == Args.class;
+            case AFTER -> ok &= isVoid ? p.length == 2 && p[1] == Args.class
+                    : p.length == 3 && p[1] == Args.class && box(p[2]) == box(t.returns) && box(m.getReturnType()) == box(t.returns);
+            case AROUND -> ok &= p.length == 2 && p[1] == Orig.class && (isVoid || box(m.getReturnType()) == box(t.returns));
+            case REPLACE -> ok &= p.length == 2 && p[1] == Args.class && (isVoid || box(m.getReturnType()) == box(t.returns));
+        }
+        if (!ok) {
+            throw new IllegalArgumentException("@" + op + "(\"" + t.name + "\") on " + m.getName() + ": wrong signature, see the README");
+        }
+    }
+
+    private static Class<?> box(Class<?> c) {
+        if (!c.isPrimitive()) {
+            return c;
+        }
+        return c == boolean.class ? Boolean.class : c == int.class ? Integer.class : c == float.class ? Float.class
+                : c == double.class ? Double.class : c == long.class ? Long.class : c == void.class ? Void.class : c;
+    }
+
+    // ---- 钩子链 ----
+
+    /** 一个回调上按优先级排好的钩子（下标 0 是最外层）。 */
+    public static final class Chain {
+        private final Link[] links;
+
+        Chain(Link[] links) {
+            this.links = links;
+        }
+
+        /** {@code @Remove}：最外层（优先级最高）的决定。 */
+        boolean removeDecision(Object owner) {
+            Method m = links[0].def.method();
+            try {
+                Object r = m.getParameterCount() == 0 ? m.invoke(links[0].script) : m.invoke(links[0].script, owner);
+                return m.getReturnType() != boolean.class || (Boolean) r;
+            } catch (ReflectiveOperationException e) {
+                return false;
+            }
+        }
+
+        Object run(int i, Object self, Object[] args, Function<Object[], Object> orig) {
+            if (i == links.length) {
+                return orig.apply(args);
+            }
+            Link l = links[i];
+            try {
+                switch (l.def.op()) {
+                    case BEFORE -> {
+                        Args a = new Args(args);
+                        l.def.method().invoke(l.script, self, a);
+                        return a.cancelled() ? a.result() : run(i + 1, self, a.values(), orig);
+                    }
+                    case AFTER -> {
+                        Object r = run(i + 1, self, args, orig);
+                        if (l.def.method().getParameterCount() == 3) {
+                            return l.def.method().invoke(l.script, self, new Args(args), r);   // 能改返回值
+                        }
+                        l.def.method().invoke(l.script, self, new Args(args));                // void 目标
+                        return r;
+                    }
+                    case AROUND -> {
+                        Args a = new Args(args);
+                        Orig<Object> next = new Orig<>() {
+                            @Override public Object call() { return run(i + 1, self, a.values(), orig); }
+                            @Override public Object call(Object... newArgs) { return run(i + 1, self, newArgs, orig); }
+                            @Override public Args args() { return a; }
+                        };
+                        return l.def.method().invoke(l.script, self, next);
+                    }
+                    default -> {
+                        return l.def.method().invoke(l.script, self, new Args(args));
+                    }
+                }
+            } catch (InvocationTargetException e) {
+                throw e.getCause() instanceof RuntimeException re ? re : new RuntimeException(e.getCause());
+            } catch (IllegalAccessException e) {
+                throw new RuntimeException(e);
+            }
+        }
+    }
+
+    /** 链上一环：哪个钩子、哪个脚本对象，加排序用的键。 */
+    record Link(Def def, Object script, int kindRank, int originRank, int order) {}
+
+    /** 按优先级排好链（外层在前），同一点多个 Replace 只留最外层。脚本改写的点也用它。 */
+    static Chain chainOf(List<Link> links) {
+        links.sort(Comparator.<Link>comparingInt(l -> -l.kindRank).thenComparingInt(l -> -l.originRank)
+                .thenComparingInt(l -> -l.def.priority()).thenComparingInt(Link::order));
+        List<Link> kept = new ArrayList<>();
+        boolean replaced = false;
+        for (Link l : links) {
+            if (l.def.op() == Op.REPLACE) {
+                if (replaced) continue;
+                replaced = true;
+            }
+            kept.add(l);
+        }
+        return new Chain(kept.toArray(new Link[0]));
+    }
+
+    /** NPC 实体的回调里调：有钩子走链，没有走原来的实现。 */
+    @SuppressWarnings("unchecked")
+    public static <R> R call(GdynNpc self, int id, Object[] args, Function<Object[], Object> orig) {
+        Chain c = self.hookChains == null ? null : (Chain) self.hookChains[id];
+        return (R) (c == null ? orig.apply(args) : c.run(0, self, args, orig));
+    }
+
+    /**
+     * 给一个 NPC 建钩子表：规则、维度脚本的钩子加上它自己挂的。按优先级排好；同一个回调上有多个 {@code @Replace}，
+     * 只留最外层（优先级最高）的那个。没有任何钩子时返回 null（NPC 回调就只判一次空）。
+     */
+    @Nullable
+    static Object[] table(List<ScriptHost> hosts) {
+        Map<Integer, List<Link>> per = new HashMap<>();
+        for (ScriptHost h : hosts) {
+            if (h == null) {
+                continue;
+            }
+            for (int order = 0; order < h.attached.size(); order++) {
+                ScriptHost.Attached a = h.attached.get(order);
+                for (Def d : a.type().hookDefs) {
+                    per.computeIfAbsent(d.target().id(), id -> new ArrayList<>())
+                            .add(new Link(d, a.script(), a.type().kind.ordinal(), originRank(a.type().origin), order));
+                }
+            }
+        }
+        if (per.isEmpty()) {
+            return null;
+        }
+        Comparator<Link> outerFirst = Comparator.<Link>comparingInt(l -> -l.kindRank)
+                .thenComparingInt(l -> -l.originRank)
+                .thenComparingInt(l -> -l.def.priority())
+                .thenComparingInt(Link::order);
+        Object[] table = new Object[count()];
+        for (var entry : per.entrySet()) {
+            List<Link> links = entry.getValue();
+            links.sort(outerFirst);
+            boolean replaced = false;
+            List<Link> kept = new ArrayList<>();
+            for (Link l : links) {
+                if (l.def.op() == Op.REPLACE) {
+                    if (replaced) {
+                        continue; // 被更外层的替换覆盖
+                    }
+                    replaced = true;
+                }
+                kept.add(l);
+            }
+            table[entry.getKey()] = new Chain(kept.toArray(new Link[0]));
+        }
+        return table;
+    }
+
+    /** 来源的优先级：外置 &gt; 附属 &gt; 本体。 */
+    static int originRank(String origin) {
+        return origin.equals(ScriptLibrary.SERVER) ? 2 : origin.equals(ScriptLibrary.CORE) ? 0 : 1;
+    }
+}

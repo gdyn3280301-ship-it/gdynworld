@@ -21,9 +21,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * All buildings of one dimension (saved with that dimension). Buildings have their own slow tick
- * here, independent of NPCs: completeness is recomputed a few buildings per second, round-robin;
- * storage follows the type's size; a building that stops working sends its residents out.
+ * 所有具有一个维度的建筑物(带有这个维度的保存 )。 建筑物在这里有它们自己的慢tick,独立于国家规划中心：完整性每秒重算几栋建筑，圆形robin; 存储符合类型大小。停止工作的建筑会让居民离开。
  */
 public final class BuildingManager extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_buildings";
@@ -39,7 +37,16 @@ public final class BuildingManager extends SavedData {
     public static BuildingManager get(ServerLevel level) {
         BuildingManager manager = level.getDataStorage().computeIfAbsent(
                 new SavedData.Factory<>(BuildingManager::new, BuildingManager::load, null), NAME);
-        manager.level = level;
+        if (manager.level != level) {
+            manager.level = level;
+            manager.buildings.values().forEach(b -> {
+                b.level = level;
+                var c = b.bounds().getCenter();
+                // 住户在数据表里也有一行（没有实体），室内也能按列算
+                b.residents().forEach(t -> com.gaodynasty.gdynworld.internal.npc.data.NpcTable.ensureResident(t, b.id(), level.dimension(),
+                        c.getX() + 0.5, c.getY(), c.getZ() + 0.5));
+            });
+        }
         return manager;
     }
 
@@ -57,6 +64,8 @@ public final class BuildingManager extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
+        // 住户的数据以数据表为准：存之前写回住户数据
+        buildings.values().forEach(b -> b.residents().forEach(com.gaodynasty.gdynworld.internal.npc.data.NpcTable::writeResident));
         buildings.values().forEach(b -> list.add(b.save(registries)));
         tag.put("Buildings", list);
         return tag;
@@ -66,7 +75,7 @@ public final class BuildingManager extends SavedData {
         b.onChange = this::changed;
     }
 
-    /** Building data changed (storage, residents): save, and resync. */
+    /** 建筑数据变化 (存储，居民):保存和重新同步。 */
     void changed() {
         setDirty();
         syncDirty = true;
@@ -81,6 +90,7 @@ public final class BuildingManager extends SavedData {
 
     public void add(BuildingInstance building) {
         hook(building);
+        building.level = level;
         buildings.put(building.id(), building);
         changed();
     }
@@ -90,7 +100,7 @@ public final class BuildingManager extends SavedData {
         return buildings.get(id);
     }
 
-    /** The building whose bounds contain this position (smallest if several), or null. */
+    /** 建筑的边界包含这个位置 (最小的如果多个),或 null. */
     @Nullable
     public BuildingInstance at(net.minecraft.core.BlockPos pos) {
         BuildingInstance best = null;
@@ -107,12 +117,12 @@ public final class BuildingManager extends SavedData {
         return best;
     }
 
-    /** Removes every building of a type (when the type is deleted). */
+    /** 删除一类型的每一个建筑物 (当该类型被删除时). */
     public void removeType(net.minecraft.resources.ResourceLocation typeId) {
         new ArrayList<>(buildings.values()).stream().filter(b -> b.typeId().equals(typeId)).forEach(b -> remove(b.id()));
     }
 
-    /** Removes a building: residents come out, stored items drop where it stood. */
+    /** 拆除建筑物：居民走出，存储的物品落在它站的地方。 */
     public void remove(UUID id) {
         BuildingInstance b = buildings.remove(id);
         if (b == null) {
@@ -121,11 +131,8 @@ public final class BuildingManager extends SavedData {
         if (level != null) {
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.buildingRemoved(level, b.id());
             Housing.evictAll(level, b);
-            List<ItemStack> items = new ArrayList<>();
-            for (int i = 0; i < b.storage().getSlots(); i++) {
-                items.add(b.storage().getStackInSlot(i));
-            }
-            dropAll(level, b, items);
+            dropAll(level, b, b.resizeStorage(0)); // 只有旧保存物品：真正的容器保存它们的物品
+            BuildingStorage.forget(id);
         }
         changed();
     }
@@ -139,6 +146,14 @@ public final class BuildingManager extends SavedData {
         }
     }
 
+    /** 要尽快复核完整度的建筑（蓝图重载、施工需要最新状态）。 */
+    private final java.util.Set<UUID> urgent = new java.util.LinkedHashSet<>();
+
+    /** 标记这座建筑尽快复核（下一轮先查它）。 */
+    public void recheckSoon(UUID id) {
+        urgent.add(id);
+    }
+
     void tick(ServerLevel level) {
         if (level.getGameTime() % CHECK_INTERVAL != 0) {
             return;
@@ -147,17 +162,28 @@ public final class BuildingManager extends SavedData {
         if (!list.isEmpty()) {
             BuildingTypes types = BuildingTypes.get(level.getServer());
             for (int n = 0; n < Math.min(CHECKS_PER_INTERVAL, list.size()); n++) {
-                cursor = (cursor + 1) % list.size();
-                BuildingInstance b = list.get(cursor);
+                BuildingInstance pick = null;
+                while (pick == null && !urgent.isEmpty()) {   // 蓝图重载、施工要最新状态的先查
+                    UUID u = urgent.iterator().next();
+                    urgent.remove(u);
+                    pick = buildings.get(u);
+                }
+                if (pick == null) {
+                    cursor = (cursor + 1) % list.size();
+                    pick = list.get(cursor);
+                }
+                final BuildingInstance b = pick;
+                BuildingUpgrades.check(level, b);   // 施工中的结构升级：建完了算完成
                 BuildingType type = types.get(b.typeId());
                 if (type == null) {
                     continue;
                 }
-                dropAll(level, b, b.resizeStorage(type.storage()));
+                dropAll(level, b, b.resizeStorage(0)); // 旧存储器：在建筑物内存储的物品出来
                 StructureTemplate template = Blueprints.get(level, type.structure());
                 if (template != null) {
                     float before = b.completeness();
-                    float value = Blueprints.completeness(level, template, b.origin(), b.rotation());
+                    float value = Blueprints.completeness(level, template, b.origin(), b.rotation(),
+                            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.cellScore(level, b));   // 脚本的格位得分（没有就默认）
                     if (value >= 0.0F && (b.lastProgress < 0 || value > before + 0.001F)) {
                         b.lastProgress = level.getGameTime();
                         setDirty();
@@ -178,7 +204,7 @@ public final class BuildingManager extends SavedData {
                     remove(b.id());
                     continue;
                 }
-                // Being demolished: gone once nothing is left; if the dig site was cancelled, it stays.
+                // 被拆除：一旦没有什么留下，就消失了。如果挖掘地点被取消，它就会留下来。
                 if (b.demolishing()) {
                     boolean digging = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).all().stream().anyMatch(s ->
                             s instanceof com.gaodynasty.gdynworld.internal.npc.task.DigOrder d && b.id().equals(d.building()) && !s.isFinished());
@@ -190,8 +216,12 @@ public final class BuildingManager extends SavedData {
                         b.setDemolishing(false);
                     }
                 }
-                // Not working (damaged / unfinished) or over capacity: residents come out.
-                while (!b.residents().isEmpty() && (!b.functional() || b.residents().size() > type.housing())) {
+                // 它所提供的内容 (容器破碎，脚本的状态...) 改变了：客户需要新的菜单。
+                if (!Interactions.available(level, b).equals(b.sentInteractions)) {
+                    syncDirty = true;
+                }
+                // 不能运作（损坏 / 没建完）：住户出来。容量缩小不赶人（已有住户和职位保留，只是不再收新的）。
+                while (!b.residents().isEmpty() && !b.functional()) {
                     Housing.evict(level, b, b.residents().size() - 1);
                 }
             }

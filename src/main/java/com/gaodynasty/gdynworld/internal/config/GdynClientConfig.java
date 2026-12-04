@@ -3,11 +3,10 @@ package com.gaodynasty.gdynworld.internal.config;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * Client settings (config/gdynworld-client.toml), edited from the GdynWorld button in the pause
- * menu. The LLM key stays on this computer: it is never sent to servers or other players.
+ * 客户端设置(config/gdynworld-client.toml),从暂停菜单中的GdynWorld按钮编辑。
  */
 public final class GdynClientConfig {
-    /** How the unit panel shows the basic command buttons (move, stop, dig... and the building commands). */
+    /** 单元面板如何显示基本指令按钮(移动，停止，挖掘。和建筑指令)。 */
     public enum BasicButtons {
         DEFAULT, COMPACT, HIDDEN;
 
@@ -16,59 +15,28 @@ public final class GdynClientConfig {
         }
     }
 
-    /** Request format of the LLM endpoint. */
-    public enum LlmApi {
-        /** OpenAI chat completions (also DeepSeek, Qwen, Ollama, LM Studio...). */
-        OPENAI,
-        ANTHROPIC;
-
-        public LlmApi next() {
-            return values()[(ordinal() + 1) % values().length];
-        }
-    }
-
-    /** How chatty NPCs are: per-NPC cooldown and the minimum gap between LLM requests. */
-    public enum BarkFrequency {
-        LOW(90_000, 6_000), MEDIUM(45_000, 3_000), HIGH(20_000, 1_500);
-
-        public final long npcCooldownMillis;
-        public final long requestGapMillis;
-
-        BarkFrequency(long npcCooldownMillis, long requestGapMillis) {
-            this.npcCooldownMillis = npcCooldownMillis;
-            this.requestGapMillis = requestGapMillis;
-        }
-
-        public BarkFrequency next() {
-            return values()[(ordinal() + 1) % values().length];
-        }
-    }
-
     public static final ModConfigSpec SPEC;
     private static final ModConfigSpec.EnumValue<BasicButtons> BASIC_BUTTONS;
-    private static final ModConfigSpec.BooleanValue LLM_ENABLED;
-    private static final ModConfigSpec.EnumValue<LlmApi> LLM_API;
-    private static final ModConfigSpec.ConfigValue<String> LLM_URL;
-    private static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
-    private static final ModConfigSpec.ConfigValue<String> LLM_KEY;
-    private static final ModConfigSpec.EnumValue<BarkFrequency> BARK_FREQUENCY;
     private static final ModConfigSpec.BooleanValue BARK_BUBBLES;
     private static final ModConfigSpec.BooleanValue BARK_CHAT;
+    private static final ModConfigSpec.BooleanValue SHOW_FPS;
+    private static final ModConfigSpec.IntValue LOD_MEDIUM;
+    private static final ModConfigSpec.IntValue LOD_FAR;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         BASIC_BUTTONS = b.comment("Basic command buttons in the unit panel: DEFAULT (with hotkeys), COMPACT (no hotkey labels), HIDDEN")
                 .defineEnum("basicButtons", BasicButtons.DEFAULT);
         b.push("barks");
-        LLM_ENABLED = b.comment("Let an LLM write NPC lines (otherwise built-in lines are used)").define("llmEnabled", false);
-        LLM_API = b.comment("OPENAI (chat completions; also DeepSeek, Qwen, Ollama...) or ANTHROPIC").defineEnum("llmApi", LlmApi.OPENAI);
-        LLM_URL = b.comment("Endpoint base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1")
-                .define("llmUrl", "https://api.openai.com/v1");
-        LLM_MODEL = b.comment("Model name").define("llmModel", "");
-        LLM_KEY = b.comment("API key (stays on this computer)").define("llmKey", "");
-        BARK_FREQUENCY = b.comment("How often NPCs talk").defineEnum("frequency", BarkFrequency.MEDIUM);
         BARK_BUBBLES = b.comment("Show lines as bubbles above NPCs").define("bubbles", true);
         BARK_CHAT = b.comment("Also log lines in chat").define("chat", false);
+        b.pop();
+        SHOW_FPS = b.comment("Show FPS in the top-left corner of control mode").define("showFps", true);
+        b.push("lod");
+        LOD_MEDIUM = b.comment("NPCs farther than this (blocks, scaled by how big they look on screen) drop the shadow and script animation layers (armor stays until the far tier)")
+                .defineInRange("medium", 48, 4, 512);
+        LOD_FAR = b.comment("NPCs farther than this are not drawn in control mode (faction dots, selection and picking stay)")
+                .defineInRange("far", 96, 8, 1024);
         b.pop();
         SPEC = b.build();
     }
@@ -92,52 +60,20 @@ public final class GdynClientConfig {
         set(BASIC_BUTTONS, value);
     }
 
-    public static boolean llmEnabled() {
-        return get(LLM_ENABLED, false);
+    public static int lodMedium() {
+        return SPEC.isLoaded() ? LOD_MEDIUM.get() : 48;
     }
 
-    public static void setLlmEnabled(boolean value) {
-        set(LLM_ENABLED, value);
+    public static int lodFar() {
+        return SPEC.isLoaded() ? LOD_FAR.get() : 96;
     }
 
-    public static LlmApi llmApi() {
-        return get(LLM_API, LlmApi.OPENAI);
+    public static boolean showFps() {
+        return get(SHOW_FPS, true);
     }
 
-    public static void setLlmApi(LlmApi value) {
-        set(LLM_API, value);
-    }
-
-    public static String llmUrl() {
-        return get(LLM_URL, "");
-    }
-
-    public static void setLlmUrl(String value) {
-        set(LLM_URL, value.trim());
-    }
-
-    public static String llmModel() {
-        return get(LLM_MODEL, "");
-    }
-
-    public static void setLlmModel(String value) {
-        set(LLM_MODEL, value.trim());
-    }
-
-    public static String llmKey() {
-        return get(LLM_KEY, "");
-    }
-
-    public static void setLlmKey(String value) {
-        set(LLM_KEY, value.trim());
-    }
-
-    public static BarkFrequency barkFrequency() {
-        return get(BARK_FREQUENCY, BarkFrequency.MEDIUM);
-    }
-
-    public static void setBarkFrequency(BarkFrequency value) {
-        set(BARK_FREQUENCY, value);
+    public static void setShowFps(boolean value) {
+        set(SHOW_FPS, value);
     }
 
     public static boolean barkBubbles() {

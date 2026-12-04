@@ -3,15 +3,14 @@ package com.gaodynasty.gdynworld.internal.building;
 import java.util.Locale;
 
 /**
- * Who may place a building and whether NPCs build it.
- * Append only: the ordinal is saved and synced.
+ * 谁可以安装一个建筑物，以及NPC是否建造它。仅仅添加：序号保存和同步。
  */
 public enum BuildingCategory {
-    /** Placed by players in control mode; NPCs build it block by block. */
+    /** 由玩家在控制模式中放置。NPC构建它块按方块。 */
     CONSTRUCTIBLE(true, true),
-    /** Only ops place it (with the building wand); NPCs don't build it. */
+    /** 只有运营人员才会把它放在 (建筑法杖); */
     ADMIN(false, false),
-    /** Comes from world generation (e.g. neutral trading posts); NPCs may repair it. */
+    /** 来自世界产业 (e.g.中立贸易点);NPC可以修复它。 */
     NATURAL(false, false);
 
     private final boolean placeableByPlayers;

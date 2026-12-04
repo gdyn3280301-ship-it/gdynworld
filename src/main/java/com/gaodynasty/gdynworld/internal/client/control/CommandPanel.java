@@ -28,14 +28,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
 /**
- * Unit window of control mode (LDLib2 style; move, resize, collapse, close).
+ * 控制模式的单元窗口(LDLib2样式。移动，调整大小，崩溃，关闭)。
  * <ul>
- *   <li>Left well: one NPC → portrait (click = open its detail view), name, level, current
- *       action, stat bars; several → portrait grid with health bars (click one = select just it).</li>
- *   <li>A full-height gap between the two wells that you drag left/right.</li>
- *   <li>Right well: command buttons, reflowed to its width.</li>
+ * <li>左边：一个 NPC →肖像 (点击 = 打开其详细视图),名称，水平，当前行动，统计条。几个 →肖像网与健康条 (点击一个 = 选择它).</li>
+ * <li>你拖拉的两个井间的高度差距 left/right.</li>
+ * <li>右侧：指令按钮，重排到其宽度。</li>
  * </ul>
- * Hovering a portrait outlines that NPC in the world.
+ * 鼠标悬停在头像上时，在世界中勾勒该 NPC 的轮廓。
  */
 final class CommandPanel implements ControlWindow {
     private static final int DEFAULT_WIDTH = 380;
@@ -55,16 +54,18 @@ final class CommandPanel implements ControlWindow {
     private static final int TILE_W = 17;
     private static final int TILE_H = 19;
 
-    /** Width of the command well, remembered for the session. */
+    /** 指令的宽度很好，记得会议。 */
     private static int rightWidth = 6 * BUTTON + 5 * BUTTON_GAP + PADDING * 2;
 
-    /** Left well scroll (pixels) and right well scroll (button rows), with what was laid out last frame. */
+    /** 左井卷轴(像素)和右井卷轴(按键行),上面摆放的是最后一个框。 */
     private int leftScroll;
+    /** 上一帧实测的左栏内容高度（参数、条、职位行都画完才知道）：滚动范围和滚动条都按它算。 */
+    private int leftMeasured;
     private int leftContent;
     private int rightRowScroll;
     private int rightRows;
     private int rightVisibleRows = 1;
-    /** Last drawn well rectangles (x0, y0, x1, y1): hit tests only count inside them. */
+    /** 最后绘制的井直角 (x0, y0, x1, y1):击中测试只在它们内计算。 */
     private final int[] leftWell = new int[4];
     private final int[] rightWell = new int[4];
 
@@ -79,12 +80,13 @@ final class CommandPanel implements ControlWindow {
     }
 
     private final UiWindow window;
-    private final List<CommandButton> commands;
-    /** Commands shown instead while buildings are selected. */
-    private final List<CommandButton> buildingCommands;
+    /** 命令格按钮（选 NPC 时 / 选建筑时）：客户端脚本登记的（{@code ClientUi.command}），版本变了重建。 */
+    private List<CommandButton> commands = List.of();
+    private List<CommandButton> buildingCommands = List.of();
+    private int commandsVersion = -1;
     private final List<Hit> hits = new ArrayList<>();
 
-    /** A building tile (resident -1) or a resident face in the building view. */
+    /** 建筑物的砖瓦(居民-1)或建筑景观中的居民面孔。 */
     private record BHit(int x0, int y0, int x1, int y1, java.util.UUID building, int resident) {
         boolean contains(double mx, double my) {
             return mx >= x0 && mx < x1 && my >= y0 && my < y1;
@@ -92,11 +94,14 @@ final class CommandPanel implements ControlWindow {
     }
 
     private final List<BHit> buildingHits = new ArrayList<>();
+    /** 单个单位 / 建筑的脚本参数（左边属性栏下半部分）。 */
+    private final ParamPanel params = new ParamPanel();
+    /** 这一帧左边内容画到的底边（算滚动用）。 */
+    private int leftBottom;
     private static final java.util.Map<net.minecraft.resources.ResourceLocation, net.minecraft.world.item.ItemStack> ICONS = new java.util.HashMap<>();
 
     static void evictSelected() {
-        ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
-                com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT_ALL, v.id(), 0));
+        ControlSelection.buildingViews().forEach(v -> ControlCommands.leave(v.id(), -1));
     }
 
     static void demolishSelected() {
@@ -104,23 +109,62 @@ final class CommandPanel implements ControlWindow {
                 com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.DEMOLISH, v.id(), 0));
     }
 
-    /** Skill slot hotkey: casts the {@code slot}-th skill shown for the selection (if any unit can). */
-    void castSlot(int slot) {
-        List<SkillGroup> groups = skillGroups(ControlSelection.npcs());
-        if (slot < groups.size() && !groups.get(slot).passive() && groups.get(slot).usable() > 0) {
-            cast(groups.get(slot));
+    /** 技能槽快捷键：为选择(如果任何单位可以)投出显示的{@code slot}-th技能。 */
+    /** 技能键只给能点的技能（被动的不占键）：第 slot 个能点的技能。 */
+    boolean castSlot(int slot) {
+        List<SkillGroup> groups = currentGroups();
+        for (int i = 0; i < groups.size(); i++) {
+            if (keySlot(groups, i) == slot) {
+                cast(groups.get(i));
+                return true;
+            }
         }
+        return false; // 这个键下面没有技能：让这个键去做它别的事
     }
 
+    /** 第 index 个技能用第几个技能键；被动技能返回 -1（不占键）。 */
+    private static int keySlot(List<SkillGroup> groups, int index) {
+        if (groups.get(index).passive()) {
+            return -1;
+        }
+        int slot = 0;
+        for (int i = 0; i < index; i++) {
+            if (!groups.get(i).passive()) {
+                slot++;
+            }
+        }
+        return slot;
+    }
+
+    /** 现在选中的东西的技能：选着建筑就是建筑的，否则是 NPC 的。 */
+    private static List<SkillGroup> currentGroups() {
+        boolean building = ControlSelection.hasBuildings();
+        if (!building && ControlSelection.ids().isEmpty()) {
+            return List.of();
+        }
+        return com.gaodynasty.gdynworld.internal.script.ScriptNet.clientGroups().stream()
+                .filter(group -> group.building() == building)
+                .map(group -> {
+                    var skill = group.skill();
+                    return new SkillGroup(skill.key(), skill.passive() && !skill.manual(), group.totalCount(),
+                            group.readyCount(), skill.usable(), skill.cooldownLeft(), skill.cooldownTotal(),
+                            skill.reason(), skill.costs(), skill.targetType(), skill.range(), skill.color(),
+                            building, skill.modes(), skill.reticle(), skill.selection(), skill.timedCooldown());
+                }).toList();
+    }
+
+    /** 点技能（按钮或快捷键）：要选目标的进入瞄准，否则马上放。都放不了就直接提示原因，不进瞄准。 */
     private static void cast(SkillGroup group) {
-        List<Integer> ids = ControlSelection.ids();
-        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.script.ScriptNet.CastPayload(
-                group.key(), ids.size() > com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH
-                        ? ids.subList(0, com.gaodynasty.gdynworld.internal.script.ScriptNet.MAX_WATCH) : ids));
-        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        if (!group.canCast()) {
+            ControlToasts.local(!group.reason().isEmpty() ? group.reason()
+                    : group.cooldownLeft() > 0 ? "gui.gdynworld.skill.cooling" : "gui.gdynworld.skill.unavailable");
+            return;
+        }
+        ControlTargeting.reticle = group.reticle();
+        ControlTargeting.begin(group.key(), group.target(), group.range(), group.color(), group.byBuildings(), group.modes(), group.selection());
     }
 
-    /** Selected buildings stop being buildings (the blocks stay). */
+    /** 将所选建筑从管理系统移除，保留世界中的方块。 */
     static void abandonSelected() {
         ControlSelection.buildingViews().forEach(v -> ControlCommands.buildingAction(
                 com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.ABANDON, v.id(), 0));
@@ -128,68 +172,60 @@ final class CommandPanel implements ControlWindow {
     }
 
     private List<CommandButton> active() {
+        refreshCommands();
         return ControlSelection.hasBuildings() ? buildingCommands : commands;
+    }
+
+    /** 按脚本登记的命令格按钮重建（脚本改了才重建）。 */
+    private void refreshCommands() {
+        int v = com.gaodynasty.gdynworld.api.script.client.ClientUi.toolsVersion();
+        if (v == commandsVersion) {
+            return;
+        }
+        commandsVersion = v;
+        commands = build(com.gaodynasty.gdynworld.api.script.client.ClientUi.For.UNITS);
+        buildingCommands = build(com.gaodynasty.gdynworld.api.script.client.ClientUi.For.BUILDINGS);
+    }
+
+    private static List<CommandButton> build(com.gaodynasty.gdynworld.api.script.client.ClientUi.For when) {
+        List<CommandButton> out = new ArrayList<>();
+        for (var c : com.gaodynasty.gdynworld.api.script.client.ClientUi.commands(when)) {
+            var action = c.action() != null ? com.gaodynasty.gdynworld.api.script.client.ClientUi.action(c.action()) : null;
+            Runnable press = action != null ? action.run() : c.onClick() != null ? c.onClick() : () -> {};
+            BooleanSupplier on = action != null ? action.on() : c.on() != null ? c.on() : () -> false;
+            java.util.function.Supplier<Component> key = action != null && action.key() != null
+                    ? () -> shortKey(action.key()) : Component::empty;
+            out.add(new CommandButton(0, 0, BUTTON, UiIcons.BY_ID.get(c.icon()), c.label(), key, () -> {
+                try {
+                    press.run();
+                } catch (Throwable ignored) {
+                }
+            }, () -> {
+                try {
+                    return on.getAsBoolean();
+                } catch (Throwable t) {
+                    return false;
+                }
+            }).withItem(c.item()));
+        }
+        return out;
     }
     private final IntConsumer onOpenView;
     private boolean draggingSplitter;
     private double splitterGrab;
     private int splitterStart;
 
-    CommandPanel(int screenWidth, int screenHeight, Runnable onMove, Runnable onStop, Runnable onDig, Runnable onDetail,
-                 IntConsumer onOpenView, BooleanSupplier moveArmed, BooleanSupplier digArmed,
-                 java.util.function.Consumer<java.util.UUID> onOpenBuilding, Runnable onBuildings, BooleanSupplier buildingsOpen) {
+    /** 命令格按钮由客户端脚本登记（{@code ClientUi.command}），绑的界面动作由控制界面登记。 */
+    CommandPanel(int screenWidth, int screenHeight, IntConsumer onOpenView) {
         this.onOpenView = onOpenView;
-        buildingCommands = List.of(
-                new CommandButton(0, 0, BUTTON, UiIcons.INVENTORY,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.building_detail"),
-                        ControlModeKeys.NPC_DETAIL::getTranslatedKeyMessage, () -> {
-                            var views = ControlSelection.buildingViews();
-                            if (!views.isEmpty()) {
-                                onOpenBuilding.accept(views.get(0).id());
-                            }
-                        }, () -> false),
-                new CommandButton(0, 0, BUTTON, UiIcons.UNITS,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.evict_all"),
-                        ControlModeKeys.EVICT_ALL::getTranslatedKeyMessage, CommandPanel::evictSelected, () -> false),
-                new CommandButton(0, 0, BUTTON, UiIcons.DIG,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.demolish"),
-                        ControlModeKeys.DEMOLISH::getTranslatedKeyMessage, CommandPanel::demolishSelected, () -> false),
-                new CommandButton(0, 0, BUTTON, UiIcons.STOP,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.abandon"),
-                        () -> shortKey(ControlModeKeys.ABANDON_BUILDING), CommandPanel::abandonSelected, () -> false));
         int totalHeight = UiWindow.TITLE_HEIGHT + DEFAULT_CONTENT_HEIGHT + UiWindow.BORDER;
         window = new UiWindow("units", Component.empty(),
                 (screenWidth - DEFAULT_WIDTH) / 2, screenHeight - UiToolbar.HEIGHT - GAP_ABOVE_TOOLBAR - totalHeight,
                 DEFAULT_WIDTH, DEFAULT_CONTENT_HEIGHT, true, true, true, true);
         window.clampTo(screenWidth, screenHeight);
-        commands = List.of(
-                new CommandButton(0, 0, BUTTON, UiIcons.MOVE,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.move"),
-                        ControlModeKeys.MOVE::getTranslatedKeyMessage, onMove, moveArmed),
-                new CommandButton(0, 0, BUTTON, UiIcons.STOP,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.stop"),
-                        ControlModeKeys.STOP::getTranslatedKeyMessage, onStop, () -> false),
-                new CommandButton(0, 0, BUTTON, UiIcons.ATTACK,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.attack"),
-                        ControlModeKeys.ATTACK::getTranslatedKeyMessage, ControlAttack::toggle, () -> ControlAttack.armed),
-                new CommandButton(0, 0, BUTTON, UiIcons.HOLD,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.hold"),
-                        ControlModeKeys.HOLD::getTranslatedKeyMessage, ControlCommands::hold, () -> false),
-                new CommandButton(0, 0, BUTTON, UiIcons.DIG,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.dig"),
-                        () -> shortKey(ControlModeKeys.DESTROY_MODIFIER), onDig, digArmed),
-                new CommandButton(0, 0, BUTTON, UiIcons.BUILD,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.build"),
-                        () -> shortKey(ControlModeKeys.BUILD_MODIFIER), ControlBuild::toggleArmed, () -> ControlBuild.armed),
-                new CommandButton(0, 0, BUTTON, UiIcons.BUILDINGS,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.buildings"),
-                        ControlModeKeys.BUILDINGS::getTranslatedKeyMessage, onBuildings, buildingsOpen),
-                new CommandButton(0, 0, BUTTON, UiIcons.DETAIL,
-                        Component.translatable("gui." + GdynWorld.MOD_ID + ".command.detail"),
-                        ControlModeKeys.NPC_DETAIL::getTranslatedKeyMessage, onDetail, () -> false));
     }
 
-    /** Wheel over a well scrolls that well (the one under the mouse). */
+    /** 转过井来，井里卷着一个井(老鼠下面的井), */
     @Override
     public boolean mouseScrolled(double mx, double my, double amount) {
         if (!window.isOpen()) {
@@ -209,7 +245,7 @@ final class CommandPanel implements ControlWindow {
         return window;
     }
 
-    /** Short hotkey label for modifier keys ("Ctrl", "Alt", "Shft"); other keys as bound. */
+    /** 对修改键 ("Ctrl", "Alt", "Shft") 的短快捷键标签。其他键如绑定。 */
     private static Component shortKey(net.minecraft.client.KeyMapping mapping) {
         String s = switch (mapping.getKey().getValue()) {
             case org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_CONTROL, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_CONTROL -> "Ctrl";
@@ -221,10 +257,10 @@ final class CommandPanel implements ControlWindow {
     }
 
     boolean isInteracting() {
-        return window.isInteracting() || draggingSplitter;
+        return window.isInteracting() || draggingSplitter || params.isDragging();
     }
 
-    /** NPC whose portrait is under the cursor, or -1. */
+    /** NPC 图像位于线索下，或 -1. */
     int hoveredNpcId(double mx, double my) {
         if (!window.isOpen()) {
             return -1;
@@ -258,12 +294,14 @@ final class CommandPanel implements ControlWindow {
                 return true;
             }
         }
+        if (inside(leftWell, mx, my) && params.mouseClicked(mx, my, button)) {
+            return true;
+        }
         if (button == 0 && inside(leftWell, mx, my)) {
             for (BHit hit : buildingHits) {
                 if (hit.contains(mx, my)) {
                     if (hit.resident >= 0) {
-                        ControlCommands.buildingAction(com.gaodynasty.gdynworld.internal.building.BuildingActionPayload.Action.EVICT,
-                                hit.building, hit.resident);
+                        ControlCommands.leave(hit.building, hit.resident);
                     } else {
                         ControlSelection.selectBuilding(hit.building);
                     }
@@ -283,7 +321,7 @@ final class CommandPanel implements ControlWindow {
                 if (hit.contains(mx, my) && Minecraft.getInstance().level != null
                         && Minecraft.getInstance().level.getEntity(hit.npcId) instanceof GdynNpc npc) {
                     if (hit.portrait) {
-                        onOpenView.accept(npc.getId()); // big portrait: open this unit's detail view
+                        onOpenView.accept(npc.getId()); // 大肖像：打开这个单元的细节视图
                     } else {
                         ControlSelection.selectOnly(npc);
                     }
@@ -301,6 +339,9 @@ final class CommandPanel implements ControlWindow {
             rightWidth = clampRight(splitterStart - (int) Math.round(mx - splitterGrab));
             return true;
         }
+        if (params.mouseDragged(mx, my)) {
+            return true;
+        }
         return window.mouseDragged(mx, my);
     }
 
@@ -309,7 +350,7 @@ final class CommandPanel implements ControlWindow {
         for (CommandButton b : active()) {
             b.mouseReleased(mx, my, button);
         }
-        boolean was = draggingSplitter;
+        boolean was = draggingSplitter | params.mouseReleased();
         draggingSplitter = false;
         return window.mouseReleased() || was;
     }
@@ -339,7 +380,7 @@ final class CommandPanel implements ControlWindow {
         int sx = splitterX();
         int wellTop = cy + WELL_INSET, wellBottom = cy + ch - WELL_INSET;
 
-        // Two sunken wells side by side; the gap between them is the splitter.
+        // 并排放置两个凹槽，中间的缝隙用作分隔条。
         int leftX = cx + WELL_INSET;
         UiDraw.sunken(g, leftX, wellTop, sx - leftX, wellBottom - wellTop, UiTheme.WELL, 1.0F);
         int rightX = sx + SPLITTER;
@@ -350,22 +391,25 @@ final class CommandPanel implements ControlWindow {
             UiCursor.request(UiCursor.Shape.RESIZE_H);
         }
 
-        // Left well: scrolls in pixels; content is laid out from (top - scroll) and clipped.
+        // 左边：像素卷。内容从 (上方卷) 划出，然后剪切。
         leftWell[0] = leftX + 1;
         leftWell[1] = wellTop + 1;
         leftWell[2] = sx - 1;
         leftWell[3] = wellBottom - 1;
         int wellH = wellBottom - wellTop;
         int areaX = leftX + PADDING;
-        int areaW = sx - PADDING - areaX - 3; // room for the scroll bar
+        int areaW = sx - PADDING - areaX - 3; // 滚动栏的空间
         int cols0 = Math.max(1, areaW / TILE_W);
         leftContent = !selectedBuildings.isEmpty()
                 ? (selectedBuildings.size() == 1 ? PADDING * 2 + PORTRAIT + 2 : tileRows(selectedBuildings.size(), cols0))
                 : npcs.size() <= 1 ? PADDING * 2 + PORTRAIT + 10 : tileRows(npcs.size(), cols0);
+        leftContent = Math.max(leftContent, leftMeasured);   // 用实测高度，不然估算偏小时每帧都把滚动夹回去
         leftScroll = Mth.clamp(leftScroll, 0, Math.max(0, leftContent - wellH));
         int top = wellTop - leftScroll;
         g.enableScissor(leftWell[0], leftWell[1], leftWell[2], leftWell[3]);
         buildingHits.clear();
+        params.clear();
+        leftBottom = Integer.MIN_VALUE;
         if (!selectedBuildings.isEmpty()) {
             if (selectedBuildings.size() == 1) {
                 buildingSingle(g, font, selectedBuildings.get(0), areaX, top, areaW, mouseX, mouseY);
@@ -375,16 +419,19 @@ final class CommandPanel implements ControlWindow {
         } else if (npcs.isEmpty()) {
             Component none = Component.translatable("gui." + GdynWorld.MOD_ID + ".window.no_selection");
             g.drawString(font, none, areaX, wellTop + (wellH - font.lineHeight) / 2 + 1, UiTheme.TEXT_SUBTLE, false);
-        } else if (npcs.size() == 1) {
-            single(g, font, npcs.get(0), areaX, top, areaW);
+        } else if (npcs.size() == 1 && ControlSelection.deadCount() == 0) {
+            single(g, font, npcs.get(0), areaX, top, areaW, mouseX, mouseY);
         } else {
             group(g, font, npcs, areaX, top, areaW, mouseX, mouseY);
         }
         g.disableScissor();
+        leftMeasured = leftBottom != Integer.MIN_VALUE ? leftBottom - top + PADDING : 0;   // 实测内容高度，下一帧用
+        leftContent = Math.max(leftContent, leftMeasured);
         scrollBar(g, leftWell, leftScroll, leftContent);
+        params.drawTooltip(g, font);
 
-        // Right well: commands then skills in a grid, scrolled by whole rows. A button is shown
-        // (and clickable) only if its whole row fits; everything else is hidden.
+        // 在一个网格中，由整个行滚动。
+        // 如果整个行合适，其他的一切都隐藏了。
         int rightEdge = cx + cw - WELL_INSET;
         rightWell[0] = rightX + 1;
         rightWell[1] = wellTop + 1;
@@ -394,7 +441,7 @@ final class CommandPanel implements ControlWindow {
         int cols = Math.max(1, (rightEdge - rightX - PADDING * 2 - 3 + BUTTON_GAP + 2) / (BUTTON + BUTTON_GAP));
         List<CommandButton> shown = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.basicButtons()
                 == com.gaodynasty.gdynworld.internal.config.GdynClientConfig.BasicButtons.HIDDEN ? List.of() : active();
-        List<SkillGroup> groups = !ControlSelection.hasBuildings() && !npcs.isEmpty() ? skillGroups(npcs) : List.of();
+        List<SkillGroup> groups = currentGroups();
         int cells = shown.size() + groups.size();
         rightRows = (cells + cols - 1) / cols;
         rightVisibleRows = Math.max(1, (wellH - (PADDING - 1) * 2 + BUTTON_GAP) / (BUTTON + BUTTON_GAP));
@@ -423,7 +470,7 @@ final class CommandPanel implements ControlWindow {
                 b.render(g, mouseX, mouseY, partialTick);
             } else {
                 SkillGroup group = groups.get(i - shown.size());
-                drawSkill(g, font, group, i - shown.size(), bx, by, mouseX, mouseY);
+                drawSkill(g, font, group, keySlot(groups, i - shown.size()), bx, by, mouseX, mouseY);
                 skillTiles.add(new SkillTile(bx, by, group));
             }
         }
@@ -434,7 +481,7 @@ final class CommandPanel implements ControlWindow {
         return ((count + cols - 1) / cols) * (TILE_H + 2) + PADDING * 2;
     }
 
-    /** A thin bar on the right edge of a well when its content is taller than the well. */
+    /** 在井口右边的薄条，当其含量高于井口时。 */
     private static void scrollBar(GuiGraphics g, int[] well, int scroll, int content) {
         int h = well[3] - well[1];
         if (content <= h || h <= 4) {
@@ -446,11 +493,13 @@ final class CommandPanel implements ControlWindow {
         g.fill(well[2] - 3, y, well[2] - 1, y + barH, UiTheme.BEVEL_LIGHT);
     }
 
-    // ---- skills ----
+    // ---- 技能 ----
 
-    /** One skill across the selected units: how many have it and how many can use it right now. */
-    private record SkillGroup(String key, boolean passive, int total, int usable, int cooldownLeft, int cooldownTotal,
-                              String reason, int mana) {}
+    /** 在选择的单元中，有多少人拥有它，有多少人可以使用它。 */
+    private record SkillGroup(String key, boolean passive, int total, int usable, boolean canCast, int cooldownLeft, int cooldownTotal,
+                              String reason, String costs, com.gaodynasty.gdynworld.api.script.TargetType target, double range,
+                              int color, boolean byBuildings, List<String> modes, String reticle,
+                              net.minecraft.nbt.CompoundTag selection, boolean timedCooldown) {}
 
     private record SkillTile(int x, int y, SkillGroup group) {
         boolean contains(double mx, double my) {
@@ -460,72 +509,38 @@ final class CommandPanel implements ControlWindow {
 
     private final List<SkillTile> skillTiles = new ArrayList<>();
 
-    private static List<SkillGroup> skillGroups(List<GdynNpc> npcs) {
-        java.util.Map<String, int[]> counts = new java.util.LinkedHashMap<>(); // total, usable, minCdLeft, cdTotal, mana, passive
-        java.util.Map<String, String> reasons = new java.util.HashMap<>();
-        var states = com.gaodynasty.gdynworld.internal.script.ScriptNet.clientStates();
-        for (GdynNpc npc : npcs) {
-            var list = states.get(npc.getId());
-            if (list == null) {
-                continue;
-            }
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            for (var s : list) {
-                int[] c = counts.computeIfAbsent(s.key(), k -> new int[] {0, 0, Integer.MAX_VALUE, 0, 0, 0});
-                boolean ready = s.ready() && s.usable();
-                if (seen.add(s.key())) {
-                    c[0]++;
-                    if (ready) {
-                        c[1]++;
-                    }
-                } else if (ready && c[1] < c[0]) {
-                    c[1]++; // a second copy of the skill on the same unit that is ready counts the unit as ready
-                }
-                if (!s.ready() && s.cooldownLeft() < c[2]) {
-                    c[2] = s.cooldownLeft();
-                    c[3] = Math.max(1, s.cooldownTotal());
-                }
-                c[4] = s.mana();
-                c[5] = s.passive() ? 1 : 0;
-                if (!s.usable() && !s.reason().isEmpty()) {
-                    reasons.putIfAbsent(s.key(), s.reason());
-                }
-            }
-        }
-        List<SkillGroup> out = new ArrayList<>();
-        counts.forEach((key, c) -> out.add(new SkillGroup(key, c[5] == 1, c[0], Math.min(c[0], c[1]),
-                c[2] == Integer.MAX_VALUE ? 0 : c[2], c[3], reasons.getOrDefault(key, ""), c[4])));
-        return out;
-    }
-
     private void drawSkill(GuiGraphics g, Font font, SkillGroup s, int slot, int x, int y, int mouseX, int mouseY) {
         boolean hot = mouseX >= x && mouseX < x + BUTTON && mouseY >= y && mouseY < y + BUTTON;
-        boolean available = !s.passive() && s.usable() > 0;
+        boolean available = !s.passive() && s.canCast();
         int body = s.passive() ? UiTheme.WELL_DARK : available ? (hot ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON) : UiTheme.BUTTON_PRESSED;
         UiDraw.button(g, x, y, BUTTON, BUTTON, body, false);
         String name = com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillName(s.key()).getString();
         String label = name.codePointCount(0, name.length()) > 2 ? name.substring(0, name.offsetByCodePoints(0, 2)) : name;
         int color = s.passive() ? 0xFF8BC4FF : available ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE;
         g.drawString(font, label, x + (BUTTON - font.width(label)) / 2, y + 4, color, false);
-        // Cooldown: a dark shade that shrinks as the soonest unit gets ready.
-        if (s.usable() == 0 && s.cooldownLeft() > 0 && s.cooldownTotal() > 0) {
+        // 降温：一个黑暗的阴影随着最快的单位准备而缩小。
+        // 技能自己的颜色：按钮一圈细边；正在瞄准这个技能时整个按钮亮起来。
+        int skillColor = s.color() != 0 ? s.color() : 0xFFB07CFF;
+        boolean aiming = ControlTargeting.mode == ControlTargeting.Mode.SKILL && ControlTargeting.skillKey.equals(s.key());
+        g.renderOutline(x, y, BUTTON, BUTTON, aiming ? skillColor : UiDraw.withAlpha(skillColor, 0.45F));
+        com.gaodynasty.gdynworld.api.script.client.ClientUi.drawPulse(g, s.key(), x, y, BUTTON);   // 客户端脚本触发的按钮动效
+        if (aiming) {
+            g.fill(x + 1, y + 1, x + BUTTON - 1, y + BUTTON - 1, UiDraw.withAlpha(skillColor, 0.25F));
+        }
+        // 冷却（被动技能是离下次触发还有多久）：阴影随时间缩小。
+        if ((s.passive() || !s.canCast()) && s.cooldownLeft() > 0 && s.cooldownTotal() > 0) {
             int h = Math.round((BUTTON - 2) * Math.min(1.0F, s.cooldownLeft() / (float) s.cooldownTotal()));
             g.fill(x + 1, y + BUTTON - 1 - h, x + BUTTON - 1, y + BUTTON - 1, 0x90000000);
         }
-        // Bottom row, one baseline: usable/selected on the left, the slot hotkey on the right.
+        // 底行，一个基线：左边的usable/selected,右边的槽位热钥匙。
         if (s.total() > 1 && !s.passive()) {
             smallText(g, font, s.usable() + "/" + s.total(), x + 2.5F, y + BUTTON - 2.5F, false,
                     available ? 0xFF8BE08B : 0xFFFF6A5F);
         }
         if (!s.passive() && slot < ControlModeKeys.SKILLS.length) {
             String key = ControlModeKeys.SKILLS[slot].getTranslatedKeyMessage().getString();
-            boolean armed = ControlModeKeys.isHeld(ControlModeKeys.SKILL_MODIFIER);
-            if (armed) {
-                // Skill key held: the slot keys light up, usable buttons get a gold frame.
-                g.renderOutline(x, y, BUTTON, BUTTON, available ? 0xFFFFD866 : 0x80FFD866);
-            }
             if (key.length() <= 4) {
-                smallText(g, font, key, x + BUTTON - 2.5F, y + BUTTON - 2.5F, true, armed ? 0xFFFFD866 : UiTheme.TEXT_SUBTLE);
+                smallText(g, font, key, x + BUTTON - 2.5F, y + BUTTON - 2.5F, true, available ? 0xFFFFD866 : UiTheme.TEXT_SUBTLE);
             }
         }
         if (hot) {
@@ -538,14 +553,20 @@ final class CommandPanel implements ControlWindow {
             }
             lines.add(Component.translatable(s.passive() ? "gui.gdynworld.skill.passive" : "gui.gdynworld.skill.active")
                     .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
-            if (s.mana() > 0) {
-                lines.add(Component.translatable("gui.gdynworld.skill.mana", s.mana()).withStyle(net.minecraft.ChatFormatting.BLUE));
+            for (String part : s.costs().isEmpty() ? new String[0] : s.costs().split(";")) {   // 消耗：列的显示名 + 数量
+                String[] kv = part.split("=");
+                var d = com.gaodynasty.gdynworld.internal.npc.data.NpcDataSync.def(kv[0]);
+                Component what = d != null && !d.label().isEmpty() ? Component.translatable(d.label()) : Component.literal(kv[0]);
+                lines.add(Component.translatable("gui.gdynworld.skill.cost", what, kv.length > 1 ? (kv[1].endsWith(".0") ? kv[1].substring(0, kv[1].length() - 2) : kv[1]) : "?")
+                        .withStyle(net.minecraft.ChatFormatting.BLUE));
             }
             if (s.cooldownTotal() > 0 || s.cooldownLeft() > 0) {
-                lines.add(Component.translatable("gui.gdynworld.skill.cooldown_left", String.format("%.1f", s.cooldownLeft() / 20.0F)));
+                lines.add(s.timedCooldown()
+                        ? Component.translatable("gui.gdynworld.skill.cooldown_left", String.format("%.1f", s.cooldownLeft() / 20.0F))
+                        : Component.translatable("gui.gdynworld.skill.cooldown_progress", s.cooldownTotal() - s.cooldownLeft(), s.cooldownTotal()));   // 自定义冷却：写进度
             }
             if (!s.passive() && slot < ControlModeKeys.SKILLS.length) {
-                lines.add(Component.translatable("gui.gdynworld.skill.hotkey", ControlModeKeys.SKILL_MODIFIER.getTranslatedKeyMessage(),
+                lines.add(Component.translatable("gui.gdynworld.skill.hotkey_direct",
                         ControlModeKeys.SKILLS[slot].getTranslatedKeyMessage()).withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
             }
             if (!s.passive()) {
@@ -560,7 +581,7 @@ final class CommandPanel implements ControlWindow {
         }
     }
 
-    /** Half-size text whose bottom sits on {@code bottom}; anchored at its left or right end. */
+    /** 半尺寸的文本，底部位于{@code bottom}上。在左边或右边固定。 */
     private static void smallText(GuiGraphics g, Font font, String text, float x, float bottom, boolean rightAligned, int color) {
         g.pose().pushPose();
         g.pose().translate(x, bottom, 0);
@@ -569,11 +590,11 @@ final class CommandPanel implements ControlWindow {
         g.pose().popPose();
     }
 
-    /** Cast: every selected unit that can use it now does (skills without a target, SC2 style). */
+    /** 演员：现在可以使用的每一个选择的单元都会 (无目标的技能，SC2风格). */
     private boolean clickSkill(double mx, double my) {
         for (SkillTile tile : skillTiles) {
             if (tile.contains(mx, my)) {
-                if (!tile.group().passive() && tile.group().usable() > 0) {
+                if (!tile.group().passive()) {
                     cast(tile.group());
                 }
                 return true;
@@ -597,7 +618,7 @@ final class CommandPanel implements ControlWindow {
                 && my >= window.contentY() && my < window.contentY() + window.contentHeight();
     }
 
-    /** The block a building type is mostly made of, as its icon. */
+    /** 建筑物类型主要由块构成，作为其标志。 */
     private static net.minecraft.world.item.ItemStack icon(net.minecraft.resources.ResourceLocation typeId) {
         return ICONS.computeIfAbsent(typeId, id -> {
             java.util.Map<net.minecraft.world.item.Item, Integer> counts = new java.util.HashMap<>();
@@ -621,7 +642,7 @@ final class CommandPanel implements ControlWindow {
         return !v.activated() ? 0xFFFFB347 : working(v) ? 0xFF8BE08B : 0xFFFF6A5F;
     }
 
-    /** One building: big icon, name, state, completeness bar, residents (click a face = let out). */
+    /** 一个建筑：大图标，名称，状态，完整性条，居民 (点击面孔=放出). */
     private void buildingSingle(GuiGraphics g, Font font, com.gaodynasty.gdynworld.internal.building.ClientBuildings.View v,
                                 int areaX, int wellTop, int areaW, int mouseX, int mouseY) {
         var type = com.gaodynasty.gdynworld.internal.building.ClientBuildings.type(v.typeId());
@@ -663,9 +684,37 @@ final class CommandPanel implements ControlWindow {
                 }
             }
         }
+        // 建筑脚本的自定义条：名字在左，数值在右，条在下面。
+        var extra = com.gaodynasty.gdynworld.internal.script.ScriptNet.clientBuildings().get(v.id());
+        int bottom = top + PORTRAIT + 2;
+        if (extra != null && !extra.bars().isEmpty()) {
+            int by = top + (housing > 0 ? 39 : 27);
+            for (var bar : extra.bars()) {
+                bottom = Math.max(bottom, by + 12);
+                if (by > leftWell[3]) {
+                    by += 13;
+                    continue; // 滚出去了：只算高度
+                }
+                String label = font.plainSubstrByWidth(Component.translatable(bar.label()).getString(), infoW - font.width(bar.text()) - 4);
+                g.drawString(font, label, infoX, by, UiTheme.TEXT_SUBTLE, false);
+                if (!bar.text().isEmpty()) {
+                    g.drawString(font, bar.text(), infoX + infoW - font.width(bar.text()), by, UiTheme.TEXT_SUBTLE, false);
+                }
+                if (bar.color2() != 0) {
+                    gradientBar(g, infoX, by + 9, infoW, 2, bar.progress(), bar.color(), bar.color2());
+                } else {
+                    NpcStatDraw.bar(g, infoX, by + 9, infoW, 2, bar.progress(), bar.color(), 1.0F);
+                }
+                by += 13;
+            }
+        }
+        // 脚本参数：整行宽，放在头像和条下面。
+        List<com.gaodynasty.gdynworld.internal.script.ScriptParams.State> ps = ParamPanel.forBuilding(v.id());
+        leftBottom = ps.isEmpty() ? bottom
+                : params.draw(g, font, ps, -1, v.id(), areaX, bottom + 3, areaW, mouseX, mouseY, leftWell[1], leftWell[3]);
     }
 
-    /** Several buildings: tiles (icon + completeness bar); click one = select just it. */
+    /** 选中多个建筑时显示带图标和完成度条的卡片。点击其中一张时只选中该建筑。 */
     private void buildingGroup(GuiGraphics g, Font font, List<com.gaodynasty.gdynworld.internal.building.ClientBuildings.View> views,
                                int areaX, int wellTop, int areaW, int mouseX, int mouseY) {
         int cols = Math.max(1, areaW / TILE_W);
@@ -674,7 +723,7 @@ final class CommandPanel implements ControlWindow {
             int tx = areaX + (i % cols) * TILE_W;
             int ty = top + (i / cols) * (TILE_H + 2);
             if (ty + TILE_H < leftWell[1] || ty > leftWell[3]) {
-                continue; // scrolled out of view
+                continue; // 滚动出视线
             }
             var v = views.get(i);
             BHit hit = new BHit(tx, ty, tx + TILE_W, ty + TILE_H, v.id(), -1);
@@ -687,36 +736,41 @@ final class CommandPanel implements ControlWindow {
         }
     }
 
-    private void single(GuiGraphics g, Font font, GdynNpc npc, int areaX, int wellTop, int areaW) {
+    private void single(GuiGraphics g, Font font, GdynNpc npc, int areaX, int wellTop, int areaW, int mouseX, int mouseY) {
         int top = wellTop + PADDING;
         UiDraw.sunken(g, areaX - 1, top - 1, PORTRAIT + 2, PORTRAIT + 2, 1.0F);
         PlayerFaceRenderer.draw(g, DefaultPlayerSkin.getDefaultTexture(), areaX, top, PORTRAIT);
         hits.add(new Hit(areaX, top, areaX + PORTRAIT, top + PORTRAIT, npc.getId(), true));
+        sideMark(g, npc, areaX, top);
 
         int infoX = areaX + PORTRAIT + 7;
         int infoW = areaX + areaW - infoX;
         if (infoW < 30) {
             return;
         }
-        Component level = Component.translatable("gui." + GdynWorld.MOD_ID + ".npc.level", npc.npcLevel());
-        int levelW = font.width(level);
-        String name = font.plainSubstrByWidth(npc.getDisplayName().getString(), infoW - levelW - 6);
+        String name = font.plainSubstrByWidth(npc.getDisplayName().getString(), infoW);
         g.drawString(font, name, infoX, top, UiTheme.TEXT, false);
-        g.drawString(font, level, infoX + infoW - levelW, top, UiTheme.TEXT_SUBTLE, false);
 
         int actionColor = npc.activity() == NpcActivity.IDLE ? UiTheme.TEXT_SUBTLE : UiTheme.ACCENT_HOVER;
         g.drawString(font, font.plainSubstrByWidth(actionLine(npc).getString(), infoW), infoX, top + 10, actionColor, false);
 
         int row = top + 18;
-        NpcStatDraw.row(g, font, UiIcons.HEART, infoX, row, infoW, npc.getHealth(), npc.getMaxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
-        NpcStatDraw.row(g, font, UiIcons.FOOD, infoX, row + 7, infoW, npc.hunger(), GdynNpc.MAX_HUNGER, NpcStatDraw.COLOR_HUNGER, 1.0F);
-        NpcStatDraw.row(g, font, UiIcons.MORALE, infoX, row + 14, infoW, npc.morale(), GdynNpc.MAX_MORALE, NpcStatDraw.COLOR_MORALE, 1.0F);
-        NpcStatDraw.row(g, font, UiIcons.MANA, infoX, row + 21, infoW, npc.mana(), GdynNpc.MAX_MANA, NpcStatDraw.COLOR_MANA, 1.0F);
+        // 数值行由脚本面板 lordera:unit_stats 排版（数据向服务端要，见 RuleScript.view）
+        int statH = com.gaodynasty.gdynworld.internal.client.ui.PanelDraw.draw(g, font, "lordera:unit_stats",
+                com.gaodynasty.gdynworld.api.script.ViewTarget.of(npc), infoX, row, infoW, mouseX, mouseY);
+        // 脚本参数：整行宽，放在头像下面。
+        int bottom = Math.max(top + PORTRAIT + 8, row + Math.max(0, statH) + 2);
+        List<com.gaodynasty.gdynworld.internal.script.ScriptParams.State> ps = ParamPanel.forNpc(npc.getId());
+        leftBottom = ps.isEmpty() ? bottom
+                : params.draw(g, font, ps, npc.getId(), null, areaX, bottom + 1, areaW, mouseX, mouseY, leftWell[1], leftWell[3]);
     }
 
-    /** "Idle", or "Moving · 12 blocks left". */
-    private static Component actionLine(GdynNpc npc) {
+    /** "Idle"或"移动12个方块". */
+    static Component actionLine(GdynNpc npc) {
         NpcActivity activity = npc.activity();
+        if (activity == NpcActivity.IDLE && npc.obeying()) {
+            return Component.translatable("gui." + GdynWorld.MOD_ID + ".activity.obeying");
+        }
         BlockPos target = npc.taskTarget();
         if (activity == NpcActivity.MOVING && target != null) {
             double dx = target.getX() + 0.5 - npc.getX();
@@ -737,7 +791,7 @@ final class CommandPanel implements ControlWindow {
             int tx = areaX + (i % cols) * TILE_W;
             int ty = top + (i / cols) * (TILE_H + 2);
             if (ty + TILE_H < leftWell[1] || ty > leftWell[3]) {
-                continue; // scrolled out of view
+                continue; // 滚动出视线
             }
             GdynNpc npc = npcs.get(i);
             Hit hit = new Hit(tx, ty, tx + TILE_W, ty + TILE_H, npc.getId(), false);
@@ -748,8 +802,46 @@ final class CommandPanel implements ControlWindow {
             PlayerFaceRenderer.draw(g, DefaultPlayerSkin.getDefaultTexture(), tx + 1, ty, 14);
             NpcStatDraw.bar(g, tx + 1, ty + 16, 14, 2, NpcStatDraw.healthRatio(npc), NpcStatDraw.COLOR_HEALTH, 1.0F);
             if (npc.activity() != NpcActivity.IDLE) {
-                g.fill(tx + 12, ty, tx + 15, ty + 3, UiTheme.ACCENT_HOVER); // busy mark
+                g.fill(tx + 12, ty, tx + 15, ty + 3, UiTheme.ACCENT_HOVER); // 忙碌的标志
             }
+            sideMark(g, npc, tx + 1, ty);
+        }
+        // 选中后死掉的：灰色格子留在后面（星际 2），重新选择时才清掉。
+        for (int d = 0; d < ControlSelection.deadCount(); d++) {
+            int i = npcs.size() + d;
+            int tx = areaX + (i % cols) * TILE_W;
+            int ty = top + (i / cols) * (TILE_H + 2);
+            if (ty + TILE_H < leftWell[1] || ty > leftWell[3]) {
+                continue;
+            }
+            PlayerFaceRenderer.draw(g, DefaultPlayerSkin.getDefaultTexture(), tx + 1, ty, 14);
+            g.fill(tx + 1, ty, tx + 15, ty + 14, 0xC0302E36);
+            NpcStatDraw.bar(g, tx + 1, ty + 16, 14, 2, 0, NpcStatDraw.COLOR_HEALTH, 1.0F);
+        }
+    }
+
+    /** 渐变色的条：填满的部分从左到右在两种颜色之间渐变（按整条的位置算，所以满格时右端才是第二种颜色）。 */
+    static void gradientBar(GuiGraphics g, int x, int y, int w, int h, float ratio, int from, int to) {
+        g.fill(x, y, x + w, y + h, 0x33FFFFFF);
+        int fill = Math.round(w * Mth.clamp(ratio, 0.0F, 1.0F));
+        for (int i = 0; i < fill; i++) {
+            g.fill(x + i, y, x + i + 1, y + h, UiDraw.lerpColor(w <= 1 ? 0 : i / (float) (w - 1), from, to));
+        }
+    }
+
+    /** 不是自己这一方的单位：头像左上角切掉一个角，涂成它的阵营色（没阵营是灰的）。 */
+    private static void sideMark(GuiGraphics g, GdynNpc npc, int x, int y) {
+        var me = Minecraft.getInstance().player;
+        var mine = me != null ? com.gaodynasty.gdynworld.internal.faction.PlayerInfoSync.factionOf(me.getUUID()) : null;
+        if (npc.faction() == mine) {
+            return; // 同阵营（或者都没阵营）
+        }
+        int c = npc.faction() != null ? 0xFF000000 | com.gaodynasty.gdynworld.internal.faction.Factions.rgb(npc.faction()) : 0xFF8E8E93;
+        // 左上角的直角三角形（两条直角边贴着头像的上边和左边），斜边描一道深色边。
+        int s = 6;
+        for (int i = 0; i < s; i++) {
+            g.fill(x, y + i, x + s - i, y + i + 1, c);
+            g.fill(x + s - i, y + i, x + s - i + 1, y + i + 1, UiTheme.OUTLINE);
         }
     }
 }

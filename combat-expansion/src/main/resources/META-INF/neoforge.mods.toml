@@ -1,0 +1,23 @@
+modLoader = "lowcodefml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "lordera_combat"
+version = "${file.jarVersion}"
+displayName = "领主纪元-战斗"
+authors = "GaoDynasty"
+
+[[dependencies.lordera_combat]]
+modId = "gdynworld"
+type = "required"
+versionRange = "[0.1.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.lordera_combat]]
+modId = "lordera_vanilla"
+type = "required"
+versionRange = "[0.1.0,)"
+ordering = "AFTER"
+side = "BOTH"

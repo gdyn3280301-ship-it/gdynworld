@@ -4,7 +4,6 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.network.NpcCommandPayload;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.NpcCommands;
-import com.gaodynasty.gdynworld.internal.npc.task.EnterBuildingTask;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -21,11 +20,12 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Client → server: housing orders for a building. ENTER: these NPCs go live there. EVICT: resident
- * {@code index} comes out. EVICT_ALL: everyone comes out.
+ * 客户端 → 服务端：建筑的管理操作。DEMOLISH 拆除，ABANDON 弃置。入住是脚本的交互（{@code core:BuildingBasics.Enter}），不在这里。
  */
 public record BuildingActionPayload(Action action, UUID buildingId, List<Integer> npcIds, int index) implements CustomPacketPayload {
-    public enum Action { ENTER, EVICT, EVICT_ALL, DEMOLISH, ABANDON }
+    /** 离屋已经是脚本技能（core:BuildingBasics.Leave），不在这里。 */
+    /** APPROACH：选中的 NPC 走到这座建筑的入口（任何建筑都行，不是交互）。 */
+    public enum Action { DEMOLISH, ABANDON, APPROACH }
 
     public static final Type<BuildingActionPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "building_action"));
@@ -51,26 +51,31 @@ public record BuildingActionPayload(Action action, UUID buildingId, List<Integer
         if (building == null || building.bounds().getCenter().distSqr(player.blockPosition()) > NpcCommands.COMMAND_RANGE * NpcCommands.COMMAND_RANGE) {
             return;
         }
-        switch (payload.action()) {
-            case ENTER -> {
-                if (!Housing.hasRoom(level, building)) {
-                    player.displayClientMessage(Component.translatable(building.functional()
-                            ? "message.gdynworld.housing_full" : "message.gdynworld.housing_not_working"), true);
-                    return;
-                }
-                List<GdynNpc> npcs = NpcCommands.commandable(player, payload.npcIds());
-                npcs.forEach(npc -> npc.setTask(new EnterBuildingTask(building.id())));
+        if (payload.action() == Action.APPROACH) {
+            var door = net.minecraft.world.phys.Vec3.atBottomCenterOf(Housing.exitSpot(level, building));
+            for (com.gaodynasty.gdynworld.internal.npc.GdynNpc npc : NpcCommands.commandable(player, payload.npcIds())) {
+                NpcCommands.order(player, npc, new com.gaodynasty.gdynworld.internal.npc.task.MoveTask(door));
             }
-            case EVICT -> Housing.evict(level, building, payload.index());
-            case EVICT_ALL -> Housing.evictAll(level, building);
+            return;
+        }
+        // 拆、弃：只有这座建筑自己这一方（无主的谁都行，OP 都行）。
+        if (!player.hasPermissions(2)) {
+            var f = com.gaodynasty.gdynworld.internal.faction.Factions.get(player.server);
+            var rel = f.relation(f.ownerKey(player.getUUID()), building.ownerKey(f));
+            if (rel != com.gaodynasty.gdynworld.api.script.Relation.SELF && rel != com.gaodynasty.gdynworld.api.script.Relation.NONE) {
+                com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "fail.gdynworld.not_your_building");
+                return;
+            }
+        }
+        switch (payload.action()) {
             case DEMOLISH -> demolish(player, level, building, payload.npcIds());
             case ABANDON -> abandon(level, building);
+            case APPROACH -> {}
         }
     }
 
     /**
-     * Abandon: the place stops being a building; the blocks stay as plain blocks, however far it
-     * was built. Its build / demolish sites stop, residents come out, stored items drop.
+     * 遗弃：这个地方不再是建筑物。方块仍然是平坦的方块，不管它是多远建成的。它的建造/拆毁地点停止，居民出，存储的物品掉下来。
      */
     private static void abandon(ServerLevel level, BuildingInstance building) {
         var sites = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level);
@@ -85,14 +90,12 @@ public record BuildingActionPayload(Action action, UUID buildingId, List<Integer
     }
 
     /**
-     * Demolish: the selected NPCs dig the building's blocks down like any dig order (drops go to
-     * their backpacks, vanilla loot). Residents come out; the building stays (marked as being demolished)
-     * until its last block is gone, so cancelling the dig site keeps it. Needs units to do the work.
+     * 拆除：选择的NPC像任何挖掘指令一样挖掘建筑物方块 (落入他们的背包，原版掠夺).居民出场。建筑物保持 (被标记为被拆除) 直到其最后一个方块消失，所以取消挖掘地点保留它。需要单位完成工作。
      */
     private static void demolish(ServerPlayer player, ServerLevel level, BuildingInstance building, List<Integer> ids) {
         List<GdynNpc> npcs = new java.util.ArrayList<>(NpcCommands.commandable(player, ids));
         if (npcs.isEmpty()) {
-            // Ordered from the building itself: its residents come out and take it down.
+            // 在建筑物本身下令：居民们出来拆除它。
             List<UUID> residents = new java.util.ArrayList<>();
             building.residents().forEach(tag -> {
                 if (tag.hasUUID("UUID")) {
@@ -107,7 +110,7 @@ public record BuildingActionPayload(Action action, UUID buildingId, List<Integer
             }
         }
         if (npcs.isEmpty()) {
-            player.displayClientMessage(Component.translatable("message.gdynworld.demolish_need_units"), true);
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, "message.gdynworld.demolish_need_units");
             return;
         }
         BuildingType type = BuildingTypes.get(player.server).get(building.typeId());
@@ -122,13 +125,13 @@ public record BuildingActionPayload(Action action, UUID buildingId, List<Integer
             });
         }
         if (blocks.isEmpty()) {
-            BuildingManager.get(level).remove(building.id()); // nothing left to take down
+            BuildingManager.get(level).remove(building.id()); // 没有什么可以拆掉的
             return;
         }
-        // Residents stay until the building stops working (then the normal check lets them out).
-        building.setDemolishing(true); // the record goes when the last block does; cancelling keeps it
+        // 住户留在建筑中，直到建筑停止运作，届时常规检查会让他们离开。
+        building.setDemolishing(true); // 在最后一个方块结束时，记录会消失。取消将保持它
         var order = new com.gaodynasty.gdynworld.internal.npc.task.DigOrder(level, blocks, building.id());
         com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).add(order);
-        npcs.forEach(npc -> npc.setTask(new com.gaodynasty.gdynworld.internal.npc.task.DigTask(order)));
+        npcs.forEach(npc -> NpcCommands.order(player, npc, new com.gaodynasty.gdynworld.internal.npc.task.DigTask(order)));
     }
 }

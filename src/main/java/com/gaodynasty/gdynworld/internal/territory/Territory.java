@@ -15,24 +15,23 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
- * Who a chunk belongs to. Every working (activated) building claims the chunks within its type's claim
- * radius (0 = only its own chunk; the basic hut claims just that) for its owner's faction (or for the owner alone if they
- * have none — see {@link Factions#ownerKey}). One claimant: its territory; several: a border; none: wild.
+ * 按建筑归属计算区块领地。已激活的建筑在其类型规定的半径内为所有者的阵营主张区块。半径为 0 时仅主张建筑自身所在区块，基础小屋就是如此。没有阵营时由所有者个人主张，
+ * 见 {@link Factions#ownerKey}。一个主张方表示领地，多个表示边境，零个表示荒野。
  * <p>
- * Derived from the buildings (nothing extra is saved), rebuilt only when buildings change.
+ * 源于建筑物 (没有任何额外的东西被保存),只有建筑物改变时才重建。
  */
 public final class Territory {
-    /** Fallback when a building's type is unknown. */
+    /** 当建筑物类型未知时， */
     public static final int CLAIM_RADIUS = 1;
 
-    /** A chunk as seen by one player. Append only (ordinal is synced). */
+    /** 一个玩家看到的 区块。仅添加 (ordinal是同步的). */
     public enum Status { WILD, MINE, OTHERS, CONTESTED }
 
     private static final Map<ServerLevel, Map<Long, Set<String>>> CLAIMS = new WeakHashMap<>();
 
     private Territory() {}
 
-    /** Buildings (or faction membership) changed: claims are rebuilt on next use. */
+    /** 建筑物 (或党派成员) 改变：在下一次使用时，要求重新构建。 */
     public static void invalidate(ServerLevel level) {
         CLAIMS.remove(level);
     }
@@ -41,7 +40,7 @@ public final class Territory {
         CLAIMS.clear();
     }
 
-    /** Owner keys claiming the chunk ("f:red", "p:uuid"). */
+    /** 要求区块的所有人钥匙(“f:red”),“p:uuid”。 */
     public static Set<String> owners(ServerLevel level, ChunkPos chunk) {
         return claims(level).getOrDefault(chunk.toLong(), Set.of());
     }
@@ -57,7 +56,7 @@ public final class Territory {
         return owners.contains(Factions.get(level.getServer()).ownerKey(viewer)) ? Status.MINE : Status.OTHERS;
     }
 
-    /** Whether the chunk is solely this player's (faction's) land: building there is never time-limited. */
+    /** 不管 区块是单独这个玩家 (派系) 的土地：建造那里从来没有时间限制。 */
     public static boolean isOwnLand(ServerLevel level, ChunkPos chunk, @Nullable UUID owner) {
         Set<String> owners = owners(level, chunk);
         return owner != null && owners.size() == 1 && owners.contains(Factions.get(level.getServer()).ownerKey(owner));
@@ -69,10 +68,10 @@ public final class Territory {
             var types = com.gaodynasty.gdynworld.internal.building.BuildingTypes.get(l.getServer());
             Map<Long, Set<String>> map = new HashMap<>();
             for (BuildingInstance b : BuildingManager.get(l).all()) {
-                if (!b.activated() || b.owner() == null) {
+                String key = b.activated() ? b.ownerKey(factions) : null;
+                if (key == null) {
                     continue;
                 }
-                String key = factions.ownerKey(b.owner());
                 ChunkPos c = new ChunkPos(b.bounds().getCenter());
                 var type = types.get(b.typeId());
                 int r = type != null ? type.claimRadius() : CLAIM_RADIUS;

@@ -14,10 +14,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Factions: the 16 vanilla dye colours, each with a name of its own (lang key
- * {@code faction.gdynworld.<colour>}). A player joins one with {@code /gdyn faction <colour>}; their
- * buildings then claim land for the faction, and colour-variable blocks in them take its colour.
- * Saved with the world.
+ * 阵营使用原版的 16 种染料颜色，各有对应的语言键 {@code faction.gdynworld.<colour>}。用 {@code /gdyn faction <colour>} 加入阵营后，
+ * 玩家的建筑为阵营主张领地，建筑中可变色的方块也会使用阵营颜色。阵营信息随世界保存。
  */
 public final class Factions extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_factions";
@@ -38,6 +36,10 @@ public final class Factions extends SavedData {
             } catch (IllegalArgumentException ignored) {
             }
         }
+        CompoundTag r = tag.getCompound("Scores");
+        for (String key : r.getAllKeys()) {
+            f.scores.put(key, clamp(r.getInt(key)));
+        }
         return f;
     }
 
@@ -46,7 +48,105 @@ public final class Factions extends SavedData {
         CompoundTag m = new CompoundTag();
         members.forEach((uuid, color) -> m.putString(uuid.toString(), color.getName()));
         tag.put("Members", m);
+        CompoundTag r = new CompoundTag();
+        scores.forEach(r::putInt);
+        tag.put("Scores", r);
         return tag;
+    }
+
+    // ---- 阵营之间的关系 ----
+
+    // 外交积分：每一对阵营一个分数（-100～100），关系由分数推出来。没设过的是默认分（敌对）。
+    public static final int MIN = -100, MAX = 100;
+    /** 新的一对阵营的默认分。 */
+    public static final int DEFAULT_SCORE = -50;
+    /** 小于等于这个是敌对，大于等于 {@link #ALLY_AT} 是同盟，中间中立。 */
+    public static final int HOSTILE_AT = -30, ALLY_AT = 30;
+
+    /** 两方（归属键）设过的分数，键是排好序的「a|b」。 */
+    private final Map<String, Integer> scores = new HashMap<>();
+
+    private static int clamp(int v) {
+        return Math.max(MIN, Math.min(MAX, v));
+    }
+
+    /** 分数对应的关系。 */
+    public static com.gaodynasty.gdynworld.api.script.Relation ofScore(int score) {
+        return score <= HOSTILE_AT ? com.gaodynasty.gdynworld.api.script.Relation.HOSTILE
+                : score >= ALLY_AT ? com.gaodynasty.gdynworld.api.script.Relation.ALLY : com.gaodynasty.gdynworld.api.script.Relation.NEUTRAL;
+    }
+
+    /** 两方的分数（同一方、无主的没有分数，返回 0）。 */
+    public int score(@Nullable String a, @Nullable String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty() || a.equals(b)) {
+            return 0;
+        }
+        return scores.getOrDefault(pair(a, b), DEFAULT_SCORE);
+    }
+
+    /** 设两方的分数（夹在 -100～100）。所有改外交的都走这里。 */
+    public void setScore(String a, String b, int score) {
+        if (a.isEmpty() || b.isEmpty() || a.equals(b)) {
+            return;
+        }
+        int v = clamp(score);
+        if (v == DEFAULT_SCORE) {
+            scores.remove(pair(a, b));
+        } else {
+            scores.put(pair(a, b), v);
+        }
+        setDirty();
+    }
+
+    /** 加减分。 */
+    public void addScore(String a, String b, int delta) {
+        setScore(a, b, score(a, b) + delta);
+    }
+
+    private static String pair(String a, String b) {
+        return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
+    }
+
+    /**
+     * 两方的关系（归属键，{@code null} / 空串是无主）：同一方 SELF；有一边无主 NONE；设过的按设的；其余敌对。
+     * 一次哈希查表，随便调。
+     */
+    public com.gaodynasty.gdynworld.api.script.Relation relation(@Nullable String a, @Nullable String b) {
+        boolean noA = a == null || a.isEmpty(), noB = b == null || b.isEmpty();
+        if (noA && noB) {
+            return com.gaodynasty.gdynworld.api.script.Relation.NEUTRAL;   // 两个都无阵营：中立
+        }
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) {
+            return com.gaodynasty.gdynworld.api.script.Relation.NONE;
+        }
+        if (a.equals(b)) {
+            return com.gaodynasty.gdynworld.api.script.Relation.SELF;
+        }
+        if (a.startsWith("p:") && b.startsWith("p:")) {
+            return com.gaodynasty.gdynworld.api.script.Relation.NEUTRAL;   // 两个都没加入阵营的玩家之间：中立
+        }
+        return ofScore(scores.getOrDefault(pair(a, b), DEFAULT_SCORE));
+    }
+
+    /** 直接设成某种关系（OP 命令）：同盟 50、中立 0、敌对 -50。 */
+    public void setRelation(String a, String b, com.gaodynasty.gdynworld.api.script.Relation r) {
+        setScore(a, b, switch (r) {
+            case ALLY -> 50;
+            case NEUTRAL -> 0;
+            default -> DEFAULT_SCORE;
+        });
+    }
+
+    /** 所有设过分数的对的关系（同步给客户端）。 */
+    public Map<String, com.gaodynasty.gdynworld.api.script.Relation> relations() {
+        Map<String, com.gaodynasty.gdynworld.api.script.Relation> out = new HashMap<>();
+        scores.forEach((k, v) -> out.put(k, ofScore(v)));
+        return out;
+    }
+
+    /** 阵营的归属键。 */
+    public static String sideOf(DyeColor color) {
+        return "f:" + color.getName();
     }
 
     @Nullable
@@ -64,8 +164,7 @@ public final class Factions extends SavedData {
     }
 
     /**
-     * Who land and buildings belong to: the player's faction if they have one ("f:red"), otherwise
-     * the player alone ("p:&lt;uuid&gt;").
+     * 土地和建筑物属于谁：玩家的派系，如果他们有一个 ("f:red"),否则玩家独自 ("p:&lt;uuid&gt;").
      */
     public String ownerKey(@Nullable UUID player) {
         DyeColor c = of(player);
@@ -76,7 +175,7 @@ public final class Factions extends SavedData {
         return Component.translatable("faction.gdynworld." + color.getName());
     }
 
-    /** RGB of a faction's colour (vanilla dye colour). */
+    /** RGB一个派别的颜色(原版染色)。 */
     public static int rgb(DyeColor color) {
         return color.getTextureDiffuseColor() & 0xFFFFFF;
     }

@@ -9,12 +9,11 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Cell layouts for quick building with plain blocks (shared by server and client preview):
+ * 简单方块的快速构建的格位布局 (通过服务器和客户端预览共享):
  * <ul>
- *   <li>SINGLE: one cell.</li>
- *   <li>WALL: a straight line on the ground from A to B, {@code height} blocks tall, standing on
- *       the start block's level (cells start one above it).</li>
- *   <li>FLOOR: a flat rectangle at the start block's level (fills holes; spans gaps as a bridge).</li>
+ * <li>SINGLE:一个格位。</li>
+ * <li>WALL:从A到B的地面上直线，{@code height}高的方块，站在起点方块的水平上 (格位起点在上面).</li>
+ * <li>FLOOR:在起点方块的水平上，一个平面的矩形 (填补孔，作为桥梁覆盖空隙).</li>
  * </ul>
  */
 public final class QuickBuild {
@@ -56,7 +55,7 @@ public final class QuickBuild {
         return new ArrayList<>(out);
     }
 
-    /** Bresenham line over (x, z); y of the returned positions is 0. */
+    /** 布雷森汉姆线过 (x,z);返回位置的y为0. */
     private static List<BlockPos> line(int x0, int z0, int x1, int z1) {
         List<BlockPos> points = new ArrayList<>();
         int dx = Math.abs(x1 - x0), dz = Math.abs(z1 - z0);

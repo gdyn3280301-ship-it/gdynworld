@@ -14,8 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 
 /**
- * Script wand (ops only; stands in until the NPC wand can do it): right-click an NPC to edit its
- * scripts, or a building to edit the scripts of its type.
+ * 脚本法杖 (仅运行。在 NPC棒才能完成之前停留):右键键在 NPC 编辑其脚本，或建筑物编辑其类型的脚本。
  */
 public class ScriptWandItem extends Item {
     public ScriptWandItem(Properties properties) {

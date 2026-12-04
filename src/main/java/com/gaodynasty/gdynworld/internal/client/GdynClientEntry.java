@@ -12,15 +12,14 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 
 /**
- * Client entry points: the settings screen in the mod list, and a "GdynWorld" button in the
- * bottom-left corner of the pause (Esc) menu.
+ * 客户端入口：mod列表中的设置屏幕，以及暂停(Esc)菜单左下角的"GdynWorld"按钮。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class GdynClientEntry {
     private GdynClientEntry() {}
 
     public static void register(ModContainer container) {
-        container.registerExtensionPoint(IConfigScreenFactory.class, (c, parent) -> new GdynSettingsScreen(parent));
+        container.registerExtensionPoint(IConfigScreenFactory.class, (c, parent) -> com.gaodynasty.gdynworld.api.script.client.ClientUi.screen("settings", parent, () -> new GdynSettingsScreen(parent)));
     }
 
     @SubscribeEvent
@@ -28,7 +27,7 @@ public final class GdynClientEntry {
         if (event.getScreen() instanceof PauseScreen pause && pause.showsPauseMenu()) {
             event.addListener(new TextButton(4, pause.height - 20, 84, 16,
                     Component.translatable("gui." + GdynWorld.MOD_ID + ".settings.button"),
-                    () -> pause.getMinecraft().setScreen(new GdynSettingsScreen(pause))));
+                    () -> pause.getMinecraft().setScreen(com.gaodynasty.gdynworld.api.script.client.ClientUi.screen("settings", pause, () -> new GdynSettingsScreen(pause)))));
         }
     }
 }

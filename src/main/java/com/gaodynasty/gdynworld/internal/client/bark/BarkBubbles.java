@@ -22,33 +22,37 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Speech bubbles above NPC heads (like name tags, always facing the camera), fading out after a few seconds. */
+/** 在NPC头以上的语音泡(类似于名称标记，总是面对镜头),几秒后逐渐消失。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class BarkBubbles {
     private static final long SHOW_MILLIS = 4500;
     private static final long FADE_MILLIS = 600;
     private static final int WRAP = 120;
 
-    private record Bubble(String text, long start) {}
+    private record Bubble(net.minecraft.network.chat.Component text, long start) {}
 
     private static final Map<Integer, Bubble> BUBBLES = new HashMap<>();
 
     private BarkBubbles() {}
 
-    static void show(GdynNpc npc, String text) {
+    public static void show(GdynNpc npc, net.minecraft.network.chat.Component text) {
         if (GdynClientConfig.barkBubbles()) {
             BUBBLES.put(npc.getId(), new Bubble(text, Util.getMillis()));
         }
+        if (GdynClientConfig.barkChat() && Minecraft.getInstance().player != null) {
+            Minecraft.getInstance().player.displayClientMessage(
+                    net.minecraft.network.chat.Component.empty().append(npc.getDisplayName()).append(": ").append(text), false);
+        }
     }
 
-    /** Events from the server (hurt, kills, hunger) become lines here, on the game thread. */
+    /** 服务端让 NPC 说的话，在客户端线程里显示。 */
     @SubscribeEvent
     static void onClientTick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        com.gaodynasty.gdynworld.internal.network.BarkPayload p;
-        while ((p = com.gaodynasty.gdynworld.internal.network.BarkPayload.RECEIVED.poll()) != null) {
+        com.gaodynasty.gdynworld.internal.network.SayPayload p;
+        while ((p = com.gaodynasty.gdynworld.internal.network.SayPayload.RECEIVED.poll()) != null) {
             if (mc.level != null && mc.level.getEntity(p.npcId()) instanceof GdynNpc npc) {
-                Barks.say(npc, p.event());
+                show(npc, p.text());
             }
         }
     }
@@ -77,7 +81,7 @@ public final class BarkBubbles {
             double x = Mth.lerp(partial, npc.xo, npc.getX()) - cam.x;
             double y = Mth.lerp(partial, npc.yo, npc.getY()) + npc.getBbHeight() + 0.75 - cam.y;
             double z = Mth.lerp(partial, npc.zo, npc.getZ()) - cam.z;
-            List<FormattedCharSequence> lines = font.split(net.minecraft.network.chat.Component.literal(b.text()), WRAP);
+            List<FormattedCharSequence> lines = font.split(b.text(), WRAP);
             pose.pushPose();
             pose.translate(x, y, z);
             pose.mulPose(event.getCamera().rotation());

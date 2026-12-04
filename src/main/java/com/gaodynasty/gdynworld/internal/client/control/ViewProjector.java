@@ -8,8 +8,7 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 /**
- * Converts between GUI (screen) coordinates and world space, using the matrices of the
- * last rendered frame. Captured from {@code RenderLevelStageEvent}.
+ * 在 GUI (屏幕) 坐标和世界空间之间转换，使用最后一个渲染框架的矩阵。 捕获自 {@code RenderLevelStageEvent}。
  */
 public final class ViewProjector {
     private static final Matrix4f projection = new Matrix4f();
@@ -34,7 +33,7 @@ public final class ViewProjector {
         return cameraPos;
     }
 
-    /** World-space unit direction of the ray under the given GUI point. */
+    /** 在给定的GUI点下，光线的世界空间单位方向。 */
     public static Vec3 rayDirection(double guiX, double guiY, int guiWidth, int guiHeight) {
         float ndcX = (float) (guiX / guiWidth * 2.0 - 1.0);
         float ndcY = (float) (1.0 - guiY / guiHeight * 2.0);
@@ -45,9 +44,9 @@ public final class ViewProjector {
     }
 
     /**
-     * Projects a world point to GUI coordinates.
+     * 将世界坐标投影为 GUI 坐标。
      *
-     * @return {x, y}, or null when the point is behind the camera or nothing was captured yet
+     * @return {x,y},或null当点在摄像头后面，或没有被捕获到时
      */
     public static double[] toScreen(Vec3 world, int guiWidth, int guiHeight) {
         if (!captured) {

@@ -10,7 +10,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.UUID;
 
-/** Walk to a building and move in (the NPC then lives there as data, see {@link Housing}). */
+/** 走到建筑物，搬进 (NPC然后作为数据居住在那里，见 {@link Housing}). */
 public class EnterBuildingTask implements NpcTask {
     private static final int REPATH_INTERVAL = 20;
     private static final int GIVE_UP_TICKS = 20 * 60;
@@ -21,8 +21,25 @@ public class EnterBuildingTask implements NpcTask {
     private int repathIn;
     private int age;
 
+    /** 要入住的职位（null：到时候哪个有空位住哪个）。 */
+    @Nullable
+    private final String role;
+
     public EnterBuildingTask(UUID buildingId) {
+        this(buildingId, null);
+    }
+
+    public EnterBuildingTask(UUID buildingId, @Nullable String role) {
         this.buildingId = buildingId;
+        this.role = role;
+    }
+
+    private String roleNow(ServerLevel level, BuildingInstance building) {
+        if (role != null) {
+            return role;
+        }
+        String free = Housing.freeRole(level, building);
+        return free != null ? free : com.gaodynasty.gdynworld.api.script.Role.RESIDENT;
     }
 
     @Override
@@ -33,21 +50,36 @@ public class EnterBuildingTask implements NpcTask {
     @Override
     public boolean tick(GdynNpc npc) {
         if (!(npc.level() instanceof ServerLevel level) || ++age > GIVE_UP_TICKS) {
+            npc.fail("fail.gdynworld.enter_no_path");
             return true;
         }
         BuildingInstance building = BuildingManager.get(level).get(buildingId);
-        if (building == null || !Housing.hasRoom(level, building)) {
-            return true; // gone, broken or full
+        if (building == null) {
+            npc.fail("fail.gdynworld.enter_gone");
+            return true;
+        }
+        if (!building.functional() || building.demolishing()) {
+            npc.fail("message.gdynworld.housing_not_working");
+            return true;
+        }
+        String r = roleNow(level, building);
+        if (!Housing.hasRoom(level, building, r)) {
+            npc.fail("message.gdynworld.housing_full");
+            return true;
+        }
+        if (age == 1 && !Housing.canEnter(level, building, npc, r)) {
+            npc.fail("fail.gdynworld.enter_refused"); // 建筑脚本不让进
+            return true;
         }
         if (door == null) {
-            door = Housing.exitSpot(level, building); // in front of the door
+            door = Housing.exitSpot(level, building); // 在门前
         }
         double dx = door.getX() + 0.5 - npc.getX(), dz = door.getZ() + 0.5 - npc.getZ();
         boolean atEntrance = dx * dx + dz * dz < 1.6 * 1.6 && Math.abs(door.getY() - npc.getY()) < 1.5;
-        // Through the door; if the way there is blocked for long, any side close to the building will do.
+        // 通过门，如果路被封锁了很长一段时间，
         if (atEntrance || (age > 20 * 20 && Housing.atDoor(npc, building))) {
             npc.getLookControl().setLookAt(building.bounds().getCenter().getCenter());
-            Housing.enter(level, building, npc);
+            Housing.enter(level, building, npc, r);
             return true;
         }
         if (--repathIn <= 0 || npc.getNavigation().isDone()) {

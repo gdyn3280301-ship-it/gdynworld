@@ -3,7 +3,6 @@ package com.gaodynasty.gdynworld.internal.client.control;
 import com.gaodynasty.gdynworld.internal.building.BuildingType;
 import com.gaodynasty.gdynworld.internal.building.ClientBuildings;
 import com.gaodynasty.gdynworld.internal.building.DeclareBuildingPayload;
-import com.gaodynasty.gdynworld.internal.network.BuildOrderPayload;
 import com.gaodynasty.gdynworld.internal.network.NpcCommandPayload;
 import com.gaodynasty.gdynworld.internal.npc.task.QuickBuild;
 import net.minecraft.client.Minecraft;
@@ -27,28 +26,26 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * Client state of building from control mode.
+ * 客户端控制模式的建筑状态。
  * <p>
- * Quick build (build modifier held, default Alt, or the build button armed; plain blocks, not
- * a registered building):
+ * 快速构建( 建置修饰符持有，默认的 Alt,或者建置按钮 ) :
  * <ul>
- *   <li>click: one block on the clicked face;</li>
- *   <li>drag: a wall from the start block to the end block, standing on the start block's level;</li>
- *   <li>Shift + drag: a floor / bridge at the start block's level (fills holes and gaps);</li>
- *   <li>scroll: wall height; middle-click a block: use that block (else the most-carried block).</li>
+ * <li> 点击：点击面部的一个方块。</li>
+ * <li>拖：从起点方块到终点方块的墙，站在起点方块的水平上。</li>
+ * <li>转移+拖动：在起点块水平的地板/桥梁 (填满洞和空隙);</li>
+ * <li>滚动：墙壁高度。中点击一个块：使用该块 (或是最载载的块).</li>
  * </ul>
- * Building placement (chosen in the building window): a preview box follows the cursor,
- * Shift + scroll rotates, click declares it, right-click / Esc cancels.
+ * 建筑位置 (在建筑窗口中选择):一个预览框跟随导向器，Shift + scroll 旋转，点击声明，右键 / Esc 取消。
  */
-final class ControlBuild {
+public final class ControlBuild {
     static int height = 3;
-    /** Item id of the chosen block, or "" for "whatever the NPCs carry most of". */
+    /** 选择方块的物品 id,或"为"任何 NPC 携带大部分". */
     static String material = "";
     static boolean armed;
 
     @Nullable
     static BlockHitResult start;
-    /** Cells the current gesture would fill. */
+    /** 现在的手势会填满格位。 */
     static List<BlockPos> preview = List.of();
 
     @Nullable
@@ -63,10 +60,11 @@ final class ControlBuild {
     private ControlBuild() {}
 
     static boolean quickMode() {
-        return placing == null && !ControlSelection.isEmpty() && (armed || ControlModeKeys.isHeld(ControlModeKeys.BUILD_MODIFIER));
+        return placing == null && ControlCommands.bound(com.gaodynasty.gdynworld.api.script.client.ClientInputs.Gesture.QUICK_BUILD)
+                && !ControlSelection.isEmpty() && (armed || ControlModeKeys.isHeld(ControlModeKeys.BUILD_MODIFIER));
     }
 
-    static boolean placeMode() {
+    public static boolean placeMode() {
         return placing != null;
     }
 
@@ -105,7 +103,7 @@ final class ControlBuild {
         start = null;
     }
 
-    // ---- quick build ----
+    // ---- 快速构建 ----
 
     static void press(@Nullable BlockHitResult hit) {
         start = hit;
@@ -122,11 +120,9 @@ final class ControlBuild {
         QuickBuild.Shape shape = shape(from, end, shift);
         BlockPos a = shape == QuickBuild.Shape.SINGLE ? from.getBlockPos().relative(from.getDirection()) : from.getBlockPos();
         BlockPos b = end != null ? end.getBlockPos() : a;
-        List<Integer> ids = ids();
-        if (!ids.isEmpty()) {
-            PacketDistributor.sendToServer(new BuildOrderPayload(shape, ids, a, b, height, material));
-            ControlCommands.bark("order_build");
-        }
+        ControlCommands.useGesture(com.gaodynasty.gdynworld.api.script.client.ClientInputs.Gesture.QUICK_BUILD, shape.name(),
+                net.minecraft.world.phys.Vec3.atCenterOf(a), net.minecraft.world.phys.Vec3.atCenterOf(b), Integer.toString(height),
+                material != null && !material.isEmpty() ? material : null);
     }
 
     private static QuickBuild.Shape shape(BlockHitResult from, @Nullable BlockHitResult end, boolean shift) {
@@ -140,7 +136,7 @@ final class ControlBuild {
         height = Mth.clamp(height + (amount > 0 ? 1 : -1), 1, QuickBuild.MAX_HEIGHT);
     }
 
-    /** Use the block under the cursor as the material (a block without an item resets to auto). */
+    /** 作为材料，使用缓冲器下面的方块 (一个没有项的方块重置为自动). */
     static void pick(@Nullable BlockPos pos) {
         Level level = Minecraft.getInstance().level;
         if (pos == null || level == null) {
@@ -159,7 +155,7 @@ final class ControlBuild {
         return item.getDescription();
     }
 
-    // ---- building placement ----
+    // ---- 建筑物放置 ----
 
     static void rotate(double amount) {
         rotation = Math.floorMod(rotation + (amount > 0 ? 1 : -1), 4);
@@ -169,15 +165,14 @@ final class ControlBuild {
         if (placing == null || placeOrigin == null) {
             return;
         }
-        PacketDistributor.sendToServer(new DeclareBuildingPayload(placing.id(), placeOrigin, rotation, ids()));
-        ControlCommands.bark("order_build");
+        ControlCommands.sendOrder(new DeclareBuildingPayload(placing.id(), placeOrigin, rotation, ids()));
         placing = null;
         clearTransient();
     }
 
-    // ---- per frame ----
+    // ---- 每个框架 ----
 
-    /** Recomputes the preview for the cursor's block hit. */
+    /** 根据光标命中的方块重新计算预览。 */
     static void update(@Nullable BlockHitResult hit, boolean shift) {
         Level level = Minecraft.getInstance().level;
         if (level == null) {
@@ -211,7 +206,7 @@ final class ControlBuild {
         Rotation rot = Rotation.values()[rotation];
         StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(rot).setMirror(Mirror.NONE);
         var size = placing.size();
-        // Centre the footprint on the cursor.
+        // 以光标所指位置为中心放置建筑占地预览。
         BlockPos centre = StructureTemplate.calculateRelativePosition(settings, new BlockPos(size.getX() / 2, 0, size.getZ() / 2));
         BlockPos origin = base.subtract(centre);
         BlockPos far = origin.offset(StructureTemplate.calculateRelativePosition(settings,
@@ -221,7 +216,7 @@ final class ControlBuild {
                     ClientBuildings.blueprint(placing.id()), origin, rot);
             cellsRotation = rotation;
             cellsType = placing;
-            queryAt = Math.min(queryAt, net.minecraft.Util.getMillis() + 150); // ask soon after the cursor settles
+            queryAt = Math.min(queryAt, net.minecraft.Util.getMillis() + 150); // 快速地标定位后问
         }
         placeOrigin = origin;
         placeBox = BoundingBox.fromCorners(origin, far);
@@ -234,20 +229,25 @@ final class ControlBuild {
         }
     }
 
-    /** Blocks the building being placed would consist of, at the cursor (for ghosts). */
+    /** 建筑物将在线路标 (对于鬼魂) 设置的方块。 */
     static java.util.Map<BlockPos, net.minecraft.world.level.block.state.BlockState> placeCells = java.util.Map.of();
+
+    /** 正在放的建筑的格位（世界坐标 → 方块）。 */
+    public static java.util.Map<BlockPos, net.minecraft.world.level.block.state.BlockState> placeCells() {
+        return placeCells;
+    }
     private static int cellsRotation = -1;
     @Nullable
     private static BuildingType cellsType;
     private static long queryAt;
 
-    /** A cell of the blueprint can be built: empty/replaceable, or already the right block. */
-    static boolean cellFree(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState target) {
+    /** 蓝图的格位可以建立：empty/replaceable,或已经正确的方块。 */
+    public static boolean cellFree(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState target) {
         var current = level.getBlockState(pos);
         return current.canBeReplaced() || com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, target);
     }
 
-    /** Advisory check (the server checks exactly): no other building overlaps, no blueprint cell is blocked. */
+    /** 咨询检查 (服务器检查确切):没有其他建筑重叠，没有被封锁的蓝图格位。 */
     private static boolean valid(Level level, BoundingBox box) {
         for (ClientBuildings.View other : ClientBuildings.buildings()) {
             if (other.bounds().intersects(box)) {

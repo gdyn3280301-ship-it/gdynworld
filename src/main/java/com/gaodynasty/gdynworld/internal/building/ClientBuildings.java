@@ -11,14 +11,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * What the client knows about buildings: the building types, and the buildings of the dimension
- * the player is in. Filled by sync packets. Plain data (no client-only classes), so the packet
- * handlers can live in common code.
+ * 保存客户端已知的建筑类型和玩家当前维度的建筑，由同步数据包填充。数据类可在两端使用，因此网络处理程序可放在公共代码中。
  */
 public final class ClientBuildings {
-    /** A building as the client sees it. */
+    /** 客户看到的建筑物。 */
     public record View(UUID id, ResourceLocation typeId, BoundingBox bounds, float completeness, boolean activated,
-                       net.minecraft.core.BlockPos origin, int rotation, int residents, boolean demolishing) {
+                       net.minecraft.core.BlockPos origin, int rotation, int residents, boolean demolishing,
+                       List<InteractionInfo> interactions, List<ResidentInfo> residentInfo, String side) {
+
         public static final StreamCodec<RegistryFriendlyByteBuf, View> STREAM_CODEC = StreamCodec.of(
                 (buf, v) -> {
                     buf.writeUUID(v.id);
@@ -35,10 +35,24 @@ public final class ClientBuildings {
                     buf.writeVarInt(v.rotation);
                     buf.writeVarInt(v.residents);
                     buf.writeBoolean(v.demolishing);
+                    buf.writeVarInt(v.interactions.size());
+                    v.interactions.forEach(i -> InteractionInfo.CODEC.encode(buf, i));
+                    ResidentInfo.LIST.encode(buf, v.residentInfo);
+                    buf.writeUtf(v.side, 128);
                 },
                 buf -> new View(buf.readUUID(), buf.readResourceLocation(),
                         new BoundingBox(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt()),
-                        buf.readFloat(), buf.readBoolean(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
+                        buf.readFloat(), buf.readBoolean(), buf.readBlockPos(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean(),
+                        readStrings(buf), ResidentInfo.LIST.decode(buf), buf.readUtf(128)));
+
+        private static List<InteractionInfo> readStrings(RegistryFriendlyByteBuf buf) {
+            int n = Math.min(buf.readVarInt(), 64);
+            List<InteractionInfo> out = new java.util.ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                out.add(InteractionInfo.CODEC.decode(buf));
+            }
+            return out;
+        }
     }
 
     private static volatile List<BuildingType> types = List.of();
@@ -62,7 +76,7 @@ public final class ClientBuildings {
 
     private static volatile Map<ResourceLocation, List<BlueprintCells.Cell>> blueprints = Map.of();
 
-    /** Template-relative blocks of a type's blueprint (empty if unknown). */
+    /** 类型的模板相关方块 蓝图 (如果未知，则空). */
     public static List<BlueprintCells.Cell> blueprint(ResourceLocation typeId) {
         return blueprints.getOrDefault(typeId, List.of());
     }
@@ -83,7 +97,7 @@ public final class ClientBuildings {
         return null;
     }
 
-    /** The smallest building containing this block, or null. */
+    /** 最小的建筑物包含这个方块，或 null. */
     @Nullable
     public static View at(net.minecraft.core.BlockPos pos) {
         View best = null;

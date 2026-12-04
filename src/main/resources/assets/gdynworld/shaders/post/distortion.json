@@ -1,0 +1,7 @@
+{
+  "targets": ["distortion_swap"],
+  "passes": [
+    { "name": "gdynworld:distortion", "intarget": "minecraft:main", "outtarget": "distortion_swap" },
+    { "name": "minecraft:blit", "intarget": "distortion_swap", "outtarget": "minecraft:main" }
+  ]
+}

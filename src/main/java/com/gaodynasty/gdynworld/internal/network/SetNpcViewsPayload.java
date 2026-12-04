@@ -11,8 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Client → server: the full list of NPC views the player wants open (in window order).
- * Empty = close all views (back to the plain inventory).
+ * 客户端 → 服务器：玩家想要打开的 NPC查看的完整列表 (按窗口顺序).空 =关闭所有查看 (返回普通物品栏).
  */
 public record SetNpcViewsPayload(List<Integer> npcIds, List<java.util.UUID> buildingIds) implements CustomPacketPayload {
     public static final Type<SetNpcViewsPayload> TYPE =

@@ -20,21 +20,19 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Colour-variable blocks (wool, carpet, concrete, terracotta, stained glass, candles...). In a
- * blueprint their colour doesn't matter: any colour counts as built and any colour of the same
- * kind can be used as material; builders place them in their faction's colour.
+ * 色彩可变的块(大呼，地毯，混凝土，三角洲，彩色玻璃，蜡烛......),在蓝图中，它们的颜色不重要：任何已建的颜色计数，任何同类颜色都可以用作材料。建筑者将它们放在其派系的颜色中。
  */
 public final class Dyeables {
     private static final Set<String> FAMILIES = Set.of("wool", "carpet", "concrete", "concrete_powder", "terracotta",
             "glazed_terracotta", "stained_glass", "stained_glass_pane", "candle");
-    /** Longest colour names first, so "light_blue_wool" isn't read as "blue". */
+    /** 最长的颜色名字首先，所以"光蓝羊毛"不读为"蓝色". */
     private static final List<DyeColor> COLORS = Arrays.stream(DyeColor.values())
             .sorted(Comparator.comparingInt((DyeColor c) -> c.getName().length()).reversed()).toList();
     private static final Map<Block, String> CACHE = new HashMap<>();
 
     private Dyeables() {}
 
-    /** The kind of a coloured block ("wool"...), or null if its colour is part of what it is. */
+    /** 彩色方块的种类("Wool..."),或null,如果其颜色是它的一部分。 */
     @Nullable
     public static String family(Block block) {
         return CACHE.computeIfAbsent(block, b -> {
@@ -57,7 +55,7 @@ public final class Dyeables {
         return item instanceof BlockItem b ? family(b.getBlock()) : null;
     }
 
-    /** Is {@code current} what the blueprint wants at that cell (any colour of a coloured kind)? */
+    /** {@code current}是 蓝图对该格位所要求的 (任何颜色)? */
     public static boolean matches(BlockState current, BlockState target) {
         if (current.is(target.getBlock())) {
             return true;
@@ -66,7 +64,7 @@ public final class Dyeables {
         return f != null && f.equals(family(current.getBlock()));
     }
 
-    /** Can this stack be used to build that state (any colour of a coloured kind)? */
+    /** 此堆栈是否可用于构建此状态( 任何颜色的彩色) ? */
     public static boolean fits(ItemStack stack, BlockState target) {
         if (stack.is(target.getBlock().asItem())) {
             return true;
@@ -75,7 +73,7 @@ public final class Dyeables {
         return f != null && f.equals(family(stack.getItem()));
     }
 
-    /** The same block in another colour (other properties kept); unchanged if it isn't coloured. */
+    /** 同样的块在另一个颜色 (其它属性保持);如果没有颜色，则不变。 */
     public static BlockState recolor(BlockState state, @Nullable DyeColor color) {
         String f = family(state.getBlock());
         if (f == null || color == null) {

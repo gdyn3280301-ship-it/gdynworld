@@ -1,7 +1,23 @@
 .gradle/
 build/
 run/
+# 运行目录通常是本机数据，只跟踪手写的开发脚本和 Shader。
+!/run/
+/run/*
+!/run/gdynworld/
+/run/gdynworld/*
+!/run/gdynworld/scripts/
+!/run/gdynworld/client_scripts/
+!/run/gdynworld/shaders/
 .idea/
 *.iml
 out/
+.out/
 *.log
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks

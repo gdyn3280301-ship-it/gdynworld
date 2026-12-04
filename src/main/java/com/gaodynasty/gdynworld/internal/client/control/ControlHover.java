@@ -4,8 +4,7 @@ import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * The NPC currently under the cursor in control mode (in the world, or via its portrait in the
- * command panel). Drawn with vanilla's glowing outline.
+ * NPC 目前在控制模式下(在世界上，或者通过它在指令面板中的肖像)。 绘制时带有原版发光的轮廓。
  */
 public final class ControlHover {
     private static int hoveredId = -1;
@@ -16,7 +15,7 @@ public final class ControlHover {
         return hoveredId >= 0 && entity.getId() == hoveredId;
     }
 
-    /** Entity id of the hovered NPC, or -1. */
+    /** 悬浮的 NPC或 -1的实体ID. */
     public static int id() {
         return hoveredId;
     }

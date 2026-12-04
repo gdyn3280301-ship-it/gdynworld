@@ -20,15 +20,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Break the blocks of a shared {@link DigOrder}, one claimed block at a time, the vanilla way:
+ * 打破共享的 {@link DigOrder} 的方块，一次一个声称的方块，原版方式：
  * <ul>
- *   <li>walk into reach with vanilla pathfinding, look at the block, swing;</li>
- *   <li>break speed is the player formula (tool speed, Efficiency via the mining-efficiency
- *       attribute, Haste/Mining Fatigue, block-break-speed attribute, underwater, airborne);</li>
- *   <li>vanilla crack animation while breaking;</li>
- *   <li>drops come from the block's loot table with the NPC's tool (Fortune, Silk Touch, loot
- *       modifiers) and go into the backpack; what doesn't fit drops on the ground;</li>
- *   <li>the tool takes durability through the item's own {@code mineBlock} callback.</li>
+ * <li>走进原版的路程，查看方块，摇摆。</li>
+ * <li>破坏速度沿用玩家的计算规则，考虑工具速度、效率附魔对应的挖掘效率属性、急迫和挖掘疲劳、方块破坏速度属性，以及水下和离地状态。</li>
+ * <li>原版 破裂动画在破裂时。</li>
+ * <li> 滴液来自块方块的抢掠表，与NPC 的工具(财富，丝绸触摸，抢掠的修饰器)并进入背包。不匹配地面上的滴液。</li>
+ * <li>该工具通过物品本身的{@code mineBlock}回调来获取耐久性。</li>
  * </ul>
  */
 public class DigTask implements NpcTask {
@@ -37,7 +35,7 @@ public class DigTask implements NpcTask {
     private static final int REPATH_INTERVAL = 20;
 
     private final DigOrder order;
-    /** Blocks this NPC couldn't reach; left for others. */
+    /** 屏蔽此 NPC 无法到达。留给他人。 */
     private final Set<BlockPos> unreachable = new HashSet<>();
     @Nullable
     private BlockPos current;
@@ -63,7 +61,7 @@ public class DigTask implements NpcTask {
 
     @Override
     public void start(GdynNpc npc) {
-        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // workers clear their way
+        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // 工人清理他们的道路
         order.join(npc);
     }
 
@@ -73,7 +71,10 @@ public class DigTask implements NpcTask {
             clearCurrent(npc, false);
             current = order.claim(npc.position(), unreachable);
             if (current == null) {
-                return true; // nothing left that this NPC can do
+                if (!unreachable.isEmpty() && !order.isFinished()) {
+                    npc.fail("fail.gdynworld.dig_unreachable", unreachable.size()); // 剩下的都够不着
+                }
+                return true; // 没有留下什么，这个NPC可以做
             }
         }
         Vec3 center = Vec3.atCenterOf(current);
@@ -89,6 +90,7 @@ public class DigTask implements NpcTask {
         ServerLevel level = order.level();
         BlockState state = level.getBlockState(current);
         progress += progressPerTick(npc, level, current, state);
+        digEffects(npc, level, current, state);
         int stage = Math.min(9, (int) (progress * 10.0F));
         if (stage != lastStage) {
             level.destroyBlockProgress(npc.getId(), current, stage);
@@ -106,7 +108,7 @@ public class DigTask implements NpcTask {
         double distance = npc.position().distanceTo(Vec3.atCenterOf(current));
         boolean clearing = npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav
                 && nav.currentAction() != null;
-        if (clearing || distance < bestDistance - 0.25) { // clearing the way counts as progress
+        if (clearing || distance < bestDistance - 0.25) { // 清理道路是取得进展的
             bestDistance = distance;
             stuckTicks = 0;
         } else if (++stuckTicks > STUCK_LIMIT) {
@@ -135,7 +137,7 @@ public class DigTask implements NpcTask {
         repathIn = 0;
     }
 
-    /** Same formula as {@code Player.getDigSpeed} / {@code getDestroyProgress}, for an NPC. */
+    /** 对于 NPC,与 {@code Player.getDigSpeed} / {@code getDestroyProgress}相同的公式。 */
     public static float progressPerTick(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         float hardness = state.getDestroySpeed(level, pos);
         if (hardness < 0.0F) {
@@ -174,16 +176,34 @@ public class DigTask implements NpcTask {
         return !state.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(state);
     }
 
+    /**
+     * 在挖掘时，像玩家一样：原版手臂摇摆和方块的撞击声每几滴(和原版客户端的开采声相同音量/投球)。
+     */
+    private static final net.minecraft.resources.ResourceLocation MINE = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("gdynworld", "npc/mine_right");
+
+    public static void digEffects(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
+        // 挖掘动画（脚本注册的 gdynworld:npc/mine_right，只写用镐的手臂，腿照常走）
+        com.gaodynasty.gdynworld.api.script.NpcAnimation.keep(npc, MINE, 20);
+        if (!npc.swinging) {
+            npc.swing(net.minecraft.world.InteractionHand.MAIN_HAND); // 一个完整的旋转，一个接一个
+        }
+        if (npc.tickCount % 4 == 0) {
+            net.minecraft.world.level.block.SoundType sound = state.getSoundType(level, pos, npc);
+            level.playSound(null, pos, sound.getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS,
+                    (sound.getVolume() + 1.0F) / 8.0F, sound.getPitch() * 0.5F);
+        }
+    }
+
     public static void breakBlock(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         ItemStack tool = npc.getMainHandItem();
         BlockEntity blockEntity = level.getBlockEntity(pos);
         boolean harvest = canHarvest(tool, state);
         List<ItemStack> drops = harvest ? Block.getDrops(state, level, pos, blockEntity, npc, tool) : List.of();
 
-        // Vanilla removal: break particles + sound, neighbour updates, game event.
+        // 原版删除：破碎粒子+声音，邻居更新，游戏事件。
         level.destroyBlock(pos, false, npc);
         if (harvest) {
-            state.spawnAfterBreak(level, pos, tool, true); // e.g. experience from ores
+            state.spawnAfterBreak(level, pos, tool, true); // e.g.矿产经验
             for (ItemStack drop : drops) {
                 ItemStack rest = npc.storeLoot(drop);
                 if (!rest.isEmpty()) {
@@ -192,7 +212,9 @@ public class DigTask implements NpcTask {
             }
         }
         if (!tool.isEmpty()) {
-            tool.getItem().mineBlock(tool, level, state, pos, npc); // vanilla durability callback
+            for (int i = npc.scaledWear(1); i > 0 && !tool.isEmpty(); i--) {
+                tool.getItem().mineBlock(tool, level, state, pos, npc); // 原版耐用性回调，按磨损倍率调几次
+            }
         }
     }
 

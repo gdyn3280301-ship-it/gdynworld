@@ -17,7 +17,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import java.util.List;
 
-/** Details of the chunk selected in the chunk view: territory, owners, biome, buildings and units in it. */
+/** 区块视图中所选区块的详情，包括领地、所有者、生物群系、建筑和单位。 */
 final class ChunkPanel implements ControlWindow {
     private static final int WIDTH = 170;
     private static final int CONTENT_HEIGHT = 112;
@@ -56,7 +56,7 @@ final class ChunkPanel implements ControlWindow {
         y += 11;
         ChunkMapPayloads.Entry e = ControlChunkView.entry(chunk);
         if (e != null && !e.owners().isEmpty()) {
-            // Factions arrive as "#colour": show their names.
+            // 群体以#colour来：显示他们的名字。
             StringBuilder names = new StringBuilder();
             for (String part : e.owners().split(",")) {
                 if (names.length() > 0) {
@@ -98,7 +98,7 @@ final class ChunkPanel implements ControlWindow {
     public boolean mouseClicked(double mx, double my, int button) {
         boolean used = window.mouseClicked(mx, my, button);
         if (!window.isVisible()) {
-            ControlChunkView.selected = null; // closed with ×
+            ControlChunkView.selected = null; // 用 × 关闭
         }
         return used || window.contains(mx, my);
     }

@@ -14,8 +14,7 @@ import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
 /**
- * Red screen-edge glow while the body is hurt in control or peek mode, so the commander notices the
- * body is under attack even though the camera is elsewhere. Driven by vanilla's hurtTime.
+ * 红色屏幕尖端发光时，身体在控制或偷看模式中受伤，因此指挥官注意到，即使摄像机在别处，身体也受到攻击。Drived by 原版's hurtTime。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class HurtVignetteLayer {
@@ -50,7 +49,7 @@ public final class HurtVignetteLayer {
             int color = ((int) (alpha * 255.0F) << 24) | 0xD01818;
             int in0 = (int) (thickness * t);
             int in1 = (int) (thickness * (i + 1) / STEPS);
-            // One ring per step: top, bottom, left, right (no overlapping corners).
+            // 每一步一个环：上，下，左，右 (没有重叠的角落).
             graphics.fill(in0, in0, w - in0, in1, color);
             graphics.fill(in0, h - in1, w - in0, h - in0, color);
             graphics.fill(in0, in1, in1, h - in1, color);

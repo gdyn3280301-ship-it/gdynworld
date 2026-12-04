@@ -21,34 +21,29 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Work on a shared {@link BuildOrder}, construction-site style: the builder walks to the site and,
- * while it is near the unbuilt cells, raises the next block every few ticks from its own backpack
- * (lowest layer first). It does not need to stand next to each block, so tall and floating parts
- * get built too, and several builders never fight over standing spots.
+ * 在共享的 {@link BuildOrder} 上建造。建造者先走到工地，进入待建区域附近后每隔数个游戏刻从背包取材料放置一个方块，优先放最低层。无需走到每个格位旁边，因此也可以建造高处和悬空部分，
+ * 多名建造者也无需争抢站位。
  * <p>
- * Each block still goes in the vanilla way: one item out of the backpack, NeoForge's block-place
- * event (a veto refunds the item), {@code setPlacedBy}, place sound and game event. A cell where
- * someone stands is skipped until they leave (nobody is pushed), and builders step out of unbuilt
- * cells themselves.
+ * 每个方块仍然以原版的方式走：背包里有一条，NeoForge的方块位置事件(否决退款),{@code setPlacedBy},放置声音和游戏事件。有人站在那里的格位被跳过，
+ * 直到他们离开(没有人被推),建筑者自己走出未建的格位。
  */
 public class BuildTask implements NpcTask {
     /**
-     * Horizontal distance from a cell within which a builder works on it: its vanilla block reach
-     * (block_interaction_range attribute) plus this much, since a construction site is worked as a whole.
+     * 距离从建筑师在其中工作的格位中水平距离：其原版方块范围 (方块_互动_范围属性) 加上这么多，因为建筑工地是整体工作的。
      */
     static final double SITE_EXTRA = 1.5;
-    /** Vertical distance a builder works across (tall buildings). */
+    /** 建筑师工作的垂直距离 (高楼). */
     static final double WORK_HEIGHT = 24.0;
     static double workRange(GdynNpc npc) {
         return npc.blockReach() + SITE_EXTRA;
     }
 
-    /** Ticks between two blocks of one builder. */
+    /** 同一建造者连续放置两个方块之间的间隔，单位为游戏刻。 */
     private static final int PLACE_INTERVAL = 8;
     private static final int STUCK_LIMIT = 60;
     private static final int REPATH_INTERVAL = 20;
     private static final int RETRY_DELAY = 40;
-    /** Give up when the whole site placed nothing for this long (30 s). */
+    /** 当整个站点都没有放置任何东西这么长 (30秒) 时，放弃。 */
     private static final int STALL_LIMIT = 600;
 
     private final BuildOrder order;
@@ -63,6 +58,18 @@ public class BuildTask implements NpcTask {
     private BlockPos current;
     private boolean working;
     private String phase = "";
+    /** 游戏时间，它没有材料，或者 -1. */
+    private long waitingSince = -1;
+    /** 一个没有材料的建筑师在工场上等待多久 (2 分钟). */
+    private static final int MATERIAL_WAIT = 20 * 60 * 2;
+    /** 调度派来的取料活（在这个任务里面跑，跑完接着建），或 null。从哪拿、拿多少都是调度定的，这里不知道仓库。 */
+    @Nullable
+    private NpcTask fetch;
+
+    /** 在等材料（调度据此给这个工地派取料的活）。 */
+    public boolean waitingForMaterial() {
+        return waitingSince >= 0 && fetch == null;
+    }
     private int cooldown;
     private int stuckTicks;
     private int repathIn;
@@ -79,7 +86,7 @@ public class BuildTask implements NpcTask {
 
     @Override
     public void start(GdynNpc npc) {
-        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // workers clear their way
+        npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE); // 工人清理他们的道路
         order.join(npc);
     }
 
@@ -89,7 +96,18 @@ public class BuildTask implements NpcTask {
         long now = level.getGameTime();
         skipUntil.values().removeIf(until -> until <= now);
 
-        // Never stand in a cell that still has to be built.
+        if (fetch != null) {
+            phase = "phase.gdynworld.fetching_materials";
+            if (fetch.tick(npc)) {
+                fetch.stop(npc);
+                fetch = null;
+                npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE);
+                waitingSince = -1;
+            }
+            return false;
+        }
+
+        // 永远不要站在一个还要建造的格位里。
         if (order.overlapsPending(npc.getBoundingBox()) || (aside != null && !npc.getNavigation().isDone())) {
             phase = "phase.gdynworld.making_way";
             stepAside(npc);
@@ -98,7 +116,7 @@ public class BuildTask implements NpcTask {
         }
         aside = null;
 
-        // While the place animation runs, keep the chosen cell (no rescan every tick).
+        // 播放放置动画时保留已选定的格位，期间无需每个游戏刻重新扫描。
         BlockPos next = working && cooldown > 1 && current != null && order.isPending(current)
                 ? current : order.next(npc, skipUntil, workRange(npc), WORK_HEIGHT);
         current = next;
@@ -109,12 +127,12 @@ public class BuildTask implements NpcTask {
             npc.getNavigation().stop();
             npc.getLookControl().setLookAt(Vec3.atCenterOf(next));
             if (--cooldown > 0) {
-                return false; // the build animation plays meanwhile
+                return false; // 与此同时，构建动画播放
             }
             cooldown = PLACE_INTERVAL;
             BlockState target = order.target(next);
             if (target != null && order.canPlaceNow(next, target) && order.needsSwap(next, target)) {
-                DigTask.breakBlock(npc, level, next, level.getBlockState(next)); // wrong block out first
+                DigTask.breakBlock(npc, level, next, level.getBlockState(next)); // 错误的方块首先
             }
             if (target != null && order.canPlaceNow(next, target) && place(npc, level, next, target)) {
                 order.done(next);
@@ -127,14 +145,36 @@ public class BuildTask implements NpcTask {
         }
 
         working = false;
-        if (!order.hasWorkFor(npc) || now - order.lastProgress() > STALL_LIMIT) {
-            return true; // nothing left this builder has material for, or the site is stuck for good
+        if (!order.hasWorkFor(npc)) {
+            // 任何材料都没有留下来：留在现场一段时间 (材料可能到达),然后离开。
+            // 缺料：工地的需求由调度去撮合；派给我的取料活在这里领了就去（不知道、也不管料从哪来）。
+            NpcTask job = com.gaodynasty.gdynworld.internal.economy.Market.takeForSite(npc);
+            if (job != null) {
+                fetch = job;
+                fetch.start(npc);
+                return false;
+            }
+            phase = "phase.gdynworld.waiting_materials";
+            if (waitingSince < 0) {
+                waitingSince = now;
+            }
+            npc.getNavigation().stop();
+            if (now - waitingSince > MATERIAL_WAIT) {
+                npc.fail("fail.gdynworld.no_material");
+                return true;
+            }
+            return false;
         }
-        // Nothing placeable nearby: walk toward the nearest cell that is placeable.
+        waitingSince = -1;
+        if (now - order.lastProgress() > STALL_LIMIT) {
+            npc.fail("fail.gdynworld.build_stuck");
+            return true; // 网站永远被困了。
+        }
+        // 在附近没有任何可安置的东西：走向最接近的可安置的格位。
         BlockPos far = order.nearestPlaceable(npc, skipUntil);
         if (far == null) {
             phase = "phase.gdynworld.waiting";
-            npc.getNavigation().stop(); // wait (e.g. someone stands in the way)
+            npc.getNavigation().stop(); // 等 (e.g.有人站在路上)
             return false;
         }
         phase = "phase.gdynworld.walking_to_site";
@@ -152,11 +192,11 @@ public class BuildTask implements NpcTask {
         double distance = horizontal(npc.position(), cell);
         boolean clearing = npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav
                 && nav.currentAction() != null;
-        if (clearing || distance < bestDistance - 0.25) { // clearing the way counts as progress
+        if (clearing || distance < bestDistance - 0.25) { // 清理道路是取得进展的
             bestDistance = distance;
             stuckTicks = 0;
         } else if (++stuckTicks > STUCK_LIMIT) {
-            skipUntil.put(cell, now + RETRY_DELAY * 3); // can't get there now; try other cells first
+            skipUntil.put(cell, now + RETRY_DELAY * 3); // 现在不能到达那里。先试试其他格位
             walkTarget = null;
             return;
         }
@@ -167,7 +207,7 @@ public class BuildTask implements NpcTask {
         }
     }
 
-    /** Walk to the nearest spot outside the unbuilt cells. */
+    /** 走到未建的格位外的最接近的地方。 */
     private void stepAside(GdynNpc npc) {
         if (aside != null && !npc.getNavigation().isDone()) {
             return;
@@ -213,7 +253,7 @@ public class BuildTask implements NpcTask {
         return Math.sqrt(dx * dx + dz * dz);
     }
 
-    /** Takes one item from the backpack and places the block. Returns false if it couldn't. */
+    /** 从背包中取出一个物品并放置方块。如果无法返回，则返回false。 */
     public static boolean place(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
         var backpack = npc.backpack();
         int slot = -1;
@@ -233,7 +273,7 @@ public class BuildTask implements NpcTask {
             return false;
         }
         if (EventHooks.onBlockPlace(npc, snapshot, Direction.UP)) {
-            snapshot.restore(Block.UPDATE_ALL); // vetoed (e.g. a protection mod): undo and refund
+            snapshot.restore(Block.UPDATE_ALL); // 放置被拒绝时回滚操作并返还材料，例如被领地保护模组拦截。
             backpack.insertItem(slot, item, false);
             return false;
         }
@@ -247,10 +287,14 @@ public class BuildTask implements NpcTask {
     @Override
     public void stop(GdynNpc npc) {
         npc.getNavigation().stop();
+        if (fetch != null) {
+            fetch.stop(npc);
+            fetch = null;
+        }
         order.leave(npc);
     }
 
-    /** Building animation only while actually at work; walking otherwise. */
+    /** 只有在工作时，才会做动画， */
     @Override
     public String phase() {
         return phase;

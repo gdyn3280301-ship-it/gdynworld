@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Reuses vanilla's glowing outline for the NPC under the cursor in control mode (client only, no entity data touched). */
+/** 重新使用原版的发光轮廓 NPC 在控制模式下的光标下(仅客户，没有触碰实体数据)。 */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
     @Inject(method = "shouldEntityAppearGlowing", at = @At("HEAD"), cancellable = true)

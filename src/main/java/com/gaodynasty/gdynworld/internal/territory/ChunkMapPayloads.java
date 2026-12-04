@@ -16,13 +16,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** The chunk view's data: the client asks for the chunks around its camera, the server answers their territory. */
+/** 区块视图的数据：客户端要求其摄像机周围的区块，服务器回答他们的领地。 */
 public final class ChunkMapPayloads {
     public static final int MAX_RADIUS = 12;
 
     private ChunkMapPayloads() {}
 
-    /** Client → server: territory of the chunks within {@code radius} of this chunk. */
+    /** 客户端 – 服务器：此区块的{@code radius}内区块的地域。 */
     public record Request(int chunkX, int chunkZ, int radius) implements CustomPacketPayload {
         public static final Type<Request> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "chunk_map_request"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> STREAM_CODEC = StreamCodec.composite(
@@ -35,10 +35,9 @@ public final class ChunkMapPayloads {
         }
     }
 
-    /** One chunk: its status for the asking player, and the names of the owners (for others' / border land). */
+    /** 一 区块：要求玩家的身份，以及所有者的姓名 (对其他人/边境土地). */
     /**
-     * {@code owners}: comma-separated, a faction as "#colour" (the client shows its name), a player
-     * without faction by name. {@code color}: RGB of the owning faction when there is exactly one, else -1.
+     * {@code owners}:以逗号分开，一个派系为"#colour" (客户表示其名字),一个没有派系的名字的球员。{@code color}: RGB的拥有派系当确切有一个，否则 -1.
      */
     public record Entry(int x, int z, int status, String owners, int color) {
         static final StreamCodec<RegistryFriendlyByteBuf, Entry> CODEC = StreamCodec.composite(
@@ -51,7 +50,7 @@ public final class ChunkMapPayloads {
         }
     }
 
-    /** Server → client. Only chunks that are not wild are listed. */
+    /** 服务器 → 客户端。只有不野生的 区块 列出。 */
     public record Reply(List<Entry> entries) implements CustomPacketPayload {
         public static final Type<Reply> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "chunk_map"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Reply> STREAM_CODEC =
@@ -63,7 +62,7 @@ public final class ChunkMapPayloads {
         }
     }
 
-    /** Client: latest reply (plain data). */
+    /** 客户端：最新回复 (简单数据). */
     public static volatile List<Entry> latest = List.of();
 
     public static void onReply(Reply reply, IPayloadContext context) {
@@ -107,7 +106,7 @@ public final class ChunkMapPayloads {
         PacketDistributor.sendToPlayer(player, new Reply(out));
     }
 
-    /** Client-side lookup helper. */
+    /** 客户端 寻找助手。 */
     public static Map<Long, Entry> index() {
         Map<Long, Entry> map = new java.util.HashMap<>();
         for (Entry e : latest) {

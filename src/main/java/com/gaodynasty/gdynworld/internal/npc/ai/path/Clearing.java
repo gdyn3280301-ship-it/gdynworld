@@ -12,13 +12,13 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
-/** The safety rules of path clearing, shared by the path finder (planning) and the navigation (doing). */
+/** 路径清除的安全规则，由寻路者 (规划) 和导航者 (执行) 分享。 */
 public final class Clearing {
     private Clearing() {}
 
-    /** Kinds of path steps that change the world. */
+    /** 改变世界的一些步骤。 */
     public enum Action {
-        DIG("clearing_dig"), BRIDGE("clearing_bridge"), PILLAR("clearing_pillar");
+        DIG("clearing_dig"), /** 挖脚下那格下去（下面一格得是实地）。 */ DIG_DOWN("clearing_dig"), BRIDGE("clearing_bridge"), PILLAR("clearing_pillar");
 
         public final String phase;
 
@@ -34,12 +34,11 @@ public final class Clearing {
 
     public static boolean solidFloor(BlockGetter level, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
-        return !s.getCollisionShape(level, pos).isEmpty() && s.getFluidState().isEmpty(); // anything to stand on (stairs, slabs too)
+        return !s.getCollisionShape(level, pos).isEmpty() && s.getFluidState().isEmpty(); // 任何可以站立的东西 (楼层，板块也)
     }
 
     /**
-     * May this block be dug to clear a path: a natural block (tag), breakable, no block entity,
-     * no liquid next to it (digging would let it flood in), not part of a building.
+     * 这块块可以挖掘，以清除道路：一个自然的块 (标签),可破裂，没有方块实体，没有液体旁边 (挖掘会让它流入),不是建筑的一部分。
      */
     public static boolean diggable(BlockGetter level, ServerLevel server, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
@@ -54,13 +53,13 @@ public final class Clearing {
         return BuildingManager.get(server).at(pos) == null;
     }
 
-    /** May a block be placed here to clear a path: an empty cell outside buildings. */
+    /** 让一个方块在这里开辟一条路径： */
     public static boolean placeable(BlockGetter level, ServerLevel server, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
         return s.canBeReplaced() && s.getFluidState().isEmpty() && BuildingManager.get(server).at(pos) == null;
     }
 
-    /** A block the NPC may spend on bridging (tag), as a state to place; null if it carries none. */
+    /** 一个方块 NPC可以用于桥梁 (标签),作为一个国家放置。null如果它没有。 */
     @Nullable
     public static BlockState bridgeBlock(GdynNpc npc) {
         var backpack = npc.backpack();

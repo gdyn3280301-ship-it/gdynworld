@@ -27,24 +27,21 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Frosted-glass backdrop for a screen region ("backdrop blur").
+ * 屏幕区域冷冻玻璃背景("后坠模糊")。
  * <p>
- * Copies the region (plus a margin, so the edges blur against real content) from the main
- * framebuffer into a small downsampled target, runs vanilla's own {@code blur.json} post chain
- * on that target only, and draws the result back. The rest of the screen is untouched.
+ * 复制区域 (加上一个边缘，使边缘模糊与实际内容) 从主框架缓冲器到一个小的下样本目标，运行 原版 自己的 {@code blur.json} 链仅在该目标，并将结果拉回。屏幕的其他部分是未触及的。
  * <p>
- * Each component owns its own instance (its own small buffer). Call {@link #release()} when
- * the owner goes away; all instances are also released on resource reload.
+ * 每个组件都有自己的实例 (自己的小缓冲器).当所有者离开时，请调用 {@link #release()};所有实例也会在资源重装上释放。
  */
 public final class UiBlur {
     private static final Set<UiBlur> LIVE = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final ResourceLocation BLUR = ResourceLocation.withDefaultNamespace("shaders/post/blur.json");
-    /** Downsampling is itself a cheap blur and keeps the post chain tiny. */
+    /** 低样本本身是一种便宜的模糊， */
     private static final int DOWNSAMPLE = 3;
     private static final float RADIUS = 6.0F;
-    /** GUI pixels of surrounding content sampled around the region. */
+    /** 从指定区域周围采样 GUI 内容的像素。 */
     private static final int MARGIN = 12;
 
     private RenderTarget target;
@@ -55,7 +52,7 @@ public final class UiBlur {
         LIVE.add(this);
     }
 
-    /** Releases every instance (their shaders die with a resource reload). */
+    /** 释放每一个实例 (它们的 shader 随着资源重载而死亡). */
     public static void releaseAll() {
         for (UiBlur blur : LIVE) {
             blur.release();
@@ -64,10 +61,10 @@ public final class UiBlur {
     }
 
     /**
-     * Draws a blurred copy of what is currently behind the given GUI rectangle.
+     * 绘制了目前在给定的 GUI矩形背后的模糊副本。
      *
-     * @param radius corner radius (0 = square), matching {@link UiDraw#roundedRect}
-     * @param alpha  opacity of the backdrop (for fade animations)
+     * @param radius 角半径 (0 = 平方),相匹配 {@link UiDraw#roundedRect}
+     * @param alpha 背景不透明( 用于淡出动画)
      */
     public void backdrop(GuiGraphics g, int x, int y, int w, int h, int radius, float alpha, float partialTick) {
         if (w <= 0 || h <= 0 || failed || alpha <= 0.01F) {
@@ -79,11 +76,11 @@ public final class UiBlur {
         int guiH = window.getGuiScaledHeight();
         double scale = window.getGuiScale();
 
-        // Captured GUI rectangle = region + margin, clamped to the screen.
+        // 捕获 GUI矩形 =区域 + 边缘，紧贴在屏幕上。
         int cx0 = Math.max(0, x - MARGIN), cx1 = Math.min(guiW, x + w + MARGIN);
         int cy0 = Math.max(0, y - MARGIN), cy1 = Math.min(guiH, y + h + MARGIN);
         int px0 = (int) (cx0 * scale), px1 = (int) (cx1 * scale);
-        // GL framebuffer rows start at the bottom.
+        // GL 框架缓冲行从底部开始。
         int py0 = window.getHeight() - (int) (cy1 * scale), py1 = window.getHeight() - (int) (cy0 * scale);
         int tw = Math.max(1, (px1 - px0) / DOWNSAMPLE);
         int th = Math.max(1, (py1 - py0) / DOWNSAMPLE);
@@ -115,7 +112,7 @@ public final class UiBlur {
         Matrix4f pose = g.pose().last().pose();
         BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
         int r = Math.min(radius, Math.min(w, h) / 2);
-        // Same row-inset shape as UiDraw.roundedRect, so a tint drawn on top lines up exactly.
+        // 排列插入的形状与 UiDraw.roundedRect相同，所以上线的色彩完全一致。
         strip(buffer, pose, x, y + r, w, h - 2 * r, cx0, cx1, cy0, cy1);
         for (int i = 0; i < r; i++) {
             double dy = r - i - 0.5;
@@ -129,12 +126,12 @@ public final class UiBlur {
         RenderSystem.defaultBlendFunc();
     }
 
-    /** Square blurred backdrop at full opacity. */
+    /** 在完全不透明的背景。 */
     public void backdrop(GuiGraphics g, int x, int y, int w, int h, float partialTick) {
         backdrop(g, x, y, w, h, 0, 1.0F, partialTick);
     }
 
-    /** One textured quad of the blurred capture, with UVs mapped from the captured GUI rect. */
+    /** 一个模糊的捕获，从捕获的GUI直线绘制的UV光线。 */
     private static void strip(BufferBuilder buffer, Matrix4f pose, int x, int y, int w, int h,
                               int cx0, int cx1, int cy0, int cy1) {
         if (w <= 0 || h <= 0) {
@@ -173,7 +170,7 @@ public final class UiBlur {
         return true;
     }
 
-    /** Frees GPU resources. Safe to call any time; they are recreated on next use. */
+    /** 释放 GPU 资源。 随时可以安全拨打。在下次使用时会重新创建。 */
     public void release() {
         if (chain != null) {
             chain.close();

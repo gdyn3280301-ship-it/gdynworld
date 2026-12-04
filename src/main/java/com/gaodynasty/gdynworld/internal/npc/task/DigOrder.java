@@ -17,18 +17,16 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A dig work site: a set of blocks to break, registered in {@link WorkSites} so other NPCs can
- * join it and players can see/cancel it. Each worker claims one block at a time (top layers
- * first, then nearest). The site ends when it's dug out or its last worker leaves.
+ * 挖掘 工地：一组要破碎的方块，注册在 {@link WorkSites},这样其他NPC可以加入它，玩家可以 see/cancel它。每个工人一次要求一个块 (顶层先，
+ * 然后最接近).当它被挖出来或最后一个工人离开时，该网站结束。
  */
-public final class DigOrder implements WorkSite {
-    private final UUID id = UUID.randomUUID();
-    private final ServerLevel level;
+public final class DigOrder extends Task implements WorkSite {
+    public static final String KIND = "lordera:dig";
     private final Set<BlockPos> pending = new LinkedHashSet<>();
     private final Set<BlockPos> claimed = new HashSet<>();
     private final Set<Integer> workers = new HashSet<>();
 
-    /** The building this site takes down, or null. */
+    /** 这座场地的建筑被拆除，或null。 */
     @Nullable
     private UUID building;
 
@@ -37,14 +35,29 @@ public final class DigOrder implements WorkSite {
         return building;
     }
 
-    /** A dig site that demolishes a building. */
+    /** 一个挖掘场地，摧毁了一个建筑物。 */
     public DigOrder(ServerLevel level, Collection<BlockPos> blocks, UUID building) {
         this(level, blocks);
         this.building = building;
     }
 
+    /** 框选出来的区域（同一区域再提交复用这个工地）；拆建筑这类不是框选的是 null。 */
+    @Nullable
+    private net.minecraft.world.level.levelgen.structure.BoundingBox box;
+
+    @Nullable
+    public net.minecraft.world.level.levelgen.structure.BoundingBox box() {
+        return box;
+    }
+
+    /** 框选的挖掘工地。 */
+    public DigOrder(ServerLevel level, Collection<BlockPos> blocks, net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        this(level, blocks);
+        this.box = box;
+    }
+
     public DigOrder(ServerLevel level, Collection<BlockPos> blocks) {
-        this.level = level;
+        super(level, new Key(KIND, new Object()));
         for (BlockPos pos : blocks) {
             pending.add(pos.immutable());
         }
@@ -53,6 +66,11 @@ public final class DigOrder implements WorkSite {
     @Override
     public UUID id() {
         return id;
+    }
+
+    /** 包含这个方块（还没挖）。 */
+    public boolean covers(BlockPos pos) {
+        return pending.contains(pos);
     }
 
     public ServerLevel level() {
@@ -69,10 +87,27 @@ public final class DigOrder implements WorkSite {
         return new DigTask(this);
     }
 
-    /** Ended: nothing left, or nobody working on it. */
+    /** 方块都挖完了。 */
+    @Override
+    public boolean finished() {
+        return pending.isEmpty();
+    }
+
+    /** 还有人在挖（直接领了挖掘任务的也算）就留着。 */
+    @Override
+    protected boolean keepWhenEmpty() {
+        return !workers.isEmpty();
+    }
+
+    @Override
+    protected NpcTask behaviour(GdynNpc npc) {
+        return newTask();
+    }
+
+    /** 挖完、取消，或者没人了。 */
     @Override
     public boolean isFinished() {
-        return pending.isEmpty() || workers.isEmpty();
+        return ended();
     }
 
     @Override
@@ -92,7 +127,7 @@ public final class DigOrder implements WorkSite {
         return workers;
     }
 
-    /** Remaining blocks (for syncing to clients). */
+    /** 剩余块 (用于同步客户端). */
     @Override
     public List<BlockPos> remaining() {
         return new ArrayList<>(pending);
@@ -102,20 +137,19 @@ public final class DigOrder implements WorkSite {
         return pending.contains(pos);
     }
 
-    /** True if this block still needs breaking. */
+    /** 如果这个块还需要破裂的话，这是真的。 */
     public boolean wants(BlockPos pos) {
         return pending.contains(pos) && breakable(level, pos);
     }
 
-    /** Can an NPC break this block at all? (not air, not a fluid, not bedrock-like) */
+    /** 一个 NPC能打破这个块吗? */
     public static boolean breakable(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         return !state.isAir() && !(state.getBlock() instanceof LiquidBlock) && state.getDestroySpeed(level, pos) >= 0.0F;
     }
 
     /**
-     * Claims the best free block for an NPC at {@code from}: highest layer first (so nobody digs
-     * out the ground under the others), then the closest. Returns null when nothing is left.
+     * 为位于 {@code from} 的 NPC 认领最合适的未分配方块。优先挖最高一层，避免挖空其他 NPC 脚下的地面，再按距离选最近的方块。没有剩余目标时返回 null。
      */
     @Nullable
     public BlockPos claim(Vec3 from, Set<BlockPos> skip) {

@@ -13,7 +13,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 
 import java.util.Iterator;
 
-/** NPC hooks that run on both client and server. */
+/** NPC 运行于客户端和服务器。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class NpcCommonEvents {
     private NpcCommonEvents() {}
@@ -23,7 +23,7 @@ public final class NpcCommonEvents {
         event.put(GdynEntities.NPC.get(), GdynNpc.createAttributes().build());
     }
 
-    /** Exposes the backpack through the standard item-handler capabilities (other mods, hoppers, pipes). */
+    /** 通过标准物品处理能力开放背包，供其他模组、漏斗和管道访问。 */
     @SubscribeEvent
     static void onCapabilities(RegisterCapabilitiesEvent event) {
         event.registerEntity(Capabilities.ItemHandler.ENTITY, GdynEntities.NPC.get(), (npc, ctx) -> npc.backpack());
@@ -31,9 +31,7 @@ public final class NpcCommonEvents {
     }
 
     /**
-     * Loot of anything an NPC kills goes straight into its backpack (no item entities to tick).
-     * Drops are still produced by vanilla loot tables first, so Looting and other mods' drop
-     * changes apply. Whatever doesn't fit stays on the ground.
+     * 抢劫 NPC 杀死的任何东西直接进入其背包(没有物品实体存在到tick )。 抛落物仍然先由原版掠夺表产生，因此，抛落物和其他 Mods 的抛落物改变适用。 任何不适合留在地面上的东西都适用。
      */
     @SubscribeEvent
     static void onLivingDrops(LivingDropsEvent event) {

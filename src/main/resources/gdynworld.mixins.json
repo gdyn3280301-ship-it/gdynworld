@@ -4,10 +4,12 @@
   "package": "com.gaodynasty.gdynworld.internal.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "PlayerListMixin"
+    "PlayerListMixin",
+    "PrimedTntMixin"
   ],
   "client": [
     "client.CameraMixin",
+    "client.LevelRendererMixin",
     "client.MinecraftMixin",
     "client.SoundEngineMixin"
   ],

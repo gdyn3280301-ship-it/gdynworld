@@ -8,30 +8,29 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Client → server: one building-wand action (from mouse/keyboard input or the wand window).
- * {@code text}/{@code text2}/{@code value}/{@code pos} meaning depends on the action.
+ * 客户端到服务端：发送一个来自鼠标、键盘或建筑法杖窗口的操作。{@code text}、{@code text2}、{@code value} 和 {@code pos} 的含义由操作类型决定。
  */
 public record WandActionPayload(Action action, String text, String text2, int value, BlockPos pos) implements CustomPacketPayload {
     public enum Action {
-        SET_MODE,          // value = mode ordinal
-        SET_POS1,          // pos
-        SET_POS2,          // pos
+        SET_MODE,          // 值 = 模式序列
+        SET_POS1,          // 标签：
+        SET_POS2,          // 标签：
         CLEAR_SELECTION,
-        EXPAND,            // value = direction (Direction ordinal), text = "-" to shrink
-        SAVE,              // text = name, value = category
-        SELECT_TYPE,       // text = type id, "" = none
-        PLACE,             // pos = origin (before height offset)
-        ROTATE,            // value = ±1
-        OFFSET_Y,          // value = ±1
-        SET_REGISTER,      // value = 0/1
-        PICK_AT,           // pos: building there → selection / type / edit target, by mode
+        EXPAND,            // 值 =方向 (方向顺序),文字 = "-"缩小
+        SAVE,              // 文本 =名称，值 =类别
+        SELECT_TYPE,       // 文本 = 类型 id, "" = 没有
+        PLACE,             // pos =来源 (高度抵消之前)
+        ROTATE,            // 值 = ±1
+        OFFSET_Y,          // 值 = ±1
+        SET_REGISTER,      // 价值 = 0/1
+        PICK_AT,           // 按模式选择/类型/编辑目标
         CLEAR_TARGET,
-        UPDATE_BLUEPRINT,  // edit target → blueprint recaptured from the world
-        UNREGISTER,        // edit target → building record removed, blocks stay
-        DEMOLISH,          // edit target → its blocks removed and record removed
-        RENAME_TYPE,       // text = type id, text2 = new name
-        SET_CATEGORY,      // text = type id, value = category
-        DELETE_TYPE        // text = type id
+        UPDATE_BLUEPRINT,  // 修改目标 → 蓝图从世界重新捕获
+        UNREGISTER,        // 修改目标 → 建筑记录被删除，方块仍然存在
+        DEMOLISH,          // 编辑目标 → 删除其方块和记录删除
+        RENAME_TYPE,       // 文本 = 类型 id,文本2 = 新名称
+        SET_CATEGORY,      // 文本 = 类型 id,值 = 类别
+        DELETE_TYPE        // 文字 = 类型 id
     }
 
     public WandActionPayload(Action action) {

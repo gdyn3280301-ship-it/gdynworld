@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.registry;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.projectile.ScriptProjectile;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
@@ -17,6 +18,15 @@ public final class GdynEntities {
                     .eyeHeight(1.62F)
                     .clientTrackingRange(10)
                     .build("npc"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<ScriptProjectile>> SCRIPT_PROJECTILE = REGISTER.register("script_projectile",
+            () -> EntityType.Builder.<ScriptProjectile>of(ScriptProjectile::new, MobCategory.MISC)
+                    .sized(0.25F, 0.25F)
+                    .clientTrackingRange(4)
+                    .updateInterval(10)
+                    .noSave()
+                    .noSummon()
+                    .build("script_projectile"));
 
     private GdynEntities() {}
 }

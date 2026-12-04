@@ -20,21 +20,17 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A build work site: target block states per position. Workers raise the next cell near them,
- * only where placing is possible right now:
+ * 建筑工地：目标方块状态每处位置。工人在他们附近增加下一个格位，只有在现在可能放置的地方：
  * <ul>
- *   <li>the cell is empty/replaceable (never overwrites solid blocks);</li>
- *   <li>no entity stands in it (never pushes anyone; workers of the site step out of unbuilt
- *       cells on their own, see {@link BuildTask});</li>
- *   <li>it touches support: a solid neighbour, so bridges grow outward from an edge;</li>
- *   <li>the worker has the block's item in its backpack.</li>
+ * <li>格位是 empty/replaceable (永远不会覆盖固体块); </li>
+ * <li>没有实体在其中站立 (从来没有推动任何人。现场工人自行离开未建的格位，见 {@link BuildTask}); </li>
+ * <li>它触及支持：一个坚固的邻居，所以桥梁从边缘向外生长。</li>
+ * <li>工人的背包里有对应的方块物品。</li>
  * </ul>
- * A cell that can't be placed right now is only skipped for a while, never forever. Lowest layer
- * first, then nearest. A site may belong to a building (repair / construction of it).
+ * 当前无法放置的格位只会暂时跳过，之后会再尝试。优先选择最低层，再选最近的格位。工地可与建筑关联，用于修复或建造。
  */
-public final class BuildOrder implements WorkSite {
-    private final UUID id = UUID.randomUUID();
-    private final ServerLevel level;
+public final class BuildOrder extends Task implements WorkSite {
+    public static final String KIND = "lordera:build";
     @Nullable
     private final UUID building;
     private final Map<BlockPos, BlockState> pending = new LinkedHashMap<>();
@@ -46,7 +42,7 @@ public final class BuildOrder implements WorkSite {
     }
 
     public BuildOrder(ServerLevel level, Map<BlockPos, BlockState> targets, @Nullable UUID building) {
-        this.level = level;
+        super(level, new Key(KIND, building != null ? building : new Object()));
         this.building = building;
         this.lastProgress = level.getGameTime();
         targets.forEach((pos, state) -> pending.put(pos.immutable(), state));
@@ -56,7 +52,7 @@ public final class BuildOrder implements WorkSite {
         return level;
     }
 
-    /** The building this site constructs, or null for plain blocks. */
+    /** 返回该工地对应的建筑。普通方块工地返回 null。 */
     @Nullable
     public UUID building() {
         return building;
@@ -78,8 +74,24 @@ public final class BuildOrder implements WorkSite {
     }
 
     @Override
+    public boolean finished() {
+        return pending.isEmpty();
+    }
+
+    @Override
+    protected boolean keepWhenEmpty() {
+        return !workers.isEmpty();
+    }
+
+    @Override
+    protected NpcTask behaviour(GdynNpc npc) {
+        return newTask();
+    }
+
+    /** 建完、取消，或者没人了。 */
+    @Override
     public boolean isFinished() {
-        return pending.isEmpty() || workers.isEmpty();
+        return ended();
     }
 
     @Override
@@ -90,7 +102,7 @@ public final class BuildOrder implements WorkSite {
     @Override
     public void join(GdynNpc npc) {
         if (workers.isEmpty()) {
-            lastProgress = level.getGameTime(); // a fresh crew gets a fresh patience window
+            lastProgress = level.getGameTime(); // 一个新的船员得到了新的耐心窗口
         }
         workers.add(npc.getId());
         WorkSites.get(level).markDirty();
@@ -107,7 +119,7 @@ public final class BuildOrder implements WorkSite {
         return new ArrayList<>(pending.keySet());
     }
 
-    /** Game time of the last block placed (by anyone) on this site. */
+    /** 在本网站上 (任何人) 放置的最后一个方块的比赛时间。 */
     public long lastProgress() {
         return lastProgress;
     }
@@ -121,7 +133,7 @@ public final class BuildOrder implements WorkSite {
         return pending.containsKey(pos);
     }
 
-    /** Whether this box (an entity) touches a cell that still has to be built. */
+    /** 这盒子 (一个实体) 是否触及一个尚未建造的格位。 */
     public boolean overlapsPending(AABB box) {
         for (BlockPos pos : BlockPos.betweenClosed(
                 BlockPos.containing(box.minX, box.minY, box.minZ),
@@ -133,7 +145,7 @@ public final class BuildOrder implements WorkSite {
         return false;
     }
 
-    /** Placeable right now, ignoring materials. */
+    /** 现在可以安置，忽略材料。 */
     public boolean canPlaceNow(BlockPos pos, BlockState state) {
         if (!level.isLoaded(pos)) {
             return false;
@@ -146,26 +158,25 @@ public final class BuildOrder implements WorkSite {
             return false;
         }
         if (building != null) {
-            return true; // buildings follow their blueprint (they may float); layers go up in order anyway
+            return true; // 建筑物遵循其 蓝图 (它们可以浮动); 层次无论如何都会上升顺序
         }
         for (Direction side : Direction.values()) {
             if (!level.getBlockState(pos.relative(side)).canBeReplaced()) {
-                return true; // plain blocks need support: bridges grow out from an edge
+                return true; // 平板块需要支持：桥梁从边上长出来
             }
         }
         return false;
     }
 
     /**
-     * The cell this worker should raise next: placeable now, it has the material, within its work
-     * range. Lowest layer first, then nearest. Already-built cells are dropped on the way.
+     * 这位工人应该接下来提升的格位：现在可以放置，它有材料，在工作范围内。最低层首先，然后是最近的。已经构建的格位在路上被放下。
      */
     @Nullable
     public BlockPos next(GdynNpc npc, Map<BlockPos, Long> skipUntil, double range, double height) {
         return pick(npc, skipUntil, range, height);
     }
 
-    /** Nearest cell this worker could raise if it walked there (has material, placeable now), or null. */
+    /** 返回最近的、工人到场后可建造的格位，要求材料齐全且当前能放置。无合适格位时返回 null。 */
     @Nullable
     public BlockPos nearestPlaceable(GdynNpc npc, Map<BlockPos, Long> skipUntil) {
         return pick(npc, skipUntil, Double.MAX_VALUE, Double.MAX_VALUE);
@@ -206,7 +217,7 @@ public final class BuildOrder implements WorkSite {
         return best;
     }
 
-    /** Materials still needed vs. what the current workers carry. */
+    /** 现在的工人还需要的材料。 */
     public List<com.gaodynasty.gdynworld.internal.building.Materials.Entry> materials() {
         List<GdynNpc> crew = new ArrayList<>();
         for (int workerId : workers) {
@@ -220,8 +231,7 @@ public final class BuildOrder implements WorkSite {
     }
 
     /**
-     * A building cell holding the wrong block: it is taken out first (vanilla break, drops to the
-     * worker's backpack), then the right one goes in. Never blocks with contents (chests...) or unbreakable ones.
+     * 建房室持有错误的方块：首先取出(原版断裂，倒在工人的背包上),然后右侧进入。从不以内装物(切片...)或不可拆卸物挡住。
      */
     public boolean needsSwap(BlockPos pos, BlockState target) {
         if (building == null) {
@@ -232,7 +242,21 @@ public final class BuildOrder implements WorkSite {
                 && current.getDestroySpeed(level, pos) >= 0.0F;
     }
 
-    /** Whether any remaining cell is one this worker has material for. */
+    /** 这堆是否适用于任何剩余的格位。 */
+    public boolean wants(net.minecraft.world.item.ItemStack stack) {
+        for (BlockState state : pending.values()) {
+            if (com.gaodynasty.gdynworld.internal.building.Dyeables.fits(stack, state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public int pendingCount() {
+        return pending.size();
+    }
+
+    /** 这工人是否有任何剩余的格位。 */
     public boolean hasWorkFor(GdynNpc npc) {
         for (BlockState state : pending.values()) {
             if (hasItem(npc, state)) {

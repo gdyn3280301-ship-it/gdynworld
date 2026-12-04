@@ -6,21 +6,39 @@ import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 
 /**
- * Drawing helpers shared by all GdynWorld UI, LDLib2 style: everything is built from 1px
- * lines, so it stays pixel-crisp and needs no textures.
+ * 绘图助手，所有 GdynWorld UI,DLDLib2风格：一切都是从1px线构建的，所以它保持像素脆度，不需要纹理。
  */
 public final class UiDraw {
+    /** 嵌套深度：已经在批量绘制里就不再开一层（GuiGraphics.drawManaged 不能嵌套）。 */
+    private static int batchDepth;
+
+    /**
+     * 批量绘制：里面的 fill、文字攒在一起，结束时一次画出去。原版 GuiGraphics 在非托管模式下每个 fill 都单独提交一次，
+     * 像素图标、斜面按钮这种由几十个 fill 拼成的东西一个就是几十次绘制调用。只包「一个元素」（图标、按钮、一排标记），不改元素之间的先后。
+     */
+    public static void batch(GuiGraphics g, Runnable draw) {
+        if (batchDepth > 0) {
+            draw.run();
+            return;
+        }
+        batchDepth++;
+        try {
+            g.drawManaged(draw);
+        } finally {
+            batchDepth--;
+        }
+    }
+
     private UiDraw() {}
 
     /**
-     * Raised panel: near-black outline with the four corner pixels left out (slightly rounded),
-     * then a lit top/left bevel and a shaded bottom/right bevel, then the body.
+     * 抬起的面板：近黑的轮廓，外延四角像素(略为圆形),然后是点亮的top/left贝和荫蔽的bottom/right贝，然后是尸体。
      */
     public static void raised(GuiGraphics g, int x, int y, int w, int h, int body, float alpha) {
         bevelBox(g, x, y, w, h, body, UiTheme.BEVEL_LIGHT, UiTheme.BEVEL_DARK, alpha);
     }
 
-    /** Sunken well (content areas, slots): shaded top/left, lit bottom/right, inside an outline-free frame. */
+    /** 凹陷井(内容区，槽):遮蔽的top/left,点亮的bottom/right,在一个无轮廓的框内。 */
     public static void sunken(GuiGraphics g, int x, int y, int w, int h, int body, float alpha) {
         g.fill(x, y, x + w, y + h, withAlpha(body, alpha));
         g.fill(x, y, x + w - 1, y + 1, withAlpha(UiTheme.WELL_DARK, alpha));
@@ -29,32 +47,31 @@ public final class UiDraw {
         g.fill(x + w - 1, y, x + w, y + h - 1, withAlpha(UiTheme.WELL_LIGHT, alpha));
     }
 
-    /** Sunken slot-style well (the default dark well color). */
+    /** 沉没式槽式井 (默认暗色井). */
     public static void sunken(GuiGraphics g, int x, int y, int w, int h, float alpha) {
         sunken(g, x, y, w, h, UiTheme.SLOT, alpha);
     }
 
-    /** Chunky 3D button: outline with cut corners; bevels flip when pressed. */
+    /** 春基 3D 按钮：带有切角的轮廓。按下时会翻转贝绒。 */
     public static void button(GuiGraphics g, int x, int y, int w, int h, int body, boolean pressed) {
         if (pressed) {
             bevelBox(g, x, y, w, h, body, UiTheme.BUTTON_DARK, UiTheme.BUTTON_LIGHT, 1.0F);
         } else {
             bevelBox(g, x, y, w, h, body, UiTheme.BUTTON_LIGHT, UiTheme.BUTTON_DARK, 1.0F);
-            // A second, inner shade line on the bottom/right gives the chunky depth LDLib2 buttons have.
+            // 第二，bottom/right上的内荫线给出了宽度的LDLib2按钮。
             g.fill(x + 2, y + h - 3, x + w - 2, y + h - 2, withAlpha(mix(body, UiTheme.BUTTON_DARK), 1.0F));
             g.fill(x + w - 3, y + 2, x + w - 2, y + h - 3, withAlpha(mix(body, UiTheme.BUTTON_DARK), 1.0F));
         }
     }
 
     /**
-     * Centre of a {@link #button}'s visible face. The bevel is asymmetric (2px lit top/left,
-     * 3px shade bottom/right), so the face centre is not the box centre. Pressed buttons sink 1px.
+     * {@link #button} 可见的面部中心。贝氏是不对称的(2px little top/left,3px shade bottom/right),所以面部中心不是箱形中心。按下按钮 slow 1px。
      */
     public static float faceCenter(int start, int size, boolean pressed) {
         return start + 2 + (size - 5) / 2.0F + (pressed ? 1.0F : 0.0F);
     }
 
-    /** Draws an icon centred on a point (float, so odd/even sizes centre exactly). */
+    /** 绘制一个点中心的图标 (漂浮，因此 odd/even 尺寸的中心确切). */
     public static void iconCentered(GuiGraphics g, PixelIcon icon, float cx, float cy, int tint) {
         g.pose().pushPose();
         g.pose().translate(cx - icon.width() / 2.0F, cy - icon.height() / 2.0F, 0.0F);
@@ -67,19 +84,23 @@ public final class UiDraw {
     }
 
     private static void bevelBox(GuiGraphics g, int x, int y, int w, int h, int body, int light, int dark, float alpha) {
+        com.gaodynasty.gdynworld.internal.client.ui.UiDraw.batch(g, () -> bevelBox0(g, x, y, w, h, body, light, dark, alpha));
+    }
+
+    private static void bevelBox0(GuiGraphics g, int x, int y, int w, int h, int body, int light, int dark, float alpha) {
         if (w < 4 || h < 4) {
             g.fill(x, y, x + w, y + h, withAlpha(body, alpha));
             return;
         }
         int outline = withAlpha(UiTheme.OUTLINE, alpha);
-        // Outline without corner pixels.
+        // 无角像素的轮廓。
         g.fill(x + 1, y, x + w - 1, y + 1, outline);
         g.fill(x + 1, y + h - 1, x + w - 1, y + h, outline);
         g.fill(x, y + 1, x + 1, y + h - 1, outline);
         g.fill(x + w - 1, y + 1, x + w, y + h - 1, outline);
-        // Body.
+        // 身体。
         g.fill(x + 1, y + 1, x + w - 1, y + h - 1, withAlpha(body, alpha));
-        // Bevels.
+        // 贝贝尔斯。
         g.fill(x + 1, y + 1, x + w - 2, y + 2, withAlpha(light, alpha));
         g.fill(x + 1, y + 2, x + 2, y + h - 2, withAlpha(light, alpha));
         g.fill(x + 2, y + h - 2, x + w - 1, y + h - 1, withAlpha(dark, alpha));
@@ -90,8 +111,12 @@ public final class UiDraw {
         return lerpColor(0.5F, a, b);
     }
 
-    /** Filled rounded rectangle built from row fills (for small accents like progress bars). */
+    /** 填充从行填充(对于像进度栏这样的小口音)所建的圆形矩形。 */
     public static void roundedRect(GuiGraphics g, int x, int y, int w, int h, int radius, int color) {
+        com.gaodynasty.gdynworld.internal.client.ui.UiDraw.batch(g, () -> roundedRect0(g, x, y, w, h, radius, color));
+    }
+
+    private static void roundedRect0(GuiGraphics g, int x, int y, int w, int h, int radius, int color) {
         int r = Math.min(radius, Math.min(w, h) / 2);
         if (r <= 0) {
             g.fill(x, y, x + w, y + h, color);
@@ -106,7 +131,7 @@ public final class UiDraw {
         }
     }
 
-    /** Linear blend between two ARGB colors. */
+    /** 在两个 ARGB 颜色之间做线性插值。 */
     public static int lerpColor(float t, int from, int to) {
         t = Mth.clamp(t, 0.0F, 1.0F);
         return FastColor.ARGB32.color(
@@ -117,21 +142,20 @@ public final class UiDraw {
     }
 
     /**
-     * Multiplies a color's alpha by {@code alpha} (0..1). Keeps at least 5/255 so vanilla's font
-     * renderer doesn't treat a near-zero alpha as "opaque".
+     * 将一个颜色的α乘以{@code alpha}(0.1),至少保持5/255,因此原版的字体渲染器不会将一个近零的α当作"opaque"。
      */
     public static int withAlpha(int color, float alpha) {
         int a = (int) ((color >>> 24) * Mth.clamp(alpha, 0.0F, 1.0F));
         return (Math.max(a, 5) << 24) | (color & 0x00FFFFFF);
     }
 
-    /** Scales the current pose so one unit = one real screen pixel (for crisp, scale-independent details). */
+    /** 测量当前姿势，这样一个单位 =一个真实的屏幕像素 (为清晰的，规模独立的细节). */
     public static void scaleToScreenPixels(GuiGraphics g) {
         float s = (float) (1.0 / Minecraft.getInstance().getWindow().getGuiScale());
         g.pose().scale(s, s, 1.0F);
     }
 
-    /** Frame-rate independent easing factor for the given elapsed seconds. */
+    /** 根据经过的秒数计算与帧率无关的缓动系数。 */
     public static float easeFactor(double seconds, double speed) {
         return (float) (1.0 - Math.exp(-speed * seconds));
     }

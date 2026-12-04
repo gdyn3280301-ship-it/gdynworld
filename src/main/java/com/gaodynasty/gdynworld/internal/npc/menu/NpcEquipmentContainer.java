@@ -6,9 +6,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Vanilla {@link Container} view of an NPC's equipment slots (server side). Reads and writes go
- * straight through {@code getItemBySlot}/{@code setItemSlot}, so vanilla equip sounds, attribute
- * modifiers and other mods' equipment-change events all happen normally.
+ * Vanilla {@link Container} 查看 NPC 的装备槽( 服务器侧)。 读写直接通过 {@code getItemBySlot}/ {@code setItemSlot} ,所以 Vanilla 设备声音、 属性修饰器和其他 Mods 的设备更改事件都正常发生。
  */
 public class NpcEquipmentContainer implements Container {
     private final GdynNpc npc;

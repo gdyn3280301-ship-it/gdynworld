@@ -1,9 +1,7 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
 /**
- * Marker for screens that belong to control mode. Control mode (camera, selection) stays alive
- * while any such screen is open, so moving between them (e.g. map view ↔ inventory) doesn't
- * reset the camera.
+ * 属于控制模式的屏幕的标记。 控制模式( 摄像机，选择)在任何这样的屏幕打开时都保持活性，因此在它们之间移动( e.g.mapview QQstore) 并不重置摄像机。
  */
 public interface ControlLayer {
 }

@@ -20,16 +20,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Control mode's container while unit views are open: the player's inventory plus any number of
- * NPCs (each: 7 equipment slots (incl. body armor) + backpack), all in one vanilla menu. The server owns the items
- * and validates every click; vanilla syncs the slots.
+ * 打开单位视图时，控制模式在一个原版菜单中显示玩家物品栏和若干 NPC 的物品栏。每个 NPC 有 7 个装备槽（含身体护甲）和一个背包。服务端管理物品并校验每次点击，原版机制负责同步槽位。
  * <p>
- * Each part is a {@link Section}; the client shows every section in its own tool window. Slot
- * coordinates here are relative to that section (the screen moves them with their window).
+ * 每个部分都是{@link Section};客户端在自己的工具窗口中显示每个部分。这里的槽位坐标与该部分相对 (屏幕将它们移动与他们的窗口).
  * <p>
- * Range: ops (permission level 2) can view NPCs at any distance in the same dimension; others
- * within {@link #REACH} blocks. Validity is re-checked every tick by {@code NpcViewTracker},
- * which drops sections that became invalid by reopening the menu without them.
+ * 权限等级 2 的管理员可查看同一维度任意距离的 NPC，其他玩家限于 {@link #REACH} 个方块之内。{@code NpcViewTracker} 每个游戏刻重新检查范围和有效性，
+ * 重新打开菜单时移除失效的区段。
  */
 public class ControlMenu extends AbstractContainerMenu {
     public static final EquipmentSlot[] NPC_EQUIPMENT = {
@@ -43,7 +39,7 @@ public class ControlMenu extends AbstractContainerMenu {
     public static final int BACKPACK_Y = 84;
 
     /**
-     * Slots [start, end) of one window. {@code npcId} is -1 for the player's own inventory.
+     * 一个窗口的槽位。{@code npcId}为玩家自己的物品栏。
      */
     public record Section(int npcId, int start, int end, int backpackSize, int height, @Nullable java.util.UUID building) {
         public boolean isPlayer() {
@@ -55,19 +51,21 @@ public class ControlMenu extends AbstractContainerMenu {
         }
     }
 
-    /** Where a building view's storage slots start (the info area is above). */
+    /** 建筑视图的存储槽开始的地方 (信息区在上面). */
     public static final int STORAGE_Y = 76;
+    /** 一起显示建筑物存储场的行列。更多的卷轴 (鼠标轮). */
+    public static final int STORAGE_VISIBLE_ROWS = 6;
     public static final int MAX_BUILDINGS = 8;
 
-    /** Server side: open buildings, in section order (after the NPCs). */
+    /** 服务端：开放式建筑物，按节目顺序 (经过NPC). */
     private final List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildings = new ArrayList<>();
     private final List<Boolean> storageAccess = new ArrayList<>();
 
     private final List<Section> sections = new ArrayList<>();
-    /** Server side: the NPCs, in section order. Client side: whatever is loaded (may contain nulls). */
+    /** 服务端：NPC,分类顺序。客户端：任何装载 (可能包含零件). */
     private final List<GdynNpc> npcs = new ArrayList<>();
 
-    /** Server side. */
+    /** 服务器侧。 */
     public ControlMenu(int containerId, Inventory playerInventory, List<GdynNpc> npcs,
                        List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildingList) {
         super(GdynMenus.CONTROL.get(), containerId);
@@ -83,7 +81,7 @@ public class ControlMenu extends AbstractContainerMenu {
         }
     }
 
-    /** Client side, from the open-menu packet. */
+    /** 客户端，从开放菜单包中。 */
     public ControlMenu(int containerId, Inventory playerInventory, RegistryFriendlyByteBuf buf) {
         super(GdynMenus.CONTROL.get(), containerId);
         addPlayerSection(playerInventory);
@@ -102,7 +100,7 @@ public class ControlMenu extends AbstractContainerMenu {
         }
     }
 
-    /** Writes what the client constructor reads. */
+    /** 写出客户端构造器所读的内容。 */
     public static void writeOpenData(RegistryFriendlyByteBuf buf, List<GdynNpc> npcs,
                                      List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> buildingList, Player player) {
         buf.writeVarInt(npcs.size());
@@ -117,10 +115,10 @@ public class ControlMenu extends AbstractContainerMenu {
         }
     }
 
-    /** Storage of a building is usable by ops anywhere, by others within reach of it. */
+    /** 建筑物存储可以被任何地方的运营人员使用， */
     public static boolean canUseStorage(Player player, com.gaodynasty.gdynworld.internal.building.BuildingInstance b) {
         if (!b.functional() || b.demolishing()) {
-            return false; // unfinished, damaged or being torn down: its storage is out of use
+            return false; // 建筑未完工、已损坏或正在拆除时，仓储不可用。
         }
         if (player.hasPermissions(2)) {
             return true;
@@ -136,7 +134,7 @@ public class ControlMenu extends AbstractContainerMenu {
         for (int i = 0; i < storageSize; i++) {
             addSlot(new SlotItemHandler(storage, i, 8 + (i % 9) * 18, STORAGE_Y + (i / 9) * 18));
         }
-        int rows = (storageSize + 8) / 9;
+        int rows = Math.min((storageSize + 8) / 9, STORAGE_VISIBLE_ROWS);
         sections.add(new Section(-2, start, slots.size(), storageSize, STORAGE_Y + Math.max(rows, 1) * 18 + 4, id));
     }
 
@@ -150,7 +148,7 @@ public class ControlMenu extends AbstractContainerMenu {
         return ids;
     }
 
-    /** Server side: open buildings that still exist. */
+    /** 服务端：仍然存在的开放建筑。 */
     public List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> liveBuildings(Player player) {
         List<com.gaodynasty.gdynworld.internal.building.BuildingInstance> live = new ArrayList<>();
         if (player.level() instanceof net.minecraft.server.level.ServerLevel level) {
@@ -164,7 +162,7 @@ public class ControlMenu extends AbstractContainerMenu {
         return live;
     }
 
-    /** Server side: whether a building view must be rebuilt (gone, storage resized, came in/out of reach). */
+    /** 服务端检查建筑视图是否需要重建。例如建筑消失、仓储大小变化，或进入、离开交互范围。 */
     public boolean buildingsStale(Player player) {
         if (liveBuildings(player).size() != buildings.size()) {
             return true;
@@ -180,7 +178,7 @@ public class ControlMenu extends AbstractContainerMenu {
         return false;
     }
 
-    /** Same layout as the vanilla inventory, without the 2x2 crafting grid. */
+    /** 与原版盘点相同的布局，没有2x2工艺网格。 */
     private void addPlayerSection(Inventory inventory) {
         int start = slots.size();
         for (int k = 0; k < 4; k++) {
@@ -205,7 +203,7 @@ public class ControlMenu extends AbstractContainerMenu {
         }
         addSlot(new GearSlot(equipment, 4, 77, 44, EquipmentSlot.MAINHAND, npc));
         addSlot(new GearSlot(equipment, 5, 77, 62, EquipmentSlot.OFFHAND, npc));
-        addSlot(new GearSlot(equipment, 6, 77, 26, EquipmentSlot.BODY, npc)); // body armor (wolf armor etc.)
+        addSlot(new GearSlot(equipment, 6, 77, 26, EquipmentSlot.BODY, npc)); // 身体装甲 (狼装甲等)
         for (int i = 0; i < backpackSize; i++) {
             addSlot(new SlotItemHandler(backpack, i, 8 + (i % 9) * 18, BACKPACK_Y + (i / 9) * 18));
         }
@@ -229,14 +227,14 @@ public class ControlMenu extends AbstractContainerMenu {
         return ids;
     }
 
-    /** The NPC of a section on this side, or null if not loaded. */
+    /** 在此侧的部分的 NPC,或如果没有加载的 null. */
     @Nullable
     public GdynNpc npcOf(Section section) {
         int index = sections.indexOf(section) - 1;
         return index >= 0 && index < npcs.size() ? npcs.get(index) : null;
     }
 
-    /** Server side: NPCs that can still be viewed by this player, in order. */
+    /** 服务器侧：仍然可以被这个玩家查看的NPC,按顺序排列。 */
     public List<GdynNpc> validNpcs(Player player) {
         List<GdynNpc> valid = new ArrayList<>();
         for (int i = 0; i < npcs.size(); i++) {
@@ -260,12 +258,11 @@ public class ControlMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return true; // per-NPC validity is handled by NpcViewTracker (it reopens without stale sections)
+        return true; // 按 NPC的有效性由 NpcViewTracker处理 (它在没有陈旧的部分的情况下重新开放)
     }
 
     /**
-     * Shift-click: from an NPC → the player's inventory; from the player's inventory → the
-     * backpack of the first open NPC.
+     * 转键：从一个 NPC →玩家的物品栏。从玩家的物品栏 →第一张开放的背包 NPC.
      */
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
@@ -273,8 +270,7 @@ public class ControlMenu extends AbstractContainerMenu {
     }
 
     /**
-     * The drop key (Q, or Ctrl+Q for the stack) over an NPC's or a building's slot drops the item
-     * from that NPC / building, not from the player. Everything else is vanilla.
+     * 在 NPC 或建筑的槽上，滴出键( Q, 或 Ctrl ) 将物品从 NPC / 建筑中，而不是从玩家中。其他的都是原版。
      */
     @Override
     public void clicked(int slotId, int button, net.minecraft.world.inventory.ClickType clickType, Player player) {
@@ -308,7 +304,7 @@ public class ControlMenu extends AbstractContainerMenu {
             if (npc != null && npc.isAlive()) {
                 net.minecraft.world.entity.item.ItemEntity item = npc.spawnAtLocation(stack, npc.getEyeHeight() - 0.3F);
                 if (item != null) {
-                    // Thrown forward like a player's drop.
+                    // 像一个玩家的投篮一样。
                     float yaw = npc.getYRot() * ((float) Math.PI / 180.0F);
                     item.setDeltaMovement(-Math.sin(yaw) * 0.3, 0.1, Math.cos(yaw) * 0.3);
                     item.setPickUpDelay(40);
@@ -324,7 +320,7 @@ public class ControlMenu extends AbstractContainerMenu {
                 return;
             }
         }
-        player.drop(stack, true); // owner gone: fall back to vanilla
+        player.drop(stack, true); // 所有者去世：回归 原版
     }
 
     private ItemStack quickMove(Player player, int index) {
@@ -337,7 +333,7 @@ public class ControlMenu extends AbstractContainerMenu {
         Section playerSection = sections.get(0);
         boolean moved;
         if (index >= playerSection.end()) {
-            // From an NPC: main inventory + hotbar of the player (skip armor/offhand).
+            // 从NPC:玩家的主盘+热杠(skip armor/offhand)。
             moved = moveItemStackTo(stack, playerSection.start() + 4, playerSection.end() - 1, true);
         } else if (sections.size() > 1) {
             Section first = sections.get(1);

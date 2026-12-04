@@ -24,5 +24,10 @@ public final class GdynItems {
     public static final DeferredItem<ScriptWandItem> SCRIPT_WAND = REGISTER.register("script_wand",
             () -> new ScriptWandItem(new Item.Properties().stacksTo(1)));
 
+    public static final DeferredItem<com.gaodynasty.gdynworld.internal.item.NpcCopyWandItem> NPC_COPY_WAND = REGISTER.register("npc_copy_wand",
+            () -> new com.gaodynasty.gdynworld.internal.item.NpcCopyWandItem(new Item.Properties().stacksTo(1)));
+
+    public static final DeferredItem<net.minecraft.world.item.BlockItem> STORAGE_CRATE = REGISTER.registerSimpleBlockItem(GdynBlocks.STORAGE_CRATE);
+
     private GdynItems() {}
 }

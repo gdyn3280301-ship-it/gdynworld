@@ -29,73 +29,20 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Translucent "ghost" blocks of blueprints in control mode: the building being placed (blue where it
- * fits, red where something is in the way), and the missing cells of unfinished or damaged buildings.
- * Client-only rendering; the world is untouched.
+ * 半透明的「虚影」方块：通用的绘制工具（客户端脚本通过 {@code WorldDraw.ghostBlock} 用），不改世界。
+ * 画什么（正在放的建筑、没建完 / 损坏的建筑缺的格位）由内置客户端脚本 core:BuildingBasics 决定。
  */
-@EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class GhostBlocks {
-    private static final int MAX_GHOSTS = 6000;
-    private static final double BUILDING_RANGE = 96.0;
     private static final float SHRINK = 0.96F;
 
-    /** Per building: its placed blueprint, cached against the synced view it was made from. */
+    /** 按建筑缓存已定位的蓝图，并与生成它时使用的同步视图关联。 */
     private static final Map<UUID, Map.Entry<ClientBuildings.View, Map<BlockPos, BlockState>>> CACHE = new HashMap<>();
 
     private GhostBlocks() {}
 
-    @SubscribeEvent
-    static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS || !ControlCamera.isActive()) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        Level level = mc.level;
-        PoseStack pose = event.getPoseStack();
-        if (level == null || pose == null) {
-            return;
-        }
-        Vec3 cam = event.getCamera().getPosition();
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        RenderType type = Sheets.translucentCullBlockSheet();
-        BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
-        int[] budget = {MAX_GHOSTS};
-
-        // Building being placed.
-        boolean placing = ControlBuild.placeMode();
-        if (placing) {
-            for (Map.Entry<BlockPos, BlockState> e : ControlBuild.placeCells.entrySet()) {
-                boolean free = ControlBuild.cellFree(level, e.getKey(), e.getValue());
-                if (free && com.gaodynasty.gdynworld.internal.building.Dyeables.matches(level.getBlockState(e.getKey()), e.getValue())) {
-                    continue;
-                }
-                draw(pose, buffers, type, dispatcher, cam, e.getKey(), e.getValue(),
-                        free ? 0.55F : 1.0F, free ? 0.8F : 0.35F, free ? 1.0F : 0.3F, free ? 120 : 150, budget);
-            }
-        }
-
-        // Missing parts of unfinished / damaged buildings nearby.
-        CACHE.keySet().removeIf(id -> ClientBuildings.buildings().stream().noneMatch(v -> v.id().equals(id)));
-        for (ClientBuildings.View view : ClientBuildings.buildings()) {
-            if (view.completeness() >= 0.9999F || budget[0] <= 0) {
-                continue;
-            }
-            Vec3 center = view.bounds().getCenter().getCenter();
-            if (center.distanceTo(cam) > BUILDING_RANGE) {
-                continue;
-            }
-            for (Map.Entry<BlockPos, BlockState> e : cells(view).entrySet()) {
-                BlockState current = level.getBlockState(e.getKey());
-                if (com.gaodynasty.gdynworld.internal.building.Dyeables.matches(current, e.getValue()) || !current.canBeReplaced()) {
-                    continue;
-                }
-                draw(pose, buffers, type, dispatcher, cam, e.getKey(), e.getValue(), 0.6F, 0.85F, 1.0F, 90, budget);
-            }
-        }
-        buffers.endBatch(type);
-    }
-
-    private static Map<BlockPos, BlockState> cells(ClientBuildings.View view) {
+    /** 建筑蓝图摆到它的位置以后的格位（按同步视图缓存）。 */
+    public static Map<BlockPos, BlockState> cells(ClientBuildings.View view) {
+        CACHE.keySet().removeIf(id -> ClientBuildings.building(id) == null);
         var cached = CACHE.get(view.id());
         if (cached != null && cached.getKey() == view) {
             return cached.getValue();
@@ -106,9 +53,10 @@ public final class GhostBlocks {
         return placed;
     }
 
-    private static void draw(PoseStack pose, MultiBufferSource buffers, RenderType type, BlockRenderDispatcher dispatcher,
-                             Vec3 cam, BlockPos pos, BlockState state, float r, float g, float b, int alpha, int[] budget) {
-        if (budget[0]-- <= 0 || state.getRenderShape() != RenderShape.MODEL) {
+    /** 画一个虚影方块（{@code alpha} 0～255，颜色乘到方块模型上）。 */
+    public static void draw(PoseStack pose, MultiBufferSource buffers, RenderType type, BlockRenderDispatcher dispatcher,
+                            Vec3 cam, BlockPos pos, BlockState state, float r, float g, float b, int alpha) {
+        if (state.getRenderShape() != RenderShape.MODEL) {
             return;
         }
         pose.pushPose();
@@ -121,7 +69,7 @@ public final class GhostBlocks {
         pose.popPose();
     }
 
-    /** Passes vertices through, scaling their alpha (block models are drawn opaque otherwise). */
+    /** 通过顶点，扩大它们的阿尔法 (否则方块模型是不透明的). */
     private record Tinted(VertexConsumer delegate, int alpha) implements VertexConsumer {
         @Override
         public VertexConsumer addVertex(float x, float y, float z) {

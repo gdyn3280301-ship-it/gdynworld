@@ -16,8 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * All building types saved in this world (by ops with the building wand). Stored with the
- * overworld's saved data, shared by all dimensions. Data-pack-provided types come later.
+ * 保存当前世界中由管理员用建筑法杖创建的所有建筑类型。数据存于主世界，各维度共用。后续可加入数据包提供的类型。
  */
 public final class BuildingTypes extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_building_types";

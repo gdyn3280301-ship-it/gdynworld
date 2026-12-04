@@ -12,7 +12,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-/** Finds the NPC the player is looking at (long range, blocked by walls). */
+/** 找到玩家正在看的NPC (长距离，被墙壁封锁). */
 public final class NpcTargeting {
     public static final double SPYGLASS_RANGE = 64.0;
 

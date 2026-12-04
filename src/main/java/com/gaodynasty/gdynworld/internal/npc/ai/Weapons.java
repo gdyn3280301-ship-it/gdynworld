@@ -16,22 +16,20 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * How an NPC fights depends on what it holds: one {@link Weapon} strategy per kind of weapon. Each
- * strategy says when the target is in reach and gives the attack as a sequence of steps (so its
- * phases show in the UI and drive the animation). Everything that touches the world is vanilla:
- * {@code doHurtTarget} for hits, vanilla arrows for bows. Scripts can add strategies.
+ * NPC 根据手持物品选择战斗方式，每种武器对应一个 {@link Weapon} 策略。策略判断目标是否在攻击范围内，并把攻击拆成一组步骤来驱动动画和显示阶段。攻击使用原版接口，
+ * 例如通过 {@code doHurtTarget} 命中目标，弓发射原版箭矢。脚本可以添加策略。
  */
 public final class Weapons {
-    /** A way of fighting. The first registered one that fits the NPC is used (bow before melee). */
+    /** 一种战斗方式。第一个符合NPC的登记方式是使用的 (bow before melee). */
     public interface Weapon {
         boolean fits(GdynNpc npc);
 
         boolean inReach(GdynNpc npc, LivingEntity target);
 
-        /** How far it can engage without moving (for hold position). */
+        /** 它可以在不移动的情况下走到多远 (以保持位置). */
         double reach(GdynNpc npc);
 
-        /** One attack cycle against the target (wind-up, strike, recover...). */
+        /** 一个攻击周期对目标 (风降，打击，恢复...). */
         Node attack(Function<GdynNpc, LivingEntity> target);
     }
 
@@ -39,7 +37,7 @@ public final class Weapons {
 
     private Weapons() {}
 
-    /** Scripts: add a weapon strategy, tried before the built-in ones. */
+    /** 脚本：添加武器策略，试用在内置之前。 */
     public static void register(Weapon weapon) {
         WEAPONS.add(0, weapon);
     }
@@ -53,7 +51,7 @@ public final class Weapons {
         return WEAPONS.get(WEAPONS.size() - 1);
     }
 
-    // ---- melee: wind up, strike (vanilla doHurtTarget), recover ----
+    // ---- 近战流程：蓄力、挥击（调用原版 doHurtTarget）、收招。 ----
 
     static final class Melee implements Weapon {
         static final int WIND_UP = 6;
@@ -88,14 +86,18 @@ public final class Weapons {
                         LivingEntity t = target.apply(npc);
                         if (t != null) {
                             npc.swing(InteractionHand.MAIN_HAND);
-                            npc.doHurtTarget(t);
+                            boolean hit = npc.doHurtTarget(t);
+                            // 玩家的攻击声音 (原版只为玩家播放它们).
+                            npc.level().playSound(null, npc.getX(), npc.getY(), npc.getZ(),
+                                    hit ? net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_STRONG : net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_NODAMAGE,
+                                    npc.getSoundSource(), 1.0F, 1.0F);
                         }
                     }),
                     Nodes.waitTicks("melee_recover", RECOVER, npc -> {}));
         }
     }
 
-    // ---- bow: draw (vanilla bow pose), release a vanilla arrow, recover ----
+    // ---- 弓：拉 (原版弓姿势),释放一个 原版箭头，恢复 ----
 
     static final class Bow implements Weapon {
         static final double RANGE = 15.0;
@@ -183,7 +185,7 @@ public final class Weapons {
             arrow.shoot(dx, dy + flat * 0.2, dz, 1.6F, 4.0F);
             npc.playSound(SoundEvents.ARROW_SHOOT, 1.0F, 1.0F / (npc.getRandom().nextFloat() * 0.4F + 0.8F));
             npc.level().addFreshEntity(arrow);
-            weapon.hurtAndBreak(1, npc, EquipmentSlot.MAINHAND);
+            weapon.hurtAndBreak(npc.scaledWear(1), npc, EquipmentSlot.MAINHAND);
         }
     }
 }

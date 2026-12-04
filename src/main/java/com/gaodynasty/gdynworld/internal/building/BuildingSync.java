@@ -19,7 +19,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Server → client sync of building types and of the buildings in the player's dimension. */
+/** 服务器 → 客户端同步建筑类型和玩家维度中的建筑物。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class BuildingSync {
     private BuildingSync() {}
@@ -46,7 +46,7 @@ public final class BuildingSync {
         }
     }
 
-    /** Blueprints of the types players can place (for ghost blocks and material lists). */
+    /** 各类玩家的蓝图可以放置(对于幽灵方块和材料列表)。 */
     public record BlueprintsPayload(List<Entry> blueprints) implements CustomPacketPayload {
         public record Entry(ResourceLocation typeId, List<BlueprintCells.Cell> cells) {
             static final StreamCodec<RegistryFriendlyByteBuf, Entry> CODEC = StreamCodec.composite(
@@ -65,7 +65,7 @@ public final class BuildingSync {
         }
     }
 
-    // ---- client handlers (plain data only) ----
+    // ---- 客户端处理器 (仅仅简单数据) ----
 
     public static void onBlueprints(BlueprintsPayload payload, IPayloadContext context) {
         ClientBuildings.setBlueprints(payload.blueprints());
@@ -79,7 +79,7 @@ public final class BuildingSync {
         ClientBuildings.setBuildings(payload.buildings());
     }
 
-    // ---- server side ----
+    // ---- 服务器侧 ----
 
     public static void sendTypes(MinecraftServer server) {
         PacketDistributor.sendToAllPlayers(new TypesPayload(new ArrayList<>(BuildingTypes.get(server).all())));
@@ -104,8 +104,11 @@ public final class BuildingSync {
     private static BuildingsPayload buildingsPayload(ServerLevel level) {
         List<ClientBuildings.View> views = new ArrayList<>();
         for (BuildingInstance b : BuildingManager.get(level).all()) {
+            b.sentInteractions = Interactions.available(level, b);
             views.add(new ClientBuildings.View(b.id(), b.typeId(), b.bounds(), b.completeness(), b.activated(),
-                    b.origin(), b.rotation().ordinal(), b.residents().size(), b.demolishing()));
+                    b.origin(), b.rotation().ordinal(), b.residents().size(), b.demolishing(), b.sentInteractions,
+                    b.residents().stream().map(r -> ResidentInfo.of(level, r)).toList(),
+                    java.util.Objects.requireNonNullElse(b.ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer())), "")));
         }
         return new BuildingsPayload(views);
     }

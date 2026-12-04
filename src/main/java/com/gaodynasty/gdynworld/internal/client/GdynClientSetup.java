@@ -17,7 +17,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 
-/** Client-only registrations. */
+/** 只有客户注册。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class GdynClientSetup {
     private GdynClientSetup() {}
@@ -25,9 +25,10 @@ public final class GdynClientSetup {
     @SubscribeEvent
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(GdynEntities.NPC.get(), NpcRenderer::new);
+        event.registerEntityRenderer(GdynEntities.SCRIPT_PROJECTILE.get(), ScriptProjectileRenderer::new);
     }
 
-    /** Unit views (player inventory + NPCs) open inside control mode's own screen. */
+    /** 在控制模式的屏幕内打开单元视图 (玩家物品栏+NPC). */
     @SubscribeEvent
     static void onRegisterMenuScreens(RegisterMenuScreensEvent event) {
         event.register(GdynMenus.CONTROL.get(), (ControlMenu menu, Inventory inventory, Component title) -> new ControlModeScreen<>(menu, inventory, title));
@@ -35,7 +36,7 @@ public final class GdynClientSetup {
 
     @SubscribeEvent
     static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
-        // Post-chain shaders are rebuilt on reload; drop ours so they get recreated.
+        // 在重新加载时重建后链接遮光器。放掉我们的，以便重新创建。
         event.registerReloadListener((ResourceManagerReloadListener) resourceManager -> UiBlur.releaseAll());
     }
 }

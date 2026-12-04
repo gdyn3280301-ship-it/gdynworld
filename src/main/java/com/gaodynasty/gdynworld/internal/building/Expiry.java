@@ -11,15 +11,11 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Stops buildings being used to squat land. In your own territory you may build as slowly as you
- * like. Elsewhere (border or wild chunks):
+ * 在自己的领土上，你可以慢慢地建造。在其他地方 (边境或野生 区块):
  * <ul>
- *   <li>a building that never got finished is given up after {@link #UNFINISHED_TICKS} without any
- *       progress, if nobody of its owner is around (no NPC nearby, owner not nearby);</li>
+ * <li>一个未完成的建筑物在 {@link #UNFINISHED_TICKS}后被放弃，没有任何进展，如果没有所有者附近 (没有 NPC附近，所有者不在附近); </li>
  * </ul>
- * Anywhere: a building that worked once but has been broken for {@link #BROKEN_TICKS} without a
- * repair site is given up. Giving up = the place stops being a building; the blocks stay.
- * TODO: config values.
+ * 不限位置。建筑曾经运作，损坏持续 {@link #BROKEN_TICKS} 个游戏刻且没有维修工地时，建筑会被放弃。放弃后建筑记录会移除，原有方块会留在世界中。TODO：将数值移入配置。
  */
 final class Expiry {
     static final long UNFINISHED_TICKS = 20L * 60 * 10;
@@ -47,7 +43,7 @@ final class Expiry {
         return WorkSites.get(level).all().stream().anyMatch(s -> s instanceof BuildOrder o && b.id().equals(o.building()) && !s.isFinished());
     }
 
-    /** Its owner, or any NPC (TODO: of the owner's faction), is near the building. */
+    /** 检查建筑所有者或任意 NPC 是否在附近。TODO：限定为所有者所在阵营的 NPC。 */
     private static boolean ownerAround(ServerLevel level, BuildingInstance b) {
         AABB area = AABB.of(b.bounds()).inflate(PRESENCE_RANGE);
         if (b.owner() != null) {

@@ -8,9 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A shared piece of work in the world (dig these blocks, place those blocks), registered in
- * {@link WorkSites}: any number of NPCs can join it, players see and can cancel it. It ends when
- * the work is done or its last worker leaves.
+ * 在 {@link WorkSites} 登记的共享工地，用于挖掘或放置指定方块。任意数量的 NPC 都可加入，玩家可以查看或取消。任务完成或最后一名工人离开时，工地结束。
  */
 public interface WorkSite {
     enum Kind { DIG, BUILD }
@@ -19,10 +17,10 @@ public interface WorkSite {
 
     Kind kind();
 
-    /** Blocks still to be worked (for display). */
+    /** 仍有待处理的块 (可显示). */
     List<BlockPos> remaining();
 
-    /** The task an NPC gets when it joins this site. */
+    /** 加入这个网站时，一个 NPC得到的任务。 */
     NpcTask newTask();
 
     boolean isFinished();

@@ -1,7 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client;
 
 import com.gaodynasty.gdynworld.GdynWorld;
-import com.gaodynasty.gdynworld.internal.client.bark.Barks;
 import com.gaodynasty.gdynworld.internal.client.ui.TextButton;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
@@ -18,30 +17,28 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * GdynWorld settings (LDLib2-style window), from the pause menu or the mod list. One row per
- * setting: a label on the left, a button (cycles values) or a text field on the right; the hovered
- * row's description shows at the bottom. The LLM section has a "test connection" button.
+ * GdynWorld 设置 (LDLib2-style window),来自暂停菜单或mod列表。每设定一行：左侧的标签，右侧的按钮(循环值)或文本字段。盘旋的行描述显示在底部。LLM 部分有一个“测试连接”按钮。
  */
 public class GdynSettingsScreen extends Screen {
     private static final int W = 320;
     private static final int ROW = 20;
     private static final String P = "config.gdynworld.";
 
-    /** A setting row: its lang key and its control. */
-    private record Row(String key, AbstractWidget widget, @Nullable Component header) {}
+    /** 设置行：其语言键及其控制。 */
+    private record Row(String key, AbstractWidget widget, @Nullable Component header, @Nullable Component label, @Nullable Component hint) {
+        Row(String key, AbstractWidget widget, @Nullable Component header) {
+            this(key, widget, header, null, null);
+        }
+    }
 
     @Nullable
     private final Screen parent;
     private final List<Row> rows = new ArrayList<>();
     private UiWindow window;
-    private TextButton testButton;
     private TextButton doneButton;
-    private Component testResult = Component.empty();
-    private int testColor = UiTheme.TEXT_SUBTLE;
 
     public GdynSettingsScreen(@Nullable Screen parent) {
         super(Component.translatable("gui." + GdynWorld.MOD_ID + ".settings.title"));
@@ -53,19 +50,31 @@ public class GdynSettingsScreen extends Screen {
         rows.clear();
         cycle("basic_buttons", null, () -> Component.translatable(P + "basic_buttons." + lower(GdynClientConfig.basicButtons().name())),
                 () -> GdynClientConfig.setBasicButtons(GdynClientConfig.basicButtons().next()));
+        cycle("show_fps", null, () -> onOff(GdynClientConfig.showFps()), () -> GdynClientConfig.setShowFps(!GdynClientConfig.showFps()));
         Component barks = Component.translatable(P + "section.barks");
         cycle("bark_bubbles", barks, () -> onOff(GdynClientConfig.barkBubbles()),
                 () -> GdynClientConfig.setBarkBubbles(!GdynClientConfig.barkBubbles()));
         cycle("bark_chat", null, () -> onOff(GdynClientConfig.barkChat()), () -> GdynClientConfig.setBarkChat(!GdynClientConfig.barkChat()));
-        cycle("bark_frequency", null, () -> Component.translatable(P + "bark_frequency." + lower(GdynClientConfig.barkFrequency().name())),
-                () -> GdynClientConfig.setBarkFrequency(GdynClientConfig.barkFrequency().next()));
-        Component llm = Component.translatable(P + "section.llm");
-        cycle("llm_enabled", llm, () -> onOff(GdynClientConfig.llmEnabled()), () -> GdynClientConfig.setLlmEnabled(!GdynClientConfig.llmEnabled()));
-        cycle("llm_api", null, () -> Component.translatable(P + "llm_api." + lower(GdynClientConfig.llmApi().name())),
-                () -> GdynClientConfig.setLlmApi(GdynClientConfig.llmApi().next()));
-        text("llm_url", GdynClientConfig.llmUrl(), GdynClientConfig::setLlmUrl, false);
-        text("llm_model", GdynClientConfig.llmModel(), GdynClientConfig::setLlmModel, false);
-        text("llm_key", GdynClientConfig.llmKey(), GdynClientConfig::setLlmKey, true);
+        // 客户端脚本管理（开关、参数）：打开管理界面
+        cycle("client_scripts", null, () -> Component.translatable(P + "client_scripts.open"),
+                () -> minecraft.setScreen(new com.gaodynasty.gdynworld.internal.client.script.ClientScriptsScreen(this)));
+        // 客户端脚本的参数：按脚本分组（脚本 ID），名字走脚本语言表，值存在本机
+        String lastScript = null;
+        for (var d : com.gaodynasty.gdynworld.internal.client.script.ClientScriptParams.all()) {
+            Component header = null;
+            if (!d.scriptId().equals(lastScript)) {
+                lastScript = d.scriptId();
+                String simple = d.scriptId().substring(d.scriptId().lastIndexOf('/') + 1);
+                String script = d.scriptId().contains(":") ? d.scriptId().substring(d.scriptId().indexOf(':') + 1, d.scriptId().indexOf('/')) : simple;
+                header = Component.translatable(P + "section.client_scripts", com.gaodynasty.gdynworld.internal.client.script.ScriptText.scriptName(script));
+            }
+            String label = d.param().label().isEmpty() ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id() : d.param().label();
+            TextButton b = new TextButton(0, 0, 120, 16, () -> d.isBoolean() ? onOff(d.get() > 0) : Component.literal(number(d.get())),
+                    () -> com.gaodynasty.gdynworld.internal.client.script.ClientScriptParams.step(d), () -> false);
+            rows.add(new Row(d.id(), addRenderableWidget(b), header,
+                    com.gaodynasty.gdynworld.internal.client.script.ScriptText.get(label, d.id()),
+                    d.isBoolean() ? null : Component.translatable(P + "client_param.range", number(d.param().min()), number(d.param().max()), number(d.param().stepSize()))));
+        }
 
         int headers = (int) rows.stream().filter(r -> r.header() != null).count();
         int contentH = rows.size() * ROW + headers * 14 + 64;
@@ -73,7 +82,6 @@ public class GdynSettingsScreen extends Screen {
                 W, contentH, false, false, true, true);
         window.setVisible(true);
         window.clampTo(width, height);
-        testButton = addRenderableWidget(new TextButton(0, 0, 90, 16, Component.translatable(P + "llm_test"), this::test));
         doneButton = addRenderableWidget(new TextButton(0, 0, 60, 16, Component.translatable("gui.done"), this::onClose));
     }
 
@@ -82,35 +90,8 @@ public class GdynSettingsScreen extends Screen {
         rows.add(new Row(key, addRenderableWidget(b), header));
     }
 
-    private void text(String key, String value, Consumer<String> onChange, boolean secret) {
-        EditBox box = new EditBox(font, 0, 0, 150, 14, Component.translatable(P + key));
-        box.setMaxLength(512);
-        box.setValue(value);
-        if (secret) {
-            box.setFormatter((s, start) -> FormattedCharSequence.forward("*".repeat(s.length()), net.minecraft.network.chat.Style.EMPTY));
-        }
-        box.setResponder(onChange);
-        rows.add(new Row(key, addRenderableWidget(box), null));
-    }
-
-    private void test() {
-        if (!com.gaodynasty.gdynworld.internal.client.bark.LlmClient.configured()) {
-            testResult = Component.translatable(P + "llm_test.not_set");
-            testColor = 0xFFFFB347;
-            return;
-        }
-        testResult = Component.translatable(P + "llm_test.running");
-        testColor = UiTheme.TEXT_SUBTLE;
-        Barks.testConnection().whenComplete((reply, error) -> minecraft.execute(() -> {
-            if (error != null) {
-                Throwable cause = error.getCause() != null ? error.getCause() : error;
-                testResult = Component.translatable(P + "llm_test.failed", String.valueOf(cause.getMessage()));
-                testColor = 0xFFFF6A5F;
-            } else {
-                testResult = Component.translatable(P + "llm_test.ok", reply);
-                testColor = 0xFF8BE08B;
-            }
-        }));
+    private static String number(double v) {
+        return v == Math.rint(v) ? Long.toString((long) v) : String.format(Locale.ROOT, "%.2f", v);
     }
 
     private static Component onOff(boolean on) {
@@ -139,7 +120,7 @@ public class GdynSettingsScreen extends Screen {
                 g.fill(x, y + 10, right, y + 11, UiTheme.BEVEL_DARK);
                 y += 10;
             }
-            g.drawString(font, Component.translatable(P + r.key()), x, y + 4, UiTheme.TEXT, false);
+            g.drawString(font, r.label() != null ? r.label() : Component.translatable(P + r.key()), x, y + 4, UiTheme.TEXT, false);
             AbstractWidget w = r.widget();
             if (w instanceof EditBox box) {
                 UiDraw.sunken(g, right - box.getWidth() - 2, y + 1, box.getWidth() + 2, 16, UiTheme.WELL_DARK, 1.0F);
@@ -149,12 +130,10 @@ public class GdynSettingsScreen extends Screen {
                 w.setPosition(right - w.getWidth(), y);
             }
             if (mouseY >= y && mouseY < y + ROW && mouseX >= window.contentX() && mouseX < window.contentX() + window.contentWidth()) {
-                hint = Component.translatable(P + r.key() + ".desc");
+                hint = r.label() != null ? r.hint() : Component.translatable(P + r.key() + ".desc");
             }
             y += ROW;
         }
-        testButton.setPosition(x, y + 2);
-        g.drawString(font, font.plainSubstrByWidth(testResult.getString(), right - x - 96), x + 96, y + 6, testColor, false);
         doneButton.setPosition(right - 60, window.contentY() + window.contentHeight() - 20);
         if (hint != null) {
             g.drawWordWrap(font, hint, x, y + 22, right - x - 66, UiTheme.TEXT_SUBTLE);
@@ -164,7 +143,7 @@ public class GdynSettingsScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // drawn in render()
+        // 引自render()
     }
 
     @Override

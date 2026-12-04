@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Client → server: these NPCs JOIN an existing dig site, or CANCEL it (all its workers stop). */
+/** 客户端 →服务器：这些NPCJOIN一个现有挖掘场，或 CANCEL它 (所有的工人停止). */
 public record DigSitePayload(Action action, UUID siteId, List<Integer> npcIds) implements CustomPacketPayload {
     public enum Action { JOIN, CANCEL }
 

@@ -7,7 +7,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
-/** {@code /gdyn scripts reload} (scripts also reload by themselves when files change) and {@code /gdyn scripts list}. */
+/** {@code /gdyn scripts reload} 手动重载，文件变化也会自动重载。{@code /gdyn scripts list} 列出脚本。 */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ScriptCommands {
     private ScriptCommands() {}

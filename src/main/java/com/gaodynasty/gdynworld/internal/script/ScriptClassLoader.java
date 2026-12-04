@@ -3,8 +3,7 @@ package com.gaodynasty.gdynworld.internal.script;
 import java.util.Map;
 
 /**
- * Holds one generation of compiled scripts. A reload makes a new loader; the old one (and its
- * classes) is dropped once nothing references it any more.
+ * 保存本次编译出的脚本类。重载时创建新的类加载器，旧加载器和它的类在失去引用后可被回收。
  */
 final class ScriptClassLoader extends ClassLoader {
     private final Map<String, byte[]> classes;
@@ -28,7 +27,7 @@ final class ScriptClassLoader extends ClassLoader {
         synchronized (getClassLoadingLock(name)) {
             Class<?> found = findLoadedClass(name);
             if (found == null && classes.containsKey(name)) {
-                found = findClass(name); // scripts first: a script never resolves to an older generation
+                found = findClass(name); // 优先从本轮脚本字节码加载，避免解析到旧版本的脚本类。
             }
             if (found == null) {
                 found = super.loadClass(name, false);

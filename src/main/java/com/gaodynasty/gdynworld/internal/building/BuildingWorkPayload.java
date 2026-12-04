@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** Client → server: these NPCs build / repair this building (join its site or start one). */
+/** 客户端发给服务端：让这些 NPC 建造或修复指定建筑，并加入现有工地或开设新工地。 */
 public record BuildingWorkPayload(UUID buildingId, List<Integer> npcIds) implements CustomPacketPayload {
     public static final Type<BuildingWorkPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "building_work"));

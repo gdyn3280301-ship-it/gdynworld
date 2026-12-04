@@ -4,27 +4,25 @@ import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
 import net.minecraft.client.gui.GuiGraphics;
 
 /**
- * A tool window inside control mode. The screen keeps them in a front-to-back stack: clicking a
- * window brings it to the front, and only the front-most window under the mouse sees the real
- * mouse position (others get an off-screen position, so nothing behind highlights).
+ * 一个工具窗口在控制模式内。屏幕将它们保存在前到后堆：点击一个窗口将其带到前，只有鼠标下的最前窗口看到鼠标的真实位置(其他人得到一个屏幕外的位置，所以没有突出显示后面)。
  */
 interface ControlWindow {
-    /** Mouse position passed to windows that are covered at the cursor. */
+    /** 鼠标的位置转移到窗口，在线索器覆盖。 */
     int NO_MOUSE = -10000;
 
     UiWindow window();
 
-    /** Draws the frame and the content. */
+    /** 绘制框架和内容。 */
     void render(GuiGraphics g, int mouseX, int mouseY, float partialTick);
 
-    /** Handles a press on this window (frame and content). Only called for the front-most window under the cursor. */
+    /** 在此窗口 (框架和内容) 上进行压力处理。仅需要在线索下最前面的窗口。 */
     boolean mouseClicked(double mouseX, double mouseY, int button);
 
     boolean mouseDragged(double mouseX, double mouseY);
 
     boolean mouseReleased(double mouseX, double mouseY, int button);
 
-    /** Wheel over this window. Returns true if it used it (the camera then doesn't zoom). */
+    /** 处理窗口上的滚轮输入。窗口消费滚轮时返回 true，摄像机此时不会缩放。 */
     default boolean mouseScrolled(double mouseX, double mouseY, double amount) {
         return contains(mouseX, mouseY);
     }

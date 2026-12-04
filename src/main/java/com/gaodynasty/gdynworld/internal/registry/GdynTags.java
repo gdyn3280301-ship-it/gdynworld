@@ -8,11 +8,11 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 
-/** Data-driven lists (data packs can change them). */
+/** 基于数据的列表 (数据包可以更改它们). */
 public final class GdynTags {
-    /** Natural blocks NPCs may dig through to clear a path (never anything placed for a reason, like diamond blocks). */
+    /** 自然块 NPC 可以通过挖掘清理路径 (从来没有任何东西被放置出于某种原因，比如钻石块). */
     public static final TagKey<Block> NPC_DIGGABLE = BlockTags.create(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "npc_diggable"));
-    /** Cheap blocks NPCs may spend on bridging gaps and jumping up. */
+    /** 价格低的方块，NPC可能用于弥合差距和跳跃。 */
     public static final TagKey<Item> NPC_BRIDGE_BLOCKS = ItemTags.create(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "npc_bridge_blocks"));
 
     private GdynTags() {}
