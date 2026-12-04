@@ -1226,7 +1226,8 @@ public class ChromaticGod extends NpcScript {
             }
             Vec3 next = from.add(heading.scale(speed));
             if (!level.hasChunkAt(BlockPos.containing(next)) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(next))) {
-                trace.stop(level);
+                trace.sample(from);
+                trace.finish(level, age);
                 return true;
             }
             SeedHit hit = collide(level, from, next);
@@ -1303,7 +1304,7 @@ public class ChromaticGod extends NpcScript {
 
         private void finishFlight(ServerLevel level, Vec3 impact) {
             trace.finish(level, age);
-            if (impact != null) Gdyn.later(level, 2 + age % 2, () -> bloom(level, impact));
+            if (impact != null) Gdyn.later(level, OrbTrace.PLAYBACK_DELAY + age % 2, () -> bloom(level, impact));
         }
 
         private void bloom(ServerLevel level, Vec3 at) {
@@ -1312,10 +1313,11 @@ public class ChromaticGod extends NpcScript {
     }
 
     private static final class OrbTrace {
+        // 两刻的轨迹，加两刻等候下一份网络样本的余量。
+        private static final int PLAYBACK_DELAY = 4;
         private final Vec3[] points = new Vec3[5];
         private final int color;
         private final int precision;
-        private long visual;
 
         OrbTrace(Vec3 start, int color, int precision) {
             this.color = color;
@@ -1345,19 +1347,16 @@ public class ChromaticGod extends NpcScript {
         }
 
         void draw(ServerLevel level, boolean last) {
-            // 同一个世界网格上的位置点在相邻样本里完全一致，球心和尾光共用这条轨迹。
             Vec3 current = points[0];
-            var look = Shaders.ground(8).ticks(last ? 4 : 5).color(color | (last ? 0x01000000 : 0));
-            for (int i = 0; i < 4; i++) look.param(i, packVector(points[i + 1].subtract(current), precision));
-            long next = Shaders.at(level, current, AIR_CURVE, look);
-            stop(level);
-            visual = next;
-        }
-
-        void stop(ServerLevel level) {
-            if (visual == 0) return;
-            Shaders.stop(level, visual);
-            visual = 0;
+            // 用四个参数的符号位传输采样刻；偏移本身仍保留全部 24 位。
+            int sampleTick = (int) (level.getGameTime() & 15);
+            var look = Shaders.ground(8).ticks(last ? 7 : 5).color(color | (last ? 1 << 24 : 0));
+            for (int i = 0; i < 4; i++) {
+                int packed = packVector(points[i + 1].subtract(current), precision) + 1;
+                look.param(i, (sampleTick & (1 << i)) == 0 ? packed : -packed);
+            }
+            // 相邻实例由着色器按游戏时间交接，提前收到的实例也会等到自己的播放区间。
+            Shaders.at(level, current, AIR_CURVE, look);
         }
     }
 
@@ -1975,7 +1974,7 @@ public class ChromaticGod extends NpcScript {
 
         private void finish(ServerLevel level, ThrowableItemProjectile projectile, Vec3 at, double radius, int ticks) {
             trace.finish(level, age);
-            Gdyn.later(level, 2 + age % 2, () -> {
+            Gdyn.later(level, OrbTrace.PLAYBACK_DELAY + age % 2, () -> {
                 Shaders.at(level, at, STRIKE_FX, Shaders.billboard(radius).ticks(ticks).param(0, 2).param(1, hue));
                 if (ticks > 9) level.playSound(null, BlockPos.containing(at), SoundEvents.AMETHYST_BLOCK_RESONATE,
                         SoundSource.HOSTILE, 1.1F, 1.05F + 0.19F * index);
