@@ -13,12 +13,14 @@ void main() {
         if (from.w < 0.0 || to.w < 0.0) continue;
         vec2 segment = to.xy - from.xy;
         float lengthSquared = dot(segment, segment);
-        if (lengthSquared < 0.01) continue;
-        float t = clamp(dot(gl_FragCoord.xy - from.xy, segment) / lengthSquared, 0.0, 1.0);
+        float t = clamp(dot(gl_FragCoord.xy - from.xy, segment) / max(lengthSquared, 0.0001), 0.0, 1.0);
         float along = (float(i) + t) / 4.0;
         float width = max(0.6, mix(from.w, to.w, t) * mix(0.56, 0.16, along));
-        float ratio = length(gl_FragCoord.xy - mix(from.xy, to.xy, t)) / width;
-        float strength = exp(-ratio * ratio * 2.5) * (1.0 - smoothstep(0.05, 1.0, along)) * 0.72;
+        // Filter narrow trails in pixel space and preserve their brightness as coverage shrinks.
+        float filteredWidth = sqrt(width * width + 0.65 * 0.65);
+        float ratio = length(gl_FragCoord.xy - mix(from.xy, to.xy, t)) / filteredWidth;
+        float coverage = width / filteredWidth * smoothstep(0.0, 0.25, lengthSquared);
+        float strength = exp(-ratio * ratio * 2.5) * coverage * (1.0 - smoothstep(0.05, 1.0, along)) * 0.72;
         if (strength > strongest) {
             strongest = strength;
             selectedDepth = mix(from.z, to.z, t);
@@ -33,7 +35,7 @@ void main() {
     if (center.w > 0.0) {
         vec2 offset = (gl_FragCoord.xy - center.xy) / center.w;
         float r = length(offset);
-        float feather = clamp(0.65 / center.w, 0.025, 0.28);
+        float feather = max(0.025, 0.75 / center.w);
         ball = 1.0 - smoothstep(1.0 - feather, 1.0 + feather, r);
         halo = (exp(-r * r * 0.74) * 0.70 + exp(-r * r * 1.8) * 0.30)
                 * (1.0 - smoothstep(1.65, 3.15, r));
