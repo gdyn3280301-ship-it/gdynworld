@@ -1,0 +1,18 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:shield",
+      "shape": "billboard",
+      "size": "radius",
+      "loop": true,
+      "follow": true,
+      "y": "h*0.5",
+      "color": "color"
+    },
+    {
+      "sound": "minecraft:block.beacon.power_select",
+      "volume": 1.0,
+      "pitch": 1.4
+    }
+  ]
+}

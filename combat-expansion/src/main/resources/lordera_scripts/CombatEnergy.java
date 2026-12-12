@@ -1,7 +1,7 @@
 package lordera.combat;
 
 import com.gaodynasty.gdynworld.api.script.Channel;
-import com.gaodynasty.gdynworld.api.script.Needs;
+import com.gaodynasty.gdynworld.api.script.Processes;
 import com.gaodynasty.gdynworld.api.script.NpcScript;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Update;
@@ -30,12 +30,12 @@ public class CombatEnergy extends NpcScript {
     }
 
     @Override
-    public void needs(GdynNpc npc, Needs out) {
+    public void processes(GdynNpc npc, Processes out) {
         if (npc.level().dimension().equals(Level.NETHER)) return;
         float energy = CombatStats.ENERGY.get(npc);
         if (energy <= SEEK_REST_AT) {
             // 一个休息名额对应一张床位。恢复量由入屋后的休息过程决定。
-            out.need(CombatStats.REST, 1).via(Channel.VISIT).urgency(energy <= 15 ? Urgency.HIGH : Urgency.NORMAL);
+            out.add("lordera_combat:rest").in(CombatStats.REST, 1).urgency(energy <= 15 ? Urgency.HIGH : Urgency.NORMAL).work("lordera:rest");
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.slot.content.SlotItem;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -99,6 +100,9 @@ public final class ItemUse {
                 }
             }
             if (result == InteractionResult.PASS) {
+                result = scriptItem(npc, level, InteractionHand.MAIN_HAND, using);
+            }
+            if (result == InteractionResult.PASS) {
                 result = vanilla(npc, level, using, target, extra);
             }
             if (result == InteractionResult.PASS && allowProxy) {
@@ -111,6 +115,54 @@ public final class ItemUse {
             extra.forEach(s -> give(npc, s));
         }
         return result;
+    }
+
+    /** 使用 NPC 主手或副手当前装备的物品（不经过背包抽格）。 */
+    public static InteractionResult useHand(GdynNpc npc, InteractionHand hand, Target target, boolean allowProxy) {
+        if (!(npc.level() instanceof ServerLevel level) || !targetOk(npc, target)) {
+            return InteractionResult.FAIL;
+        }
+        ItemStack using = npc.getItemInHand(hand);
+        if (using.isEmpty()) {
+            return InteractionResult.FAIL;
+        }
+        InteractionResult result = InteractionResult.PASS;
+        List<ItemStack> extra = new ArrayList<>();
+        try {
+            for (Entry e : List.copyOf(ADAPTERS)) {
+                if (e.matches().test(using)) {
+                    InteractionResult r = e.adapter().use(npc, using, target);
+                    if (r != null) {
+                        result = r;
+                        break;
+                    }
+                }
+            }
+            if (result == InteractionResult.PASS) {
+                result = scriptItem(npc, level, hand, using);
+            }
+            if (result == InteractionResult.PASS) {
+                result = vanilla(npc, level, using, target, extra);
+            }
+            if (result == InteractionResult.PASS && allowProxy) {
+                Proxied p = proxy(npc, level, using, target, extra);
+                if (p != null) {
+                    npc.setItemInHand(hand, p.back());
+                    result = p.result();
+                }
+            }
+        } finally {
+            extra.forEach(s -> give(npc, s));
+        }
+        return result;
+    }
+
+    /** 脚本物品直连：冷却就绪时直接以真实 NPC 调用 {@code ScriptItem.onUse}，不经过 FakePlayer。 */
+    private static InteractionResult scriptItem(GdynNpc npc, ServerLevel level, InteractionHand hand, ItemStack using) {
+        if (!(using.getItem() instanceof SlotItem slot) || slot.boundId == null) {
+            return InteractionResult.PASS;
+        }
+        return slot.useAs(level, npc, hand, using);
     }
 
     /** 目标复核：还在、够得着、这一块能改。 */

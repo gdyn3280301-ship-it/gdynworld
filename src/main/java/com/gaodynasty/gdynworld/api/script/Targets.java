@@ -2,8 +2,8 @@ package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.task.TargetIndex;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
+import com.gaodynasty.gdynworld.internal.exec.Group;
+import com.gaodynasty.gdynworld.internal.exec.Groups;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
@@ -17,23 +17,23 @@ import java.util.UUID;
  * 和<b>实际锁定</b>（每个 NPC 真的在追、在瞄的那个；攻击、攻击移动、空闲索敌自动报）。
  * <pre>{@code
  * List<GdynNpc> hunters = Targets.attackers(npc);              // 正在实际瞄我的 NPC
- * List<Task> fights = Targets.tasks(enemy);                    // 以这个敌人为目标的任务（A 点地时加入现成的战斗，在 cast 里决定）
+ * List<Group> fights = Targets.groups(enemy);                  // 以这个敌人为目标的分组（A 点地时加入现成的战斗，在 cast 里决定）
  * if (!fights.isEmpty()) casters.join(fights.get(0), casters.all());
  * }</pre>
- * 查询只读这个目标自己的桶。目标死了、离开世界，任务结束、有人退出、换目标时都会自动清掉。
+ * 查询只读这个目标自己的桶。目标死了、离开世界，分组结束、有人退出、换目标时都会自动清掉。
  */
 public final class Targets {
     private Targets() {}
 
-    /** 以这个实体为目标、还有效的任务。 */
-    public static List<Task> tasks(Entity target) {
+    /** 以这个实体为目标、还有效的分组。 */
+    public static List<Group> groups(Entity target) {
         if (!(target.level() instanceof ServerLevel level)) {
             return List.of();
         }
-        TaskManager m = TaskManager.get(level);
-        List<Task> out = new ArrayList<>();
-        for (UUID id : TargetIndex.get(level).tasksTargeting(target.getUUID())) {
-            Task t = m.byId(id);
+        Groups m = Groups.get(level);
+        List<Group> out = new ArrayList<>();
+        for (UUID id : TargetIndex.get(level).groupsTargeting(target.getUUID())) {
+            Group t = m.byId(id);
             if (t != null) {
                 out.add(t);
             }
@@ -65,15 +65,15 @@ public final class Targets {
         return id != null ? level.getEntity(id) : null;
     }
 
-    /** 让自己的任务登记一个目标（任务结束时自动撤掉）。 */
-    public static void register(Task task, Entity target) {
+    /** 让自己的分组登记一个目标（分组结束时自动撤掉）。 */
+    public static void register(Group task, Entity target) {
         if (target.level() instanceof ServerLevel level) {
             TargetIndex.get(level).addTarget(task, target);
         }
     }
 
-    /** 任务换目标：撤掉旧的。 */
-    public static void unregister(Task task, Entity target) {
+    /** 分组换目标：撤掉旧的。 */
+    public static void unregister(Group task, Entity target) {
         if (target.level() instanceof ServerLevel level) {
             TargetIndex.get(level).removeTarget(task, target.getUUID());
         }
@@ -82,7 +82,7 @@ public final class Targets {
     /** 自己写的行为报「这个 NPC 现在锁定了谁」（null = 不锁定了）。没变不动，每刻报也便宜；行为停下时记得报 null。 */
     public static void lock(GdynNpc npc, @Nullable Entity target) {
         if (npc.level() instanceof ServerLevel level) {
-            TargetIndex.get(level).lock(npc.getUUID(), target);
+            TargetIndex.get(level).lock(npc, target);
         }
     }
 }

@@ -17,11 +17,24 @@ public final class GdynCreativeTabs {
                     .icon(() -> new ItemStack(GdynItems.NPC_WAND.get()))
                     .displayItems((params, output) -> {
                         output.accept(GdynItems.NPC_WAND.get());
-                        output.accept(GdynItems.NPC_SPYGLASS.get());
                         output.accept(GdynItems.BUILDING_WAND.get());
                         output.accept(GdynItems.SCRIPT_WAND.get());
                         output.accept(GdynItems.NPC_COPY_WAND.get());
-                        output.accept(GdynItems.STORAGE_CRATE.get());
+                    })
+                    .build());
+
+    /** 脚本物品和方块（绑定了的；客户端收到绑定后重建这一页）。 */
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> SCRIPT_CONTENT = REGISTER.register("script_content",
+            () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.gdynworld.script_content"))
+                    .icon(() -> new ItemStack(net.minecraft.world.item.Items.COMMAND_BLOCK))
+                    .displayItems((params, output) -> {
+                        for (String id : com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.boundIds()) {
+                            var item = com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.itemOf(id);
+                            if (item != null) {
+                                output.accept(item);
+                            }
+                        }
                     })
                     .build());
 

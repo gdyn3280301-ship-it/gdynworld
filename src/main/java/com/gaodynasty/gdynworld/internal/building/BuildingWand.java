@@ -260,10 +260,14 @@ public final class BuildingWand {
             return;
         }
         BuildingTypes types = BuildingTypes.get(player.server);
-        ResourceLocation id = uniqueId(types, trimmed);
-        ResourceLocation structure = ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "buildings/" + id.getPath());
-        Blueprints.save(player.serverLevel(), structure, min, size, player.getGameProfile().getName());
-        types.put(new BuildingType(id, trimmed, structure, category, size));
+        ResourceLocation id = uniqueId(types, trimmed);   // 外置蓝图：gdynworld/blueprints/buildings/<名字>.nbt，所有存档通用
+        Blueprints.save(player.serverLevel(), id, min, size, player.getGameProfile().getName());
+        try {
+            ExternalBlueprints.writeMeta(id, trimmed, category);
+        } catch (java.io.IOException e) {
+            org.slf4j.LoggerFactory.getLogger("lordera/blueprints").error("Could not write blueprint description {}", id, e);
+        }
+        types.put(new BuildingType(id, trimmed, id, category, size));
         BuildingSync.sendTypes(player.server);
         tell(player, "saved", trimmed);
     }
@@ -275,10 +279,13 @@ public final class BuildingWand {
             base = "building";
         }
         String path = base;
-        for (int n = 2; types.contains(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, path)); n++) {
-            path = base + "_" + n;
+        path = "buildings/" + path;
+        String first = path;
+        for (int n = 2; types.contains(ResourceLocation.fromNamespaceAndPath(ExternalBlueprints.NAMESPACE, path))
+                || java.nio.file.Files.exists(ExternalBlueprints.file(ResourceLocation.fromNamespaceAndPath(ExternalBlueprints.NAMESPACE, path))); n++) {
+            path = first + "_" + n;
         }
-        return ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, path);
+        return ResourceLocation.fromNamespaceAndPath(ExternalBlueprints.NAMESPACE, path);
     }
 
     private static void tell(Player player, String key, Object... args) {

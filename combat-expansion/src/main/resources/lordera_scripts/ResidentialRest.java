@@ -3,7 +3,7 @@ package lordera.combat;
 import com.gaodynasty.gdynworld.api.script.Bar;
 import com.gaodynasty.gdynworld.api.script.BuildingScript;
 import com.gaodynasty.gdynworld.api.script.Channel;
-import com.gaodynasty.gdynworld.api.script.Offers;
+import com.gaodynasty.gdynworld.api.script.Processes;
 import com.gaodynasty.gdynworld.api.script.Param;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Update;
@@ -49,12 +49,12 @@ public class ResidentialRest extends BuildingScript {
     }
 
     @Override
-    public void provides(BuildingInstance building, Offers out) {
+    public void processes(BuildingInstance building, Processes out) {
         var level = building.level();
         if (!building.functional() || building.demolishing() || !isResidence(building)
                 || level.dimension().equals(Level.NETHER)) return;
         int vacancies = Housing.capacity(level, building) - building.residents().size();
-        if (vacancies > 0) out.offer(CombatStats.REST, vacancies).via(Channel.VISIT).serve((npc, amount) -> {
+        if (vacancies > 0) out.add("lordera_combat:rest_bed").out(CombatStats.REST, 1).runs(vacancies).work("lordera:rest").serve((npc, amount) -> {
             if (CombatStats.ENERGY.get(npc) > CombatEnergy.SEEK_REST_AT) return 0;
             var data = npc.getPersistentData();
             data.putBoolean(VISIT, true);
@@ -64,10 +64,10 @@ public class ResidentialRest extends BuildingScript {
         });
     }
 
-    @Update(interval = 20, whileWorking = true, when = "isResidence")
+    @Update(interval = 20, whileWorking = true)
     public void recover(BuildingInstance building, int deltaTime) {
         var level = building.level();
-        if (building.demolishing() || level.dimension().equals(Level.NETHER) || building.residents().isEmpty()) return;
+        if (!isResidence(building) || building.demolishing() || level.dimension().equals(Level.NETHER) || building.residents().isEmpty()) return;
         float gain = (1.2f + comfort(building) * 0.032f) * deltaTime / 20;
         for (int index = building.residents().size() - 1; index >= 0; index--) {
             var resident = building.residents().get(index);

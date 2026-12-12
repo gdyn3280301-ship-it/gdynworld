@@ -28,7 +28,7 @@
 
 - `draw-slime-cake.ps1` 是手写的 16×16 像素网格。`slime-cake-preview.png` 是逐像素放大 8 倍的预览，游戏使用测试模组里的原尺寸图标。
 - 食物 ID 是 `gdynworld_crystal_test:slime_cake`，可以在创造模式的「食物与饮品」页找到。吃掉一份恢复 10 点饱食度，并获得 30 秒跳跃提升 I。
-- 在带测试模组的临时世界，用建筑菜单建造「粘液球工坊」。蓝图和首次启动的脚本模板都在 `crystal-mod/src/main/resources/data/gdynworld_crystal_test/`。可以直接编辑运行目录的 `gdynworld/scripts/custom/SlimeCakeWorkshop.java`。
+- 在带测试模组的临时世界，用建筑菜单建造「粘液球工坊」。蓝图和首次启动的脚本模板都在 `crystal-mod/src/main/resources/data/gdynworld_crystal_test/`。可以直接编辑运行目录的 `gdynworld/server_scripts/custom/SlimeCakeWorkshop.java`。
 
 ### 验收路线
 

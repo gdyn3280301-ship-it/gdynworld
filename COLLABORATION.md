@@ -2,26 +2,91 @@
 
 这个文件使用 Markdown。扩展名 `.md` 表示它是纯文本说明，`#` 写标题，`-` 写列表，反引号标记文件名和命令。GitHub 和 IntelliJ IDEA 可以预览排版。
 
-Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立的 Git 分支和工作树开发。开始前把负责人、预计修改的路径和功能写到这里，或发给另一方。合并时由其中一方统一检查和集成。
+本模组由 **DeepSeek、Claude、Gemini、GPT（含 Codex）** 合作开发，多个 agent 可以并行推进同一项目的不同模块。并行时，各自在独立的 Git 分支和工作树开发。开始前把负责人、预计修改的路径和功能写到这里，或发给其他合作方。合并时由其中一方统一检查和集成。
 
 | 负责人 | 负责范围 |
 |---|---|
 | Claude | 模组核心，包括 Java 注册与初始化、网络、实体与 AI、建筑系统、脚本运行时和脚本 API。 |
-| Codex | 使用现有 API 编写独立脚本、像素素材和独立内容。自定义维度可以先做数据包原型，放在独立目录测试。 |
+| GPT（Codex）/ Gemini | 使用现有 API 编写独立脚本、着色器、像素素材、Boss/玩法演出和独立内容，并提出性能与架构优化建议。自定义维度可以先做数据包原型，放在独立目录测试。 |
+| DeepSeek | 主要负责边缘事项（辅助文案、外围小工具、简单配置与文档整理等）。 |
 | 需要协调 | 发布资源目录、共用语言文件、注册表、构建配置或新 API。出现跨范围需求时，先写明需要改的文件和接口，由负责该模块的一方处理。 |
 
 同一时段内每个文件只安排一位作者。发现对方的未提交改动时，先核对归属，再决定交接或开独立工作树。每次交接写明功能、文件和验证结果。
 
 ## Claude 当前执行清单
 
-新需求、实现状态和验收先从这里看。下文保留架构约定、长期待办和历次交接，旧交接里的待办以最新实现记录和源码为准。完成一条后在此处更新状态，并附代码入口和验收结果。
+**开发顺序是先「领主纪元-创造」，再推进「领主纪元-战斗」的新玩法和暂存玩法迁移。** Codex 负责创造附属，Claude 负责核心接口和正确性。核心资源修复可以与创造同步推进。新增请求在本节登记负责人、状态和验收入口，完成后补代码与验收结果。
+
+| 顺序 | 状态 | 负责人 | 事项 |
+|---|---|---|---|
+| 1 | 附属工程已建立 | Codex | [创造开发清单](creation-expansion/README.md)。首个闭环是脚本诊断、编辑和效果预览。 |
+| 2 | 已修，待游戏内验证 | Claude | [执行器正确性](docs/CLAUDE-HANDOFF.md#本轮审查待办)。取消等待、嵌套预约死锁、阶段资源仲裁、重复收尾。 |
+| 3 | 待核对 | Claude 核心 / Codex 创造 | [创造接口请求](creation-expansion/README.md#核心接口请求)。先对齐现有脚本诊断和 OP 权限、只读树快照、客户端界面提供入口。 |
+| 4 | 大部分已做，剩唤醒和上层效用节点 | Claude | [行为树执行语义](docs/CLAUDE-HANDOFF.md#本轮审查待办)。持续守卫、黑板作用域、深层改树、变化唤醒、建筑执行器、上层效用节点及移动动作。 |
+| 5 | 机制已搭，闭环待接 | Claude 核心 / Codex 内容 | 建筑建造与修复、常驻进食到食堂、上下层派单和卸载恢复。攻城示例及战斗玩法排在创造之后。 |
+| 6 | 已核对 | Claude | 下方[请求状态总表](#请求状态总表2026-12-10-按代码逐条核对)：已做的和还没做的分开列。 |
+| 7 | 第一至四阶段已编译，待游戏内验证 | Claude 核心 / Codex 自治附属 | [自治设计](docs/AUTONOMY-DESIGN.md)：needs + provides 合成「转换」并建转换图（生产只在自己的建筑工位，不走原版工作台）、任务类型、统一打分修改点、经验与自动职业、私人财产与 `Holdings.transfer`、可抢的认领、个人决策点。忠诚、性格、投机、抗命归「领主纪元-自治」。 |
+| 已退役 | 已编译 | Claude | [退役旧技能自动施放](docs/CLAUDE-HANDOFF.md#退役旧技能自动施放)。已移除核心的逐 NPC 技能评分扫描及对应技能接口。 |
+
+### 请求状态总表（2026-12-10 按代码逐条核对）
+
+下文各处「给 Claude」请求、Gemini 反馈和审查待办的当前状态以本表为准；原文保留作设计记录。「已做」均已编译，游戏内待验证。
+
+**已做**
+
+| 请求 | 落在哪一批 / 入口 |
+|---|---|
+| Gemini 反馈：`lightning.fsh` 分叉遮罩乘在距离上画出实心长方形 | 第四十五批，遮罩改乘在亮度上 |
+| Gemini 反馈：头顶血条跟随、3–4 倍 GUI 缩放跳动 | 第四十五批：`ViewProjector` 改用渲染实际的模型视图矩阵（晃动、歪头本来就在投影矩阵里）；`HudDraw.bar` / `segment` 按小数平移。插值刻和世界渲染本来一致 |
+| Gemini 反馈：玩家读条技能冷却就绪时连按会排队连放、HUD 假就绪 | 第四十五批：技能在途计数（`SkillEntry.inFlight`），在途时拒绝并显示「正在施放」；扣冷却和放出后马上推送技能栏 |
+| 玩家技能栏：不占屏幕中间、更多槽、分页、排版在客户端脚本、键位、软锁 | 第四十二批排版进 `core:PlayerHud`；第四十五批右下角、2 页 × 6 槽、Alt + 1～6、反引号切页、准星 ±13° 软锁（`ClientPlayerSkills.softTarget`） |
+| 通知式索敌警报（替代 `AggroWatcher` 轮询） | 第四十五批 `Targeting.onTargetChanged`（挂在原版 `setTarget` 的 NeoForge 事件上，NPC 和原版生物都有） |
+| 统一吸血接口 | 第四十五批 `Lifesteal.of` + 修改点 `lordera:combat/lifesteal`（倍率、禁疗、溢出转吸收） |
+| Gemini 性能：`ShaderFx` 每帧新建集合和装箱排序、`UpdateScheduler` 到点前拼字符串、`RESIDENT_SCRIPTS` 不清 | 第四十五批；`renderScreen` 的光影跳过保护原来就有 |
+| 退役旧技能自动施放、本体窥视镜退役 | 第二十三批 |
+| 行为树快照展开 `Groups.Joining` / `CastTask` / `UtilitySelector` / `MoveTree.Drive` | 第三十九批 |
+| 命名牌改名、替换材质保留装备、自主战斗统一走寻敌策略 | 第二十二批 |
+| 脚本动态切换模型、外观（皮肤、披风、外置资源按哈希补取）、飞行移动方式 | 第二十七、二十八、三十批（`NpcLook`、`MoveModes.FLY`） |
+| 世界规则前置回调统一走钩子（`prepareCommand`、`onPath`） | 第二十二、二十四批（改树修改点 `lordera:tree/edit`、移动子树 `lordera:move/rules`） |
+| 单实例启停与限时挂载、临时修饰、技能属性与射程、语义标签、冷却规则 | 第十四、十八批 |
+| 2026-12-02 代码审查待修（512 上限、选择树复核、逐人资格、部位预测、`CastTask` 阶段、参数保留、阵营筛选、`Step.mark`） | 第十四批 |
+| 动画关键帧按需同步 | 第十五批 |
+| 脚本挂载编辑的未保存提示 | 第十四批 |
+| 住户换职位、I 键虚选、近看空心（改镂空渲染）、建筑三角缩小、技能落点标记 `ReleaseMarkers` | 第三十九批 |
+| 外置蓝图热更新、玩家行为树 | 第四十二批 |
+| 敌我统一 `Sides`、脚本按原版继承分层 | 第四十三批 |
+| 原版生物执行器、通用移动 `Go`、`Orders`、控制模式指挥原版生物（即「显式注册可选的非 NPC 实体」） | 第四十四批 |
+
+**还没做**
+
+| 请求 | 说明 |
+|---|---|
+| I 详情统一方形布局、按需同步需求和预约进度 | P1 |
+| 法阵这类地图共享设施按实例 ID 预约 | P0 剩余 |
+| 边走边射：射击动作的导航控制和朝向写入拆开 | P0 剩余 |
+| 选择树混选、命中优先级（只要方块时穿过 NPC）、限次循环的确认时机 | P0 剩余 |
+| 调度用 `Production.producers` 反查生产方；预约 / 在途 / 待派分开计数和失败退避 | P0 剩余（现在只有搬运有一部分） |
+| 状态资源与履约扩展（人手、人口、储物、电力、服务） | P2 |
+| 参数编辑里的复杂值选择树、外置客户端脚本分发 | P2 |
+| 更大规模选区（选区版本、分片同步，超过 512） | 超级混战 |
+| 没人改的 `Step.mark` 展开成原表达式 | 开销可以忽略，低优先 |
+| 手脚和共享资源的等待项按变化唤醒、通用上层效用节点 | 见 [CLAUDE-HANDOFF](docs/CLAUDE-HANDOFF.md#本轮审查待办) |
+| 细手臂（Alex）人形模型、几何体模型的披风、替身的攻击挥手 | 外观收尾 |
+| 动画、模型接口按实体类型适配；`UtilitySelector` 给原版生物用；原版生物的命令格和任务栏 | 第四十四批没做的部分 |
+| 控制模式掉帧采样（按渲染、界面、同步拆开） | 待性能采样 |
+| `NpcOnlyTargeting` 等暂存区脚本迁回 | Codex 按新接口迁移 |
+| 创造附属：`creation-expansion` 的脚本一键编译任务、`.gitignore` 白名单、Photon 桥接 | 归创造附属（Codex） |
+
+### 旧批次索引
+
+下文保留原有接口讨论与实现记录。共享 `Task`、`NpcTask` 和 `AreaTask` 等旧名称按迁移历史阅读。本轮状态以本节和 [Claude 核心交接](docs/CLAUDE-HANDOFF.md) 为准。
 
 | 顺序 | 状态 | Claude 负责的工作 | 当前代码 |
 |---|---|---|---|
 | 1 | 已实现，游戏内待验证 | [任务目标双向索引](#任务目标双向索引) | `TargetIndex`（任务 ↔ 目标、NPC 实际锁定 ↔ 目标），脚本入口 `Targets`。普通攻击建好时登记目标；`AttackTask`、`AttackMoveTask` 每刻报锁定、停下撤掉；任务结束、目标离开世界时清理。`BasicCommands.Attack` 改用它找现成战斗。 |
 | 2 | 已实现，游戏内待验证 | [自动索敌脚本化](#自动索敌脚本化) | 寻敌策略 `Targeting.Policy`（`range` / `candidate` / `visible` / `score` / `keep`，按优先级登记）。空闲主动寻敌迁到默认启用的内置规则脚本 `core:BasicCombat`（经 `Reactions.onIdle` 登记，摘掉即停）。攻击移动和自动攻击的保留规则都读策略。删掉了 `Fight.nearestEnemy`。 |
 | 3 | 已实现，游戏内待验证 | [技能属性和冷却差项](#技能属性和冷却差项) | `SkillAttributes` 改为每个属性一列的 SoA，技能摘掉时放回槽位。冷却规则可重写 `onKill(被击杀者)` 按目标推进，配合 `cooled()` / `cooldownProgress()` / `addCooldownProgress`。 |
-| 4 | 设计约定，后续接入 | [持续与跨区块索敌](#持续与跨区块索敌) | 使用 `AreaTask` 和现有任务父子关系组织搜索，找到具体敌人后通过目标索引创建或复用攻击子任务。 |
+| 4 | 设计约定，后续接入 | [持续与跨区块索敌](#持续与跨区块索敌) | 使用 `Coordinator`（原 `AreaTask`）和现有分组关系组织搜索，找到具体敌人后通过目标索引创建或复用攻击子任务。 |
 
 ### 任务目标双向索引
 
@@ -86,6 +151,8 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 
 ## 核心代码约束（所有参与的 agent 必须遵守）
 
+**界面约定。** 本体核心沿用现有界面架构。核心以外的附属和脚本自定义界面优先使用 LDLib2，编辑器功能优先复用工作台、原生标签页、属性检查器和树形控件。
+
 用户的规定：**最核心的代码由 Claude 写**。其他 agent（Codex 等）可以参与较核心的部分（比如给 NPC 加「精力」这类新属性），但要按下面的规矩来。
 
 ### 1. 核心文件只有 Claude 改
@@ -107,7 +174,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 
 ### 2. 其他 agent 可以直接做的
 
-- 脚本：`run/gdynworld/scripts/` 和内置副本 `src/main/resources/gdynworld_scripts/custom/`（用 `api/script/` 里的公开接口）。
+- 脚本：`run/gdynworld/server_scripts/` 和内置副本 `src/main/resources/gdynworld_scripts/custom/`（用 `api/script/` 里的公开接口）。
 - 独立内容：`content/` 下的新类（只调用公开接口，不改核心类）、蓝图 `data/gdynworld/structure/`、贴图和像素素材。
 - 语言文件：**只追加**自己的新键，不改、不删别人的键。所有显示文字都必须进语言文件。
 
@@ -115,9 +182,9 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 
 先看能不能**不改核心**就做出来：
 
-- 存数据：脚本的 `NpcData`（跟着 NPC 存档）或建筑的自定义库存（`Res.custom`）。
+- 存数据：**上限或可被装备/药水/Buff 修饰的数值**（如精力上限、法力上限、暴击率等）一律注册为原版 `Attribute`（`AttributeScript` / `ScriptAttribute`，与 `Attributes.MAX_HEALTH` 保持一致）；**当前实时消耗值**（当前精力、士气、经验等）存 `NpcData`（`NpcTable` SoA 列），建筑的自定义库存用 `Res.custom`。
 - 消耗和恢复：`@Update` 定时逻辑、技能的 `when` 判断。
-- 「缺了要去补」：在 `needs` 里声明需求（`Needs.need(...).urgency(...)`），在建筑的 `provides` 里提供（比如「宿舍提供精力，上门休息」）。**不要自己写一套「去某处补充」的寻路 / 任务系统**，调度会派人。
+- 「缺了要去补」：在 `processes` 里声明转换（`out.add(id).in(...).out(...)`）：NPC 声明只有输入的（累了要休息），宿舍声明只有产出的（提供休息，上门）。**不要自己写一套「去某处补充」的寻路 / 任务系统**，调度会派人。
 - 显示：建筑用 `Bar`（条只是视图）；NPC 需要显示在单位面板上的，走接口请求。
 
 做不到的（要同步到客户端、显示在单位面板、行为树要用、要存在实体上）写接口请求：属性名、范围、怎么涨怎么掉、谁读谁写、界面怎么显示、语言键。Claude 实现核心部分后，其他 agent 再做内容。
@@ -126,6 +193,8 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 
 - **不做兼容**：改就全部改，旧的不兼容的脚本 / 代码直接删或改掉，不留兼容层。
 - **先复用原版**：能用原版逻辑和回调的就用，看得见的地方要触发原版的回调。
+- **不做硬性职业隔离**：基础行为（战斗、挖掘、搬运、建造与修复等）默认人人都会，不靠写死的“职业脚本开关”限制谁能干活；职业分化应通过熟练度/经验、装备、专属技能和调度意愿打分（`Consider`）自然形成。
+- **脚本回调统一约定**：挂接原版/事件/Mixin 的回调一律用 `@Before` / `@After` / `@Around` / `@Replace`（含挂接原版物品与方块，允许多脚本按优先级叠加）；自定义新物品/新方块自身的行为直接 `@Override` 重写方法；后续实体/物品匿名函数直挂统一进现有脚本钩子池（默认 `before`），不单独另建事件池。
 - **建筑阵营配色**：蓝图用原版可换色方块留出显眼的阵营色位置。早期建筑优先用羊毛和染色玻璃，中后期可以用混凝土做饰带或墙面。配色位置优先放窗带、山墙和门楣，保留工作方块、入口和住户空间。
 - **先确认再写**：大的设计先和用户确认。
 - **所有显示文字进语言文件**（中英两份）；快捷键避开 E 和 R。
@@ -133,11 +202,163 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 - **性能**：不要每刻扫全部实体 / 全部建筑；定时的用 `@Update(interval)`；按资源建索引而不是两两配对。时间复杂度不能爆炸。
 - **性能验收**：用同一存档、镜头和单位规模对照比较。客户端记录帧耗时、模型提交和动画采样次数，服务端分开记录 tick 耗时及寻路、任务和调度的调用量。先测当前热点，再确定下一项优化。
 - **任务**：NPC 做的事都是 `NpcTask`，玩家的命令一律走 `NpcCommands.order`（这样都能排队）。
-- **自主决策**：NPC 自己要做的事一律走 `Autonomy`（`npc.runAutonomous` / `Autonomy.propose`，或调度、被动技能的 `urgency`），按同一条优先级比；不要直接 `setTask` 抢任务，也不要另起一套自主任务系统。听令（H）的 NPC 不做任何自主的事。
+- **自主决策**：NPC 自己要做的事一律走 `Autonomy`（`npc.runAutonomous` / `Autonomy.propose`，或调度、被动技能返回的任务），按同一条优先级比；不要直接 `setTask` 抢任务，也不要另起一套自主任务系统。听令（H）的 NPC 不做任何自主的事。
 - **阵营和权限**：判断「谁能用」一律用 `Relation` / `Use`（`Factions.relation(...)`），不要自己比较归属键字符串。无阵营（无主）≠ 中立阵营。
 - 只在用户要求时提交；提交前 `./gradlew.bat compileJava compileGameScriptsJava` 要通过。
 
 ### 接口请求
+
+**Codex · 创造附属双向 MCP。** 新增 `McpConfig`、`McpSettingsPage`、`LocalMcpServer`、`McpTools`、`McpFiles`、`McpGame`、`McpBridge`、`McpText`、`McpClientManager`，本体未改。工具为 `lordera_status`、`lordera_list_scripts`、`lordera_read_script`、`lordera_import_files`、`lordera_list_slots`、`lordera_recent_logs`、`lordera_run_command`。已离线验证鉴权、路径限制和 JSON/SSE 调用。待实机验证开关启停及端口释放、错误 Token 返回 401、`tools/list`、`lordera_status`、`lordera_recent_logs`、`lordera_import_files` 原子导入与诊断、联机 OP 校验、空位与命令反馈、外部客户端刷新和调用。
+
+**Codex · 外置脚本目录与同步清理（用户授权核心修改）。** 服务端目录已改为 `gdynworld/server_scripts/`，语言文件放在其 `lang/` 下。核心只保留 `/lordera scripts list` 和 `reload`，已删除旧 `get/put/delete` 及专用网络包。创造附属通过 `/lordera_creation sync` 管理外置文件，沿用核心原子导入。核心、游戏脚本和创造附属编译通过，已离线验证命令注册和同步目录扫描。游戏内待验证 `/lordera scripts reload`、语言加载及创造附属 `sync init/pull/push`。
+
+**给 Codex · 机械活：照效果池再做五种空位池，并各写一份示例脚本（2026-12-11，用户授权改 `internal/slot/`）。**
+
+照抄 `internal/slot/effect/` 的结构（池子、绑定、同步、命令），加新种类的步骤见 `internal/slot/package-info.java`。每种一个子包，`REGISTER` 在 `GdynWorld` 里登记，显示文字进中英语言文件，`/lordera slots` 自动列出。共同规则：
+
+- 空位类只是挂名，内容按绑定的 ID 去脚本里找；ID 由脚本作者起，带命名空间（`lordera_combat:crit_chance`）。
+- 脚本里用静态句柄声明（同 `Param` 的写法），加载脚本时扫描静态字段、按 ID 占位（`SlotAssignments.assign`，存档记住），占不到按 `EffectSlots.reportFull` 的做法红字提示 OP。重载脚本后重新绑定并发给客户端。
+- 不写兼容层；`compileJava compileGameScriptsJava` 要过；做完在本文件写一条交接，写清哪些游戏内没验证。
+
+| 顺序 | 子包 | 空位类 | 脚本写法（设计用名，签名可调） | 要点 |
+|---|---|---|---|---|
+| 1 | `slot/attribute/` | 继承 `RangedAttribute`，范围放宽到正负十亿，重写 `sanitizeValue` 按绑定的范围夹、重写 `getDefaultValue` 返回绑定的默认值，`setSyncable(true)` | `static final ScriptAttribute CRIT = ScriptAttribute.define("lordera_combat:crit_chance", 0).range(0, 1);` 然后 `CRIT.holder()`（交给原版 `AttributeModifier`、装备、药水）、`CRIT.value(实体)`、`CRIT.base(实体, 值)` | 一个池子，默认 64。`EntityAttributeModificationEvent` 把全部空位加到所有活体类型上（玩家、原版和模组生物、NPC）。名字走脚本语言表。示例：暴击率，近战命中按它翻倍伤害（挂 `@Before("hurt")` 或修改点）。 |
+| 2 | `slot/potion/` | 继承 `Potion`，重写 `getEffects` 返回绑定的效果 | `ScriptPotion.define("lordera_combat:bleed").effect("server:combat/Bleed", 600, 0).brew(Potions.AWKWARD, Items.REDSTONE)` | 效果是效果脚本 ID（经 `EffectSlots.find/claim` 换成空位效果）。酿造台配方在 `RegisterBrewingRecipesEvent` 里按绑定登记；查清它在重载数据包时会不会重新触发，不会就写进交接。示例：流血药水（配一份 `EffectScript` 流血）。 |
+| 3 | `slot/tab/` | `CreativeModeTab`，没绑定时不放物品（原版不显示空分页） | `ScriptTabs.define("lordera_combat:gods").icon(Items.NETHER_STAR).title("tab.lordera_combat.gods").items(...)` | 默认 8 个。客户端收到绑定后重建创造栏内容。示例：把本模组的几样东西放进一个分页。 |
+| 4 | `slot/stat/` | 原版 `Stats.CUSTOM` 的条目 | `ScriptStats.define("lordera_combat:light_god_kills")`，`award(玩家, 次数)` | 默认 32。显示在 Esc → 统计信息，能进记分板。示例：击杀某种 Boss 计数。 |
+| 5 | `slot/sound/` | `SoundEvent` | `ScriptSounds.define("lordera_combat:roar", "server:sounds/roar").subtitle("subtitles.lordera_combat.roar")` | 默认 64，最后做。客户端播放复用现有 `Sounds` 的外置流式播放；`/playsound` 要能补全和出字幕。做不顺就在交接里写明卡在哪，不要硬改核心播放。 |
+
+示例脚本放 `run/gdynworld/server_scripts/demo/slots/`，每种一份，能直接挂上看到效果；两份 README 各补一节（保持一致，用 `cmp` 检查）。配方、标签、战利品是改数据，由 Claude 做（第五十六批已做）。流体暂缓。
+
+
+**给 Codex · 机械活第二批：专用物品空位池（2026-12-11，用户授权改 `internal/slot/content/`）。** 原版有些行为写死在物品类里，普通脚本物品（`SlotItem`）做不了。照 `ContentSlots` 的物品池加以下几池，每池一个继承原版对应类的空位类，绑定时按 `ScriptItem` 句柄读外观和性质，外观照 `SlotAssets` 生成（盔甲另生成穿戴贴图）。
+
+| 池 | 空位类 | 脚本写法（设计用名） | 要点 |
+|---|---|---|---|
+| 盔甲材质 `armor_material_N`（32） | 原版 `ArmorMaterial`（注册表 `ARMOR_MATERIAL`） | `ScriptArmor.material("mypack:ruby").defense(3, 8, 6, 3).toughness(2).layers("server:armor/ruby")` | 穿在身上的贴图挂在材质的 `layers`，外置贴图按 `SlotAssets` 的办法进内存资源包（`textures/models/armor/`）。 |
+| 盔甲 `armor_head/chest/legs/feet_N`（各 32） | `ArmorItem` | `ScriptItem.define(...).armor(材质, 部位)` 或 `ScriptArmor.set("mypack:ruby", ...)` 一次四件 | 防御、韧性、击退抗性走材质和原版属性修饰。 |
+| 弓 `bow_N`（16）、弩 `crossbow_N`（16）、盾 `shield_N`（16） | `BowItem` / `CrossbowItem` / `ShieldItem` | `.bow(拉满刻数, 箭速倍率)`、`.crossbow(...)`、`.shield()`；回调 `onShoot(射出的箭)` | 拉弓动画用原版物品属性 `pull` / `pulling`，模型按原版弓的写法生成多帧；盾牌用原版盾的格挡。 |
+| 刷怪蛋 `spawn_egg_N`（32） | `SpawnEggItem` 的子类 | `.spawnEgg("minecraft:zombie" 或 NPC 复制库记录, 颜色1, 颜色2)` | NPC 记录走 `NpcSpawn`。 |
+
+共同要求：`Givables.register` 接进 `/lordera give`（物品池已接，照抄）；进创造栏「脚本物品和方块」；每池一份示例放 `run/gdynworld/server_scripts/demo/slots/`；两份 README 补一节（`cmp` 一致）；`compileJava compileGameScriptsJava` 要过；做完写交接，写清游戏内没验证的。上一批的药水池也请接 `Givables`（给药水瓶）。
+
+**Codex 交接 · 两批空位池已接入（2026-12-11）。** 属性、药水、创造栏、统计、音效和盔甲材质由 `AdditionalSlots` 收集并同步，专用盔甲、弓、弩、盾和刷怪蛋共用 `ContentSlots` 的物品授予和创造栏。药水也已接 `Givables`，酿造适配器在原版创建酿造表时登记一次，之后从当前脚本绑定读取配方。示例见 `run/gdynworld/server_scripts/demo/slots/`，两份脚本 README 同步。音效示例使用仓库里的单声道合成 Ogg。游戏内待验收首次注册、联机同步、酿造、音效字幕和补全、弓弩拉弦、盾牌格挡以及两类刷怪蛋。复制库蛋走玩家右键方块。已穿戴的盔甲热改防御后可先重新穿戴验证。
+
+**Codex 交接 · 自定义流体空位（2026-12-11）。** `ScriptFluid` 和 `internal/slot/fluid/` 新增 16 组原版流体、流体方块与桶，复用 `AdditionalSlots`、`SlotAssignments`、`Givables` 和脚本创造栏。客户端扩展处理透光液面、图集贴图、水下雾、桶染色与语言别名。动态回调走原版定时方块刻，已排行为在下一次流体刻读取热改规则。外置示例 `demo/slots/OilFluidDemo.java` 提供 `lordera:oil`。待游戏内验收：静止与流动渲染、倒桶与盛桶、水下雾、联机绑定、加载旧流体和热重载改色／改流速，当量为 8 的第一个水平面及石油平地四格亦需核查。
+
+
+**Codex 交接 · 服务端设置后端（2026-12-11）。** 新增 `ServerSettings` 页面注册 API、`ServerSettingsManager` 单字段版本与整批校验、四种 `ServerSettingsNetwork` 载荷。核心 TOML 设置全部注册。热重载自动收集当前已挂载的外置规则／维度脚本的 `Param` 句柄，继续使用原有世界持久化数据。独立客户端事件类安装 `ServerSettingsBridge` 后端，断线清缓存。Gemini 的 UI 和客户端入口文件保持现状。
+- 附属可在加载时用自己的 modId 和 `order >= 10` 注册页面。字段键全服唯一；getter／setter 接收当前服务器；setter 可逆，持续存储用 `page.saveWith(...)`。内置脚本也可在初始化或挂载时注册。
+- 待游戏内验收：OP 查看／修改核心配置并重启验证落盘，两名 OP 提交同一旧版本触发冲突、强制覆盖，非 OP 可读且提交被拦截，外置参数随重载增删及按维度分组。
+- Gemini 待处理：界面目前在点击应用时从最新快照构造 `expectedValue` 和 `expectedRev`。草稿期间若先收到了另一名 OP 的广播，同一旧草稿可能携带新版本并覆盖对方。服务端对收到的基线严格校验，界面需要在首次编辑字段时保留该字段的原始基线，直至应用成功、清除草稿或明确选择覆盖。
+
+**Codex 交接 · 原版施加效果与白名单导入（2026-12-11）。** `EffectScript.holder/of/get` 统一构造和查询入口。移除了 `Mounts.enableFor/effect`，内置命令和示例已迁移。仲裁放在 `LivingEntityMixin` 的原版免疫检查之后，挂载生命周期沿用 `ScriptEffects`。
+- `api/script/ScriptImport.java`、`internal/script/ScriptImports.java` 和 `GdynNetwork` 提供白名单批处理、试编回滚与二级 OP 上传。原有单文件上传／删除复用同一入口。远程客户端脚本需要本机明确配置可信服务器，源码随连接清理。
+- 两份脚本 README 同步。待游戏内验收药水五种来源、刷新／到期／牛奶／驱散、抵消与免疫，以及 OP／普通用户导入权限、失败整批回滚、客户端脚本和着色器联机同步。
+
+**Codex 交接 · 创造附属 OP 镜像同步（2026-12-11）。** `creation-expansion/.../creation/sync/` 新增 `OpSyncFiles`、`OpSyncState`、`OpSyncClient`、`OpSyncCommands`、`OpSyncNetwork`、`OpSyncHistory`。游戏内用 `/lordera_creation sync init|status|pull|push|log|rollback`。拉取和推送支持路径前缀，推送按每文件基线哈希校验。服务端写入和历史回滚共用核心公开的 `ScriptImport`，快照保留十份。创造附属 README 记录完整命令。 内置脚本只能随所属模组发布，镜像清单、文件收发和历史回滚都限制在外置目录，OP 与强制操作也遵守这个边界。
+- 待游戏内验收：`init` 复制路径、稀疏增量 `pull`、`push` 跳过未改动文件、无关文件更新后仍能推送、同一文件的并发冲突与 `.remote`、`pull force` 备份、`push force` 和显式 `delete`、`log`、`rollback`、非 OP 拦截。
+- **2026-12-11 导入加固。** 核心 `ScriptImports` 预检 PNG 魔数、IHDR、尺寸和 OGG 标头，语言路径使用小写资源命名规则。创造的清单缓存未改文件的 SHA-256，锁校验仍读实际文件。推送协议升级到 2，按 900 KiB 分片，最多 128 项／16 MiB，收齐后只导入一次，残片 30 秒清理。联机客户端和服务端须同时更新创造附属。
+
+**接口请求 · 给 Claude（2026-12-11，用户确认）：NPC 通用使用 `ScriptItem` 与脚本列表清理。**
+1. **统一 `ScriptItem.onUse` 使用者与冷却**：
+   - 将 `ScriptItem.Use` 的第二个参数从 `Player` 放宽为 `LivingEntity`（不做兼容层，直接统一签名），使玩家和 NPC 共用同一份物品脚本。
+   - 在 `ScriptItem` 上提供统一冷却工具 `cooldown(LivingEntity user, ItemStack stack, int ticks)` 与 `onCooldown(LivingEntity user, ItemStack stack)`：玩家走原版 `getCooldowns()`，其他 `LivingEntity` 走服务端轻量内存表（重载/关服清空）。
+2. **`ItemUse` 原生直连 `ScriptItem` + 增加手部重载**：
+   - `ItemUse` 在 `vanilla(...)` 之前识别带 `onUse` 的 `SlotItem`：冷却就绪时直接以真实 `npc` 调用 `onUse(level, npc, hand, using)`，跳过 `FakePlayer`（避免瞬闪/回血/时停等作用于假玩家），且无需为每个脚本神器手写 `ItemUse.register`。
+   - 新增 `ItemUse.useHand(GdynNpc npc, InteractionHand hand, Target target, boolean allowProxy)`，支持直接使用主手/副手装备的武器/物品（不仅限于 `backpack()` 槽位）。
+3. **`GdynNpc` 驱动手持脚本物品的 `onTick`**：
+   - 在 `GdynNpc.tick()` 中对主手、副手及护甲槽位里的 `SlotItem` 调用 `inventoryTick`（或直接驱动 `ScriptItem.onTick`），使被动记录类/光环类脚本物品对 NPC 同样生效。
+4. **脚本挂载列表清理**：
+   - `ScriptNet.openEditor` 和 `openPlayerEditor` 过滤掉 `EffectScript`（`type.effect != null`），自定义效果统一走原版 `addEffect` / `/lordera effect`，不再堆在 NPC/玩家脚本挂载界面。
+   - `@Script` 新增 `boolean hidden() default false`（或在规则编辑器里隐藏纯定义 `ScriptItem`/`ScriptBlock`、无规则钩子的内容脚本），避免物品注册脚本占着世界规则脚本列表。
+5. **独立 `BlockScript`（及对称的 `ItemScript`）**（已实现，已有方块的事件范围见改动记录）：
+   - 提供独立的 `BlockScript`（和 `ItemScript`）脚本基类，与静态句柄 `ScriptBlock.define(...)` / `ScriptItem.define(...)` 并行，写独立方块/物品时不再需要硬套 `RuleScript`。
+   - 类内显式声明自己的带命名空间 ID/名称（如 `String id()`，同时对应语言键 `block.<ns>.<name>` / `item.<ns>.<name>`），外观/性质与 `onPlace` / `onTick` / `onInside` / `onUse` / `onBreak` 等回调直接作为类方法重写；天然不进入 NPC 或世界规则脚本挂载列表。
+   - **同时支持原版/他模组已有物品与方块**：若声明的 ID 已存在于原版或他模组注册表（如 `"minecraft:diamond_sword"`、`"minecraft:obsidian"`），则不占用新空位，而是将其回调（`onUse` / `onHit` / `onTick` / `onInside` / `tooltip` 等）直接挂接到该原版物品/方块上，与实体脚本挂接原版生物的设计保持一致。
+   - **按名称反查原始注册对象**：提供统一的按逻辑名查询入口（如 `BlockScript.blockOf(id)` / `ItemScript.itemOf(id)` 及对应的 `Holder` / 实际注册表 `ResourceLocation`），方便其他脚本、配方、标签、战利品或原版 API 直接拿到该名字底层绑定的真实原版注册实例。
+6. **客户端 `MemoryPack` 快照缓存（优化进图体验）**：
+   - 将上次生效的 `SlotAssets` 内存资源包内容缓存到本地磁盘，游戏启动加载资源时预载；下次进入同一存档/服务器且模型未变动时 `sameContent` 直接命中，避免每次进存档都弹一次资源重载界面。
+7. **自定义爆炸构建器 `api/script/Explosions`**：
+   - 提供组合式爆炸 API：支持球/椭球/锥形/空心环多种形状、大半径按圈分帧扩散（防单 tick 卡服）、可调 `dropChance` 与真实抛飞碎石演出、坑面/地表方块转化回调（如铺冰/焦土/黄火）、接入 `Sides.relation` 控友伤与领地保护、伤害与击退解耦（支持负击退黑洞内爆）、命中附加 `EffectScript` 回调、与 TNT / `ScriptFluid`（如石油）连锁引爆，并兼容原版 `damageSources().explosion` 与 NeoForge `ExplosionEvent.Detonate`。
+8. **废弃槽位显式释放命令 `/lordera slots free <pool> <id>`**：
+   - 仅允许二级 OP 释放**当前已卸载（未绑定）**的历史槽位 ID，方便开发测试期清理废弃条目；仍绑定中的 ID 拒绝释放以防串档。
+9. **野外自动刷怪与建筑自动生成（方向已定，具体细节待用户进一步确认）**：
+   - 野外精英怪优先借原版自然刷怪钩子按群系/距离/进度转化或生成；Boss 绑定遗迹/祭坛或触发事件。
+   - 野外建筑优先采用「原版 `worldgen` 结构生成放方块（自动地基垫平 + 网格分布 + `/locate`） + 核心标记接管注册为活体 `BuildingInstance` 并延迟激活驻守 NPC」的方案，必要时辅以脚本网格触发接口。
+10. **`ScriptItem` 原生按住蓄力与松手回调（`useDuration` / `onRelease`）**：
+   - 在 `ScriptItem` / `SlotItem` 补齐 `useDuration(int ticks)` 与 `onRelease((stack, level, user, usedTicks) -> ...)`（与现有 `onFinish` 对称），使非弓类自定义武器也能原生支持“按住右键不放蓄力、松手瞬间发射”。
+11. **Bug 修复（实机闪退）：`DataEdits.reapply`（L188）热重载发 `TagsUpdatedEvent` 导致 NeoForge `DataMapLoader.apply` NPE**：
+   - 复现：热重载脚本新增带 `.tool("pickaxe")` 的 `ScriptBlock`（触发 `editTags` 返回 `true`）时，`DataEdits.java:188` 发出 `TagsUpdatedEvent(access, false, false)`（`SERVER_DATA_LOAD`），触发 `NeoForgeEventHandler.tagsUpdated -> DataMapLoader.apply`，因非完整数据包重载期间 `DataMapLoader.results == null` 直接服务端崩溃。建议改为避免在热重载时用 `SERVER_DATA_LOAD` 触发 `DataMapLoader`，或安全隔离发事件。
+12. **补全实体脚本顶层：`EntityScript<E extends Entity>`**：
+   - 将现有实体脚本继承链往上扩一层：`EntityScript<E>` → `LivingScript<E>` → `MobScript<E>` → `NpcScript`（及 `PlayerScript`），使非活体原版实体（闪电 `LightningBolt`、掉落物 `ItemEntity`、TNT、矿车、船、经验球、弹射物等）也能挂载脚本、使用 `@Update` 与 `Entity` 层原版钩子。
+13. **`ScriptBlock` 自定义 `BlockState` 属性支持**：
+   - 为 `ScriptBlock` 增加可切换状态与红石能力（建议通过紧凑专用状态空位池，如 `state (0..15)` + `facing` + `active` + 可选红石输出 `getSignal`，避免原版状态组合爆炸；客户端支持按 `state` 切换模型/贴图），原生支持多阶段作物、红石开关/传感器、多形态机关方块等。
+14. **原版物理算法覆写钩子（核心 Mixin 预留）**：
+   - 在关键原版物理方法上预留脚本可介入的钩子/修改点（如 `FlowingFluid` 扩散与重力方向、`AbstractArrow` 碰撞弹跳/穿透、`Entity` 重力与流体浮力等），让脚本无需继承原版类即可直接通过原版物理引擎实现“向上流的流体”等非常规物理机制。
+15. **极薄 AI 服务与分散自描述上下文 SPI（`api/script/AiService` + `api/script/AiContext`）**：
+   - **定位**：本体不写任何 HTTP/大模型逻辑，只提供极薄的注册门面，让「战斗 / 自治 / 战争 / 第三方附属的附属」无需硬依赖 `creation-expansion` 就能复用 AI 能力，且在未安装创造附属或未配置 Key 时无感降级到本地兜底台词。
+   - **`AiService`**：提供 `available()`、`register(Provider)`（由 `creation-expansion` 或其他 AI 附属注册）及带自动兜底的异步接口 `generate(Request, Consumer<String> onSuccess, Runnable onFallback)`。
+   - **`AiContext`（分散式自描述收集）**：解决“不能把所有提示词文本硬编码在发送点”的耦合问题——谁定义、谁声明文本，调用时由引擎自动按实体当前状态聚合：
+     - 角色自身：`NpcData`/复制库记录可附带 `bio`（背景）与 `persona`（性格/口吻）；
+     - 技能与效果：自动收集实体当前挂载脚本的 `script.*.desc`、已学会技能的 `effect.*.*.desc` 与生效中 `EffectScript` 说明；
+     - 扩展属性/机制（如士气、精力、理智值等）：通过 `AiContext.describeNpc(id, (npc, out) -> ...)`（及通用 `describeEntity`）在各自模块原地注册结构化事实文本，供 AI 提示词与创造窥视镜 UI 共同复用。
+16. **存档级脚本与素材层（`world:` 来源）**：
+   - 在现有「模组内置 → 全局 `gdynworld/`」之上增加第三层「当前存档 `<存档目录>/gdynworld/`（`server_scripts/`、`client_scripts/`、`shaders/`、`assets/`）」，类似原版 `datapacks/` 三层优先级叠加；切换存档时增量库自动移除旧存档 `world:` 条目、只编译新存档专属脚本，实现地图专属玩法与素材随存档打包带走。
+   - 顺手完善 `ScriptLibrary.reload`：当仅有独立脚本被删除且无其他引用者时，也让客户端增量重载能同步移除该脚本实例。
+
+
+
+**Gemini 已完成 · 光明之神（`LightGod`）与重制版创造之神（`CreationGod`）各 8 招。** 在 `creation-expansion/run/client/gdynworld/` 下完成：
+- `LightGod.java` + 19 份 `shaders/light_god_*`（光学折射/棱镜/炽阳圣枪/白昼穹顶/幻光双子/炽天使六翼/折射光轮/极光折射炮/日蚀光暗反转 + 远程风筝普攻）。
+- 移除旧测试版 `CreationGod` 并从零重写 `CreationGod.java` + 11 份 `shaders/creation_god_*`（星穹蓝图/浮空星辉炮台/空间折叠裂隙/逻辑覆写故障滤镜/十节星龙弱点/引力透镜奇点/六边形星盾/维度晶壁囚笼/神域蓝图大阵 + 远程风筝普攻）。
+- 新增 `DarkGod.java`（完整 8 招 + 二阶段血月永夜觉醒 + 永夜终焉黑洞亡语 + 远程风筝普攻）+ 2 份独立飞行小弟脚本 `DarkBatMinion.java` / `DarkPhantomMinion.java`（经 `Mounts.enableFor` 挂载，各带独立技能与亡语）+ 11 份 `shaders/dark_god_*`（含真正序列化 `discard()` 去实例化潜入黑暗、血月领域与 `SceneSampler` 虚空黑洞扭曲）。
+- 新增 `WeaponGod.java`（完整 10 招 + 附魔金苹果续命 + 铁壁盾反被动 + 全武器命中打击感反馈 + 远程风筝普攻）+ 3 份锻造/空间斩着色器 `shaders/weapon_god_*`（零雪球纯 3D `Display.ItemDisplay` 剑雨/6.5倍巨剑横扫/六剑环绕/重锤/铁砧 + 原版 3D `Arrow`/`SpectralArrow`/`ThrownTrident` 螺旋升空狂射 + `SceneSampler` 居合空间断斩）。
+- 新增 `FrostfireGod.java`（完整 8 招均衡冷却 + 防连放单招轮换 + 行走交替生成 3D 蓝冰刺/地面烈焰足迹 + 冰火湮灭元素反应 + 冰灵/火魔双飞行小弟 + 远程双射线风筝；已按测试反馈回调血量与伤害平衡）+ 9 份双极冰火着色器 `shaders/frostfire_god_*`。
+- 新增 `ExplosionGod.java`（活泼跳脱、爱火箭跳的超模 9 招爆破狂欢 Boss，含爆裂三连大跳与死亡真实超级核爆）+ 6 份爆裂狂欢着色器 `shaders/explosion_god_*`（已修复 `SceneSampler` 使用 `gl_FragCoord.xy / ScreenSize` 避免颠倒）。
+- 新增 `ShapeshiftGod.java`（四阶段实时变身原版生物模型 Boss：100% 疾影狼相 → 75% 铁壁傀儡相 → 50% 飞行苍穹烈焰相 → 25% 深渊监守相；8 招分阶段专属技能 + 终极大招 3 秒闪切四相连击 + 自适应形态风筝）+ 4 份万相幻彩着色器 `shaders/shapeshift_god_*`（已统一使用 `in vec4 vertexColor` 正确着色）。
+- 新增精英怪 `PlagueSource.java`（4 技能剧毒传染型精英：瘟疫孢子齐射、腐化瘴气沼泽、瘟疫爆发传染共振、疫虫蜂群；带 3.6 格同伴间自动毒雾连线传染机制）+ 2 份瘟疫着色器 `shaders/plague_source_*`。
+- 新增精英怪 `StormWeaver.java`（4 技能感电连锁雷电精英：连锁闪电、天雷引落、3D 特斯拉电塔、雷闪瞬移）与 `VampireLord.java`（4 技能血族吸血鬼精英：猩红汲血链、真变身 `minecraft:bat` + `MoveModes.FLY` 化蝠飞遁回血 + 低血紧急飞逃、血月三连斩、血雾瞬步）+ 4 份专属着色器 `shaders/storm_weaver_*` / `shaders/vampire_*`。
+- **给 Claude 的核心 Bug 反馈（内置着色器 `assets/gdynworld/shaders/core/lightning.fsh` L39）**：`float branch = abs(...) * step(0.35, uv.x) * step(uv.x, 0.8);` 把范围遮罩乘在了距离上，导致 `uv.x < 0.35` 和 `uv.x > 0.8` 处 `branch == 0.0`，进而 `(1.0 - smoothstep(0.0, 0.02, 0.0)) * 0.6 = 0.6` 画出大片实心长方形。建议改为把 `step(0.35, uv.x) * step(uv.x, 0.8)` 乘在 `(1.0 - smoothstep(0.0, 0.02, branch))` 贡献值上。脚本侧已先改用自研 `server:storm_weaver_arc` 规避。
+- 新增 12 份通用外置特效库 `creation-expansion/run/client/gdynworld/shaders/vfx_*.fsh`（含圆形/扇形/矩形预警、十字星芒、锁链连线、地面裂纹、空间裂隙、沸腾液体池、螺旋通天光柱、RGB 色散冲击波、边缘状态滤镜、径向速度线）及索引 `VFX_LIBRARY.md`。
+- **记录核心逻辑变更（脚本适配备忘）**：
+  - `CustomProj` 已全面升级：`launch` 改为 `(level, owner, origin, velocity, appearance, renderScale, target)` 并返回 `Proj`（空 `ItemStack` 不再画雪球）；回调升级为 `onTick(level, Proj)` / `onHitEntity(level, Proj, EntityHitResult)` / `onHitBlock(level, Proj, BlockHitResult)` / `onExpire(level, Proj)`；原生支持 `gravity()`、`lifetime()`、`pierce()`、`hitInterval()`、`bounces()`、`Motion`（`homing`/`wave`/`accelerate`/`orbit`/`boomerang` 可 `.then()` 叠加）与 `arrow(...)` 原版箭。
+  - `UtilitySelector` 新增原生防连放 `.withRepeatPenalty(strength, ticks)` 与 `Choice.key(...)`，默认力度 `0.5`、窗口 `100` 刻，脚本无需手写防重。
+  - 新增 `LivingEntityMixin` / `MobMixin` / `VanillaHooks` 与 `MobExec` / `PlayerExec`（原版 `Mob` 与玩家共用 `Executor`）；注意原版重写 `doHurtTarget` 且不调 `super` 的生物（如铁傀儡/监守者）需在受击方 `hurt` 钩子兜底。
+  - 已将 `LightGod`、`CreationGod`、`DarkGod`、`DarkBatMinion`、`DarkPhantomMinion` 全面适配新版 `CustomProj` + `Motion` + `UtilitySelector.withRepeatPenalty`，并丰富了弹道（零雪球、追踪/波浪/弹跳/穿透）与防连放表现。
+- **给 Claude 的核心 Bug 反馈（头顶血条未每帧紧贴实体）**：
+  1. `ViewProjector.capture`（`ControlModeClientEvents.java:88`）未采集 `event.getModelViewMatrix()`，导致走路视角晃动（View Bobbing）、受击歪头和震屏时，`ViewProjector.toScreen` 算出的血条坐标不跟着实体动；建议 `capture` 存下 `modelViewMatrix` 并在 `toScreen` 直接 `mul(modelView).mul(projection)`。
+  2. `HudDraw.bar` / `segment` 使用了 `Math.round(x/y)` 整数取整，在 3x/4x GUI 缩放下会出现 3–4px 跳动，建议改用 `g.pose().translate(x, y, 0)` 亚像素绘制。
+  3. `ClientScripts.onRenderGui` 传入 `getGameTimeDeltaPartialTick(false)`，建议与世界渲染插值保持一致避免顿帧错拍（或考虑将头顶血条/气泡迁入 `renderWorld` 用 3D billboard 画，顺带解决穿墙遮挡）。
+- 新增玩家技能脚本 `creation-expansion/run/client/gdynworld/server_scripts/player/LordCommanderSkills.java`（4 招统帅战技 + 残血自动不屈护盾：破空剑气、领主战吼·圣盾集结、闪跃瞬步·霸体残影斩、天罚裁决·集火标记，集成新版 `CustomProj`、`Behavior<ServerPlayer>` 读条、`Hud` 顿帧/视野/飘字/点名与 `server:vfx_*` 特效库）。
+- **给 Claude 的玩家技能栏 UI 改进需求（用户提出）**：
+  1. 技能槽位**不要放在屏幕正中间（快捷栏正上方）占视野**，改放到**屏幕侧边/角落**，参考主流动作/RPG 游戏的技能栏布局；
+  2. 解除当前固定只能展示 4 个槽位的限制，支持**更多技能槽位**以及**切换技能页/模式**；
+  3. 技能栏的排版与展示逻辑**不要写死在核心 Java 里**，完全放在**客户端脚本**里自由定制（核心 `ClientPlayerSkills` 只负责提供技能列表、冷却/进度数据和键位/切页绑定，不限定 4 格布局）；
+  4. **键位去反人类化**：废弃与 `W A S D` 严重打架的默认 `Z X C V`（同时避开 `E`/`R`），改为更顺手的动作 RPG 方案（如 `Alt + 1~6` 直按 / `Alt + 滚轮` 选招 + `G` 施放 + `` ` `` 切技能页/模式）；
+  5. **目标选取支持锥形软锁（Soft-Lock）**：玩家释放 `TargetType.UNIT` 技能时，不要强制要求准星像素级精准指在实体碰撞箱上，未直接命中时自动吸附准星视线 ±12°~15° 内最靠近准星的敌对目标（并可在客户端给软锁目标画一个轻提示框）；
+  6. **事件通知式索敌警报（替代轮询）**：目前外置 `AggroWatcher` 只能每 8 刻轮询周围 `Mob.getTarget()`；建议在核心 `GdynNpc.setTarget` 与 `MobMixin.setTarget` 处做**通知式事件**（仅当 `newTarget != oldTarget && newTarget instanceof ServerPlayer` 时触发服务端全局钩子或直接发 `ScriptEvents` 频道），实现零轮询开销的被索敌通知；
+  7. **【Bug】玩家读条技能在冷却就绪时连按可排队连放多次**：`internal/script/PlayerSkills.java`（L143–177、L264）中，返回 `Behavior<ServerPlayer>` 的玩家技能直到 `task.tick() == Status.SUCCESS` 才调用 `ScriptRuntime.commit(host, entry)` 进入冷却，且 `PlayerCasters.together` 以 `Command.Enqueue.APPEND` 入队。导致读条期间 `entry.skill.isReady()` 仍为 `true`，玩家在冷却转好瞬间连按技能键会把同一个技能连续追加多次进 `PlayerExec` 队列并依次连放；同时 `onTick` 每 10 刻才同步一次 `SkillsPayload`（commit 后未立即推送），客户端 HUD 也会有长达 0.5 秒的假就绪窗口。建议：(a) `PlayerSkills.cast` 检查该技能是否已在 `PlayerExec` 运行/排队中（在途时拒绝重复入队），或读条开始时置在途锁；(b) `ScriptRuntime.commit` 玩家技能后立即向该玩家推送一次 `SkillsPayload`；
+  8. **提供统一的吸血专用函数（供战斗脚本与增益/减疗机制复用）**：建议在核心开放专门的吸血接口（如 `Combat.lifesteal(LivingEntity attacker, LivingEntity victim, float amount)` 或按实际伤害比例的重载），统一结算吸血回复量，并预留倍率属性（如 `gdynworld:lifesteal_multiplier`）或可拦截钩子（`@Before` / `@Around`），使装备、技能 Buff 或 Boss 机制可以直接实现「吸血翻倍」「重伤禁疗/减疗」「过量吸血转护盾」等通用效果，避免各脚本各自手写 `heal()` 无法联动。（注：第 6、7、8 项核心已分别由 `Targeting.onTargetChanged`、`Committing.inFlight`、`Lifesteal.of` 落地，外置脚本已完成全面适配。）
+  9. **【架构方向】`ItemScript` 类式挂载与轻量函数池并行**：在保留 `ScriptItem.define(...).onHit(...)` 这种轻量“往函数池放函数”写法的同时，补充可复用的 `ItemScript`（既可挂到 `ScriptItem` / 原版 `Item` 类型，也可挂到单个 `ItemStack` 实例组件上），并可推广到方块/生物的轻量函数直挂——让「函数池直挂（快速定义、临时修改、适配未来多语言）」与「`XxxScript` 类式挂载（有状态、可热拔插、`@Param`）」共用同一底层钩子链并行共存。
+  10. **【本轮代码审查小修建议】**：(a) `Committing.java`（L19–62）建议将 `release()` 挂到 `Branch` 终态清理回调并在 `tick/stop` 加 `try/finally`，避免排队未启动即被撤或抛异常时 `inFlight` 永久泄漏锁死技能；玩家技能 `commit/release` 后补一次 `PlayerSkills.sync(player)`；(b) `Lifesteal.Heal` 建议补 `source/tags` 字段方便区分普攻/法术吸血，并将满血溢出判定 `getHealth() >= getMaxHealth()` 改为 `>= getMaxHealth() - 0.01F` 规避浮点误差；(c) `TargetChanges` 建议同时覆盖 `TargetIndex.lock` 软锁变更；(d) `Consider.scale` 建议用轻量 `Factor(why, factor)` 延迟格式化替代热路径 `String.format`；(e) `EffectScript` 建议补充 `boolean curable() { return true; }`（覆写 `fillEffectCures`）以支持不可被牛奶解除的特殊 Boss 诅咒。
+  11. **【统一要求】自定义效果施加一律走原版 `addEffect`（由效果驱动脚本，而非先开脚本再挂效果）**：取消“通过 `Mounts.enableFor` 先开启脚本再顺带给效果”的反向用法，统一改为**全部经由原版 `entity.addEffect(new MobEffectInstance(...))`（含 `/effect give`、药水瓶、药箭、效果云）施加**；脚本侧只需提供按 ID 取对应原版 `Holder<MobEffect>` 的入口（如 `EffectScript.of("server:combat/Bleed")`），之后直接调原版 `addEffect`，由 `LivingEntityMixin` 在效果生效时自动开启对应脚本、移除/到期/喝牛奶时自动关闭脚本，彻底统一成单向原版管道。
+  12. **【新接口需求】受控目录文件导入 API（服务游戏内 AI 创作 + 远程 OP 上传）**：在核心提供一个轻量导入入口，允许外部调用方或带 OP 权限的远程客户端向**指定白名单目录**（仅限 `gdynworld/server_scripts/`、`gdynworld/client_scripts/`、`gdynworld/shaders/`、`gdynworld/assets/`、`gdynworld/server_scripts/lang/`，严格校验禁止 `..` 路径穿越与越界写入）原子导入/更新/删除文件；支持先试编校验、失败自动回滚并返回精确诊断报错、通过后自动触发热重载与资源同步。这样同时满足“远程 OP 在线给服务端加新脚本/素材”和“游戏内一句话让 AI 生成内容并自动导入修错”两个场景。
+以上脚本与中英语言键均已通过 `scripts.iml` 完整类路径的 `javac` 编译及 JSON 校验，待游戏内验收。
+
+**Gemini 建议 · 核心性能与工程体验优化（供 Claude / 创造附属参考）。**
+- **客户端 `ShaderFx` 渲染热路径（给 Claude，核心）**：`internal/client/fx/ShaderFx.java` 的 `onRenderLevel` 每帧为活跃特效新建 `ArrayList`、`Integer[]`、`double[]`、`HashSet` 并装箱排序，且每个实例每帧查 3 次 `safeGetUniform(...)`；建议复用帧内缓冲、按 `ShaderInstance` 缓存 `Time`/`Progress`/`Params` Uniform 句柄，并按 `frameTimeNs` 合并 `onRenderLevel` 与 `renderScreen` 对 `now()` 的重复过期清理。另：`renderScreen`（约 L527）缺少 `RenderMode.shaderPack() && NEEDS_SCENE.contains(i.shader)` 光影跳过保护，建议与 `onRenderLevel`（L408）保持一致，避免光影模式下全屏扭曲采样异常帧缓冲。
+- **服务端 `UpdateScheduler` 调度热路径（给 Claude，核心）**：`internal/script/UpdateScheduler.java`（L78–L115）每刻遍历全部带 `@Update` 的宿主时，在判断 `dueAt` 到点之前就先拼接 `System.identityHashCode(a) + "/" + def.id()` 字符串并查 `BROKEN`。建议把 `due`/`dueAt` 判断提到字符串拼接之前（或改用轻量结构键/时间轮按周期分桶），减少大军团场景每刻的短命字符串 GC；同时在 NPC 离屋或死亡时主动清理 `RESIDENT_SCRIPTS`（L34）中的旧住户脚本实例。
+- **`creation-expansion` 工程与脚本工作流（给创造附属 / 协调）**：在 `creation-expansion/build.gradle` 增加一键编译 `run/client/gdynworld/server_scripts/**/*.java` 的 Gradle 任务，便于离线秒级校验外置脚本；在 `creation-expansion/` 下补充 `.gitignore` 白名单（目前根 `.gitignore` 的 `run/` 会忽略 `creation-expansion/run/` 下的脚本和着色器）；根目录构建日志 `run-build*.log` 建议统一归档到 `logs/`。
+- **创造附属与 Photon FX 桥接（给创造附属）**：创造已引入 Photon 2.2.9，建议后续开放一个轻量的脚本播放入口（如按 ID 在坐标/实体上触发 Photon FX），让 Boss 技能能将核心原生 GLSL（屏幕折射、动态模型材质、实体光束）与 Photon 可视化粒子/Mesh 特效组合使用。
+
+**Codex 已完成 · 移除本体仓储箱。** 用户授权清理这一内容的注册。内置仓库的 6 个仓储箱和基础能源站的 1 个仓储箱都换成了原版箱子。已清理 `gdynworld:storage_crate` 的方块、方块实体、物品、创造栏条目和相关资源。解压检查的 10 份结构文件均未引用该 ID。核心和脚本编译通过，旧存档未迁移，新建筑存取待游戏内验证。
+
+**给 Claude · 退役旧技能自动施放。** 删除 `ScriptRuntime.autoCast` 的周期调用和实现，连同仅被该入口使用的登记与清理逻辑一起删掉。删除 `Skill.utility(O)`、`Skill.autoTarget(O)` 和 `@Effect.auto()`，同步更新两份脚本说明。后续的自动选择写在明确的行为树节点里，见[删除范围和验收](docs/CLAUDE-HANDOFF.md#退役旧技能自动施放)。
+
+**给 Claude · 补齐行为树快照的执行入口。** 创造附属已用 `TreeView.of(npc)` 展示多层子节点。实际命令经过 `Groups.Joining` 时，成员子树保存在 `inner`，当前没有通过 `children()` 暴露，移动、攻击等组命令只显示到加入分组。请通过只读遍历继续公开已创建的成员节点，以及 `CastTask` 的走位／技能节点、`UtilitySelector` 的活动节点、`MoveTree.Drive` 的步骤选择器。没有实例时报告未展开。访问时只读现有实例，避免调用成员工厂或推进树。验收用普通右键移动、攻击切换追击以及主动技能从走位切到动作。
+
+**给 Claude · 本体窥视镜退役。** 创造附属已注册 `lordera_creation:npc_spyglass`，负责状态观察与创造自有的 LDLib2 开发台入口。本体 `gdynworld:npc_spyglass` 牵涉 `GdynItems`、`GdynCreativeTabs`、`NpcPeek`、控制模式的交互拦截及现有物品 ID，暂保留。之后由核心负责人处理旧入口退役和存档中的旧物品。创造复用现有的 NPC 数值行渲染 `NpcStatDraw.rows`；核心后续如重构它，请提供等价的客户端只读状态入口或共享绘制接口。
 
 **给 Claude · 命名牌右键直接改 NPC 名字。** 复用 `GdynNpc.mobInteract` 的手持物交互入口。拿普通命名牌右键有改名权限的 NPC 时，打开名字输入框并带入它的当前自定义名，可以直接输入后确认。已经命名的命名牌沿用原版直接应用名称的交互。服务端确认时复核 NPC、距离、权限和当前手里的命名牌，再调用原版自定义名称流程。生存模式成功时消耗一张，取消或校验失败保留物品。验收时检查改名立即同步到头顶、选择面板和存档，以及主副手和权限限制。
 
@@ -157,7 +378,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 
 炫彩之神也是验收对象。它通过 `REPLACE` 移动史蒂夫模型顶点，正面保留五官和虹彩。需要保持装备可见，同时避免开启原本的未变形皮肤。
 
-**Codex 已修 · 残血撤退。** 用户授权移除 `BasicBattle` 的残血撤退及其五秒派活屏蔽。战斗附属尚未独立建模块，规则源码放在 `run/gdynworld/scripts/combat/LowHealthRetreat.java`，当前可在规则脚本管理中单独启用，后续随「领主纪元-战斗」打包。受伤后按下一刻的落地状态、附近敌人、脚下踏面和可达路径决定是否提交撤退。撤退失败可照常重新接自动战斗指令。待游戏内复核落地残血、背靠墙和坡边。
+**Codex 已修 · 残血撤退。** 用户授权移除 `BasicBattle` 的残血撤退及其五秒派活屏蔽。战斗附属尚未独立建模块，规则源码放在 `run/gdynworld/server_scripts/combat/LowHealthRetreat.java`，当前可在规则脚本管理中单独启用，后续随「领主纪元-战斗」打包。受伤后按下一刻的落地状态、附近敌人、脚下踏面和可达路径决定是否提交撤退。撤退失败可照常重新接自动战斗指令。待游戏内复核落地残血、背靠墙和坡边。
 
 **Codex 已修 · 终段寻路和隔障碍对峙。** 用户授权修改 `Moves.GoTo` 和 `Moves.approach`。直走前校验高差与碰撞，上台阶的高度变化计入进度；近距离目标被地形挡住视线时，可在目标两侧找有净空、视线和完整路径的踏面。待游戏内复核一格台阶、半砖、楼梯与一格障碍两侧的近战。
 
@@ -255,7 +476,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
   - 进屋时暂存队列，出屋后恢复（只存在内存中）。
 - **其他。**
   - 客户端脚本的 `@Param` 参数在 Esc 设置页修改，值存在本机。
-  - OP 可在游戏内管理外置脚本：`/lordera script list|get|put|delete`。上传时编译失败会还原旧版并回传诊断。
+  - OP 通过创造附属 `/lordera_creation sync` 管理外置脚本。
   - 渲染 LOD 分三档，带滞回，阈值在客户端设置中配置。
 - **补充。** 建筑标签上方的阵营三角改为每帧跟随，正常视角和缩小视角都显示；没加入阵营的玩家的建筑用灰色。住户离屋改为可改写的脚本技能 `core:BuildingBasics.Leave`，单人离屋、O 键和「全部出来」都调用它；`BuildingActionPayload` 删掉了 EVICT 和 EVICT_ALL。
 - **待办。**
@@ -449,7 +670,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 - **OP 清场。** Q+M 清掉渲染范围内（镜头为中心、渲染距离）的 NPC，Q+I 清掉落物，直接移除、不能撤回。
 - **特效库。** `Shaders` 加光束形状（`Shape.BEAM`，两头可以是点或实体）；新内置着色器 `magic_circle` `shield` `energy_beam` `lightning` `vortex` `fireball` `slash`；组合特效 `Vfx`（蓄力、砸地、爆炸、闪电、激光、斩击、传送、法阵、震屏、护盾、光环、热浪、火球）；`/lordera vfx <名字>` 试。
 - **区块脚本编辑。** 区块视图里 Q+J 打开选中区块的区块脚本编辑（`ScriptNet.openChunkEditor`，目标 `@chunk:`），单独编辑过的区块挂载存在 `ScriptState`。顺带修了编辑器按「是不是建筑脚本」过滤导致世界脚本列表为空的问题。
-- **玩家脚本和技能。** 新脚本种类 `PlayerScript`（`Kind.PLAYER`），挂载存在玩家持久数据，进服、重生、换维度、重载时重建；控制模式选中玩家 Q+J 编辑。玩家技能（`PlayerSkills`、`PlayerSkillBar`）：Z X C V 放、准星取目标、快捷栏上方显示冷却；玩家不执行要做一会儿的任务。示例 `run/gdynworld/scripts/player/HeroSkills.java`。
+- **玩家脚本和技能。** 新脚本种类 `PlayerScript`（`Kind.PLAYER`），挂载存在玩家持久数据，进服、重生、换维度、重载时重建；控制模式选中玩家 Q+J 编辑。玩家技能（`PlayerSkills`、`PlayerSkillBar`）：Z X C V 放、准星取目标、快捷栏上方显示冷却；玩家不执行要做一会儿的任务。示例 `run/gdynworld/server_scripts/player/HeroSkills.java`。
 - **待做。** 模型着色器（冻结、闪白、溶解、描边，作用在 NPC 模型本身）、按骨骼挂特效；战斗区块显示和红圈收缩（用户说先不做）。
 
 **Claude 交接 · 第二十一批（NPC 渲染合批、模型效果、规则脚本 onAttach 修复）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
@@ -457,6 +678,374 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 - **渲染合批。** `NpcBatch`：画世界实体期间（`AFTER_CUTOUT_BLOCKS` 到 `AFTER_ENTITIES`）NPC 渲染换用自己的缓冲，每种 `RenderType` 一块，`AFTER_ENTITIES` 时一起提交。界面里画的 NPC（背包预览、住户头像）照旧。近处细节名额：每 5 刻算第 64 近的 NPC 距离，更远的不进 0 档。
 - **模型效果 `ModelFx`。** 服务端 `apply / remove` 和 `flash / frozen / dissolve / outline / stone / ghost / tint`；一直挂着的记在服务端，玩家开始追踪时补发。客户端 `ModelFxClient`：叠加、替换（`getRenderType` 返回 null 跳过皮肤，盔甲和手持物品也不画）、描边（放大、只画背面）。进度和参数写进顶点 UV1，同一种效果一次提交；远处不画叠加和描边。内置着色器 `model_fx.vsh` 和 `model_*`；`ShaderFx.modelShader` 加载资源包或热编译服务端源码（实体顶点格式）。`/lordera modelfx <名字>` 试。
 - **修复。** 规则脚本、维度脚本解析时没登记 `onAttach` / `onDetach`，引擎从来不调用它们；`core:BasicCombat` 因此没登记空闲寻敌，NPC 之间不主动打。
+
+**Claude 交接 · 第二十二批（统一执行器 P0.1–P0.4、移动子树、对象池、原版适配）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。实现按 [CLAUDE-HANDOFF](docs/CLAUDE-HANDOFF.md)。
+
+- **删掉的。** `Task`、`NpcTask`、`TaskManager`、`JoinTask`、`TreeTask`、`AreaTask`、`Autonomy.Dispatch`、`Skill.autoDispatch`、`RuleScript.prepareCommand`、`RuleScript/DimensionScript.onPath`、`core:BasicPathRules`、`Groups.attackMove`。
+- **执行器。** 每个 NPC 和上层调度者一个 `Executor`：命令区（玩家命令、技能、`Tasks.order/queue`，第一层分支就是客户端任务栏）和常驻区（`Tasks.resident`）。分支带来源命令、修饰、回执和版本。所有结构修改走 `Arbiter`：内置规则 → `RuleScript.arbitrate(Edit)` → `DimensionScript.arbitrate(Edit)`。优先级 CRITICAL 20 > ORDER 15 > HIGH 10 > NORMAL 5 > LOW 1。
+- **H（听令）。** 打开时中止自主和派单分支（回执 `ABORTED`），常驻区暂停，仲裁拒绝自主和调度的新分支（`fail.gdynworld.obeying`）。
+- **节点。** 原来的任务类都改成 `Node`（`Wrap` 是装饰器基类）：`MoveTask`、`AttackTask`、`AttackMoveTask`、`DigTask`、`BuildTask`、`PatrolTask`、`EnterBuildingTask`、`CastTask`、`HaulTask`、`VisitTask`。`Nodes` 改为委托通用的 `Behaviors`，新增 `fallback`、`retry`、`timeout`、`every`、`parallelStrict`、`reserve`、`withParams`、`subtree`。
+- **分组。** `Group` / `Groups` 取代共享任务：显式查询、新建、按 ID 加入；只做归类和共享状态，不管调度和进度。`Casters` 改为 `findGroup` / `newGroup` / `join` / `group` / `groups` / `create` / `add`；`Targets.tasks` → `Targets.groups`。工地 `DigOrder`、`BuildOrder`，调度的 `Jobs.Planned` 继承 `Group`。
+- **上层调度。** `Coordinator`（执行器 + 派单 `dispatch` / `assign` / `revoke`、回执、授权 `authorize`、区块、合并）。`MainDispatcher` 是每个维度的主调度器，每 40 刻跑 `Market.dispatch`，只派没被授权的 NPC；`Reports.NEED` 上报变成需求。`core:BasicBattle` 的战斗改成 `Coordinator`。
+- **需求闭环。** `Tasks.eat`、`Tasks.hasFood`、`Tasks.need(想要, 能自己解决, 节点, 上报)`：能自己吃就吃，不能就上报，主调度器派食堂上门或搬运。
+- **移动子树。** `MoveTree`：`Moves.goTo` 返回懒展开的子树（`Nodes.subtree`），开始走才从对象池（`Pool`，上限 256）拿树，走完放回。节点 ID `lordera:move/path|plan|rules|find|follow|clear|arrive`，`Movement.current()` 给改写方读目的地、修饰和这一次的 `PathRequest`。原版适配：`PathDriver`（默认 `VanillaPathDriver` 走原版 `PathNavigation` / `MoveControl`，`GdynNpc.setPathDriver` 可换，给飞行留位置）、`PathCosts`（原版 malus 套用和恢复）、`GoalNode`（原版 `Goal` 包成节点）。
+- **小键盘 0 / 1 / 2。** 内置规则脚本 `core:BasicMoveRules` 改移动子树：0 在 `lordera:move/path` 外套 `AttackMoveTask.wrap`（见敌就打，否则接着走），1、2 在 `lordera:move/rules` 前加一步改走法。`BasicCommands.Move` 只传修饰。
+- **三个小请求。** 命名牌：空白命名牌右键有权限的 NPC 打开改名框（`NpcRename`、`NpcRenameScreen`），服务端复核 NPC、距离、权限和手里那张命名牌，走原版命名做法，生存模式消耗一张；写了名字的命名牌照原版。`ModelFx`：替换皮肤和隐藏装备拆开，`Effect.hideGear` 只有死亡溶解默认开，`REPLACE` 照画盔甲和手持物品。寻敌策略：`BasicBattle` 和被打还手（`lordera:retaliate`）都按 `Targeting.policy().candidate` 判断。
+- **暂存区脚本迁回时。** `NpcTask` → `Node`；`Task` / `TaskManager` → `Group` / `Groups`；`AreaTask` → `Coordinator`；`onPath` → `@Around("tree:lordera:move/rules")` 加 `Movement.current()`；`prepareCommand` → `arbitrate(Edit)`；`casters.findTask/newTask` → `findGroup/newGroup`；`Targets.tasks` → `Targets.groups`。
+- **未做。** 模型切换、外观接口、飞行（按用户要求延后）；P1 的移动热点测量。
+
+**Claude 交接 · 第二十三批（清理旧入口、执行器 P0、行为树选择节点）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **删掉的。** 旧技能自动施放：`ScriptRuntime.autoCast`、`SkillEntry.auto` / `automaticTask`、`CastTask.dropped`、`Skill.utility` / `autoTarget`、`@Effect.auto()`。自动出招写在战斗树 `lordera:combat/utility`、常驻分支 `Tasks.resident` 或调度直接调 `Effects.task`。本体窥视镜：`gdynworld:npc_spyglass` 物品及模型、`NpcSpyglassItem`、`NpcPeek`、`NpcStatusPanel`、`NpcTargeting` 和对应语言键；存档里的旧物品按原版规则变成未知物品消失。创造附属的 `lordera_creation:npc_spyglass` 照用 `NpcStatDraw.rows`。
+- **执行器 P0。** `Executor.end` 只收尾一次，并在该分支的执行上下文里停（取消、卸载也能撤掉共享资源的等待项）。`SharedResources` 的等待按申请的节点实例登记；分支已经拿着租约时内层预约只试一次，拿不到判失败 `fail.gdynworld.busy`，不拿着等，A→B / B→A 不会互等。`reserve` 拿到租约后先按子节点的部位申请，下一刻拿到手脚再开始子节点。组合节点（顺序、回退、条件分支、并行、所有装饰器）的子节点统一包一层 `Live`：开始过才停、只停一次，池子对象和租约只还一次。
+- **选择节点。** `Tasks.ask` 让行为树抛出选择请求，等玩家回答（不占身体部位，答案写黑板 `Tasks.CHOICE`，分支被撤时撤回）。服务端 `Choices.request` / `withdraw` 按种类发请求，客户端由客户端脚本 `ClientChoices.renderer(kind, ...)` 渲染，未登记的种类用默认弹窗。`Choices.OpenPayload` 改名 `Choices.Request`，新增 `Withdraw` 包。
+
+**Claude 交接 · 第二十四批（移动统一、参数表、守卫、只读快照、仲裁改钩子、选目标节点）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **攻击和技能接近用普通移动。** `MoveTree` 加跟随模式（`MoveTree.follow`）：每刻取目标位置，目标挪远才重新找路，走到了不结束，卡住重找不放弃，近处隔墙时绕到目标侧面。`Moves.approach`（攻击、送货）、新增的 `Moves.approachPos` 和 `CastTask` 的走过去阶段都用它，带下令时的修饰，小键盘 0/1/2 对它们同样生效。施工（含让路）、挖掘、进屋改用 `Moves.Walker`（任务里边干活边走：要走时每刻 `toward`，不走 `stop`，暂停恢复转给它），跟随模式带「够得着的距离」，目标可以是实心方块。核心里除了原版适配器 `VanillaPathDriver` 已经没有直接调原版导航找路的地方。
+- **参数表。** 每个节点都可以有自己的一张（`withParams`）：`Exec.board()` 拿最近的一张，读不到往外层找，写只写自己这张。
+- **守卫。** `guard` 每刻判断：开始时不成立 SKIPPED，中途不成立停下子节点、判 FAILURE（`fail.gdynworld.condition_lost`）。
+- **只读快照。** `TreeView.of(npc)` / `of(executor)`：分支（区、键、优先级、状态、阶段、资源申请、拿着的部位、参数表）和每个节点（路径、稳定 ID、种类、阶段、状态、部位、参数表、有没有展开）。不展开懒子树、不调回调，最多 1024 个节点。节点接口加了 `children` / `kind` / `nodeId` / `expanded` / `params`。创造附属可直接在 `RuleScript.view` 里取（OP 用）。
+- **仲裁改成钩子。** 删掉 `RuleScript.arbitrate` / `DimensionScript.arbitrate`。改树函数（`submit` / `remove` / `reorder` / `stop`）是修改点 `tree:lordera:tree/edit`，脚本用 `@Before` / `@Around` 拿 `Edit`；最里面的原逻辑是内置的听令规则，`@Around` 不调 `orig` 可以跳过。
+- **选目标节点。** `Tasks.pickTarget` / `Choices.requestTarget`：请玩家在控制模式里点单位、建筑或地点，结果写参数表 `Tasks.TARGET`。单个 NPC 选目标写在树里；技能的选择树只为框选多人整批提交。
+
+**Claude 交接 · 第二十五批（技能声明解耦）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **技能只有类这一种写法。** 方法上标 `@Effect` 加载时报错；删掉了 `ScriptHost.MethodSkill`。内置 `BuildingBasics` 的存放、取出改成类 `Deposit` / `Withdraw`（技能 ID 和语言键随之改为大写开头）。
+- **注解即默认函数。** `@Effect` 的每一项对应 `Skill` 里一个可重写的同名方法（`cooldown()`、`range()`、`target()`、`costs()`、`tags()`、`interact()`、`order()`……）。注解里写了的项（和默认值不同）用注解的值、不调用方法，没写的调用方法。挂载时 `Skill.resolve(Effect)` 解析一次，内核只读 `skill.spec()`，不再读注解。删掉了构造器里用的 `cooldown(int)`、`cost(...)`、`body(...)` 等设置方法和 `applyDefaults`。
+- **删掉条件字符串。** `@Effect(when / where)`、`@Button(when)`、`@Update(when)` 都删了。能不能点写在根节点 `ownerCheck`；目标条件用 `Select.where((所属者, 候选) -> Usable)`（原来是方法名字符串）；按钮和定时回调在方法里自己判断。
+- **身体部位归节点。** 删掉 `@Effect(body)` 和 `Skill.body`。`CastTask` 走过去时占腿，到了以后按技能返回节点自己的 `body()` 仲裁；马上生效的不占。
+- **删掉 `@Effect(urgency)`。** 被动技能返回的任务一律按 `NORMAL` 参与自主比较；要别的急迫程度，在 `task` 里调 `Autonomy.propose(npc, 急迫程度, 节点)` 并返回 null。
+- **暂存区脚本迁回时。** 方法形式 `@Effect` → 内部类 `Skill`；`urgency = ...` → 删掉或改用 `Autonomy.propose`；`when = "方法"` → `ownerCheck`；`where = "方法"` / `.where("方法")` → `.where(lambda)`；`body = ...` → 删掉，返回的节点用 `Nodes.uses`；构造器里的 `cooldown(...)` 等 → 写注解或重写同名方法。
+
+**Claude 交接 · 第二十六批（自动调度脚本化）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **删掉的。** `MainDispatcher`、`Market`（核心里写死的撮合）。
+- **核心只留机制。** 公开 `SupplyDemand`：`collect` 收集一轮（`Snapshot`）、`wanted` / `remaining` 余量、`accepts` 渠道是否成立、`available` / `canFetchForSite` / `backingOff` / `nearby` 查人、`transfer` / `repair` / `visit` / `haul` 执行（按传入的 `Coordinator` 派单、带回执）。实现在 `internal/economy/Logistics`。供给方已分出去的量改为 `Jobs.Planned.plan / unplan` 增量记账，不再每个候选遍历全部分组；挑搬运工只查范围内的 NPC。
+- **策略在脚本。** 内置规则脚本 `core:BasicDispatch`（默认开）每个维度开一个主调度器（`Coordinator`，`main() = true`，种类 `lordera:main`），参数：间隔、修理人数、找供给距离。关掉它自动调度就停。
+- **修改点 `tree:lordera:dispatch/policy`。** 每一轮的 `DispatchPolicy` 交给规则脚本和维度脚本改：`withDemandFilter`、`withOverride`、`withSupplyFilter`、`withSupplyScore`、`withHaulerScore`、渠道顺序、排序和数值，累加不覆盖（同战斗选招的效用选择器）。新增通用入口 `HookPoints.wrap(level, id, 值)` 跑维度范围的修改点。
+- **顺带修的。** NPC 自己的需求被自己搬时原来会进工地取料信箱（只有施工任务会取），现在直接派给他自己；交到别人手上的搬运改为经调度器派单（原来绕过回执）。
+- **待做。** ~~收集仍每轮扫全部建筑和 NPC~~，第二十七批已改为通知式。
+
+**Claude 交接 · 第二十七批（通知式调度、移动方式适配器、外观模型）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **通知式调度。** `Logistics` 每个维度一本账（来源 → 需求和供给），来源状态变化时标脏：`Stock` 存取、搬运存取、完整度、建筑 `onChange`（住户、归属、拆除）、建筑移除、工地加入 / 离开、建造者开始 / 停止等料、`NpcTable` 数据列变化和进世界、执行器命令分支结束、`SupplyDemandBoard` 声明变化（加了版本号）、需求上报（用已有版本号）、在途量变化。`collect` 只重算脏来源，没变用缓存快照。`SupplyDemand.version / touch / refreshAll` 公开。`core:BasicDispatch` 每 20 刻比一次版本，没变不撮合；保底心跳参数 `heartbeat` 默认 400 刻。闲着的 NPC 的劳动供给不再按忙闲重算，撮合时 `available` 判断。
+- **移动方式适配器。** 删掉 `PathDriver` / `VanillaPathDriver` / `GdynNpc.setPathDriver`。公开 `MoveMode`（找路、停、直接挪、剩多远、到没到、能否直接挪、分段、动手、部位、`enter` / `exit`、`apply`）和 `MoveModes`（登记、`set`、存档）。内置 `GroundMode`（原版地面导航，原来 `MoveTree` 里的地面判断都搬进来了）和 `FlyMode`（原版 `FlyingPathNavigation` + `FlyingMoveControl`、无重力；NPC 属性加了 `FLYING_SPEED`）。`GdynNpc.useMotion` 换原版导航和移动控制。
+- **移动子树细化。** `lordera:move/plan` = `rules` + 新的 `apply`；`lordera:move/find` = 新的 `leg`（这一段去哪）+ `route`（找路）。中途换移动方式会重新定走法。`Movement.mode()` 给改写方读。
+- **外观模型。** `NpcLook.model / size / reset`：同步的模型 ID 和碰撞箱（原版 `getDefaultDimensions`），跟着存档。客户端 `ClientModels`：脚本登记的适配器优先，否则原版实体类型 ID 借客户端替身用原版渲染器画（抄位置、朝向、走路摆动、受伤），否则人形。鲜血之神的蝙蝠可以 `NpcLook.model(npc, "minecraft:bat")` + `size` + `MoveModes.set(npc, MoveModes.FLY)`。
+- **没做。** 皮肤、披风的独立层；自定义模型资源的按版本补取；替身的攻击挥手等动作状态没抄（只抄了移动和受伤）。
+
+**Claude 交接 · 第二十八批（挂载仲裁、脚本标签和抵消、内置 / 外置皮肤和模型）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **挂载仲裁。** `Mounts.enable / disable / remove / enableFor` 都多了「谁挂的」参数，先过修改点 `tree:lordera:script/mount`（参数 `MountEdit`：拒绝、改时长），最里面是内置抵消规则。OP 编辑器和自然到期不经过。`enableFor` 被拒绝或抵消返回 null。暂存区 `LightningParalysis` 迁回时补第四个参数。
+- **脚本标签。** `@Script(tags, cancels)`；`Mounts.withTag`、`Mounts.tags`。抵消：新来的声明抵消已挂着的标签，或反过来，已挂着的被摘掉，这次挂载不生效（`fail.gdynworld.cancelled_out`）。
+- **皮肤。** `NpcLook.skin(npc, id)`（同步、存档）；人形渲染器和没带贴图的几何体模型用它。
+- **内置 / 外置资源。** 内置（原版、模组、资源包）按 ID 直接读：贴图 `命名空间:路径`、几何体 `assets/命名空间/lordera_models/x.geo.json`、实体类型 ID。外置放服务端 `gdynworld/assets/skins|models/`，`AssetSync` 进服只发清单（路径 → SHA-1），每秒看文件只发变化；客户端 `ClientAssets` 第一次要画时才请求，按哈希存在本机 `gdynworld/asset_cache/`，单文件 512 KB 上限。
+- **几何体模型。** `GeoModel`：Blockbench 导出的 Bedrock `.geo.json`（盒子 UV）转原版 `ModelPart`；`head`、`left_arm` 等骨骼按人形看向和走路摆动。
+- **没做。** 披风层；几何体模型的每面 UV 和自带动画文件（`.animation.json`）；外置客户端脚本的分发仍未做。
+
+**Claude 交接 · 第二十九批（询问节点：行为树直接用选择树的节点）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **一套节点。** `Tasks.ask(询问ID, 问谁, 选择树)` 接收和技能一样的 `Select` 节点，`.kind` `.timeout` `.then`；答案是 `SelectedArgs`，写黑板 `Tasks.ANSWER`。
+- **服务端只复核。** `Choices.select` 发树结构（选项节点按问话的 NPC 展开），`Choices.Answer` 收答案后经 `SelectionRules`（现在所属者是普通对象、技能可空）复核；不过提示并重发。`where` 选中途的判定走 `ScriptNet.PickPayload`，键 `ask:<请求 ID>`（`Asks`）。
+- **客户端决定怎么选。** 渲染器按种类登记，`ClientChoices.answer` + `ClientChoices.args()` 交答案；默认 `ClientChoices.select` 复用 `SelectionSession`（询问模式：语言键 `ask.<ID>.*`、选项节点弹窗、取消即回 -1）。`core:BasicViews` 的 `Choices.NPC` 渲染器改为加标题后走默认流程。
+- **删掉的。** `Tasks.pickTarget`、旧的选项列表 `Tasks.ask`、`Tasks.CHOICE` / `Tasks.TARGET`、`Choices.requestTarget` / `TARGET` / `Picked` / `PickTarget`、`ClientChoices.aim` / `replyTarget`、控制模式的 `CHOICE` 瞄准。`Choices.Request` 多了 `ask` 和 `selection` 两个字段。
+
+**Claude 交接 · 第三十批（披风、指令统一为 /lordera、皮肤下载）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **披风。** `NpcLook.cape(npc, id)`（同步、存档，`reset` 一起清）。`NpcCapeLayer` 照原版 `CapeLayer` 画人形自带的披风块，飘动用这一刻的位移代替原版玩家的披风滞后字段；穿鞘翅、隐身不画，跟装备层一样按 LOD 裁。外置放 `gdynworld/assets/capes/`。
+- **指令。** `/gdyn faction`、`/gdyn scripts` 改为 `/lordera faction`、`/lordera scripts`，不再有 `/gdyn`。
+- **下载。** `AssetCommands`：`/lordera asset skin <名字> <正版玩家名>`（`SkullBlockEntity.fetchGameProfile` + 会话服务拆皮肤、披风地址）、`/lordera asset url <skin|cape|model|model_texture> <名字> <网址>`、`list`、`delete`；`/lordera look <NPC> skin|cape|model <ID>|reset`。后台 `HttpClient` 下载，512 KB 上限，PNG 查文件头、模型查几何体 JSON，先写 `.part` 再改名。
+- **没做。** 细手臂（Alex）皮肤的人形模型；几何体模型的披风。
+
+**Claude 交接 · 第三十一批（多体节）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **机制。** 复用 NeoForge `PartEntity`：`GdynNpc.isMultipartEntity()` / `getParts()`，部件 `NpcPart`（照 `EnderDragonPart`，只有碰撞箱、打它转给本体、不存档）。体节同步的是 `{种类, 参数, 起始 ID}`（`DATA_BODY`），两端按同一排法每刻各算一次；起始 ID 从 `Entity.ENTITY_COUNTER` 预留连号。运行中换节数时自己登记 / 撤掉世界部件表（访问转换器开放 `ServerLevel.dragonParts`、`ClientLevel.partEntities`）。存档只存种类和参数，读档重新预留 ID。
+- **适配器。** `BodyLayout`（`segments`、`place`、`trailLength`）+ `NpcBody.register(种类, 工厂)`；内置 `ChainLayout`（按弧长沿 `BodyTrail` 排）、`FixedLayout`（按身体朝向偏移）。客户端没登记的种类按链排。
+- **受伤。** 节的倍率 → 修改点 `tree:lordera:body/hurt`（`PartHit`）→ 本体 `hurt`。
+- **客户端。** 控制模式按 `getParts()` 把点中的节换成本体（末影龙同样适用）；`getBoundingBoxForCulling` 含所有节；`GeoModel` 画 `segment_N` / `segment` 骨骼。测试命令 `/lordera look <NPC> chain <节数>`。
+- **之后。** 尾巴的复杂运动（用户说多体节做完再谈）：写新的 `BodyLayout` 就能接上。借原版末影龙模型时替身没有位置历史，脖子不会弯。
+
+**Claude 交接 · 第三十二批（线程池、后台寻路）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证（mixin 只在启动时检查）。
+
+- **`internal/concurrent/Workers`。** 整个进程一份、守护线程。计算线程（`ForkJoinPool`，默认核数 - 2，`-Dlordera.workers=N`）：`async`、`parallelFor`。后台线程（2 个，低优先级）：`io`，文件、联网、编译。`onServer` / `deliver(future, Ticket, apply)` 把结果交回服务端主线程，每刻最多花 2 毫秒应用；`Ticket` 过期就丢掉。`onWorker()` 判断当前是不是池子线程。规矩：池子里不碰世界、不跑脚本。
+- **后台寻路。** `GroundMode.pathTo` → `NpcNavigation.moveToAsync`：主线程下单时拍好 `PathJob`（区块段拷贝 `SnapshotRegion`、寻路代价、台阶高度、摔落距离、走法、垫脚方块、附近建筑的范围和门、挖掘速度 `DigTask.DigSpeed`），计算线程跑原版 `PathFinder`，下一刻交回主线程照原版 `createPath` 的做法装上（访问转换器开放 `targetPos`、`reachRange`、`resetStuckTimeout`）。等路时 `isDone()` 为 false；同终点只改速度；没找到的终点 10 刻内不重找；停下、换终点、换导航、NPC 没了时丢弃结果。别处直接调 `createPath` / `moveTo` 的（原版目标、飞行）仍是同步。服务端设置 `performance.asyncPathfinding` 可关。
+- **区块段拷贝 `SectionSnapshots`。** 每维度 LRU 8192 段，原版 `PalettedContainer.copy()`；`LevelChunkMixin`（`setBlockState`）、区块加载 / 卸载作废，超过 200 刻重拷保底。
+- **线程安全措施。** `GdynNpc.hooked` 在池子线程上返回 false（脚本钩子只在主线程跑）；`getPathfindingMalus`、`maxUpStep`、`getMaxFallDistance` 在后台寻路时返回下单时的值；`PathTypeCacheMixin` 让池子线程不碰原版共享的寻路类型缓存。`NpcNodeEvaluator` 通过 `PathWorld` 问建筑、门和挖掘速度（主线程 `PathWorld.live`，后台 `PathJob`），`Clearing.diggable/placeable` 改收建筑判断函数。
+- **已迁移。** 脚本后台预编译、素材下载、外置素材目录扫描。
+- **测量。** `/lordera workers`：池子状态、寻路下单 / 完成 / 丢弃数、平均耗时、每单段数。
+- **没并行的。** 完整度、调度撮合、寻敌的循环里有脚本回调（`matches`、`DispatchPolicy`、寻敌策略），调度还要边分边记账，放到池子里就得在别的线程跑脚本，先不做。完整度可另做不靠线程的优化（按蓝图和旋转缓存格位）。
+
+**Claude 交接 · 第三十三批（崩溃修复、刻耗时显示、后台完整度和寻敌、`Async`）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **崩溃。** 第三十二批让 `NpcNavigation.isDone()` 在后台找路时返回 false，原版导航每刻据此沿路走，路是 null 时空指针。改回原版 `isDone`，新增 `finding()` / `idle()`，`GroundMode.idle` 用 `idle()`。
+- **刻耗时。** `TickTimePayload` 每秒发服务端最近 100 刻平均和最近 20 刻最慢一刻（毫秒），控制界面左上角挨着 FPS 显示（平均 ≥ 40 黄、最慢 ≥ 50 红），跟着 FPS 开关。
+- **完整度。** 建筑没有脚本格位得分（`matches`）时，复核读区块快照在计算线程算，下一刻交回（同一座不重复下单，建筑没了或挪了丢弃）；有脚本回调的照旧在主线程。`Blueprints.completeness` 多了读任意 `BlockGetter` 的版本；`Dyeables` 的缓存改成并发表。
+- **寻敌。** `Targeting.findAsync`：主线程按策略筛候选和排序（脚本回调），拍射线经过的快照，计算线程按顺序查前 8 个的视线，下一刻回调并复核 `candidate`。策略重写 `visible` 时当场查。`core:BasicCombat` 和攻击移动改用它；`Reactions.react` 延后反应时重新复核。
+- **公开异步接口。** `api/script/Async`（`snapshot`、`run`、`findBlocks`，按区块段调色板跳段）和 `BlockSnapshot`（`find`、`clear`、原版 `BlockGetter`）。`SnapshotRegion` 实现 `BlockSnapshot`，一次最多 4096 段。
+- **每个 NPC 的固定开销。** 阵营色原来每刻查一次阵营表，改成 `Factions.version()`（存档数据每改一次加一）变了才查。
+- **推挤降频。** NPC 的原版推挤（每刻按碰撞箱查周围实体再互推）按离玩家的逻辑 LOD 降频：近处每刻、中距离每 2 刻、远处每 4 刻；上一轮碰着的实体达到 `pushCrowd`（默认 6）再翻倍、达到两倍翻四倍，最多每 8 刻，按实体 ID 错开。只在服务端；刚性 NPC（`canBeCollidedWith`）不降；`pushEntities` 的脚本钩子跟着降频。服务端设置 `performance.pushLod` / `pushCrowd`。
+- **批量推挤（同步屏障）。** `NpcPush`：每个维度每刻 `LevelTickEvent.Post` 算一次 NPC 之间的推挤。主线程拍位置、碰撞箱、能否被推；计算线程（`parallelFor`）按 X/Z 网格链表分桶只查周围 3×3 格，每个 NPC 只写自己那格结果；主线程统一 `push` 并按同一次计数判挤压伤害。推力公式同原版 `Entity.push(Entity)`，一对实体双方各推一遍的效果保留。NPC 和非 NPC 之间由对方的原版推挤处理。挂了 `pushEntities` / `doPush` / `push` 钩子、在记分板队伍里、骑乘、刚性、无碰撞的 NPC 照原版自己推。降频档仍生效（不该推的那一刻不受力）。服务端设置 `performance.pushBatch`；`/lordera workers` 显示参与数和每刻耗时。移动碰撞（`Entity.move`）不动：它会触发踩方块、摔落这些原版回调，别的模组也常改它。
+
+**Claude 交接 · 第三十四批（推挤降频与批量推挤、GPU 计算骨架）**。游戏内待验证。推挤见第三十三批的「推挤降频」「批量推挤」两条。
+
+- **GPU 计算骨架（可选，默认关）。** `internal/gpu`：`GpuJob`（计算核名、工作组数、4 个整数参数、输入 / 输出 SSBO、同一件事的 CPU 版本）、`GpuBackend`、`Gpu.run / onGpu / onCpu`（GPU 不可用或出错退回线程池，结果格式一样）。客户端后端 `GlComputeBackend`：第一次用时在渲染线程建看不见的 OpenGL 4.3 上下文（不和 Minecraft 共享），交给「Lordera GPU」线程；每个任务上传 → 派发 → 插栅栏，不原地等，栅栏到了取回。计算核放 `assets/gdynworld/shaders/compute/*.comp`。专用服务器没有后端，走 CPU。服务端设置 `performance.gpu`。
+- **自测。** `/lordera gpu`（状态）、`/lordera gpu test <份数> [迭代]`：同一计算在显卡和线程池各跑一次，比耗时和误差。
+- **常驻缓冲。** `GpuJob` 按绑定号声明 `input`（这次上传）、`output`（取回）、`resident`（按名字常驻显存，只传改了的 `Patch`）。`Gpu.run(job, 没在显卡上跑成时的回调)` 让常驻数据的记账能作废重来。
+- **批量视线 `GpuSight`。** GPU 开着时 `Targeting.findAsync` 不再各自开 CPU 任务，射线排进这一刻的批（按维度），`ServerTickEvent.Post` 交一次，每条射线一个线程逐格走（`sight.comp`）。方块按区块段编成每格 2 位（空 / 整格 / 不完整），每个维度在显存里一个 8192 段的槽位池（8 MB），哈希表按段坐标找；段快照对象没换（`SectionSnapshots` 没作废）就不重传。碰到不完整方块的射线交给 CPU 用同一份快照按原版形状精确算，结果和原版一致。射线用整数原点加相对坐标，远离世界原点也准。`/lordera gpu` 显示批数、射线数、交给 CPU 精确算的条数和最近一批耗时。
+
+**Claude 交接 · 第三十五批（NPC 区块加载）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **`NpcChunkLoader`。** NeoForge `TicketController`（`gdynworld:npc_work`）。命令区有正在做的分支，或脚本 `ChunkLoading.keep` 了的 NPC，持有自己所在区块的票；离区块边 `margin`（默认 4）格内连邻块一起。位置键变了才改票，同一块按引用计数只登记一次。闲下来 100 刻放掉。每个主人（无主算一家）最多 `budget`（默认 256）张，超了不加载。票随存档，重启后旧票先留 600 刻等 NPC 接手，没人要的放掉。默认不给随机刻（`randomTicks`）。
+- **脚本接口。** `ChunkLoading.keep / kept / held / loaded`；`KeepLoaded` 存在 NPC 存档里。
+- **没做。** 超预算时按优先级（玩家命令、战斗优先）挤掉别的票；离线按时间补算。
+
+**Claude 交接 · 第三十六批（寻敌改通知式、区块普查按事件维护、环形搜索）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。原则：不减少策略的自由度，`Policy` 的五个函数照旧全部生效。
+
+- **区块普查。** `ChunkCensus` 改为按事件维护（`EntityJoinLevelEvent`、`EntityEvent.EnteringSection` 跨区块、`EntityLeaveLevelEvent`），查询直接读、不过期，不再每块做 `getEntitiesOfClass`。新增 `any(level, chunk)`。
+- **环形搜索。** `score` 是默认（按距离）时，`Targeting.find / findAsync` 由近到远按区块环取候选，每环后把确定比下一环都近的按距离交出去；异步凑够前 8 个就停。重写了 `score` 的照旧全范围找完再排。
+- **通知式等敌人。** `Targeting.onSighted(id, 优先级, (npc, 敌人) -> 任务)`；`TargetWatch`：闲着、比手上的事急的 NPC 登记在射程（加 24 格一圈）覆盖的区块上。叫醒：活体进区块、区块里 NPC 换阵营色、自己闲下来 / 换区块 / 射程变、`Factions.version` 变、策略换了、脚本 `Targeting.wake / wakeAround`；上次有候选但看不见或在外圈时 20 刻后再看；`Policy.recheck(npc)` 可要求定时。同一 NPC 两次至少隔 5 刻。`core:BasicCombat` 改用它，不再每秒轮询。
+- **兼容提示。** `Reactions.onIdle` 仍是每秒轮询，文档改为只用于真要定时的事。
+
+**Claude 交接 · 第三十七批（轮询改通知：寻路重算、建筑完整度、工地同步、文件热重载、阵营同步、区块战斗）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。原则：零抽象开销、上层不管下层怎么安排、不减少脚本自由度、简洁、贴着原版。
+
+- **寻路重算。** 沿用原版的通知（`ServerLevel.sendBlockUpdated` → `shouldRecomputePath`），`NpcNavigation.recomputePath` 改成后台找、旧路接着走到新路送来；同一条路 20 刻内最多一次，正在找时又变了就找完再来一次。移动树去掉「每 20 刻看有没有进展、没进展就重找」：卡住交给原版导航的卡住检测，这一段走完才找下一段；没找到路 10 刻后再试，不每刻重找。跟随模式目标挪远仍是最多半秒重找一次。
+- **建筑完整度。** `BuildingManager` 按区块建索引（`at(pos)`、新增 `near(中心, 半径)` 都走索引，不再遍历全部建筑）。`LevelChunkMixin.setBlockState` 通知范围包含这格的建筑、区块加载、新建、蓝图重载时才复核；默认格位得分的建筑方块没变就不算。脚本写了 `matches` 的照旧轮流复核（它可能读方块以外的东西）。到期、拆除、损坏让住户出来这些慢维护仍每秒轮流看几座。
+- **工地同步。** 去掉每 10 刻重建 ID 集合、有施工就每 2 秒强制重发：工地新建、结束（`Groups` 移除时）、进度、加入退出、施工队背包变了（`GdynNpc.onBackpackChanged`）才标脏。
+- **文件热重载。** `internal/concurrent/FileWatch`：操作系统的目录变更通知（Windows / inotify）叫醒后台线程记标记，主线程只读标记。外置脚本、服务端着色器、外置素材不再每 1～2 秒在主线程遍历目录。
+- **阵营和 OP 显示同步。** `PlayerInfoSync` 原来每刻拼全部玩家和关系表再比对；改为 `Factions.version` 变了、有人进出、`PermissionsChangedEvent` 时才发。
+- **反应。** `Reflexes` 按事件分表，没人登记 `onIdle` 时闲着的 NPC 每秒那次问话直接跳过。
+- **区块战斗。** `core:BasicBattle` 每个战斗者只看自己寻敌范围（至少 24 格）里的候选（区块普查），不再对整场战斗的所有活体各问一遍；候选仍逐对按策略 `candidate`。
+- **住户显示。** 每个玩家只看附近区块的建筑。
+
+**Claude 交接 · 第三十八批（光影包退回原版渲染）**。`compileJava` 和 `compileGameScriptsJava` 通过，没装光影测过。
+
+- **`internal/client/RenderMode`。** `custom()` = 客户端设置「自定义渲染」（`customRendering`，默认开，Esc → 领主纪元设置）开着且没在用光影包。光影包用 Iris 公开接口 `IrisApi.isShaderPackInUse()` 反射问，不加依赖，没装 Iris / Oculus 当没开。
+- **退回的东西。** NPC 合批（`NpcBatch`）不接管、照原版缓冲画；模型效果（`ModelFxClient`）不画，皮肤和装备照原版画；世界着色器里要拷画面的扭曲效果在开光影时跳过，其余照画。
+
+**Claude 交接 · 第三十九批（编译提示、P0 修复、深层改树、建筑执行器、P1、落点标记、远处特效闪烁）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **编译提示。** 服务端重载脚本开始时给 OP 发一行灰字；客户端脚本后台编译时左下角提示「正在编译」，编好再提示加载了几个。
+- **P0 修复。** 攻击移动修饰只包普通移动、不包跟随（`Movement.following()`）；`CastTask` 走过去阶段按移动节点报部位，快照能展开走位 / 技能节点；供需快照里 NPC 的需求和供给按实时位置；`@Effect` 「写了没有」改为用 ASM 读类文件里实际写出的注解成员（写了默认值也算写了）。
+- **快照展开。** `Groups.Joining`（成员子树）、`CastTask`、`UtilitySelector`（活动节点）、`MoveTree.Drive`（步骤）都报 `children()` / `expanded()`。
+- **技能参数进参数表。** 技能返回的子树外包 `withParams`，子树里 `Exec.board().get(Tasks.SKILL)` 读这次的 `SkillTarget`。
+- **深层改树。** `Behaviors.replace(根, 节点ID, 旧 -> 新)`：组合节点下的 `Live` 格子记下待换节点，下一次推进时（安全点）停旧开新，父节点的子数组不动。经仲裁的入口 `Executor.swap`（`Edit.Op.SWAP`、`edit.nodeId()`），脚本用 `Tasks.swap` / `BuildingTasks.swap`。执行器只有一个分支时不建候选表、不排序（最常见的情况）。
+- **建筑执行器。** `BuildingInstance.exec()` 第一次要时才建，`BuildingManager` 只推进有活的（没活了移出，下次下树再进来），建筑移除时整个清掉。脚本入口 `BuildingTasks`（`order`、`resident`、`removeResident`、`swap`、`stop`）。建筑的部位位由脚本自己定。
+- **P1。**
+  - 住户换职位：右键住户头像，`BuildingBasics.Leave` 带 `swap`，出来后把「回同一座、换到下一个有空位的职位」插队首（`Tasks.front`）。
+  - I 键先看虚选：指着的 NPC、左栏建筑格 / 住户头像、世界里指着的建筑，都没有再按正式单选。
+  - NPC 近看空心：皮肤改用原版人形怪的镂空渲染（`entityCutoutNoCull`），不用玩家模型默认的半透明。半透明合批后按面排序，袖子外层和手臂贴得很近的面会排错。没复现过，待游戏内确认。
+  - 建筑阵营三角缩到 4 行，描边改成半透明细线。
+  - 没做：I 详情统一方形布局、按需同步需求和预约进度。
+- **落点标记 `ReleaseMarkers`。** 写在选择树上（`SelectionSpec.markers`），跟树一起发到客户端；客户端每帧按已选参数算位置并画圈：`at`、`follow`、`averageOf`、`casters`，带 `when`、`needs`、`radius`、`color`。只对显式写了选择树的技能生效（隐式单目标瞄准不走选择会话）。
+- **攻击命令被排到后面。** 战斗树的效用选择器开始前报全程部位 0，攻击命令和谁都不冲突：替换时顶不掉正在做的事，被排在后面等腿和手（像按了 Shift）。`UtilitySelector.fullBody()` 改为腿（战斗都要走位；具体哪招要手由那一招自己报）。左上角刻耗时单位改为 ms/t。
+- **远处着色器弹幕闪烁。** 原因：每帧只画最近 64 个，弹幕多时（球加尾迹）名额边上的远处实例一帧有一帧没。改为名额 160、名额和 96 格边界都带滞回（上一帧画了的距离按近 20% 算、边界放宽 1.15 倍），画的时候从远到近、同距离按句柄，叠加顺序稳定。
+
+**Claude 交接 · 第四十批（NPC 名字与标签、统一生成、投射物、防连放、音效库、粒子库、数据驱动特效）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **名字和标签。** NPC 数据表加了名字列（在场时镜像原版自定义名，室内和未加载也能读写）和标签列（按 ID 升序的整数数组，跟着存档，经实体数据同步给客户端，`NpcTags.tagged` 反查）。复制库记录带名字和标签。
+- **统一生成 `NpcSpawn`。** `spawn` / `virtual`（只建数据，存在主世界存档 `lordera_virtual_npcs`，`NpcData.materialize` 放出）/ `into`（直接作为住户）。`SpawnReason`，全局修改点 `tree:lordera:npc/spawn`（原版途径经 `finalizeSpawn` 也过）。召唤者、寿命、召唤者死亡连带消失都在数据表里（到期用优先队列，每刻只看队首；`LivingDeathEvent` 通知）。复制库、粘贴、墓档复活已改用它。
+- **投射物。** `CustomProj` 加设置（重力、阻力、寿命、穿透、命中间隔、弹跳）、回调（`onLaunch` `onHitEntity` `onHitBlock` `onExpire`）、运动 `Motion`（追踪、加速、摆动、环绕、回旋）和原版箭变体 `arrow(...)`（新实体 `gdynworld:script_arrow`）。回调参数改为 `Proj`；暂存区迁回时 `onHit(level, ThrowableItemProjectile, HitResult)` 拆成 `onHitEntity` / `onHitBlock`。空物品外观不再默认画雪球。
+- **防连放。** `UtilitySelector` 选中后按招减分、窗口内恢复（`withRepeatPenalty`、`Choice.key`）。
+- **音效库 `Sounds`。** 内置走原版放音包；外置 `server:sounds/x.ogg` 走 `AssetSync` 清单和按需下载，客户端用原版 `JOrbisAudioStream` 流式播放；循环音效按实体登记，开始追踪时补发。
+- **粒子库 `Particles`。** 新粒子类型 `gdynworld:sprite`（贴图内置外置同写法，颜色、大小、寿命、重力、帧、发光）。
+- **数据驱动特效。** `Vfx` 改为 JSON 定义（内置数据包 `lordera_vfx`，外置 `gdynworld/vfx/`，表达式编译成函数），原来 13 个特效改成内置定义，Java 方法只是简写。`/lordera vfx <ID>` 试任意定义。`/lordera asset url` 支持 `sound`、`particle`。
+
+**Claude 交接 · 第四十一批（渲染第一阶段、表现事件、内置 HUD 脚本、建筑优先开关）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。原则：核心只开放底层能力，表现全部写在客户端脚本里。
+
+- **着色器。**
+  - `Shaders` 加真 3D 形状 `sphere` `dome` `cylinder`（`top` 圆台）`torus` `ring`，按参数缓存网格。
+  - `Look.texture(采样器, 贴图)` 绑内置 / 外置贴图；`Look.uniform(名字, 值...)` 设自定义 uniform。
+  - 内置 uniform：`Center` `CameraPos` `InvProjMat` `InvViewMat` `SunDir`，`DepthSampler` 每帧最多拷一次深度。
+  - 内置顶点着色器多给 `fragPos`（相对镜头）。顶点改成相对镜头直接上传，姿态矩阵并进模型视图。
+- **客户端脚本渲染。**
+  - `ClientScript.renderStage(Stage, WorldDraw)`，6 个阶段，没重写的不调。
+  - `Mesh`：球、穹顶、圆柱、圆环体、平圆环、丝带、自加三角形。`ClientShaders.mesh` 常驻，`WorldDraw.shaderMesh` 每帧现画。
+  - `WorldDraw.afterimage` 画残影（原版实体渲染器，`NpcRenderer.ghostPass`）。
+  - `ClientBones`：人形 NPC 骨骼点的世界坐标，渲染器末层按需记，只记有人问过的。
+- **镜头和环境。**
+  - `ClientCamera`：视野脉冲、晃动、歪头、顿帧（客户端 `tickRateManager` 冻结，最多 500 毫秒）。
+  - `ClientEnv`：雾色、雾距离、天空色，天空色走 `ClientLevelMixin`。
+  - `ClientMusic`：背景音乐，`SelectMusicEvent` 让原版音乐让路，淡入淡出。
+  - `NpcLook.scale`：原版 `SCALE` 属性，可按来源临时叠倍数。
+- **表现事件。**
+  - `ScriptEvents`（服务端 → 客户端脚本的通用频道）、`ClientEvents.on/emit`、`HudDraw`。
+  - `Hud` 是现成频道：`popup` `mark` `cast` `emote` `banner` `fov` `hitstop` `shake` `env` `music`。
+  - 删掉 `SayPayload`、`BarkBubbles` 和客户端设置里的台词两项；`Gdyn.say` 改发 `lordera:say`。
+- **内置客户端脚本 `core:BasicHud`。** 画以下全部内容，参数可关：
+  - 气泡、生命条（白色延迟条）、伤害 / 治疗飘字。
+  - 读条、表情、点名准星、横幅。
+  - 镜头事件（按距离衰减）、区域氛围（边缘渐变、淡入淡出）、音乐。
+  - `core:BasicCombat` 发现敌人时冒「!」。
+- **建筑优先开关。** 控制模式按 Caps Lock（可改键，界面动作 `lordera:building_first`）切换：开着时所有选建筑的地方（左键选中、右键、长按交互、悬停提示、瞄准）都按射线和建筑范围求交，取最近的一座，建筑塌了、方块空了也能点中；关着按点中的方块。统一入口 `ControlPick.building`，射线求交 `ClientBuildings.alongRay`，脚本读 `ClientView.buildingFirst()`。
+- **没做（第二阶段）。** 多 Pass 渲染目标、副相机和传送门。
+
+**Claude 交接 · 第四十二批（玩家行为树、玩家技能界面、外置蓝图）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **玩家执行器。** `PlayerExec`：每个玩家一个和 NPC 相同的 `Executor<ServerPlayer>`，部位仲裁、守卫、计时、并行都一样。只推进有活的；死亡全部撤掉，退出清掉。
+- **技能返回行为树。** `Skill.task` 的返回类型改为 `Behavior<?>`：NPC 技能照旧返回 `Node`，玩家技能返回 `Behavior<ServerPlayer>`，成功结束才扣消耗、进冷却。
+- **断输入，不改原版移动。** `PlayerControl` 把占着的部位和路线发给本人。客户端 `PlayerControlClient` 只在原版读完键盘后的 `MovementInputUpdateEvent` 里改输入：
+  - 腿被占：键盘移动断掉；有路线就把路线换算成前后左右的输入，镜头不动。
+  - 手被占：取消 `InteractionKeyMappingTriggered`。
+  - 玩家的移动和物理仍是原版客户端算。
+- **玩家寻路。** `PlayerPaths` 用每个维度一个不进世界的 NPC 替身跑 NPC 的寻路（门、建筑权限、踏面都一样），返回路点。
+  - 节点在 `PlayerTasks`：`goTo`、`runTo`、`approach`、`follow`、`root`，以及 `order` / `replace` / `resident` / `stop`。
+  - 退格（`player_cancel`）中止。
+- **技能界面。** 核心只留输入（`PlayerSkillInput`：Z X C V、鼠标侧键 5 打开界面 `player_skills`、退格中止）和数据 `ClientPlayerSkills`（技能槽本机记住）。
+  - 原来核心画的技能栏（`PlayerSkillBar`）删了。技能栏、自动行进提示、技能界面都在内置客户端脚本 `core:PlayerHud`。
+  - 鼠标 5 只在手持建筑法杖时被法杖占用（法杖取消事件），其余时候开技能界面。
+- **外置蓝图。** `ExternalBlueprints`：服务端 `gdynworld/blueprints/路径.nbt` 是 `server:路径`，所有存档通用。
+  - 每个外置蓝图自动登记成建筑类型，旁边的 `.json` 写名字、分类、住户、仓储、领地、用途。
+  - 文件监听重读，删文件撤类型；`Blueprints.reload` 对外置蓝图从文件读、校验过才换。
+  - 法杖保存改写到 `gdynworld/blueprints/buildings/`。
+  - OP 命令 `/lordera blueprint list|reload|delete`。
+- **没做。** 玩家脚本宿主在死亡重生时仍重建（冷却会重置）；分组（`Group`）的行为是 NPC 节点，玩家不加入。
+
+**Claude 交接 · 第四十三批（敌我统一、脚本按原版继承分层、原版生物和玩家的回调入口）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **敌我 `Sides`。** NPC、玩家、原版和模组生物统一一个归属和关系入口。NPC 默认只主动打敌对阵营（NPC 和玩家都算），原版生物（包括怪物）、无主、中立、同阵营、盟友不主动打；被打还手改走寻敌策略的 `retaliate`（默认不是自己人、盟友就还手）。原来「玩家一律不算敌人」导致 NPC 不理敌对玩家，已修。脚本可用 `Sides.set` 给原版生物设阵营，驯服的跟主人。
+- **脚本分层。** `LivingScript<E>`（任何活体）→ `PlayerScript` / `MobScript<E>`（任何 `Mob`）→ `NpcScript`（`extends MobScript<GdynNpc>`）。宿主按实体所在层收脚本，挂载、技能、参数、冷却、`@Update` 都走同一个 `build`。默认启用的只自动挂到 NPC（玩家脚本到玩家）。编辑器按层列出能挂的脚本。
+- **存储。** `LivingEntityMixin` 给每个活体加挂载列表、宿主、回调表字段（`ScriptCarrier`），列表跟着实体存档（`LorderaScripts`）。玩家原来存在持久数据里的挂载列表改到这里，死亡重生抄过去（冷却跟着走）。进出世界建 / 卸宿主，没挂过脚本的原版生物直接跳过。`Mounts`、`MountEdit`（`npc()` 改为 `target()`）收任何活体。
+- **回调入口。** `VanillaHooks` 登记原版生物和玩家也有入口的回调，和 NPC 同名回调共用编号；`LivingEntity` / `Mob` / `Entity` 上用 MixinExtras `@WrapMethod` 包住原版方法，没挂脚本只判一次空。规则、维度脚本的钩子只作用在 NPC 上。写了这一层没有的回调挂载时报错。
+- **顺带修的。** 内置 `BasicViews` 还引用已删的 `PlayerSkillBar`，脚本编译失败。
+- **没做（下一批）。** 原版生物的执行器（往 `goalSelector` 塞目标）、移动节点按执行者类型统一（并掉 `PlayerTasks` 的移动节点）、效用选择器和技能在原版生物身上跑、控制模式可选的框选原版生物开关、公开接口（动画、移动方式、模型效果）按实体类型适配。
+
+**Claude 交接 · 第四十四批（原版生物执行器、通用移动 `Go`、`Orders`、控制模式指挥原版生物、文档核对）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **原版生物执行器 `MobExec`。** 任何原版和模组 `Mob` 第一次被下树时建一个和 NPC 相同的 `Executor<Mob>`，往原版 `goalSelector` / `targetSelector` 各塞一个最高优先级目标：占着腿时原版移动类目标让开，命令区有活时原版不自己换目标；没活原版 AI 照常。只推进有活的；死亡、卸载、换维度撤掉。`Execs.of(实体)` 统一取 NPC、玩家、Mob 的执行器。
+- **`Orders`（取代 `PlayerTasks`）。** `order` / `front` / `queue` / `resident` / `removeResident` / `stop` / `busy` / `held` 收任何实体；`Tasks.order` 这些 NPC 写法改为转调它。
+- **通用移动 `Go`。** `to` / `runTo` / `approach` / `follow` / `root`：开始时按执行者分派，NPC 走移动子树、玩家走原 `PlayerTasks` 的路线控制（移到 `internal/player/PlayerMove`）、Mob 走自己的原版导航（`MobMove`）。到没到、目标在不在在这一层统一判断。
+- **技能在原版生物和玩家身上放。** 技能返回的树统一包 `Committing<A>`（删了 `CastTask.Committing` 和 `PlayerSkills` 里的重复包装）；被动技能返回的树按自主任务交给拥有者自己的执行器。玩家的物品消耗扣物品栏（创造不扣）。`UtilitySelector` 仍只给 NPC（改签名会动所有战斗脚本）。
+- **控制模式指挥原版生物。** 客户端设置「框选原版生物」（`selectMobs`，默认关）：框选顺序 NPC → 玩家 → 生物，几类互斥，选中画方框。右键地面移动、右键活物攻击（`MobAttack` 设原版攻击目标）、停止键、Shift 排队，经 `MobOrderPayload`；服务端只许 OP 或同一方（`Sides.key`）指挥，128 格内。
+- **文档核对修的。** `ScriptFiles.STARTER` 还在找已移到 `test/script-staging/` 的 9 个示例和建筑脚本，改为只生成 README 和语言文件；README 第 15 节、`CustomBeam` 和玩家技能两处示例说明改为指向暂存区；删掉不存在的 `@NPCHook` 和已删的技能 `when` 的说法；`CLAUDE-HANDOFF` 审查表里第三十九批已修的四项（攻击移动不套跟随、施法接近部位、供需读活位置、注解默认值）和深层改树、建筑执行器改为已修；执行清单第 2 项改为已修待验证；跨区块索敌一行的 `AreaTask` 改为 `Coordinator`。
+- **没做。** 动画、模型接口按实体类型适配（用户说先不做）；`UtilitySelector` 泛化；原版生物的命令格按钮、任务栏显示。
+
+**Claude 交接 · 第四十五批（处理 Gemini 反馈、玩家技能栏、吸血和被盯上的通知、文档整理）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **Bug。** `lightning.fsh` 分叉遮罩乘到亮度上；玩家读条技能在途时不能再放（`SkillEntry.inFlight`，提示「正在施放」），放出和扣冷却后马上推送技能栏。
+- **头顶条。** `ViewProjector` 存渲染实际的模型视图矩阵；`HudDraw.bar` / `segment` 按小数平移，GUI 放大时不跳格。
+- **玩家技能栏。** 2 页 × 6 槽，Alt + 1～6 放、反引号切页（可改键），`core:PlayerHud` 画在右下角；准星没指中时吸附视线 ±13° 内最近的敌人（`ClientPlayerSkills.softTarget`）。
+- **新接口。** `Lifesteal.of` 和修改点 `lordera:combat/lifesteal`；`Targeting.onTargetChanged`（原版 `setTarget` 的事件，不轮询）。
+- **性能。** `ShaderFx` 每帧复用缓冲、原始类型排序；`UpdateScheduler` 先判到点再建对象；住户脚本对象每分钟清一次（看所有维度）。
+- **文档。** COLLABORATION 新增[请求状态总表](#请求状态总表2026-12-10-按代码逐条核对)，替换「容易漏看的已有请求」；CLAUDE-HANDOFF 审查表分成「已修待验证」和「还没做」。
+
+**Claude 交接 · 第四十六批（自治第一阶段：转换与转换图）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。设计见 [自治设计](docs/AUTONOMY-DESIGN.md)。
+
+- **转换 `Process`。** 取代 `Needs`、`Offers`、`Recipe`（已删）：每次吃什么 → 每次出什么、`runs` 想做几次、输入 / 产出渠道、上门服务、任务类型 `work`、在这里做的 `ticks` / `role` / `station`。建筑和 NPC 脚本都只剩一个 `processes(owner, Processes out)`。
+- **调度读法。** 需求 = 每种输入 `每次 × runs - 手上有`；库存类产出按建筑实际库存给，状态 / 服务 / 劳动类产出按凑得齐的次数给。`SupplyDemand.Demand` / `Supply` 改成直接带资源、数量、渠道和来源转换，`Demand.cause` 记急迫从下游哪种产出传上来（逐层减一，最多 4 层）。
+- **转换图。** 和调度共用一本通知式的账，来源重算时更新索引：`Processes.producers` / `consumers` / `all` / `of`（只读，创造附属可以直接拿来画）。
+- **生产。** `Production` 只做建筑声明的、写了 `ticks` 的转换，不读原版工作台和配方表；工位 `station(方块)` 在选的时候查建筑范围；只有正在做的那条对外要原料（取代生产往黑板登记需求）。`ProductionSkill` 不用再重写 `production()`。
+- **迁移。** `core:Builder`、`Tasks.need` 的上报（改为一条只有输入的转换）、两份脚本说明；战斗附属的 `CombatEnergy`、`ResidentialRest` 已按新接口改（Codex 请复核）。暂存区脚本迁回时 `needs` / `provides` / `Recipe` → `processes` + `Process`。
+
+**Claude 交接 · 第四十七批（自治第二阶段：任务类型、愿不愿意打分）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **任务类型 `Work`。** 内置挖掘、伐木、搬运、建造、生产、战斗、巡逻、治疗、休息、进食、社交，前五种算劳动；附属 `Work.register` 加。语言键 `work.lordera.*`。
+- **打分 `Consider`。** 修改点 `lordera:decide/score`：附属按任务类型、来源（阵营派的 / 自己的打算）、转换、急迫、距离乘倍率或否决。否决或低于 0.05 不做；调度挑人加 `16 × ln(分数)`；自主按分数调急迫（不超过玩家命令）。每个 NPC 记最近 8 次（`Consider.recent`），创造附属可直接读。
+- **接入。** 主调度器（`core:BasicDispatch`）派上工、搬运、上门前打分；`Autonomy.propose` 多了带任务类型的重载；看见敌人去打（`Targeting.onSighted`）按 `COMBAT` 打分；闲着时的反应打分。玩家命令、被打还手、施工队自己取料不打分。
+- **没做（第三阶段）。** 执行器分支记住任务类型、任务结束事件、职业框架。
+
+**Claude 交接 · 第四十八批（自治第三阶段：任务结束事件、自动职业框架）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **分支记住任务类型。** `Branch.work`（没写时问树：`CastTask`、技能外包层、加入分组的节点都报技能声明的 `@Effect(work)` / `Skill.work()`）。调度的搬运、修建筑、上门，`Autonomy.propose`、看见敌人、闲着时的反应都写上。内置攻击、巡逻、挖掘、快速建造已标类型。
+- **任务结束事件 `WorkDone`。** 命令区带类型的分支开始过、结束时发：类型、结果、原因、用了多少刻、谁让做的。常驻区不发。
+- **职业 `Professions`。** 新增字符串数据列 `Column.Strings` / `NpcData.stringColumn`；职业列和锁定列存档，启动时登记。职业是任务类型偏好表，`Consider` 自动乘（最低 0.15）。`change` 自动转（锁定不转）、`set` 直接设、`onChanged`。经验和转职时机归附属。
+- **I 详情。** 显示职业，能指挥的人可以锁定 / 解锁。为此加了通用的界面操作：`ClientViews.act` → `RuleScript.viewAction`（`ViewNet.Request` 多了 `action`）。
+- **设计补充。** 建筑可以归 NPC 所有（双向表、死后默认留给附属处理），写进 [自治设计](docs/AUTONOMY-DESIGN.md)，第四阶段做。
+
+**Claude 交接 · 第四十九批（自治第四阶段：私人财产）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **建筑的 NPC 所有者 `Properties`。** 和阵营归属、住户分开。`give` / `take` 改，建筑存档记所有者，NPC → 房产的反向表在 `BuildingManager` 里随建筑增删和读档重建，发 `onChanged`。
+- **房主死亡。** `GdynNpc.die` 确认死亡后标遗产、发 `onOwnerDied`，不改归属；墓档复活撤掉遗产标记。
+- **默认规则。** 私宅入住（`Housing.mayLive`）、存放、取出（`BuildingBasics`）默认只有房主，修改点 `lordera:property/access`。主调度器不从私宅搬、不派别人上门写在脚本 `core:BasicDispatch`（`privateOk`），核心 `Logistics` 不管。
+- **`Holdings`。** 统一的持有者移动入口，修改点 `lordera:economy/transfer`（改数量、否决）和事件 `onTransfer`。搬运（`HaulTask` 取货、交到人手上、放下）和建筑存取（`Interactions.deposit / withdraw`，按组保留物品组件）都改走它。`store` / `retrieve` 寄放并登记引用（建筑存档 `Deposits`）。`Tasks.deposit / withdraw` 和 `Interactions.StorageAction` 多了建筑参数。
+- **I 详情「财产」。** `core:BasicViews` 列房产（遗产标红）和寄放（被别人拿走按实际库存封顶标红）。点一条在世界里高亮还没做。
+
+**Claude 交接 · 第五十批（调度补人、试玩生产链）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **缺人需求。** 建筑里写了 `ticks` 和 `role` 的转换，职位有空位时 `Logistics` 发 `Res.staff(职位)` 需求（数量 = 容量 - 在岗）。`SupplyDemand.canStaff` / `staff` 派人走 `EnterBuildingTask` 入职；路上的人从 `wanted` 扣掉，没进去复用上门的退避。
+- **调度脚本。** `core:BasicDispatch` 遇到缺人需求不找供给，按策略分数加 `Consider`（任务类型取转换的 `work`，默认 `PRODUCE`，职业偏好生效）挑附近的人，一轮补满空位。
+- **试玩脚本。** `run/gdynworld/server_scripts/demo/DispatchDemo.java`：原石提炼厂 4 圆石 → 1 铁粒，铁匠铺 9 铁粒 → 1 铁剑，生产建筑不共享原料只给产出。Codex 迁回 `StoneRefinery`、`BlacksmithForge` 时可以删掉它。
+- **还没做。** 没活时在岗的人不会自己出来；产出没人要时堆在建筑里；`Production.producers` 反查生产方、搬运失败退避。
+
+**Claude 交接 · 第五十一批（技能语义）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **标签 `SkillTags`。** 标准标签不带命名空间（`attack` `melee` `ranged` `heal` `buff` `debuff` `control` `defense` `mobility` `summon` `magic` `area` `projectile` `utility`），近战、远程算攻击，控制算减益。附属用 `register(id, 语言键, 上级...)` 加，上级闭包缓存。`Skill.hasTag` 认下级。语言键 `skill_tag.lordera.*`。
+- **查询。** `Skills.of / withTag / has` 收任何活体（NPC、玩家、挂了脚本的原版生物，`ScriptRuntime.skillsOf`）；`Skills.near` 按范围查。
+- **限时修饰 `SkillAuras`。** 按「实体 + 来源 + 属性」一条，再施加只刷新数值和截止，到期队列自动撤；施加时撤掉已经不在的技能上的那条。
+- **事件。** `Skills.onUsed`，在 `ScriptRuntime.commit`（扣消耗、开始冷却）时发，没人听直接返回。
+- **界面。** `SkillState` 同步标签，技能按钮悬停提示列出标签名。
+- **内置。** `BasicCommands` 的移动标 `mobility`、攻击 `attack`、挖掘和快速建造 `utility`。Gemini 的脚本已经在用 `attack`、`ranged`、`heal` 这些字符串，直接对得上；`ultimate`、`morph`、`movement` 这些没登记，能用但没有上级和显示名，建议改成 `mobility` 或登记。
+
+**Claude 交接 · 第五十二批（开始施放事件、躲闪和蓄力射击示例；`onCast` 已由第五十三批的预告取代）**。`compileJava` 和 `compileGameScriptsJava` 通过（两个示例临时放进脚本目录编译过），游戏内待验证。
+
+- **`Skills.onCast`。** 执行者开始跑技能的树时发（`Committing.start`），马上生效的技能在生效前一刻发，带这次的 `SkillTarget`。和 `onUsed`（生效时）分开。
+- **示例（创造附属 `creation-expansion/run/client/gdynworld/server_scripts/demo/`）。** `Dodge`：听 `onCast`，被远程或范围攻击瞄上时用自己的位移技能 `Sidestep` 侧跳（冷却 60 刻、不占手脚、听令不躲），只按被瞄的人查自己的技能，不轮询。`ChargedShot`：选招里挑，蓄力开始锁定敌人位置并画预警线，16 刻后朝锁定点射箭。两个都挂到 NPC 上就能对打看效果。注意根 `.gitignore` 的 `run/` 会忽略这个目录。
+
+**Claude 交接 · 第五十三批（技能预告 `Intents`、标签改位、默认预警画法）**。`compileJava` 和 `compileGameScriptsJava` 通过（三个示例临时放进脚本目录编译过），游戏内待验证。
+
+- **取代第五十二批的 `Skills.onCast`（已删）。** 技能开始放不等于要打过来了：一个技能可以有好几段。现在由子行为发预告 `Intents.announce(IntentSpec, 施放者, 位置, 朝向, 刻数)`，一份声明管三件事：客户端画面、AI 的 `onThreat`、落地时的命中（`Intent.hits()`，和画的是同一个形状）。
+- **声明 `IntentSpec`。** 形状（`IntentShapes` 的单体、圆、环、线、扇形，或者实现 `IntentShape`）、标签、外观（默认 / 自己的着色器 / 客户端脚本画法 / 不画）、谁看得见（全部、自己一方、被打的、都不、自定义判断）、AI 知不知道。静态常量，所有施放共享。
+- **运行时（`IntentTable`）。** 各列数组，句柄 = 代数 | 槽位，结束时代数加一、槽位复用（数组格子当池子用，没有对象）。落地和反应挂 256 格时间轮，到点核对时间和代数，改过时间的旧项自然作废。每刻末尾一起同步、通知。行为树节点 `Intents.during(ref, 预告, 子节点)`：被打断撤回。
+- **AI。** `LivingScript.onThreat(自己, 预告)`（新回调位 `THREAT`）：按覆盖区块（最多 81 个）找区块普查里的实体，只调写了它的挂载；没有任何脚本写它时不找人。`Intent.react(实体, 提前刻数, 动作)` 约反应，同一人同一 key 再约是替换。
+- **客户端。** `IntentNet`：声明每人每版本发一次，之后只发位置和时间，进度客户端算。声明了着色器的直接交给 `ShaderFx`（新增 `playFrom` 按原开始刻）。其余由 `ClientIntents.shape / look` 登记的画法画（`ClientScripts` 在 `renderWorld` 后调）。内置客户端脚本 `core:BasicTelegraph`、着色器 `gdynworld:telegraph`。
+- **标签改位。** `SkillTags.bit`、`TagSet`（不可变，按位判断，登记变了按版本重算），`Skill.Spec.tagSet()`。新标准标签 `unavoidable`。登记表进服同步给客户端（`IntentNet.Tags`）。`Shaders.writeLook / readLook / copyOf` 抽出来共用。
+- **示例**（创造附属 `demo/`）：`ChargedShot`、`Dodge` 改成预告写法，新增 `TripleStrike`（扇形 → 直线 → 必中的圆，第三段用 `gdynworld:shockwave` 外观）。
+- **限制。** 预告开始后才进入 96 格的玩家看不到这一次；自定义形状在客户端 `ClientIntent.covers` 只认目标。
+
+**Claude 交接 · 第五十四批（核对 Gemini 的六条挑刺）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **修了的。**
+  - 玩家技能在途计数：分支还没开始就被顶掉、撤掉时不调 `stop`，在途数不减，技能一直显示「正在施放」。改为挂在分支的 `onEnd` 上释放（开没开始都调，只减一次），释放时马上推送技能栏。扣冷却时本来就马上推送。
+  - `Targeting.onTargetChanged` 只听原版 `setTarget`，攻击任务只锁定（`TargetIndex.lock`）不调 `setTarget`，收不到。锁定变了也走同一个通知；原版目标已经是它时不重复发。`TargetIndex.lock / unlock` 改收实体。
+  - `Lifesteal.of` 加带 `TagSet` 的版本，`Heal.tags` 给改写方区分来源。
+  - `Consider.scale` 不再每次 `String.format`，修正项存成 `Consider.Factor(why, factor)`，要显示时才格式化。
+- **没改的。**
+  - 满血判断的浮点误差：原版 `setHealth` 按上限夹紧，回满时生命值正好等于上限，不会差一点点。
+  - `CombatEnergy` 还没按精力给 `Consider` 打分：属于战斗附属（Codex），按 `Consider` 注释里的例子加 `@Around("tree:lordera:decide/score")` 就行。
+  - 「缺铁匠铺就自动规划去建」、互斥方案回溯、资源类别（任意食物、任意燃料）：设计上的下一步，不是缺陷。资源类别值得做，单独再定。
+
+**Claude 交接 · 第五十五批（空位池、限时挂载改成原版药水效果、效果脚本）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **空位池 `SlotPool`。** 只能启动时注册的东西统一这样做：启动时先注册一批通用条目，脚本运行时按自己的 ID 占一个，哪个 ID 占了哪个位存在世界存档（`SlotAssignments`，主世界 `lordera_slots`，占了不让）。数量在 `config/gdynworld-slots.json`；用到四分之三下次启动翻倍，用完这次失败、红字提示 OP、下次启动翻倍。客户端连上空位更多的服务器时（`RegistryManagerMixin`）记下服务器的数量，重启客户端就对上。以后属性、物品等按同一套加池子。
+- **效果空位。** `EffectSlots`：增益、减益、中性三池各 64 个（`gdynworld:effect_buff_N` / `effect_debuff_N` / `effect_neutral_N`）。`SlotEffect` 只是挂名，名字、颜色、图标按绑定的脚本，绑定按存档填、同步给客户端（`EffectSlots.Sync`），客户端图标由 `EffectIcons` 画（物品、内置或外置贴图、色块）。
+- **限时挂载不再自己计时。** 删掉 `ScriptRuntime` 的到期队列（`EXPIRIES`、`tickExpiries`、`enableFor`）。`Mounts.enableFor` 改为加原版效果（`ScriptEffects.apply`，多了带等级的重载），`LivingEntityMixin` 在原版 `onEffectAdded` / `onEffectUpdated` / `onEffectRemoved` 处挂、刷新、摘脚本，原版所有移除方式（到期、`/effect clear`、牛奶、驱散）都算。截止刻仍记在挂载实例里，只是记录。`Mounts.remove` 和抵消摘掉效果带来的挂载时连效果一起去掉；读档时效果已经不在的不挂。再施加照原版规则（更高级或同级更久才换），不再是「刷新成现在起 N 刻」。
+- **效果脚本 `EffectScript<E>`。** 继承 `LivingScript`，多了 `color()`、`icon()`（加载时读一次）、`onStart` / `onRefresh` / `onEnd(…, expired)`。进哪个池子看 `@Script(tags)`：`debuff` 及下级减益、`buff` 增益、其余中性。普通脚本用 `enableFor` 也变成效果。
+- **统一放在 `internal/slot/`。** 通用的池子、存档和 `/lordera slots` 总览在这一层，每种一个子包（`effect/`），加新种类的步骤写在 `package-info.java`。
+- **命令。** `/lordera effect give <实体> <脚本ID> [秒] [等级]`、`clear <实体> [脚本ID]`；`/lordera slots` 看所有池子。`Mounts.effect(实体, 脚本ID)` 读等级和剩余时间。
+- **暂存区。** `LightningParalysis` 的 `Mounts.enableFor` 签名不变，迁回后会出现在效果栏。
+
+**Claude 交接 · 第五十六批（规则脚本改配方、标签、掉落）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **接口。** `RuleScript.recipes(RecipeEdits)`、`tags(TagEdits)`、`loot(LootEdit)`；没写的脚本不调（新回调位 `RECIPES` / `TAGS` / `LOOT`，`ScriptHost.HOOKS` 改为 16）。
+- **配方。** `DataEdits` 的重载监听排在原版配方后面，记下数据包原来的配方，在新表上按脚本改；脚本重载后从记下的重新算，`replaceRecipes` 后发配方包和配方书。支持删（ID、产出、类型、条件）、有序、无序、熔炉，以及按 JSON 加任何配方类型。
+- **标签。** 原版绑好标签后（`TagsUpdatedEvent`，数据包加载）作废记录；改哪个注册表先记下它原来的标签，加上改动后 `bindTags`，上次改过、这次不改的还原。脚本重载后自己发标签包，并补发一次 `TagsUpdatedEvent` 给别的模组。条目可写对象、ID、`#标签`。
+- **掉落。** 全局战利品修改器 `gdynworld:script_loot`（`data/neoforge/loot_modifiers/global_loot_modifiers.json`），每次掉落交给写了 `loot` 的规则脚本，没有就直接返回。
+- **示例。** `run/gdynworld/server_scripts/demo/DataEditsDemo.java`（默认不启用）。
+
+**Claude 交接 · 第五十七批（脚本物品和方块、材质热改）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。原定交给 Codex 的物品、方块空位池改由 Claude 做。
+
+- **空位池（`internal/slot/content/`）。** 物品 `item_slot_N`（256）；方块按原版定死的性质分四池：实心 `block_solid_N`（128）、透明 `block_clear_N`、无碰撞 `block_ghost_N`、自定义形状 `block_shaped_N`（各 64），每个配同名方块物品。方块都带水平朝向。
+- **脚本写法。** 静态句柄 `ScriptItem.define` / `ScriptBlock.define`，脚本重载时扫描每个脚本类（不用挂上），按 ID 占位、绑定，`ContentSlots.Sync` 把 `ContentSpec`（外观和客户端也要算的性质）发给客户端。行为回调只在服务端的句柄里。
+- **物品性质。** `SlotItem.components()` 返回一直不变、内容跟绑定换的 `LiveComponents`，物品堆的原型就是它，改了堆叠、耐久、食物以后已有物品马上生效。
+- **方块性质。** 硬度、亮度、声音、掉落、形状、挖掘工具（`DataEdits` 算标签时加进 `mineable/`）都按绑定。随机刻只对改了以后放下或重新加载区块的方块生效。
+- **客户端。** `SlotPack` 内存资源包（必选、隐藏、最上面），`SlotAssets` 按绑定生成模型、方块状态、贴图：外置文件先下齐（最多等 10 秒，没到的用透明贴图顶上、到了再算）。和现在的内容比，只有贴图像素变了（尺寸、透明轮廓、是否动画不变）时连同 mipmap 原地写进方块图集；其余重载一次资源。3D 几何体和着色器特效走 `SlotItemRenderer`（`builtin/entity` + 额外模型 `item/slot_base/N`）。
+- **外置素材。** `AssetSync` 多收 `.json`、`.mcmeta`、`.obj`、`.mtl`，单文件上限 960 KB。
+- **其他。** `/lordera give <玩家> <ID> [数量]`（`Givables` 登记，各种脚本内容共用，ID 不用引号、可补全）、创造栏「脚本物品和方块」、`ScriptItem.stackOf / idOf`、`ScriptBlock.blockOf / idOf`。示例 `demo/SlotContentDemo.java`、`demo/Chill.java`。
+- **没做。** 方块的 3D 几何体和着色器特效（要方块实体）；改模型时的资源重载仍要等几秒；着色器物品用的是固定的握法和展示角度。
+
+**Claude 交接 · 第五十八批（伤害语义、吸血脚本化）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **自己的受伤事件。** `DamageEvents` 在 NeoForge `LivingIncomingDamageEvent` 最高优先级（原版护甲之前）建 `Hit`：攻击者脚本 `LivingScript.onDeal` → 被打的 `onDamaged`（新回调位 `DEAL` / `DAMAGED`，`HOOKS` 18）→ 修改点 `lordera:combat/damage`；改伤害、加减标签、取消。扣血后（`LivingDamageEvent.Post`）交给 `Damage.onDealt` 的监听者。
+- **语义标签。** 和技能标签同一套。原版伤害类型翻译（`projectile`/`ranged`、`melee`、`fire`、`explosion`/`area`、`magic`），`Damage.hurt(..., TagSet)` 自带，技能树推进期间（`Committing`、马上生效的 `task`）打出的伤害带技能标签。新标准标签 `fire`、`explosion`（上级 `area`）、`lifesteal`。
+- **吸血。** 内置规则脚本 `core:BasicLifesteal`（默认开，比例参数 0.5）：带 `lifesteal` 的伤害按实际扣血走 `Lifesteal.of`。之后随「领主纪元-战斗」分发（Codex 迁）。
+
+**Claude 交接 · 第五十九批（`/lordera give`、方块实体、按键空位、附魔和伤害类型空位）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- **`/lordera give <玩家> <ID> [数量]`。** 取代 `/lordera item give`。各种脚本内容在 `internal/slot/Givables` 登记来源；ID 不加引号、可补全，重名时写 `种类/ID`（附魔书 `enchanted_book/ID`）。
+- **方块实体。** 所有方块空位共用 `gdynworld:script_block`（`SlotBlockEntity`），只有声明了 `geo` / `shader` / `keepsData` / `onTick` 的才建（`ContentSpec.entity`）。`SlotBlockRenderer` 画几何体（跟朝向）和特效，物品栏里的方块物品同一套。
+- **按键空位。** 客户端 `ScriptKeys`：启动时登记 `key.gdynworld.script_N`（默认 16 个，`config/gdynworld-keys.json` 记本机的 ID → 位和数量），访问转换器开放 `KeyMapping.defaultKey`。脚本 `ClientKeys.define`。显示名经 `ScriptLanguage`（包在原版语言外面，把固定语言键指到脚本语言表）。
+- **附魔、伤害类型空位。** `SlotPool.data`（只记数量）+ 内存数据包（`MemoryPack`，客户端资源包也改用它，删了 `SlotPack`）生成 `gdynworld:enchant_slot_N` / `damage_slot_N`。`DataSlots` 收集 `ScriptEnchant` / `ScriptDamage` 句柄、占位、绑定；能附的物品、附魔标签、伤害类型标签走 `DataEdits` 的标签；附魔效果接受伤事件（`onDeal` / `onDamaged`）和挖方块事件；伤害类型的语义标签进 `Damage.tagsOf`。客户端按 `DataSlots.Names` 改名字和死亡信息。
+- **没做。** 附魔最高级定死 5；已放的方块改成要方块实体不会补建；数据空位扩容要重启服务器。
 
 **脚本改写操作**。Before 在目标执行前运行，可调整输入。After 在目标正常完成后运行，可读取或改写返回值。Replace 用签名兼容的新实现替代目标。Around 包围目标，通过 `orig` 调用下一层，允许改参数或跳过原逻辑。Remove 跳过目标语句和它的参数求值，首版只接受能独立移除的语句，若调用位置需要返回值则用 Replace 提供。相同锚点上的 Replace 与 Remove 按脚本优先级选一个生效。已编译的改写仅在对应脚本已绑定时生效，启停只更新绑定。
 
@@ -470,7 +1059,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 - 编译时找不到任何改写声明指向某个命名步骤，就把壳子展开成原表达式或原语句。这个位置无需生成回调入口、参数数组或用于调用原逻辑的闭包。已有改写声明但当前宿主未绑定时，沿已生成入口的空链路径执行原逻辑。
 - 战斗树将 `lordera:combat/utility` 作为节点级锚点，传给改写方的业务参数只有 `UtilitySelector` 节点。NPC 仍作为钩子宿主，当前敌人等数据在后续评估候选时传入。当前核心战斗树已有同样只传节点的树钩子。若将战斗树迁入脚本编译器管理的源码，再用命名步骤实现同一入口。
 
-**Claude 交接 · 原版 NPC 回调已扩充**。Codex 先接入 `PathfinderMob` 直接声明的 9 个签名和 `travel`、`move` 等 16 个继承签名，再按完整清单补了 340 个玩法签名，目前共开放 380 个。通用原版入口在 [NpcVanillaHooks](src/main/java/com/gaodynasty/gdynworld/internal/npc/NpcVanillaHooks.java)，`GdynNpc` 中已有处理的回调就地接入。包括牵引、火焰免疫、流体、传送门准入、目标筛选、战斗、掉落、药效、装备、生成和表现。保留实体身份、序列化、网络同步、命令权限及单纯读取内部状态等基础方法的原有入口。四种原版回调注解共用入口，重载按 `params` 区分。绑定时只为实际使用的回调创建临时列表，执行仍直接按编号取已绑定的钩子链。用法见 [脚本说明](run/gdynworld/scripts/README.md)。游戏内行为待验证。
+**Claude 交接 · 原版 NPC 回调已扩充**。Codex 先接入 `PathfinderMob` 直接声明的 9 个签名和 `travel`、`move` 等 16 个继承签名，再按完整清单补了 340 个玩法签名，目前共开放 380 个。通用原版入口在 [NpcVanillaHooks](src/main/java/com/gaodynasty/gdynworld/internal/npc/NpcVanillaHooks.java)，`GdynNpc` 中已有处理的回调就地接入。包括牵引、火焰免疫、流体、传送门准入、目标筛选、战斗、掉落、药效、装备、生成和表现。保留实体身份、序列化、网络同步、命令权限及单纯读取内部状态等基础方法的原有入口。四种原版回调注解共用入口，重载按 `params` 区分。绑定时只为实际使用的回调创建临时列表，执行仍直接按编号取已绑定的钩子链。用法见 [脚本说明](run/gdynworld/server_scripts/README.md)。游戏内行为待验证。
 
 #### P1 · 已有功能修复与基础接入
 
@@ -489,7 +1078,7 @@ Claude 和 Codex 可以同时开发同一个模组。并行时，各自在独立
 | 服务端逻辑 LOD。按维度及区块共享粗略距离或基准档位，粗筛可用区块 X/Z 曼哈顿距离。NPC 第一次需要 LOD 时结合区块和自身活动状态算出有效档位，同一 NPC 的多处逻辑直接复用，缓存随区块档位或 NPC 位置、活动状态变化失效。玩家跨区块、换维度、进出按受影响范围更新。`@Update` 的 `OFF` 默认按原间隔，`MEDIUM` 允许降频，`HIGH` 允许关联范围无玩家时暂停。阈值及间隔倍率可配置。`@Update` 回调可在现有参数后选填 `int deltaTime`，单位是游戏刻。传入该回调上次实际执行到本次间隔的游戏刻，计入降频和跳过的刻。首次执行以配置间隔为默认值。单对象按回调和对象或挂载实例记时，区域回调按维度、区域及回调记时，负责人变化时沿用同一组的时间。原来只接收对象或列表的签名继续可用。攻击距离、视线及即时事件走各自规则，寻路可独立配置重算频率和预算。 | 中 | 中 | Claude 定按需缓存和调度，测有效档位计算次数与 tick 开销。 |
 | NPC 分段距离。提供统一的距离分档、范围判断和候选排序入口，默认索敌也使用该入口。逻辑 LOD、远处估算和粗筛优先用曼哈顿距离；需要精确半径、射程或排序的调用可显式选择欧氏距离平方，阈值也平方，避免开方。同一次候选排序使用一致的比较策略，精确复核可用保守粗筛过滤后再做平方判断。 | 中 | 中 | Claude 定分段策略与默认索敌接入。 |
 | 蓝图热更新。提供按模板 ID 重载的统一入口，供脚本、外部 `.nbt` 导入及法杖保存调用。校验通过后重算对应蓝图的格位满分和总权重，刷新建造预览、尺寸与材料，并标记引用该版本的建筑实例，由核心按 LOD 复核。重载校验失败继续使用上一份有效定义。实体建筑的方块改造走施工或升级流程。 | 中 | 中 | Claude 接入热重载与完整度缓存失效。 |
-| 核心提供服务端脚本文件管理。OP 可在游戏内列出和下载指定外置服务端脚本、发送新文件或覆盖现有文件、删除脚本。服务端对每项请求统一检查现有 OP 权限（`hasPermissions(2)`），普通玩家无法调用这些操作。按脚本 ID 访问服务端脚本目录。上传先暂存并编译校验，成功后发布并重载，失败返回行号及诊断，旧版继续运行。删除后通过统一卸载流程撤掉挂载、技能和回调。 | 中 | 中 | 核心版本功能，依赖脚本加载、重载与卸载流程。Claude 负责网络、文件操作和编辑器入口。 |
+| OP 外置文件管理。创造附属负责镜像、拉取、推送、删除与回滚。 | 中 | 中 | 核心提供权限检查、原子导入、编译诊断与重载。 |
 | 命令修饰与导航。小键盘支持短按一次、长按持续和组合提交。0 是攻击移动修饰，1 是清路，2 是游泳候选。建树时把命令修饰快照挂到任务自己的移动节点，排队、重算路径和交战后恢复移动时继续使用该节点的修饰。核心发布通用寻路事件，带上当前移动节点、修饰集合和寻路上下文。世界脚本通过订阅该事件读取修饰并调整本次寻路的策略、允许的动作或代价。移动技能只负责传递修饰和组织任务。攻击移动保留 0 的交战切换，移动分支继续携带 1、2，让清路和游泳的订阅逻辑能组合生效。默认移动可打开沿路允许交互的门，规划和实际开门均检查门类型与权限。清路可在安全时挖脚下一格，同一条路线可组合步行、游泳、搭桥和许可挖掘。 | 高 | 中 | 依赖命令参数与事件。Claude 开放路径接口，战斗行为由 Codex 接入。 |
 | 控制键与标记。右键地面保留移动快捷入口。A 点中单位时直接提交单位，点地时提交落点给攻击脚本。攻击脚本优先加入落点 10 格内目标最近的有效战斗任务，其次攻击最近敌人。已有任务通过脚本内的目标到任务 ID 索引查找。Ctrl 左键的单击和拖拽调用同一个挖掘选择入口，均提交两个方块坐标，单击时两个坐标相同。挖掘技能在服务端 `cast` 中用选中的区域查找仍有效的共享挖掘任务，命中时把整批合格 NPC 加入已有任务，否则创建一个任务并让整批加入。单击时命中包含该方块的已有工地，否则新建单格挖掘；重复提交同一区域复用已有任务。拖拽区域部分重叠时的处理由 Claude 定。挖掘技能的红框由内置客户端脚本绘制。单击与拖拽预览读取客户端当前的两个方块坐标，提交后的工地红框读取服务端同步的任务标识、区域和状态。核心提供通用的选择输入、任务同步与绘制接口。Ctrl 右键拆建筑，Alt 左键复用快速建造节点。清路移动使用绿色空心三角，普通移动保留绿色方框，确认、执行和排队标记一致。OP 的 Q 组合操作和暂停／恢复走独立权限入口。 | 中 | 中 | 依赖选择树及命令修饰。Claude。 |
 | 入住和岗位。建筑脚本返回职位表，包含稳定 ID、容量、名称、组和颜色，多个脚本取并集。建筑存档记录 NPC UUID 与职位 ID，运行时可解析成索引。缩减容量时保留已有住户及职位关系，只限制新的入住和预约，离场由玩家或脚本显式发令。一个入住 Effect 接收整批 NPC、目标建筑和职位，统一处理准入、自动预约、移动与抵达复核。 | 高 | 高 | 依赖统一技能、多人任务、预约和 NPC 数据。Claude 做核心，Codex 迁移食堂、医院与铁匠铺。 |
@@ -642,11 +1231,25 @@ public static class Enter extends Skill<BuildingInstance> {
 
 ## 改动记录
 
+**Codex · ScriptDef 匿名挂载**　五层静态定义接入 ScriptType、Hooks.Chain、Param.Slots 和 AttachmentList，移除临时 Mounts.hook / Hooks.ANON。编辑器按挂载实例 ID 保存多开参数，网络包变更需客户端与服务端同步更新。示例见 `demo/ShieldDefinitions.java`。复用本地游戏构建产物离线重编 compileJava、compileGameScriptsJava 通过，两份 README 比对一致。离线验证覆盖五层扫描、四种钩子、独立参数、NBT 恢复及删除首份保留第二份。待实机验证 NPC 双护盾调参、挨打消耗、热重载与重进世界、规则设置和定时更新。
+
+**Codex · 九类独立内容脚本。** 新增 FluidScript、ArmorMaterialScript、AttributeScript、PotionScript、EnchantScript、DamageTypeScript、TabScript、SoundScript、StatScript。统一归为 CONTENT，列入 scripts list，排除宿主挂载。StandaloneContent 复用 AdditionalSlots 和 DataSlots，同类同 ID 先收集者生效，流体和附魔只桥接实际重写的回调。两份 README 已逐字节核对。复用本地 NeoForge 产物强制重编本体和游戏脚本成功，离线验证九类收集、去重、回调、内置注册表反查及重载清理。待实机验证存档绑定、附魔与伤害类型动态键、流体回调和命令列表显示。
+
+**Codex · 接口请求 #5。** 新增 `BlockScript` / `ItemScript`、`ContentDefinitions`、`VanillaContentHooks`。新 ID 走空位池，已有 ID 走 NeoForge 事件。已有方块支持使用、放置、破坏，已有物品支持使用、对方块使用、直接命中、使用完成、背包或装备更新和本地提示。远程专服不下发 Java tooltip。独立类型不进挂载目录。两份脚本 README 含晶灯与苹果示例。复用本地 NeoForge 产物强制重编 `compileJava`、`compileGameScriptsJava` 成功，离线验证类型、查找、回调桥接、收集分流和重载清理。待实机验证创造栏与 give、原版和他模组交互、挂载列表及重载移除。
+
+**Codex · 创造窥视镜。** `NpcStatsView` 和 `NpcTreeView` 共用 LDLib2 `CreationWorkbench` 的原生标签页与检查器。待实机验证切换目标默认显示基础属性、节点详情和未瞄准时的开发台入口。
+
+**Codex · 创造窥视镜。** 创造附属新增 `CreationNpcEditor` 与 `NpcEditorScreen`，`SpyglassClient` 瞄准 NPC 时默认打开基础属性页，第二页复用 `NpcTreeView` 实时树和节点详情。服务端逐次检查二级 OP，分段收齐修改后校验写入，指挥者无 OP 时只读。待实机验证右键入口、名称/体型/生命上限与当前生命/攻击/护甲/移速和各开关即时生效、满血/清仇恨/归属我、切页实时刷新及非 OP 拒写。
+
+**Codex · 创造附属客户端 AI 对话。** `AiClient.chat` 支持四类接口，`complete` 共用请求与解析逻辑。新增 `AiChatSession` 和 `AiCommands`，`/lordera_creation ai <消息>` 保留最近 10 轮成功问答，退出世界清空。待实机验证 DeepSeek `deepseek-chat` 多轮追问、`clear` 清空记忆、`status` 只显示密钥配置状态，以及断网或错 Key 时提示脱敏、界面不卡顿。
+
+**Codex · 服务端密钥与 AI 设置。** `ServerSettings` 新增 `SECRET` 和 `secretField`，快照、冲突与广播只发送掩码或空串，草稿保留首次编辑基线。创造附属新增 `ServerAiConfig`、`ServerAiSettingsPage`，独立保存服务端配置。待实机验证「服务端 → AI 设置」显示、OP 换 Key 后快照仅含掩码、非 OP 只见已配置或未配置、双 OP 冲突与重启后配置保留。
+
 **Codex · 任务循环崩溃与激光收尾。** `TaskManager.tickAll()` 改为遍历可复用的当轮任务快照。区块战斗在更新中新增的子任务立即可查询、下一刻再执行共享更新，避免遍历活动任务表时触发 `ConcurrentModificationException`。炫动者激光使用独立的 `chromatic_beam.fsh`，光束收细并从起点向命中端熄灭，命中端保留余光和延时散开的粒子。
 
 **Codex · 激光瞄准与可选死亡演出。** 炫动者的激光和视线都以目标碰撞箱上半部为准。下方炫动者记录中的全局默认溶解已撤回，`DeathDissolve` 现在是手动挂载的 NPC 脚本。脚本已通过编译。
 
-**Codex · 炫彩之神。** `run/gdynworld/scripts/combat/ChromaticGod.java` 是独立 Boss 脚本。常驻材质用 `ModelFx.Mode.REPLACE` 让史蒂夫模型的顶点连续弯曲，装备层限制见上方接口请求。首招「炫彩龙卷风」接入战斗效用选择器，风柱的 Shader 直接求视线与倒圆台侧面的交点，在圆台上绘制四股主风带和半透明流彩。低处转得更快，同一高度的主风带和流彩也有不同的转速。风柱随服务器锚点移动，高 13 格，持续 112 刻。敌人在外缘被吸向中心，进入漏斗后每场龙卷风只抛飞一次。螺旋线的端点和彩虹尾迹都会收细熄灭。
+**Codex · 炫彩之神。** `run/gdynworld/server_scripts/combat/ChromaticGod.java` 是独立 Boss 脚本。常驻材质用 `ModelFx.Mode.REPLACE` 让史蒂夫模型的顶点连续弯曲，装备层限制见上方接口请求。首招「炫彩龙卷风」接入战斗效用选择器，风柱的 Shader 直接求视线与倒圆台侧面的交点，在圆台上绘制四股主风带和半透明流彩。低处转得更快，同一高度的主风带和流彩也有不同的转速。风柱随服务器锚点移动，高 13 格，持续 112 刻。敌人在外缘被吸向中心，进入漏斗后每场龙卷风只抛飞一次。螺旋线的端点和彩虹尾迹都会收细熄灭。
 
 **Codex · 龙卷风流纹与折射。** `run/gdynworld/shaders/chromatic_tornado.fsh` 在同一个倒圆台表面合成三组螺旋纹，基准转速为每秒 0.32、0.62、0.98 圈，沿高度渐变。背景仍通过风柱内的场景纹理采样产生扭曲和轻微色散。已通过 OpenGL 编译和离屏侧视、俯视、收尾和遮挡检查。
 
@@ -696,17 +1299,17 @@ public static class Enter extends Skill<BuildingInstance> {
 
 **Codex · 鲜血献祭与血刺。** 鲜血献祭和血刺接入战斗效用选择器。献祭先用原有站位，失败后向八格内补找可站位置，仍在召满十个后才扣生命。血刺在圈内按实际地形长出，碰撞高度随 Shader 生长，伤害查询每两刻按整片范围收集目标并对单个敌人限频。吸血回流和血弹使用带球面高光的 Shader 球体外观，血弹命中使用独立的扩张和消隐阶段。
 
-**Codex · 炫动者。** `run/gdynworld/scripts/effects/ChromaticWeaver.java` 使用 `ModelFx.Mode.REPLACE` 播放贴在模型上的自定义效果。手写的 `run/gdynworld/shaders/chromatic_weaver.vsh` 和 `.fsh` 采用皮肤 UV、视角法线和每实体进度，实现常驻虹彩、晶格消隐复原和极光顶点形变。三招分别是可被地形阻挡的远程光束、带落点校验的闪身斩和扩张范围冲击，均可由战斗效用选择器使用。独立规则脚本 `effects/DeathDissolve.java` 默认启用，NPC 死亡后用原版模型溶解效果替换尸体渲染。Java 脚本编译通过，游戏内待验证。
+**Codex · 炫动者。** `run/gdynworld/server_scripts/effects/ChromaticWeaver.java` 使用 `ModelFx.Mode.REPLACE` 播放贴在模型上的自定义效果。手写的 `run/gdynworld/shaders/chromatic_weaver.vsh` 和 `.fsh` 采用皮肤 UV、视角法线和每实体进度，实现常驻虹彩、晶格消隐复原和极光顶点形变。三招分别是可被地形阻挡的远程光束、带落点校验的闪身斩和扩张范围冲击，均可由战斗效用选择器使用。独立规则脚本 `effects/DeathDissolve.java` 默认启用，NPC 死亡后用原版模型溶解效果替换尸体渲染。Java 脚本编译通过，游戏内待验证。
 
-**Codex · 爆炸之神。** `run/gdynworld/scripts/combat/ExplosionGod.java` 提供原版 Boss 血条和爆炸减伤，额外生命上限 300。主动技能接战斗效用选择器，包含原有爆炸招式及火焰轮、连环升空炸、爆炸迷宫与吞食 TNT。战斗中定期标记落弹，死亡阶段使用可破坏地形的原版 TNT 爆炸交互，其他爆炸保留地形。进食消耗背包 TNT，每 1200 刻可用一次，完成后治疗 70 并给 300 刻力量 II、速度 I、抗性提升 I。中英文各自加键。
+**Codex · 爆炸之神。** `run/gdynworld/server_scripts/combat/ExplosionGod.java` 提供原版 Boss 血条和爆炸减伤，额外生命上限 300。主动技能接战斗效用选择器，包含原有爆炸招式及火焰轮、连环升空炸、爆炸迷宫与吞食 TNT。战斗中定期标记落弹，死亡阶段使用可破坏地形的原版 TNT 爆炸交互，其他爆炸保留地形。进食消耗背包 TNT，每 1200 刻可用一次，完成后治疗 70 并给 300 刻力量 II、速度 I、抗性提升 I。中英文各自加键。
 
 爆炸之神的摔落伤害降低 90%。默认索敌距离为 96 格，普通攻击任务最多追至 120 格，超出单次寻路范围时分段追击。爆炸迷宫边长约 22 至 30 格，直接在 8×8 网格的边上一次抽取墙段，整座保留 79 段墙和两个外沿缺口。墙面红色、上下和端部金黄，粒子分批刷新。每座迷宫共用一次附近敌人查询和命中间隔，并按敌人所在格反查墙段，最多并存三座。
 
-**Codex · 影剑法师。** `run/gdynworld/scripts/combat/ShadowSwords.java` 对接战斗效用选择器。背包剑种分别决定钻石／下界合金剑雨、铁剑护身、巨型金剑横扫或竖劈、木／石剑阵；成功施放后经原版物品耐久接口磨损。所有剑统一用固定朝向的原版物品展示实体。剑雨剑尖朝下，铁剑沿圆周切线转，巨剑分别水平横扫和沿纵向下劈，木／石剑尖朝推进方向。飞行剑用原版方块射线和实体命中检测。贴身会优先展开护身剑并尝试后撤。
+**Codex · 影剑法师。** `run/gdynworld/server_scripts/combat/ShadowSwords.java` 对接战斗效用选择器。背包剑种分别决定钻石／下界合金剑雨、铁剑护身、巨型金剑横扫或竖劈、木／石剑阵；成功施放后经原版物品耐久接口磨损。所有剑统一用固定朝向的原版物品展示实体。剑雨剑尖朝下，铁剑沿圆周切线转，巨剑分别水平横扫和沿纵向下劈，木／石剑尖朝推进方向。飞行剑用原版方块射线和实体命中检测。贴身会优先展开护身剑并尝试后撤。
 
 **Codex · 泰山压顶与战斗脚本。** `combat/MountainSlam.java` 提供高跳砸地和投掷原版风弹，各自消耗一个风弹。砸中敌方 NPC 时追加缓慢 II，持续 100 刻。该脚本还提供主手重锤的震飞技能，沿用原版近战伤害和耐久，配上左右手挥锤动作、冲击环、音效和击飞拖尾。把烟雾、棱镜射线、牵引射线、迟滞场、恢复法阵和金苹果进食接入原有战斗效用选择器，各自保留手动入口及资格条件。核心 `FOLLOW_RANGE` 默认值从 10 格改为 32 格，NPC 寻路和 A 点地搜索使用各自的范围。
 
-**Codex · 吸血鬼战斗脚本。** `run/gdynworld/scripts/combat/Vampire.java` 提供猩红法阵和血影瞬移，通过现有战斗效用选择器出招。法阵使用手部关键帧、效果库和飞行粒子；原版伤害事件走可绕过装备与抗性的伤害类型，按实际生命损失生成吸血粒子。瞬移满足贴身条件时寻找附近可站立落点，成功后冷却 300 刻。中英文已补，核心代码未改。
+**Codex · 吸血鬼战斗脚本。** `run/gdynworld/server_scripts/combat/Vampire.java` 提供猩红法阵和血影瞬移，通过现有战斗效用选择器出招。法阵使用手部关键帧、效果库和飞行粒子；原版伤害事件走可绕过装备与抗性的伤害类型，按实际生命损失生成吸血粒子。瞬移满足贴身条件时寻找附近可站立落点，成功后冷却 300 刻。中英文已补，核心代码未改。
 
 **Codex · 控制模式隐藏云层。** 客户端 `LevelRendererMixin` 在控制摄像机激活时跳过云层绘制，退出后沿用原有云设置。主代码与资源构建通过。
 
@@ -730,11 +1333,11 @@ Codex 新增 `content/animation/BasicNpcAnimations.java`。基础库以原版 `A
 
 原版扩展由 Codex 在 `vanilla-expansion/` 独立开发。已加入轻羽挂坠、Curios 项链槽配置和独立客户端；联调客户端通过扩展侧的 `coreJar` 参数读取 Claude 产出的主模组 JAR。命令见 `vanilla-expansion/README.md`。
 
-Codex 新增本地 NPC 脚本 `run/gdynworld/scripts/custom/ThrowFireBomb.java`。技能消耗一个原版火焰弹，沿用雪球的客户端显示和抛掷，在服务端命中时点燃附近的敌对 NPC，并发送火星和冲击动效。中英文键追加到运行脚本语言文件。此示例通过脚本法杖安装到指定 NPC，未修改核心或安装流程。
+Codex 新增本地 NPC 脚本 `run/gdynworld/server_scripts/custom/ThrowFireBomb.java`。技能消耗一个原版火焰弹，沿用雪球的客户端显示和抛掷，在服务端命中时点燃附近的敌对 NPC，并发送火星和冲击动效。中英文键追加到运行脚本语言文件。此示例通过脚本法杖安装到指定 NPC，未修改核心或安装流程。
 
 Codex 更新燃烧弹命中效果，加入小型原版爆炸、地面火焰、发射声与碎瓶声。地面火焰遵守原版生物破坏规则，爆炸冲击保持地形方块完整。
 
-Codex 新增矿场和圆石提炼厂。建筑类型与脚本安装由独立内容类 `content/MiningIndustry.java` 负责，编辑版脚本在 `run/gdynworld/scripts/custom/`，随模组分发的副本在 `gdynworld_scripts/custom/`。矿场在己方基础能源站覆盖下每 10 秒推进一层 3×3 矿井，掉落物进料桶；提炼厂使用 `needs` 请求圆石，通过 `provides` 提供铁粒和金粒。供电暂按同区块和八个相邻区块内有可用能源站判断。提炼厂无供电时可由一名住户以三分之一速度工作。核心代码归属照旧。
+Codex 新增矿场和圆石提炼厂。建筑类型与脚本安装由独立内容类 `content/MiningIndustry.java` 负责，编辑版脚本在 `run/gdynworld/server_scripts/custom/`，随模组分发的副本在 `gdynworld_scripts/custom/`。矿场在己方基础能源站覆盖下每 10 秒推进一层 3×3 矿井，掉落物进料桶；提炼厂使用 `needs` 请求圆石，通过 `provides` 提供铁粒和金粒。供电暂按同区块和八个相邻区块内有可用能源站判断。提炼厂无供电时可由一名住户以三分之一速度工作。核心代码归属照旧。
 
 Codex 增加两个矿业调度测试脚本。`MiningShuttle` 让 NPC 在选定提炼厂和附近己方矿场之间循环走动，抵达时做标记。`MiningWarehouse` 挂到仓库类型后，每座仓库单独启用「接收矿物」并设目标库存，启用时保留库内物资，通过 `needs` 让现有 `Market` 安排搬运。手动往返和自动搬运可分开观察。
 
@@ -746,9 +1349,9 @@ Codex 新增基础魔法台与 NPC 冰霜行者脚本。`content/BasicMagicTable
 | Codex | 16×16 手绘紫水晶图标和 8 倍预览。 | `test/`，已逐像素检查尺寸、配色和透明度。 |
 | Codex | 紫水晶测试方块和碎片。用镐破坏方块会掉落一个碎片。 | 源码在 `test/crystal-mod/`，由主项目的 `runClient` 加载。 |
 | Codex | 汉化 Java、Gradle 和访问转换器里的项目自有注释。在主 Gradle 工程中登记运行目录的脚本源码，便于直接编辑。 | Java 注释改动已逐文件核对，注释外的内容保持一致。运行目录只同步了与内置模板一致的四个示例。 |
-| Codex | NPC 背包 TNT 脚本。技能后的移动指令提供目标，行为树负责放置和返回。 | `run/gdynworld/scripts/custom/BackpackTnt.java` 与脚本目录的 `lang/`。 |
-| Codex | NPC 快速土墙脚本，复用原有的方块放置和材料扣除。 | `run/gdynworld/scripts/custom/QuickDirtWall.java` 与脚本目录的 `lang/`。 |
-| Codex | NPC 拆弹回收脚本，将附近未爆炸的已点燃 TNT 收回背包。 | `run/gdynworld/scripts/custom/RecoverTnt.java` 与脚本目录的 `lang/`。 |
+| Codex | NPC 背包 TNT 脚本。技能后的移动指令提供目标，行为树负责放置和返回。 | `run/gdynworld/server_scripts/custom/BackpackTnt.java` 与脚本目录的 `lang/`。 |
+| Codex | NPC 快速土墙脚本，复用原有的方块放置和材料扣除。 | `run/gdynworld/server_scripts/custom/QuickDirtWall.java` 与脚本目录的 `lang/`。 |
+| Codex | NPC 拆弹回收脚本，将附近未爆炸的已点燃 TNT 收回背包。 | `run/gdynworld/server_scripts/custom/RecoverTnt.java` 与脚本目录的 `lang/`。 |
 | Codex | 木构食堂蓝图与 NPC 就餐，复用现有建造、入住和存档机制。 | `content/Canteen.java`、`data/gdynworld/structure/builtin/canteen.nbt`，以及两份模组语言文件的食堂名称。 |
 | Codex | 食堂供餐改为可编辑建筑脚本。饥饿时才接收入住，吃饱后自动离开。铁匠铺复用建筑仓储和建筑脚本，每 10 秒尝试锻造一把铁剑。 | `content/`、两座建筑的蓝图及 `gdynworld_scripts/custom/`。共用接入点是建筑脚本入住回调、入住任务和默认脚本挂载。 |
 | Codex | 铁匠铺增加一个工位。锻造成功才扣工匠饱食度，归零自动离开。铁匠铺的 NPC 仓储菜单改为只收锻造材料、只取铁剑。 | `content/Blacksmith.java`、`BlacksmithForge.java`、建筑交互的菜单过滤和两份语言文件。 |

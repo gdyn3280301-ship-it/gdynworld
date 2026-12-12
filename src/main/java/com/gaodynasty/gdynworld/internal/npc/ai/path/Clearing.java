@@ -40,7 +40,7 @@ public final class Clearing {
     /**
      * 这块块可以挖掘，以清除道路：一个自然的块 (标签),可破裂，没有方块实体，没有液体旁边 (挖掘会让它流入),不是建筑的一部分。
      */
-    public static boolean diggable(BlockGetter level, ServerLevel server, BlockPos pos) {
+    public static boolean diggable(BlockGetter level, java.util.function.Predicate<BlockPos> inBuilding, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
         if (!s.is(GdynTags.NPC_DIGGABLE) || s.hasBlockEntity() || s.getDestroySpeed(level, pos) < 0.0F) {
             return false;
@@ -50,13 +50,18 @@ public final class Clearing {
                 return false;
             }
         }
-        return BuildingManager.get(server).at(pos) == null;
+        return !inBuilding.test(pos);
+    }
+
+    /** 主线程：直接查建筑。 */
+    public static java.util.function.Predicate<BlockPos> buildings(ServerLevel server) {
+        return p -> BuildingManager.get(server).at(p) != null;
     }
 
     /** 让一个方块在这里开辟一条路径： */
-    public static boolean placeable(BlockGetter level, ServerLevel server, BlockPos pos) {
+    public static boolean placeable(BlockGetter level, java.util.function.Predicate<BlockPos> inBuilding, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
-        return s.canBeReplaced() && s.getFluidState().isEmpty() && BuildingManager.get(server).at(pos) == null;
+        return s.canBeReplaced() && s.getFluidState().isEmpty() && !inBuilding.test(pos);
     }
 
     /** 一个方块 NPC可以用于桥梁 (标签),作为一个国家放置。null如果它没有。 */

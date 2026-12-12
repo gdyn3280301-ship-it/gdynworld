@@ -1,7 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.ai.path;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.task.DigTask;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -36,7 +35,9 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
     private final Map<BlockState, Float> digCost = new HashMap<>();
     private PathPolicy policy = PathPolicy.NONE;
     private boolean hasBridgeBlock;
-    private ServerLevel server;
+    /** 方块以外要问的（后台寻路：下单时拍好的；主线程：直接问世界）。客户端是 null。 */
+    @org.jetbrains.annotations.Nullable
+    private PathWorld world;
 
     @Override
     public void prepare(PathNavigationRegion region, Mob mob) {
@@ -44,9 +45,16 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
         actions.clear();
         digCost.clear();
         doorOk.clear();
-        policy = mob instanceof GdynNpc npc ? npc.pathPolicy() : PathPolicy.NONE;
-        hasBridgeBlock = mob instanceof GdynNpc npc && Clearing.bridgeBlock(npc) != null;
-        server = mob.level() instanceof ServerLevel s ? s : null;
+        PathJob job = PathJob.current();
+        if (job != null) {
+            world = job;
+        } else if (mob instanceof GdynNpc npc && mob.level() instanceof ServerLevel s) {
+            world = PathWorld.live(npc, s);
+        } else {
+            world = null;
+        }
+        policy = world != null ? world.policy() : PathPolicy.NONE;
+        hasBridgeBlock = world != null && policy.place && world.hasBridgeBlock();
     }
 
     /** 这次寻路里查过的门：能不能过（别人建筑的门当成墙）。 */
@@ -56,17 +64,10 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
     @Override
     public net.minecraft.world.level.pathfinder.PathType getPathType(net.minecraft.world.level.pathfinder.PathfindingContext context, int x, int y, int z) {
         var type = super.getPathType(context, x, y, z);
-        if (type == net.minecraft.world.level.pathfinder.PathType.DOOR_WOOD_CLOSED && server != null && mob instanceof GdynNpc npc) {
+        if (type == net.minecraft.world.level.pathfinder.PathType.DOOR_WOOD_CLOSED && world != null) {
             long key = BlockPos.asLong(x, y, z);
             if (!doorOk.containsKey(key)) {
-                var b = com.gaodynasty.gdynworld.internal.building.BuildingManager.get(server).at(new BlockPos(x, y, z));
-                boolean ok = true;
-                if (b != null) {
-                    var factions = com.gaodynasty.gdynworld.internal.faction.Factions.get(server.getServer());
-                    var rel = factions.relation(npc.ownerKey(), b.ownerKey(factions));
-                    ok = rel.friendly() || rel == com.gaodynasty.gdynworld.api.script.Relation.NONE;
-                }
-                doorOk.put(key, ok);
+                doorOk.put(key, world.doorAllowed(new BlockPos(x, y, z)));
             }
             if (!doorOk.get(key)) {
                 return net.minecraft.world.level.pathfinder.PathType.BLOCKED;
@@ -82,7 +83,7 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
     @Override
     public int getNeighbors(Node[] out, Node node) {
         int count = super.getNeighbors(out, node);
-        if (policy == PathPolicy.NONE || server == null || !(mob instanceof GdynNpc npc)) {
+        if (policy == PathPolicy.NONE || world == null) {
             return count;
         }
         BlockGetter level = currentContext.level();
@@ -119,7 +120,7 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
             }
             if (feetFree && headFree) {
                 // 开放，但没有地板：桥梁。
-                if (place && !Clearing.solidFloor(level, feet.below()) && Clearing.placeable(level, server, feet.below())) {
+                if (place && !Clearing.solidFloor(level, feet.below()) && Clearing.placeable(level, world::inBuilding, feet.below())) {
                     if (add(out, count, x, node.y, z, BRIDGE_COST, Clearing.Action.BRIDGE)) {
                         count++;
                     }
@@ -130,11 +131,11 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
                 boolean ok = true;
                 for (BlockPos p : new BlockPos[] {feet, head}) {
                     if (!Clearing.passable(level, p)) {
-                        if (!Clearing.diggable(level, server, p)) {
+                        if (!Clearing.diggable(level, world::inBuilding, p)) {
                             ok = false;
                             break;
                         }
-                        cost += digCost(npc, p, level.getBlockState(p));
+                        cost += digCost(level, p, level.getBlockState(p));
                     }
                 }
                 if (ok && cost <= MAX_DIG_COST) {
@@ -147,9 +148,9 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
         // 往下挖：挖开脚下那格下去。安全规则：那格是可挖的自然方块（旁边没有液体），再下面一格是实地（不会一挖掉下去很深）。
         if (policy.dig && count < out.length && !plannedFloor(node) && !has(out, count, node.x, node.y - 1, node.z)) {
             BlockPos below = new BlockPos(node.x, node.y - 1, node.z);
-            if (!Clearing.passable(level, below) && Clearing.diggable(level, server, below)
+            if (!Clearing.passable(level, below) && Clearing.diggable(level, world::inBuilding, below)
                     && Clearing.solidFloor(level, below.below())) {
-                float cost = 1.0F + digCost(npc, below, level.getBlockState(below));
+                float cost = 1.0F + digCost(level, below, level.getBlockState(below));
                 if (cost <= MAX_DIG_COST && add(out, count, node.x, node.y - 1, node.z, cost, Clearing.Action.DIG_DOWN)) {
                     count++;
                 }
@@ -160,7 +161,7 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
         if (place && count < out.length) {
             BlockPos up = new BlockPos(node.x, node.y + 1, node.z);
             if (Clearing.passable(level, up.above()) && Clearing.passable(level, up)
-                    && Clearing.placeable(level, server, new BlockPos(node.x, node.y, node.z))
+                    && Clearing.placeable(level, world::inBuilding, new BlockPos(node.x, node.y, node.z))
                     && (plannedFloor || Clearing.solidFloor(level, new BlockPos(node.x, node.y - 1, node.z)))) {
                 if (add(out, count, node.x, node.y + 1, node.z, PILLAR_COST, Clearing.Action.PILLAR)) {
                     count++;
@@ -200,9 +201,9 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
     }
 
     /** 挖掘方块的路径成本：与 NPC 工具( 在每个状态下被标记) 的游戏刻器一起生长。 */
-    private float digCost(GdynNpc npc, BlockPos pos, BlockState state) {
+    private float digCost(BlockGetter level, BlockPos pos, BlockState state) {
         return digCost.computeIfAbsent(state, s -> {
-            float perTick = DigTask.progressPerTick(npc, server, pos, s);
+            float perTick = world.digPerTick(level, pos, s);
             return perTick <= 0.0F ? MAX_DIG_COST + 1.0F : Math.min(MAX_DIG_COST, 1.0F + 0.15F / perTick);
         });
     }

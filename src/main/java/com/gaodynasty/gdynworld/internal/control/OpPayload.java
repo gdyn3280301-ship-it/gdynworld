@@ -311,16 +311,14 @@ public record OpPayload(Action action, List<Integer> npcIds, List<UUID> building
         }
         List<Entity> spawned = new ArrayList<>();
         for (int i = 0; i < clip.npcs().size(); i++) {
-            GdynNpc npc = GdynEntities.NPC.get().create(level);
-            if (npc == null) {
-                continue;
-            }
-            npc.load(clip.npcs().get(i).copy());
-            npc.setUUID(UUID.randomUUID());
             Vec3 at = pos.add(clip.offsets().get(i).x, 0, clip.offsets().get(i).z);
-            npc.moveTo(at.x, at.y, at.z, npc.getYRot(), 0);
-            level.addFreshEntity(npc);
-            spawned.add(npc);
+            CompoundTag rec = clip.npcs().get(i);
+            GdynNpc npc = com.gaodynasty.gdynworld.api.script.NpcSpawn.at(level, at)
+                    .reason(com.gaodynasty.gdynworld.api.script.SpawnReason.COMMAND).record(rec).fullHealth(false)
+                    .yaw(rec.getList("Rotation", 5).getFloat(0)).spawn();
+            if (npc != null) {
+                spawned.add(npc);
+            }
         }
         pushUndo(player, () -> spawned.forEach(Entity::discard));
         done(player, "op.gdynworld.done.paste_units", spawned.size());
@@ -489,16 +487,18 @@ public record OpPayload(Action action, List<Integer> npcIds, List<UUID> building
         }
         List<Runnable> undo = new ArrayList<>();
         for (GdynNpc npc : npcs) {
+            boolean oldSet = npc.hasFactionOverride();
             DyeColor old = npc.factionOverrideValue();
-            npc.setFactionOverride(color);
-            undo.add(() -> npc.setFactionOverride(old));
+            npc.setFactionOverride(true, color);
+            undo.add(() -> npc.setFactionOverride(oldSet, old));
         }
         for (BuildingInstance b : buildings) {
+            boolean oldSet = b.hasFactionOverride();
             DyeColor old = b.factionOverride();
-            b.setFactionOverride(color);
+            b.setFactionOverride(true, color);
             com.gaodynasty.gdynworld.internal.building.BuildingOwnership.recolor(level, b);   // 只换可换色的方块
             undo.add(() -> {
-                b.setFactionOverride(old);
+                b.setFactionOverride(oldSet, old);
                 com.gaodynasty.gdynworld.internal.building.BuildingOwnership.recolor(level, b);
             });
         }

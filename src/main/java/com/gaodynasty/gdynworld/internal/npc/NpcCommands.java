@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.npc;
 
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
+import com.gaodynasty.gdynworld.internal.exec.Branch;
+import org.jetbrains.annotations.Nullable;
 import com.gaodynasty.gdynworld.internal.network.NpcCommandPayload;
 import com.gaodynasty.gdynworld.internal.npc.task.MoveTask;
 import com.gaodynasty.gdynworld.internal.npc.task.DigOrder;
@@ -35,7 +36,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 服务器一方的玩家指令，指令成为任务，任务也会变成同样的事情。
+ * 服务端的玩家命令入口：每个命令变成 NPC 执行器命令区里的一个分支（{@link Branch}），带上发令来源和修饰，经过仲裁再提交。
  * <p>
  * 验证：NPC必须存在于玩家的维度，并且在指令范围内。TODO:一旦派系存在，则要求 NPC也属于玩家的派系。
  */
@@ -53,7 +54,7 @@ public final class NpcCommands {
     private static final Map<java.util.UUID, com.gaodynasty.gdynworld.api.script.Command> COMMANDS = new HashMap<>();
 
     public static void setCommand(ServerPlayer player, com.gaodynasty.gdynworld.api.script.Command command) {
-        COMMANDS.put(player.getUUID(), com.gaodynasty.gdynworld.internal.script.ScriptRuntime.prepareCommand(command));
+        COMMANDS.put(player.getUUID(), command);   // 规则脚本在仲裁（RuleScript.arbitrate）里改入队方式、拒绝
     }
 
     /** 这个玩家现在的命令（入队方式、修饰、批次）。 */
@@ -67,20 +68,30 @@ public final class NpcCommands {
         return command(player).enqueue() != com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE;
     }
 
-    /** 给 NPC 一个命令：这个玩家现在是排队模式就排到队尾，否则替换当前的。所有命令都走这里，所以都能排队。 */
-    public static void order(ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task) {
-        order(player, npc, task, null);
+    /** 给 NPC 一个命令：按这个玩家现在的入队方式（替换 / 排队尾 / 插队首）。所有命令都走这里，所以都能排队、都经过仲裁。 */
+    public static boolean order(@Nullable ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.ai.Node task) {
+        return order(player, npc, task, null);
     }
 
     /** 同上，{@code where} 是这一步排队时在地图上画在哪（比如挖掘框的第一块）。 */
-    public static void order(ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.task.NpcTask task,
-                             @org.jetbrains.annotations.Nullable BlockPos where) {
-        npc.markTask(task, command(player).modifiers());   // 客户端按修饰画目标点样式
-        switch (command(player).enqueue()) {   // 三种入队方式共用这一个入口
-            case APPEND -> npc.queueByBody(task, where);   // 按身体部位排：和前面的不冲突就马上做
-            case FRONT -> npc.queueFront(task);
-            default -> npc.setTask(task);
+    public static boolean order(@Nullable ServerPlayer player, GdynNpc npc, com.gaodynasty.gdynworld.internal.npc.ai.Node task,
+                                @Nullable BlockPos where) {
+        return order(player, npc, Branch.<GdynNpc>of(task).at(where));
+    }
+
+    /**
+     * 提交一个分支：带上发令来源（玩家的命令，或者没有玩家时的脚本命令）和修饰（客户端按修饰画目标点样式），
+     * 三种入队方式共用这一个入口：替换冲突的、排到队尾（和前面的部位不冲突就马上同时做）、插到队首。仲裁拒绝时返回 false。
+     */
+    public static boolean order(@Nullable ServerPlayer player, GdynNpc npc, Branch<GdynNpc> branch) {
+        var c = player != null ? command(player) : com.gaodynasty.gdynworld.api.script.Command.script(
+                com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE);
+        boolean ok = npc.exec().submit(branch.origin(c).marks(c.modifiers()));
+        if (!ok && player != null) {
+            com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, npc.obeying() && !c.fromPlayer()
+                    ? "fail.gdynworld.obeying" : "fail.gdynworld.order_refused");
         }
+        return ok;
     }
 
     /** 指令范围内活着的这些 NPC（不管是哪一方的；能不能用由调用的人按 {@code Use} 判断）。 */
@@ -134,7 +145,8 @@ public final class NpcCommands {
             return;
         }
         switch (payload.action()) {
-            case JOIN -> TaskManager.orderJoin(player, commandable(player, payload.npcIds()), (com.gaodynasty.gdynworld.internal.npc.task.Task) site, null);
+            case JOIN -> com.gaodynasty.gdynworld.internal.exec.Groups.order(player, commandable(player, payload.npcIds()),
+                    (com.gaodynasty.gdynworld.internal.exec.Group) site, null);
             case CANCEL -> sites.cancel(payload.siteId());
         }
     }
@@ -149,23 +161,24 @@ public final class NpcCommands {
         }
 
         switch (payload.kind()) {
-            case STOP -> npcs.forEach(npc -> npc.setTask(null));
+            case STOP -> npcs.forEach(GdynNpc::stopAll);
             case UNQUEUE -> npcs.forEach(GdynNpc::removeLastQueued);
             case SKIP -> npcs.forEach(GdynNpc::skipCurrent);
             case PATROL_LOOP -> npcs.forEach(npc -> {
                 // 把现在的路线（当前任务 + 排队的）变成一圈巡逻。
                 List<Vec3> points = new ArrayList<>();
                 points.add(npc.position());
-                for (var t : npc.plannedTasks()) {
-                    if (t.displayTarget() != null) {
-                        points.add(Vec3.atBottomCenterOf(t.displayTarget()));
+                for (var b : npc.plannedTasks()) {
+                    if (b.where() != null) {
+                        points.add(Vec3.atBottomCenterOf(b.where()));
                     }
                 }
                 if (points.size() < 2) {
                     npc.fail("fail.gdynworld.patrol_no_route");
                     return;
                 }
-                npc.setTask(new com.gaodynasty.gdynworld.internal.npc.task.PatrolTask(points));
+                npc.exec().submit(Branch.<GdynNpc>of(new com.gaodynasty.gdynworld.internal.npc.task.PatrolTask(points))
+                        .origin(command(player).withEnqueue(com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE)));
             });
             // 听令开关（H）：有一个没在听令就全部听令，否则全部解除。不排队，马上生效。
             case OBEY -> {

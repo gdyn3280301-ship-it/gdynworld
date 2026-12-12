@@ -18,7 +18,7 @@ import java.util.Map;
  * Select.building("home")
  * Select.point("at").within(12)
  * Select.task("site").ofKind("lordera:dig")          // 直接选一个已有任务（比如正在挖的工地）去加入
- * Select.units("t").where("notBoss")                  // 自定义规则：脚本方法 Usable notBoss(所属者, 候选)，每选一个问服务端一次
+ * Select.units("t").where((owner, c) -> ...)          // 自定义规则：(所属者, 候选) -> Usable，每选一个问服务端一次
  * }</pre>
  * 数量：{@link #exactly} / {@link #min} / {@link #max}。到了 min 就能确认（还能接着选），到了 max 自动结束——这就是「循环」。
  * 声明式规则（存活、敌我、血量、距离、不重复）客户端即时判断；{@link #where} 只能服务端判断。确认时服务端一律再复核。
@@ -178,8 +178,22 @@ public final class Select {
     public Select healthBelow(float v) { rules.add("health<" + v); return this; }
     /** 离发动者不超过这么远（格）。 */
     public Select within(double range) { rules.add("within:" + range); return this; }
-    /** 自定义规则：脚本里的方法名，{@code Usable 方法(所属者, 候选)}；候选是 LivingEntity / BuildingInstance / Vec3 / 任务 ID。 */
-    public Select where(String method) { rules.add("where:" + method); return this; }
+    /** 自定义规则（服务端判断）。 */
+    private final List<java.util.function.BiFunction<Object, Object, Usable>> wheres = new ArrayList<>();
+
+    /** 自定义规则：{@code (所属者, 候选) -> Usable}；候选是 LivingEntity / BuildingInstance / Vec3 / 任务 ID。只在服务端判断。 */
+    @SuppressWarnings("unchecked")
+    public <O> Select where(java.util.function.BiFunction<O, Object, Usable> rule) {
+        rules.add("where:" + wheres.size());
+        wheres.add((java.util.function.BiFunction<Object, Object, Usable>) (Object) rule);
+        return this;
+    }
+
+    /** 引擎用：第 {@code i} 条自定义规则。 */
+    @org.jetbrains.annotations.Nullable
+    public java.util.function.BiFunction<Object, Object, Usable> whereRule(int i) {
+        return i >= 0 && i < wheres.size() ? wheres.get(i) : null;
+    }
 
     /**
      * 服务端判断：这个节点的值选好、规则过了以后，拿整份参数（上一层传下来的发动者和其他节点的值）判断，不行就拒绝整次请求。
@@ -210,8 +224,31 @@ public final class Select {
     public Map<String, List<Select>> branches() { return branches; }
     public String taskKind() { return taskKind; }
 
+    /** 客户端：服务端按所属者展开好的选项（行为树询问里的选项节点；技能的选项节点走交互菜单，这里是空的）。 */
+    List<Option> listed = List.of();
+
+    public List<Option> listed() { return listed; }
+
     CompoundTag save() {
+        return save(null);
+    }
+
+    /** {@code owner} 不为空时，选项节点按它展开选项一起发出去（询问用）。 */
+    CompoundTag save(@org.jetbrains.annotations.Nullable Object owner) {
         CompoundTag t = new CompoundTag();
+        if (owner != null && kind == Kind.OPTION && options != null) {
+            ListTag opts = new ListTag();
+            for (Option o : options.apply(owner)) {
+                CompoundTag ot = new CompoundTag();
+                ot.putString("id", o.id());
+                ot.putString("name", o.name());
+                ot.putString("detail", o.detail());
+                ot.putInt("color", o.color());
+                ot.putString("reason", o.reason());
+                opts.add(ot);
+            }
+            t.put("opts", opts);
+        }
         t.putString("id", id);
         t.putString("kind", kind.name());
         t.putInt("min", min);
@@ -221,7 +258,7 @@ public final class Select {
         rules.forEach(s -> r.add(StringTag.valueOf(s)));
         t.put("rules", r);
         CompoundTag b = new CompoundTag();
-        branches.forEach((k, v) -> b.put(k, SelectionSpec.saveList(v)));
+        branches.forEach((k, v) -> b.put(k, SelectionSpec.saveList(v, owner)));
         t.put("branches", b);
         return t;
     }
@@ -232,6 +269,15 @@ public final class Select {
         s.max = t.getInt("max");
         s.taskKind = t.getString("task");
         t.getList("rules", Tag.TAG_STRING).forEach(x -> s.rules.add(x.getAsString()));
+        if (t.contains("opts")) {
+            List<Option> opts = new ArrayList<>();
+            ListTag l = t.getList("opts", Tag.TAG_COMPOUND);
+            for (int i = 0; i < l.size(); i++) {
+                CompoundTag o = l.getCompound(i);
+                opts.add(new Option(o.getString("id"), o.getString("name"), o.getString("detail"), o.getInt("color"), o.getString("reason")));
+            }
+            s.listed = List.copyOf(opts);
+        }
         CompoundTag b = t.getCompound("branches");
         for (String k : b.getAllKeys()) {
             s.branches.put(k, SelectionSpec.loadList(b.getList(k, Tag.TAG_COMPOUND)));

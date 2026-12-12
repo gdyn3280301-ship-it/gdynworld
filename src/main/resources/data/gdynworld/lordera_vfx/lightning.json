@@ -1,0 +1,59 @@
+{
+  "layers": [
+    {
+      "beam": "gdynworld:lightning",
+      "from": "from",
+      "to": "to",
+      "width": 1.2,
+      "seconds": 0.4,
+      "color": "color",
+      "params": [
+        0.25,
+        14
+      ]
+    },
+    {
+      "shader": "gdynworld:glow",
+      "at": "to",
+      "shape": "billboard",
+      "size": 1.8,
+      "seconds": 0.4,
+      "y": 0.5,
+      "color": "color"
+    },
+    {
+      "shader": "gdynworld:shockwave",
+      "at": "to",
+      "shape": "ground",
+      "size": 3,
+      "seconds": 0.4,
+      "color": "color"
+    },
+    {
+      "particle": "minecraft:electric_spark",
+      "at": "to",
+      "count": 30,
+      "spread": [
+        0.6,
+        0.3,
+        0.6
+      ],
+      "speed": 0.3,
+      "y": 0.3
+    },
+    {
+      "sound": "minecraft:entity.lightning_bolt.impact",
+      "at": "to",
+      "source": "weather",
+      "volume": 1.5,
+      "pitch": 1.0
+    },
+    {
+      "sound": "minecraft:entity.lightning_bolt.thunder",
+      "at": "to",
+      "source": "weather",
+      "volume": 0.8,
+      "pitch": 1.2
+    }
+  ]
+}

@@ -228,6 +228,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 () -> buildingsPanel.window().isVisible(), ControlModeKeys.BUILDINGS);
         com.gaodynasty.gdynworld.api.script.client.ClientUi.registerAction("lordera:chunks", ControlChunkView::toggle,
                 () -> ControlChunkView.active, ControlModeKeys.CHUNK_VIEW);
+        com.gaodynasty.gdynworld.api.script.client.ClientUi.registerAction("lordera:building_first", ControlPick::toggle,
+                ControlPick::buildingFirst, ControlModeKeys.BUILDING_FIRST);
         com.gaodynasty.gdynworld.api.script.client.ClientUi.registerAction("lordera:manual", ControlManual::toggle,
                 ControlManual::isOpen, ControlModeKeys.HELP);
         com.gaodynasty.gdynworld.api.script.client.ClientUi.registerAction("lordera:client_scripts", () -> {
@@ -395,9 +397,19 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     }
 
     /** 详细密钥：标记下面的NPC (世界或肖像),否则单独选择 NPC. */
+    /** I：先看虚选（指着的 NPC、左栏建筑格 / 住户头像、世界里指着的建筑），都没有再按正式选中的单个。 */
     private void openViewForHoverOrSelection() {
         if (ControlHover.id() >= 0) {
             openView(ControlHover.id());
+            return;
+        }
+        double[] mouse = guiMouse();
+        java.util.UUID b = windowAt((int) mouse[0], (int) mouse[1]) == unitPanel ? unitPanel.hoveredBuilding(mouse[0], mouse[1]) : null;
+        if (b == null && ControlBuildingHover.building != null && windowAt((int) mouse[0], (int) mouse[1]) == null) {
+            b = ControlBuildingHover.building.id();
+        }
+        if (b != null) {
+            openBuildingView(b);
         } else {
             openViewForSelection();
         }
@@ -701,10 +713,18 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         toolbar.renderBackground(g, partialTick);
         com.gaodynasty.gdynworld.api.script.client.ClientUi.draw(g, font, width - 16, height - com.gaodynasty.gdynworld.internal.client.ui.UiToolbar.HEIGHT - 2, mouseX, mouseY);
         if (com.gaodynasty.gdynworld.internal.config.GdynClientConfig.showFps()) {
-            // 左上角小号 FPS（用原版已经统计的帧率）
+            // 左上角小号 FPS（用原版已经统计的帧率）和服务端一刻用时（平均 / 最近一秒最慢的一刻）
             g.pose().pushPose();
             g.pose().scale(0.75F, 0.75F, 1.0F);
-            g.drawString(font, minecraft.getFps() + " FPS", 3, 3, 0xFFB0FFB0, true);
+            String fps = minecraft.getFps() + " FPS";
+            g.drawString(font, fps, 3, 3, 0xFFB0FFB0, true);
+            float avg = com.gaodynasty.gdynworld.internal.network.TickTimePayload.clientAverage;
+            if (avg >= 0) {
+                float worst = com.gaodynasty.gdynworld.internal.network.TickTimePayload.clientWorst;
+                int color = worst >= 50 ? 0xFFFF7070 : avg >= 40 ? 0xFFFFD060 : 0xFFB0FFB0;   // 一刻 50 毫秒是原版的上限
+                g.drawString(font, net.minecraft.network.chat.Component.translatable("hud.gdynworld.tick_time",
+                        String.format("%.1f", avg), String.format("%.1f", worst)), 3 + font.width(fps) + 8, 3, color, true);
+            }
             g.pose().popPose();
         }
         if (unitPanel.window().isVisible()) {
@@ -1147,6 +1167,10 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             CommandPanel.demolishSelected();
             return true;
         }
+        if (ControlModeKeys.matchesKey(ControlModeKeys.BUILDING_FIRST, keyCode, scanCode)) {
+            ControlPick.toggle();
+            return true;
+        }
         if (ControlModeKeys.matchesKey(ControlModeKeys.CHUNK_VIEW, keyCode, scanCode)) {
             ControlChunkView.toggle();
             return true;
@@ -1304,8 +1328,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         if (ControlTargeting.armed()) {
             // 瞄准中：这一下只用来选目标，不会选中、打开任何东西。
             BlockPos block = ControlCommands.blockUnderCursor(x, y, width, height);
-            var building = block != null && ControlTargeting.acceptsBuilding()
-                    ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+            var building = ControlTargeting.acceptsBuilding() ? ControlPick.building(x, y, width, height, block) : null;
             Vec3 point = SelectionSession.picksBlock() ? (block == null ? null : Vec3.atCenterOf(block))
                     : ControlCommands.groundUnderCursor(x, y, width, height);
             ControlTargeting.confirm(anyLivingAt(x, y), building, point);
@@ -1374,6 +1397,18 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             ControlAttack.armed = false; // 右键取消正在进行的攻击指令
             return;
         }
+        if (ControlSelection.hasMobs()) {   // 选的是原版生物：右键活物打它，右键地面走过去
+            Entity target = targetAt(x, y, true);
+            if (target != null) {
+                ControlCommands.mobOrder(com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.Kind.ATTACK, Vec3.ZERO, target.getId());
+            } else {
+                Vec3 ground = ControlCommands.groundUnderCursor(x, y, width, height);
+                if (ground != null) {
+                    ControlCommands.mobOrder(com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.Kind.MOVE, ground, -1);
+                }
+            }
+            return;
+        }
         // 右键敌人会攻击它，Ctrl + 右键任意单位会强制攻击。
         if (!ControlSelection.isEmpty()) {
             Entity target = targetAt(x, y, ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER));
@@ -1397,7 +1432,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         // 按右键按一下建筑物：未完成或损坏 → 选择建造/修复它。
         // 一个工作家 →选择移动 (Alt +右键修复一个工作家).
         // Ctrl + 右键点击 = 将其取下(关于先前显示的colour/label,参见ControlBuildingHover)。
-        var building = block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+        var building = ControlPick.building(x, y, width, height, block);
         if (building != null && !ControlSelection.isEmpty()) {
             switch (ControlBuildingHover.decide(building)) {
                 case DEMOLISH -> ControlCommands.buildingAction(
@@ -1525,7 +1560,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             ControlBuildingHover.clear(); // 一个 工地的自己的 join/cancel 按下
             return;
         }
-        var view = block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+        var view = ControlPick.building(mouseX, mouseY, width, height, block);
         // 瞄准中：指着建筑只说「对它放 / 往那走」，绝不显示建筑自己的交互；这个瞄准不收建筑就当没指着建筑。
         ControlBuildingHover.aimLabel = null;
         // 选位置的瞄准（移动、攻击、巡逻、选点技能）：建筑完全不管，不高亮、不提示、点了也只当地面。
@@ -1817,7 +1852,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             } else {
                 // 单击一个建筑物就会选择它 (像一个单位。Shift添加，双键 = 屏幕上的所有类型).
                 BlockPos block = ControlCommands.blockUnderCursor(x, y, width, height);
-                var building = block != null ? com.gaodynasty.gdynworld.internal.building.ClientBuildings.at(block) : null;
+                var building = ControlPick.building(x, y, width, height, block);
                 if (building != null) {
                     if (building.id().equals(lastClickedBuilding) && quickRepeat) {
                         selectBuildingsOnScreen(building.typeId());
@@ -1856,18 +1891,18 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
         double x0 = Math.min(boxStartX, boxEndX), x1 = Math.max(boxStartX, boxEndX);
         double y0 = Math.min(boxStartY, boxEndY), y1 = Math.max(boxStartY, boxEndY);
-        // 框里有 NPC 就只选 NPC，没有才选玩家（三类互斥）。
-        List<Entity> npcs = new ArrayList<>(), players = new ArrayList<>();
+        // 框里有 NPC 就只选 NPC，没有再选玩家，再没有选原版生物（几类互斥）。
+        List<Entity> npcs = new ArrayList<>(), players = new ArrayList<>(), mobs = new ArrayList<>();
         for (Entity entity : mc.level.entitiesForRendering()) {
             if (!isSelectable(entity)) {
                 continue;
             }
             double[] screen = ViewProjector.toScreen(entity.getBoundingBox().getCenter(), width, height);
             if (screen != null && screen[0] >= x0 && screen[0] <= x1 && screen[1] >= y0 && screen[1] <= y1) {
-                (entity instanceof GdynNpc ? npcs : players).add(entity);
+                (entity instanceof GdynNpc ? npcs : entity instanceof net.minecraft.world.entity.player.Player ? players : mobs).add(entity);
             }
         }
-        (npcs.isEmpty() ? players : npcs).forEach(ControlSelection::add);
+        (!npcs.isEmpty() ? npcs : !players.isEmpty() ? players : mobs).forEach(ControlSelection::add);
     }
 
     /** 在线索下可选择的 NPC,不隐藏在方块后面，或 null. */
@@ -1901,14 +1936,28 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                     best = entity;
                 }
             }
+            if (entity.isMultipartEntity()) {   // 多体节（NPC、末影龙……）：点中任何一节都算本体
+                for (var part : entity.getParts()) {
+                    Optional<Vec3> ph = part.getBoundingBox().inflate(0.1).clip(start, end);
+                    if (ph.isPresent()) {
+                        double sq = ph.get().distanceToSqr(start);
+                        if (sq < bestSq) {
+                            bestSq = sq;
+                            best = entity;
+                        }
+                    }
+                }
+            }
         }
         return best;
     }
 
-    /** 能选中的：NPC 和玩家（旁观者除外）。 */
+    /** 能选中的：NPC、玩家（旁观者除外），设置里开了「框选原版生物」时还有原版和模组的 Mob。能不能下令由服务端判断。 */
     private static boolean isSelectable(Entity entity) {
         return entity instanceof GdynNpc npc && npc.isAlive()
-                || entity instanceof net.minecraft.world.entity.player.Player p && p.isAlive() && !p.isSpectator();
+                || entity instanceof net.minecraft.world.entity.player.Player p && p.isAlive() && !p.isSpectator()
+                || entity instanceof net.minecraft.world.entity.Mob m && m.isAlive()
+                        && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.selectMobs();
     }
 
     // ---- 容器窗户 ----
@@ -2245,13 +2294,15 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
 
         @Override
         boolean contentClicked(double mouseX, double mouseY, int button) {
-            if (button == 0 && window.isOpen()) {
+            if ((button == 0 || button == 1) && window.isOpen()) {
                 for (int[] hit : residentHits) {
                     if (mouseX >= hit[0] && mouseX < hit[0] + 16 && mouseY >= hit[1] && mouseY < hit[1] + 16) {
-                        ControlCommands.leave(building, hit[2]);
+                        ControlCommands.leave(building, hit[2], button == 1);   // 右键：换职位
                         return true;
                     }
                 }
+            }
+            if (button == 0 && window.isOpen()) {
                 if (evictAllHit[2] > 0 && mouseX >= evictAllHit[0] && mouseX < evictAllHit[0] + evictAllHit[2]
                         && mouseY >= evictAllHit[1] && mouseY < evictAllHit[1] + evictAllHit[3]) {
                     ControlCommands.leave(building, -1);

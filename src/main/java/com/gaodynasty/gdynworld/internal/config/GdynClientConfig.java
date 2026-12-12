@@ -17,9 +17,10 @@ public final class GdynClientConfig {
 
     public static final ModConfigSpec SPEC;
     private static final ModConfigSpec.EnumValue<BasicButtons> BASIC_BUTTONS;
-    private static final ModConfigSpec.BooleanValue BARK_BUBBLES;
-    private static final ModConfigSpec.BooleanValue BARK_CHAT;
     private static final ModConfigSpec.BooleanValue SHOW_FPS;
+    private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
+    private static final ModConfigSpec.BooleanValue SELECT_MOBS;
+    private static final ModConfigSpec.BooleanValue CUSTOM_RENDERING;
     private static final ModConfigSpec.IntValue LOD_MEDIUM;
     private static final ModConfigSpec.IntValue LOD_FAR;
 
@@ -27,11 +28,11 @@ public final class GdynClientConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         BASIC_BUTTONS = b.comment("Basic command buttons in the unit panel: DEFAULT (with hotkeys), COMPACT (no hotkey labels), HIDDEN")
                 .defineEnum("basicButtons", BasicButtons.DEFAULT);
-        b.push("barks");
-        BARK_BUBBLES = b.comment("Show lines as bubbles above NPCs").define("bubbles", true);
-        BARK_CHAT = b.comment("Also log lines in chat").define("chat", false);
-        b.pop();
         SHOW_FPS = b.comment("Show FPS in the top-left corner of control mode").define("showFps", true);
+        SHOW_PAUSE_BUTTON = b.comment("Show the compact Lord Era settings emblem button next to Options on the pause menu").define("showPauseButton", true);
+        SELECT_MOBS = b.comment("Control mode can box-select and command vanilla and modded mobs (your own side's, or any if you are OP)").define("selectMobs", false);
+        CUSTOM_RENDERING = b.comment("Batch NPC draws and draw model effects with Lord Era's own shaders (turned off automatically while a shader pack is in use)")
+                .define("customRendering", true);
         b.push("lod");
         LOD_MEDIUM = b.comment("NPCs farther than this (blocks, scaled by how big they look on screen) drop the shadow and script animation layers (armor stays until the far tier)")
                 .defineInRange("medium", 48, 4, 512);
@@ -68,6 +69,14 @@ public final class GdynClientConfig {
         return SPEC.isLoaded() ? LOD_FAR.get() : 96;
     }
 
+    public static boolean customRendering() {
+        return get(CUSTOM_RENDERING, true);
+    }
+
+    public static void setCustomRendering(boolean value) {
+        set(CUSTOM_RENDERING, value);
+    }
+
     public static boolean showFps() {
         return get(SHOW_FPS, true);
     }
@@ -76,19 +85,19 @@ public final class GdynClientConfig {
         set(SHOW_FPS, value);
     }
 
-    public static boolean barkBubbles() {
-        return get(BARK_BUBBLES, true);
+    public static boolean showPauseButton() {
+        return get(SHOW_PAUSE_BUTTON, true);
     }
 
-    public static void setBarkBubbles(boolean value) {
-        set(BARK_BUBBLES, value);
+    public static void setShowPauseButton(boolean value) {
+        set(SHOW_PAUSE_BUTTON, value);
     }
 
-    public static boolean barkChat() {
-        return get(BARK_CHAT, false);
+    public static boolean selectMobs() {
+        return get(SELECT_MOBS, false);
     }
 
-    public static void setBarkChat(boolean value) {
-        set(BARK_CHAT, value);
+    public static void setSelectMobs(boolean value) {
+        set(SELECT_MOBS, value);
     }
 }

@@ -14,13 +14,6 @@ public abstract class RuleScript extends ScriptBase {
     public void onDetach(MinecraftServer server) {}
 
     /**
-     * 每次玩家下令前调：可以改入队方式、加修饰（比如「Shift 追加时自动加上攻击移动」）。好几个规则脚本按优先级依次改。
-     */
-    public Command prepareCommand(Command command) {
-        return command;
-    }
-
-    /**
      * 建造资格：这个玩家（他的阵营）现在能不能放这种建筑（科技没研究、阵营条件不够……）。不行就 {@code Usable.disabled("语言键")}，
      * 建造菜单显示原因，提交时也复核。好几个规则脚本有一个说不行就不行。
      */
@@ -33,8 +26,6 @@ public abstract class RuleScript extends ScriptBase {
         return false;
     }
 
-    /** 寻路事件：一个移动节点开始寻路时调（带命令修饰），可以改这一次允许的动作和代价。好几个规则脚本按优先级依次改。 */
-    public void onPath(PathRequest request) {}
 
     /**
      * 界面视图的数据：玩家打开（或正开着）界面 {@code viewId} 看 {@code target} 时，服务端按顺序问每个规则脚本，大家往 {@code out} 里填，
@@ -42,8 +33,25 @@ public abstract class RuleScript extends ScriptBase {
      */
     public void view(String viewId, net.minecraft.server.level.ServerPlayer player, ViewTarget target, ViewData out) {}
 
+    /**
+     * 界面上点了一个操作（客户端 {@code ClientViews.act(viewId, action)}，比如 I 详情里锁定职业）。服务端已经查过距离；
+     * 权限自己判断（{@code Relation}）。处理完引擎马上回一份新数据。
+     */
+    public void viewAction(String viewId, net.minecraft.server.level.ServerPlayer player, ViewTarget target, String action) {}
+
     /** NPC 死了（原版死亡流程之后、清理之前）：要不要留死亡记录（以后能复活）。好几个规则脚本有一个说留就留。默认不留。 */
     public boolean keepRecord(com.gaodynasty.gdynworld.internal.npc.GdynNpc npc, net.minecraft.world.damagesource.DamageSource source) {
         return false;
     }
+
+    /**
+     * 改配方：数据包加载完（包括 {@code /reload}）、脚本重载后，按脚本顺序调一次。每次都从数据包原来的配方重新算，见 {@link RecipeEdits}。
+     */
+    public void recipes(RecipeEdits recipes) {}
+
+    /** 改标签：时机同 {@link #recipes}，见 {@link TagEdits}。 */
+    public void tags(TagEdits tags) {}
+
+    /** 每次掉落（怪物、箱子、方块、钓鱼……）：战利品表算完以后改掉落，见 {@link LootEdit}。只有写了它的脚本才会被调。 */
+    public void loot(LootEdit loot) {}
 }

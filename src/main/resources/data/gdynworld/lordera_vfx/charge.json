@@ -1,0 +1,51 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:vortex",
+      "shape": "billboard",
+      "size": "h*1.2",
+      "seconds": "seconds",
+      "follow": true,
+      "y": "h*0.5",
+      "params": [
+        3,
+        1.5
+      ]
+    },
+    {
+      "shader": "gdynworld:glow",
+      "shape": "billboard",
+      "size": "h*0.8",
+      "seconds": "seconds",
+      "follow": true,
+      "y": "h*0.5",
+      "color": "color",
+      "params": [
+        3
+      ]
+    },
+    {
+      "shader": "gdynworld:magic_circle",
+      "shape": "ground",
+      "size": "h*1.5",
+      "seconds": "seconds",
+      "follow": true,
+      "color": "color",
+      "params": [
+        0.6
+      ]
+    },
+    {
+      "particle": "minecraft:portal",
+      "count": 60,
+      "spread": "h",
+      "speed": 1.2,
+      "y": "h*0.5"
+    },
+    {
+      "sound": "minecraft:block.beacon.power_select",
+      "volume": 1.0,
+      "pitch": 0.6
+    }
+  ]
+}

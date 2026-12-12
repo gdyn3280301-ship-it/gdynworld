@@ -66,6 +66,10 @@ public final class ControlTargeting {
 
     /** 当前模式的显示名（语言键 effect.<脚本>.<技能>.mode.<id>）。 */
     static Component modeName() {
+        Component ask = SelectionSession.askModeName(currentMode());
+        if (ask != null) {
+            return ask;
+        }
         return Component.translatable("effect." + skillKey + ".mode." + currentMode());
     }
 
@@ -114,6 +118,7 @@ public final class ControlTargeting {
 
     /** 点了一个技能：不用选目标的马上放，要选的进入瞄准。 */
     static void begin(String key, TargetType type, double skillRange, int skillColor, boolean buildings, List<String> skillModes) {
+        SelectionSession.cancel();   // 正在答询问或别的选择树：当取消
         skillKey = key;
         modes = skillModes;
         if (!type.needsAim() && skillModes.size() < 2) {
@@ -218,6 +223,9 @@ public final class ControlTargeting {
         Component name = t != null ? t.displayName() : Component.literal(view.typeId().getPath());
         if (mode == Mode.PATROL) {
             return Component.translatable("gui." + GdynWorld.MOD_ID + ".aim.patrol_building", name);
+        }
+        if (SelectionSession.asking()) {
+            return name;   // 行为树的询问：只显示建筑名
         }
         return Component.translatable("gui." + GdynWorld.MOD_ID + ".aim.skill_building",
                 com.gaodynasty.gdynworld.internal.client.script.ScriptText.skillName(skillKey), name);

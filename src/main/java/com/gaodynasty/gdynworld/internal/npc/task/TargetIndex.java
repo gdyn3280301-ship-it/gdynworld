@@ -48,19 +48,19 @@ public final class TargetIndex {
     // ---- 任务 ↔ 目标 ----
 
     /** 任务登记一个目标（同一个任务可以登记几个）。 */
-    public void addTarget(Task task, Entity target) {
+    public void addTarget(com.gaodynasty.gdynworld.internal.exec.Group task, Entity target) {
         tasksOf.computeIfAbsent(target.getUUID(), k -> new LinkedHashSet<>()).add(task.id);
         targetsOf.computeIfAbsent(task.id, k -> new LinkedHashSet<>()).add(target.getUUID());
     }
 
     /** 任务不再以它为目标（切换目标时）。 */
-    public void removeTarget(Task task, UUID target) {
+    public void removeTarget(com.gaodynasty.gdynworld.internal.exec.Group task, UUID target) {
         remove(tasksOf, target, task.id);
         remove(targetsOf, task.id, target);
     }
 
     /** 任务结束：它登记的目标全撤掉。 */
-    void taskEnded(Task task) {
+    public void groupEnded(com.gaodynasty.gdynworld.internal.exec.Group task) {
         Set<UUID> targets = targetsOf.remove(task.id);
         if (targets != null) {
             for (UUID t : targets) {
@@ -72,7 +72,8 @@ public final class TargetIndex {
     // ---- NPC ↔ 目标 ----
 
     /** 这个 NPC 现在实际锁定了谁（null = 没锁定）。没变就什么都不做，所以每刻报也便宜。返回变了没有。 */
-    public boolean lock(UUID npc, @Nullable Entity target) {
+    public boolean lock(net.minecraft.world.entity.Mob mob, @Nullable Entity target) {
+        UUID npc = mob.getUUID();
         UUID now = target != null ? target.getUUID() : null;
         UUID old = lockOf.get(npc);
         if (java.util.Objects.equals(old, now)) {
@@ -87,17 +88,19 @@ public final class TargetIndex {
             lockOf.put(npc, now);
             lockersOf.computeIfAbsent(now, k -> new LinkedHashSet<>()).add(npc);
         }
+        // 和原版 setTarget 走同一个通知（Targeting.onTargetChanged）：只锁定不 setTarget 的攻击也能收到
+        com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.locked(mob, old, target);
         return true;
     }
 
-    public void unlock(UUID npc) {
-        lock(npc, null);
+    public void unlock(net.minecraft.world.entity.Mob mob) {
+        lock(mob, null);
     }
 
     // ---- 查询 ----
 
     /** 以这个实体为目标的任务（已登记的，不管有没有人真的开始追）。 */
-    public Set<UUID> tasksTargeting(UUID target) {
+    public Set<UUID> groupsTargeting(UUID target) {
         return Collections.unmodifiableSet(tasksOf.getOrDefault(target, Set.of()));
     }
 
@@ -133,7 +136,10 @@ public final class TargetIndex {
                 lockOf.remove(n);
             }
         }
-        unlock(id);
+        UUID own = lockOf.remove(id);   // 它自己走了：不发通知
+        if (own != null) {
+            remove(lockersOf, own, id);
+        }
     }
 
     @SubscribeEvent

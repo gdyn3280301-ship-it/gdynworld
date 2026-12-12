@@ -1,0 +1,23 @@
+package com.gaodynasty.gdynworld.internal.mixin;
+
+import com.gaodynasty.gdynworld.internal.npc.ai.path.SectionSnapshots;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/** 方块变了：作废后台寻路用的那一段区块拷贝（{@link SectionSnapshots}），通知范围包含它的建筑复核完整度。 */
+@Mixin(LevelChunk.class)
+public abstract class LevelChunkMixin {
+    @Inject(method = "setBlockState", at = @At("RETURN"))
+    private void gdynworld$sectionChanged(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> cir) {
+        if (cir.getReturnValue() != null && ((LevelChunk) (Object) this).getLevel() instanceof ServerLevel level) {
+            SectionSnapshots.changed(level, pos);
+            com.gaodynasty.gdynworld.internal.building.BuildingManager.blockChanged(level, pos);   // 建筑完整度按通知复核
+        }
+    }
+}

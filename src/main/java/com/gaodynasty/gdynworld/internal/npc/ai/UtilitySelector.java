@@ -1,7 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.ai;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
 import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 
 import java.util.ArrayList;
@@ -10,9 +9,25 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** 只在选招时评分。已选子节点继续执行，备用分支才会定期重试。 */
+/**
+ * 只在选招时评分。已选子节点继续执行，备用分支才会定期重试。
+ * 防连放：刚用过的招减分，{@code 分数 × (1 - 力度 × 剩余比例)}，在窗口内线性恢复（默认力度 0.5、窗口 100 刻，
+ * {@link #withRepeatPenalty} 改）。招按 {@link Choice#key} 认，没写就按候选函数（同一处写的 lambda 是同一个）。
+ */
 public final class UtilitySelector<C> implements Node {
-    public record Choice(double score, Supplier<Node> action) {}
+    public record Choice(double score, Supplier<Node> action, Object key) {
+        public Choice(double score, Supplier<Node> action) {
+            this(score, action, null);
+        }
+
+        /** 给这一招一个键（同一个键共用防连放的减分；不写按候选函数认）。 */
+        public Choice key(Object k) {
+            return new Choice(score, action, k);
+        }
+    }
+
+    private double penalty = 0.5;
+    private int window = 100;
 
     private final Class<C> contextType;
     private final Function<GdynNpc, C> context;
@@ -59,24 +74,20 @@ public final class UtilitySelector<C> implements Node {
         return new UtilitySelector<>(contextType, context, fallback, retryTicks, hookId, overrides, List.copyOf(next));
     }
 
-    /** 用固定分数加入一个已有任务。任务工厂返回 null 时跳过。 */
-    public UtilitySelector<C> withTask(double score, BiFunction<GdynNpc, C, NpcTask> candidate) {
+    /** 用固定分数加一个现成的子树当候选（比如效果的施法节点）。工厂返回 null 时跳过。 */
+    public UtilitySelector<C> withTask(double score, BiFunction<GdynNpc, C, Node> candidate) {
         return withCandidate((npc, value) -> {
-            NpcTask task = candidate.apply(npc, value);
-            return task == null ? null : new Choice(score, () -> taskNode(task));
+            Node node = candidate.apply(npc, value);
+            return node == null ? null : new Choice(score, () -> node);
         });
     }
 
-    private static Node taskNode(NpcTask task) {
-        return new Node() {
-            @Override public void start(GdynNpc npc) { task.start(npc); }
-            @Override public Status tick(GdynNpc npc) {
-                return !task.tick(npc) ? Status.RUNNING : task.succeeded() ? Status.SUCCESS : Status.FAILURE;
-            }
-            @Override public void stop(GdynNpc npc) { task.stop(npc); }
-            @Override public String phase() { return task.phase(); }
-            @Override public long body() { return task.body(); }
-        };
+    /** 防连放：{@code strength} 0～1（0 = 不减分），{@code ticks} 多久恢复满分。 */
+    public UtilitySelector<C> withRepeatPenalty(double strength, int ticks) {
+        var next = new UtilitySelector<>(contextType, context, fallback, retryTicks, hookId, overrides, candidates);
+        next.penalty = Math.max(0, Math.min(1, strength));
+        next.window = Math.max(1, ticks);
+        return next;
     }
 
     /** 新规则先于已有规则执行。返回节点时立即选中，返回 null 时继续。 */
@@ -105,15 +116,47 @@ public final class UtilitySelector<C> implements Node {
             }
         }
         Choice best = null;
+        Object bestKey = null;
         double score = 0;
+        long now = npc.tickCount;
         for (var candidate : candidates) {
             Choice choice = candidate.apply(npc, value);
-            if (choice != null && choice.score() > score) {
+            if (choice == null || choice.score() <= 0) {
+                continue;
+            }
+            Object key = choice.key() != null ? choice.key() : candidate.getClass();
+            double s = choice.score();
+            if (penalty > 0 && npc.recentPicks.containsKey(key)) {
+                long age = now - npc.recentPicks.getLong(key);
+                if (age >= 0 && age < window) {
+                    s *= 1.0 - penalty * (1.0 - (double) age / window);   // 刚用过：减分，随时间恢复
+                }
+            }
+            if (s > score) {
                 best = choice;
-                score = choice.score();
+                bestKey = key;
+                score = s;
             }
         }
-        return best != null ? best.action().get() : fallback;
+        if (best == null) {
+            return fallback;
+        }
+        npc.recentPicks.put(bestKey, now);
+        if (npc.recentPicks.size() > 32) {
+            npc.recentPicks.object2LongEntrySet().removeIf(e -> now - e.getLongValue() >= window);   // 过期的清掉
+        }
+        return best.action().get();
+    }
+
+    /** 只读查看：现在选中的那个动作（还没选是未展开）。 */
+    @Override
+    public java.util.List<? extends com.gaodynasty.gdynworld.internal.exec.Behavior<GdynNpc>> children() {
+        return active != null ? java.util.List.of(active) : java.util.List.of();
+    }
+
+    @Override
+    public boolean expanded() {
+        return active != null;
     }
 
     @Override
@@ -168,5 +211,15 @@ public final class UtilitySelector<C> implements Node {
     @Override
     public long body() {
         return active != null ? active.body() : 0L;
+    }
+
+    /**
+     * 全程可能用到的：战斗都要走位，按腿算（具体哪招要手由那一招自己在这一刻报）。以前跟着 {@link #body()} 在开始前报 0，
+     * 攻击命令就和谁都不冲突：替换时顶不掉正在做的事，被排到后面等（看着像按了 Shift）。
+     */
+    @Override
+    public long fullBody() {
+        return active != null ? active.fullBody() | com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit()
+                : com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit();
     }
 }

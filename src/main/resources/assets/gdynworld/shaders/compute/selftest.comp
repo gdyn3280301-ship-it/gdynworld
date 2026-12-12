@@ -1,0 +1,18 @@
+#version 430
+// 自测核：每一份独立地做 Params.y 次三角函数迭代。Params.x = 份数。
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer In { float vin[]; };
+layout(std430, binding = 1) writeonly buffer Out { float vout[]; };
+layout(location = 0) uniform ivec4 Params;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(Params.x)) {
+        return;
+    }
+    float v = vin[i];
+    for (int k = 0; k < Params.y; k++) {
+        v = sin(v) * 0.999 + cos(v * 0.5) * 0.5;
+    }
+    vout[i] = v;
+}

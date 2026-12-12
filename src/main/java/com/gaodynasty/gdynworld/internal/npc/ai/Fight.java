@@ -22,14 +22,11 @@ public final class Fight {
     }
 
     /** 谁算敌人。TODO:派系一旦存在派系就攻击关系。 */
-    public static boolean isEnemy(GdynNpc npc, Entity e) {
-        if (!(e instanceof LivingEntity living) || !living.isAlive() || e instanceof Player) {
-            return false;
+    public static boolean isEnemy(Entity self, Entity e) {
+        if (self.level().isClientSide) {   // 客户端（瞄准提示）：NPC 之间按同步的阵营
+            return e instanceof GdynNpc other && self instanceof GdynNpc npc && hostile(npc, other);
         }
-        if (e instanceof GdynNpc other) {
-            return hostile(npc, other);
-        }
-        return isHostileKind(e);
+        return com.gaodynasty.gdynworld.api.script.Sides.enemy(self, e);   // NPC、玩家、原版和模组生物同一套
     }
 
     /**
@@ -48,7 +45,7 @@ public final class Fight {
 
     /** 两个 NPC 两方的关系（服务端）。 */
     public static com.gaodynasty.gdynworld.api.script.Relation relation(GdynNpc a, GdynNpc b) {
-        return com.gaodynasty.gdynworld.internal.faction.Factions.get(a.getServer()).relation(a.ownerKey(), b.ownerKey());
+        return com.gaodynasty.gdynworld.api.script.Sides.relation(a, b);
     }
 
     /** 原版的敌对生物，史莱姆和岩浆怪暂时不算（它们满地乱跳，NPC 会一直追着跑）。 */

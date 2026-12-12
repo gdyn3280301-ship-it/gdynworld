@@ -1,0 +1,137 @@
+package com.gaodynasty.lordera.creation.client;
+
+import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.lordera.creation.CreationExpansion;
+import com.lowdragmc.lowdraglib2.configurator.IConfigurable;
+import com.lowdragmc.lowdraglib2.configurator.ui.StringConfigurator;
+import com.lowdragmc.lowdraglib2.editor.ui.Editor;
+import com.lowdragmc.lowdraglib2.editor.ui.EditorWindow;
+import com.lowdragmc.lowdraglib2.editor.ui.SplittableWindow;
+import com.lowdragmc.lowdraglib2.editor.ui.View;
+import com.lowdragmc.lowdraglib2.gui.ui.UIElement;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.Button;
+import com.lowdragmc.lowdraglib2.gui.ui.elements.Label;
+import com.lowdragmc.lowdraglib2.gui.ui.event.UIEvents;
+import com.lowdragmc.lowdraglib2.gui.ui.styletemplate.Sprites;
+import dev.vfyjxf.taffy.style.FlexDirection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
+
+final class CreationWorkbench extends Editor {
+    private static final String PREFIX = "gui.lordera_creation.workbench.";
+    private static final ResourceLocation WINDOW_ID =
+            ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "workbench");
+
+    private static final ResourceLocation NPC_WINDOW_ID =
+            ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "npc_editor");
+    private final NpcStatsView stats;
+
+    private final String defaultTitle = text("sample_title").getString();
+    private final String defaultButton = text("sample_button").getString();
+    private final Label previewTitle = new Label();
+    private final Label previewResult = new Label();
+    private final Button previewButton = new Button().setOnClick(event -> previewResult.setValue(text("preview_clicked")));
+    private String panelTitle = defaultTitle;
+    private String buttonText = defaultButton;
+    private boolean primaryInspector;
+    private final NpcTreeView treeView = new NpcTreeView(inspectorView, () -> primaryInspector = false, () -> primaryInspector);
+
+    private CreationWorkbench(boolean npcMode) {
+        removeUnusedPane(leftWindow);
+        removeUnusedPane(bottomWindow);
+
+        inspectorView.setCanRemove(false);
+        stats = npcMode ? new NpcStatsView() : null;
+        if (stats != null) {
+            placeView(stats, () -> centerWindow.getLeftTop());
+            placeView(treeView, () -> centerWindow.getLeftTop());
+            stats.addEventListener(UIEvents.TICK, event -> {
+                var container = stats.getViewContainer();
+                if (!primaryInspector && container != null && container.isViewSelected(stats)
+                        && !container.isViewSelected(treeView)) {
+                    primaryInspector = true;
+                    stats.showInspector(inspectorView);
+                }
+            });
+            return;
+        }
+
+        var sample = new UIElement()
+                .layout(layout -> layout.width(150).paddingAll(8).gapAll(6).flexDirection(FlexDirection.COLUMN))
+                .style(style -> style.background(Sprites.BORDER))
+                .addChildren(previewTitle, previewButton, previewResult);
+        var reset = new Button().setText(text("reset")).setOnClick(event -> reset());
+        reset.layout(layout -> layout.width(56));
+        var preview = new View(PREFIX + "preview");
+        preview.setCanRemove(false);
+        preview.layout(layout -> layout.paddingAll(10).gapAll(8).flexDirection(FlexDirection.COLUMN));
+        preview.addEventListener(UIEvents.TICK, event -> {
+            var container = preview.getViewContainer();
+            if (!primaryInspector && container != null && container.isViewSelected(preview)) {
+                showPreviewProperties();
+            }
+        });
+        preview.addChildren(sample, reset);
+        placeView(preview, () -> centerWindow.getLeftTop());
+        placeView(treeView, () -> centerWindow.getLeftTop());
+
+        reset();
+    }
+
+    static void open(@Nullable GdynNpc npc) {
+        var window = EditorWindow.open(npc == null ? WINDOW_ID : NPC_WINDOW_ID, () -> new CreationWorkbench(npc != null));
+        if (window.getCurrentEditor() instanceof CreationWorkbench workbench) {
+            workbench.treeView.inspectNpc(npc);
+            if (npc != null && workbench.stats != null) workbench.stats.inspectNpc(npc);
+        }
+        window.hostAsScreen();
+    }
+
+    @Override
+    protected Editor createNewEditorInstance() {
+        return new CreationWorkbench(stats != null);
+    }
+
+    @Override
+    public Component getTitle() {
+        return text("title");
+    }
+
+    @Override
+    protected void onPrepareHistoryView() {}
+
+    @Override
+    protected void onPrepareResourceView() {}
+
+    private static void removeUnusedPane(SplittableWindow pane) {
+        pane.setDisplay(false);
+        pane.getParentWindow().removeSplitWindow(pane);
+    }
+
+    private void reset() {
+        panelTitle = defaultTitle;
+        buttonText = defaultButton;
+        previewTitle.setValue(Component.literal(panelTitle));
+        previewButton.setText(Component.literal(buttonText));
+        previewResult.setValue(text("preview_idle"));
+        showPreviewProperties();
+    }
+
+    private void showPreviewProperties() {
+        primaryInspector = true;
+        inspectorView.inspect(IConfigurable.create(group -> group.addConfigurators(
+                new StringConfigurator(PREFIX + "title_field", () -> panelTitle, value -> {
+                    panelTitle = value;
+                    previewTitle.setValue(Component.literal(value));
+                }, defaultTitle, false).setTextValidator(value -> value.length() <= 28),
+                new StringConfigurator(PREFIX + "button_field", () -> buttonText, value -> {
+                    buttonText = value;
+                    previewButton.setText(Component.literal(value));
+                }, defaultButton, false).setTextValidator(value -> value.length() <= 18))));
+    }
+
+    private static Component text(String key) {
+        return Component.translatable(PREFIX + key);
+    }
+}

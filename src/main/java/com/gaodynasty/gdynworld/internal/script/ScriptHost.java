@@ -14,7 +14,7 @@ import java.util.List;
  * 保存一个 NPC 或一座建筑的脚本实例和技能。每个回调只索引重写了该方法的挂载实例，空数组无需遍历。
  */
 final class ScriptHost {
-    static final int HOOKS = 12;
+    static final int HOOKS = 18;
     private static final Attached[] NONE = new Attached[0];
 
     /** 一份挂载：类型、这一代的脚本对象、存档里的挂载实例（ID、参数、状态）。 */
@@ -25,31 +25,27 @@ final class ScriptHost {
         final String key;
         final Attached from;
         final Skill<Object> skill;
-        /** 技能在脚本里的 ID（方法名或类名）。 */
+        /** 技能在脚本里的 ID（类名）。 */
         String defId = "";
         /** 可手动点击的被动技能。 */
         boolean manual;
         /** 完整的选择树（{@code Skill.tree()}：脚本写的加上注解生成的），挂载时建一次。谁能放、目标条件都从这里读。 */
         com.gaodynasty.gdynworld.api.script.SelectionSpec spec = com.gaodynasty.gdynworld.api.script.SelectionSpec.root();
-        /** 自动触发时返回的任务有多急（{@code @Effect(urgency)}）。 */
-        int urgency = com.gaodynasty.gdynworld.api.script.Urgency.NORMAL.priority;
         /** 听令时也自动触发（{@code @Effect(whileObeying)}）。 */
         boolean whileObeying;
         /** 显示在技能栏里（{@code @Effect(button)}）。 */
         boolean button = true;
-        /** 允许自动施放（{@code @Effect(auto)}）。 */
-        boolean auto;
         /** 技能类型标签。 */
         String[] tags = new String[0];
         /** 交互：菜单里的顺序、排在前面（默认右键）。 */
         int order;
         boolean isDefault;
-        /** 当前由效用 AI 提交、尚未结束的施法任务。 */
-        @Nullable CastTask automaticTask;
         /** 被动技能下一次自动触发的游戏时间（按钮上显示倒计时）。 */
         long nextFire;
 
         boolean broken;
+        /** 放出来、还没结束的行为树有几棵（玩家技能在途时不能再放，免得读条期间连按排好几次）。 */
+        int inFlight;
 
         SkillEntry(String key, Attached from, Skill<Object> skill) {
             this.key = key;
@@ -88,7 +84,7 @@ final class ScriptHost {
                     int slot = Patches.slot(d.key());
                     max = Math.max(max, slot);
                     (d.op() == Hooks.Op.REMOVE ? removes : sites).computeIfAbsent(slot, k -> new java.util.ArrayList<>())
-                            .add(new Hooks.Link(d, a.script(), a.type().kind.ordinal(), Hooks.originRank(a.type().origin), order));
+                            .add(new Hooks.Link(d, a.script(), Hooks.kindRank(a.type().kind), Hooks.originRank(a.type().origin), order));
                 }
             }
         }
@@ -157,61 +153,5 @@ final class ScriptHost {
             }
         }
         return null;
-    }
-
-    /** 方法形式的技能，调用脚本的 @Effect 方法及其 when 条件方法。 */
-    static final class MethodSkill extends Skill<Object> {
-        private final Object script;
-        private final Method method;
-        @Nullable
-        private final Method when;
-        MethodSkill(Object script, Method method, @Nullable Method when) {
-            this.script = script;
-            this.method = method;
-            this.when = when;
-        }
-
-        /** 方法形式的 where 规则在脚本对象上。 */
-        Object script() {
-            return script;
-        }
-
-        /** 方法形式就是每个执行者做的事：{@code (SkillTarget)}，返回 void（马上生效）或任务（做一会儿）。 */
-        @Override
-        @Nullable
-        public com.gaodynasty.gdynworld.internal.npc.task.NpcTask task(com.gaodynasty.gdynworld.api.script.SkillTarget target) {
-            Object r = invoke(target);
-            return r instanceof com.gaodynasty.gdynworld.internal.npc.task.NpcTask t ? t : null;
-        }
-
-        private Object invoke(com.gaodynasty.gdynworld.api.script.SkillTarget target) {
-            try {
-                return method.invoke(script, target);
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                throw rethrow(e.getCause());
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
-        }
-
-        @Override
-        public com.gaodynasty.gdynworld.api.script.SelectionSpec selection() {
-            return when == null ? super.selection() : super.selection().ownerCheck(this::checkOwner);
-        }
-
-        private com.gaodynasty.gdynworld.api.script.Usable checkOwner(Object owner) {
-            try {
-                Object r = when.invoke(script, owner);
-                return r instanceof com.gaodynasty.gdynworld.api.script.Usable u ? u : com.gaodynasty.gdynworld.api.script.Usable.READY;
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                throw rethrow(e.getCause());
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
-        }
-
-        private static RuntimeException rethrow(Throwable t) {
-            return t instanceof RuntimeException r ? r : new RuntimeException(t);
-        }
     }
 }

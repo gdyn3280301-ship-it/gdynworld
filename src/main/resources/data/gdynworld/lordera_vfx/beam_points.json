@@ -1,0 +1,24 @@
+{
+  "layers": [
+    {
+      "beam": "gdynworld:energy_beam",
+      "from": "from",
+      "to": "to",
+      "width": 0.5,
+      "seconds": "seconds",
+      "color": "color"
+    },
+    {
+      "shader": "gdynworld:glow",
+      "at": "to",
+      "shape": "billboard",
+      "size": 1.5,
+      "seconds": "seconds",
+      "y": 0.3,
+      "color": "color",
+      "params": [
+        4
+      ]
+    }
+  ]
+}

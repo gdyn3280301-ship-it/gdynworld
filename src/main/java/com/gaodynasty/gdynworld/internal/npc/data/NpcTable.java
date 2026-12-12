@@ -59,6 +59,28 @@ public final class NpcTable {
     private static AttributeMap[] attrs = new AttributeMap[0];
     @Nullable
     private static UUID[] home = new UUID[0];
+    /** 名字（原版自定义名；在场时实体是权威，这里是镜像；室内、未加载时就靠它）。 */
+    @Nullable
+    private static net.minecraft.network.chat.Component[] name = new net.minecraft.network.chat.Component[0];
+    /** 标签（按 ID 升序的整数数组；空 = {@link #NO_TAGS}）。 */
+    private static int[][] tags = new int[0][];
+    private static final int[] NO_TAGS = new int[0];
+    /** 标签 ID ↔ 名字；标签 → 带这个标签的 NPC（反查）。 */
+    private static final Object2IntOpenHashMap<String> TAG_ID = new Object2IntOpenHashMap<>();
+    private static final List<String> TAG_NAME = new ArrayList<>();
+    private static final List<java.util.Set<UUID>> TAGGED = new ArrayList<>();
+    public static final String TAGS_KEY = "lordera:tags";
+    /** 召唤者（小弟才有）、到期的游戏刻（0 = 不限）、召唤者没了是否跟着消失。 */
+    @Nullable
+    private static UUID[] summoner = new UUID[0];
+    private static long[] expire = new long[0];
+    private static boolean[] bound = new boolean[0];
+    /** 召唤者 → 小弟（反查）。 */
+    private static final Map<UUID, java.util.Set<UUID>> MINIONS = new HashMap<>();
+    /** 到期队列（按到期刻），每刻只看队首。 */
+    private static final java.util.PriorityQueue<Expiry> EXPIRING = new java.util.PriorityQueue<>(java.util.Comparator.comparingLong(Expiry::at));
+    private record Expiry(long at, UUID id) {}
+    public static final String SUMMON_KEY = "lordera:summon";
     /** 不认识的存档列，原样保留。 */
     private static CompoundTag[] unknown = new CompoundTag[0];
     /** 每行哪些要同步的列变了。 */
@@ -70,6 +92,7 @@ public final class NpcTable {
 
     static {
         ROW_OF.defaultReturnValue(-1);
+        TAG_ID.defaultReturnValue(-1);
     }
 
     private NpcTable() {}
@@ -185,6 +208,11 @@ public final class NpcTable {
         health[r] = 0;
         attrs[r] = null;
         home[r] = null;
+        name[r] = null;
+        tags[r] = NO_TAGS;
+        summoner[r] = null;
+        expire[r] = 0;
+        bound[r] = false;
         unknown[r] = new CompoundTag();
         dirty[r] = new BitSet();
         for (Column c : COLUMNS) {
@@ -205,6 +233,11 @@ public final class NpcTable {
         health = Arrays.copyOf(health, cap);
         attrs = Arrays.copyOf(attrs, cap);
         home = Arrays.copyOf(home, cap);
+        name = Arrays.copyOf(name, cap);
+        tags = Arrays.copyOf(tags, cap);
+        summoner = Arrays.copyOf(summoner, cap);
+        expire = Arrays.copyOf(expire, cap);
+        bound = Arrays.copyOf(bound, cap);
         unknown = Arrays.copyOf(unknown, cap);
         dirty = Arrays.copyOf(dirty, cap);
         for (Column c : COLUMNS) {
@@ -222,6 +255,19 @@ public final class NpcTable {
         alive[r] = false;
         entity[r] = null;
         attrs[r] = null;
+        for (int t : tags[r]) {
+            TAGGED.get(t).remove(id);
+        }
+        tags[r] = NO_TAGS;
+        name[r] = null;
+        if (summoner[r] != null) {
+            var set = MINIONS.get(summoner[r]);
+            if (set != null && set.remove(id) && set.isEmpty()) {
+                MINIONS.remove(summoner[r]);
+            }
+            summoner[r] = null;
+        }
+        expire[r] = 0;
         DIRTY_ROWS.clear(r);
         FREE.add(r);
     }
@@ -237,6 +283,7 @@ public final class NpcTable {
         int r = row(npc);
         entity[r] = npc;
         home[r] = null;
+        com.gaodynasty.gdynworld.internal.economy.Logistics.touch(npc);   // 进世界（新生成、读档、出屋）
         if (existed) {
             if (attrs[r] != null && attrs[r] != npc.getAttributes()) {
                 npc.getAttributes().assignAllValues(attrs[r]);
@@ -244,8 +291,27 @@ public final class NpcTable {
             if (health[r] > 0) {
                 npc.setHealth(health[r]);
             }
-        } else if (saved != null) {
-            loadColumns(r, saved);
+            if (!java.util.Objects.equals(name[r], npc.getCustomName())) {
+                npc.setCustomName(name[r]);   // 行是权威（室内改过名）
+            }
+        } else {
+            if (saved != null) {
+                loadColumns(r, saved);
+            }
+            name[r] = npc.getCustomName();
+        }
+        npc.syncTags(tagString(r));
+        if (expire[r] != 0 && expire[r] <= npc.level().getGameTime() && npc.level() instanceof net.minecraft.server.level.ServerLevel) {
+            UUID id = npc.getUUID();
+            net.minecraft.server.MinecraftServer srv = npc.getServer();
+            if (srv != null) {
+                srv.execute(() -> {   // 到期了才出来：下一刻消失
+                    int row = rowOf(id);
+                    if (row >= 0) {
+                        dismiss(row);
+                    }
+                });
+            }
         }
         attrs[r] = npc.getAttributes();
         health[r] = npc.getHealth();
@@ -281,7 +347,7 @@ public final class NpcTable {
     }
 
     /** 服务器启动后，建筑里的住户也建好行（没有实体），室内也能按列算。 */
-    public static void ensureResident(CompoundTag tag, UUID building, ResourceKey<Level> dimension, double cx, double cy, double cz) {
+    public static void ensureResident(CompoundTag tag, @Nullable UUID building, ResourceKey<Level> dimension, double cx, double cy, double cz) {
         if (!tag.hasUUID("UUID")) {
             return;
         }
@@ -291,6 +357,7 @@ public final class NpcTable {
             r = create(id);
             loadColumns(r, tag.getCompound(SAVE_KEY));
             health[r] = tag.getFloat("Health");
+            name[r] = readName(tag);
             AttributeMap map = new AttributeMap(GdynNpc.createAttributes().build());
             map.load(tag.getList("attributes", Tag.TAG_COMPOUND));
             attrs[r] = map;
@@ -313,8 +380,222 @@ public final class NpcTable {
         }
         tag.put(SAVE_KEY, saveColumns(r));
         tag.putFloat("Health", health[r]);
+        writeName(tag, name[r]);
         if (attrs[r] != null) {
             tag.put("attributes", attrs[r].save());
+        }
+    }
+
+    // ---- 名字 ----
+
+    @Nullable
+    public static net.minecraft.network.chat.Component name(int row) {
+        return name[row];
+    }
+
+    /** 改名：在场就走原版 {@code setCustomName}（它再回调 {@link #nameChanged}），不在场只改行。 */
+    public static void setName(int row, @Nullable net.minecraft.network.chat.Component value) {
+        name[row] = value;
+        GdynNpc e = entity[row];
+        if (e != null && !java.util.Objects.equals(e.getCustomName(), value)) {
+            e.setCustomName(value);
+        }
+    }
+
+    /** 实体的原版自定义名变了（命名牌、命令、脚本都走这里）。 */
+    public static void nameChanged(GdynNpc npc) {
+        int r = rowOf(npc.getUUID());
+        if (r >= 0 && entity[r] == npc) {
+            name[r] = npc.getCustomName();
+        }
+    }
+
+    @Nullable
+    private static net.minecraft.network.chat.Component readName(CompoundTag tag) {
+        if (!tag.contains("CustomName", Tag.TAG_STRING)) {
+            return null;
+        }
+        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+        try {
+            return net.minecraft.network.chat.Component.Serializer.fromJson(tag.getString("CustomName"),
+                    server != null ? server.registryAccess() : net.minecraft.core.RegistryAccess.EMPTY);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void writeName(CompoundTag tag, @Nullable net.minecraft.network.chat.Component value) {
+        if (value == null) {
+            tag.remove("CustomName");
+            return;
+        }
+        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+        tag.putString("CustomName", net.minecraft.network.chat.Component.Serializer.toJson(value,
+                server != null ? server.registryAccess() : net.minecraft.core.RegistryAccess.EMPTY));
+    }
+
+    // ---- 标签 ----
+
+    /** 标签名 → ID（第一次见到时登记）。 */
+    public static int tagId(String tag) {
+        int id = TAG_ID.getInt(tag);
+        if (id < 0) {
+            id = TAG_NAME.size();
+            TAG_ID.put(tag, id);
+            TAG_NAME.add(tag);
+            TAGGED.add(new java.util.LinkedHashSet<>());
+        }
+        return id;
+    }
+
+    public static boolean hasTag(int row, String tag) {
+        int id = TAG_ID.getInt(tag);
+        return id >= 0 && Arrays.binarySearch(tags[row], id) >= 0;
+    }
+
+    public static boolean addTag(int row, String tag) {
+        int id = tagId(tag);
+        int[] cur = tags[row];
+        int at = Arrays.binarySearch(cur, id);
+        if (at >= 0) {
+            return false;
+        }
+        int ins = -at - 1;
+        int[] next = new int[cur.length + 1];
+        System.arraycopy(cur, 0, next, 0, ins);
+        next[ins] = id;
+        System.arraycopy(cur, ins, next, ins + 1, cur.length - ins);
+        tags[row] = next;
+        TAGGED.get(id).add(uuid[row]);
+        tagsChanged(row);
+        return true;
+    }
+
+    public static boolean removeTag(int row, String tag) {
+        int id = TAG_ID.getInt(tag);
+        int[] cur = tags[row];
+        int at = id < 0 ? -1 : Arrays.binarySearch(cur, id);
+        if (at < 0) {
+            return false;
+        }
+        int[] next = cur.length == 1 ? NO_TAGS : new int[cur.length - 1];
+        System.arraycopy(cur, 0, next, 0, at);
+        System.arraycopy(cur, at + 1, next, at, cur.length - at - 1);
+        tags[row] = next;
+        TAGGED.get(id).remove(uuid[row]);
+        tagsChanged(row);
+        return true;
+    }
+
+    public static List<String> tags(int row) {
+        List<String> out = new ArrayList<>(tags[row].length);
+        for (int t : tags[row]) {
+            out.add(TAG_NAME.get(t));
+        }
+        return out;
+    }
+
+    /** 带这个标签的 NPC（反查，只读；在场、室内、未加载都在）。 */
+    public static java.util.Set<UUID> tagged(String tag) {
+        int id = TAG_ID.getInt(tag);
+        return id < 0 ? java.util.Set.of() : java.util.Collections.unmodifiableSet(TAGGED.get(id));
+    }
+
+    private static String tagString(int row) {
+        return String.join(",", tags(row));
+    }
+
+    private static void tagsChanged(int row) {
+        GdynNpc e = entity[row];
+        if (e != null) {
+            e.syncTags(tagString(row));
+        }
+    }
+
+    // ---- 召唤 ----
+
+    /** 记下召唤关系和到期刻（{@code until} 是游戏刻，0 = 不限）。 */
+    public static void setSummon(int row, @Nullable UUID by, long until, boolean boundToSummoner) {
+        UUID id = uuid[row];
+        if (summoner[row] != null && !summoner[row].equals(by)) {
+            var set = MINIONS.get(summoner[row]);
+            if (set != null && set.remove(id) && set.isEmpty()) {
+                MINIONS.remove(summoner[row]);
+            }
+        }
+        summoner[row] = by;
+        bound[row] = boundToSummoner;
+        if (by != null) {
+            MINIONS.computeIfAbsent(by, k -> new java.util.LinkedHashSet<>()).add(id);
+        }
+        expire[row] = until;
+        if (until > 0) {
+            EXPIRING.add(new Expiry(until, id));
+        }
+    }
+
+    @Nullable
+    public static UUID summoner(int row) {
+        return summoner[row];
+    }
+
+    public static long expireAt(int row) {
+        return expire[row];
+    }
+
+    /** 这个召唤者的小弟（只读）。 */
+    public static java.util.Set<UUID> minions(UUID by) {
+        var set = MINIONS.get(by);
+        return set == null ? java.util.Set.of() : java.util.Collections.unmodifiableSet(set);
+    }
+
+    /** 召唤者没了：绑定的小弟跟着消失。 */
+    public static void summonerGone(UUID by) {
+        var set = MINIONS.get(by);
+        if (set == null) {
+            return;
+        }
+        for (UUID m : List.copyOf(set)) {
+            int r = rowOf(m);
+            if (r >= 0 && bound[r]) {
+                dismiss(r);
+            }
+        }
+    }
+
+    /** 让一个 NPC 消失（不算死亡，不掉落、不进墓档）：在场的移除实体，数据行删掉。室内的等出来时再消失。 */
+    public static void dismiss(int row) {
+        GdynNpc e = entity[row];
+        if (e != null) {
+            UUID id = uuid[row];
+            if (e.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+                sl.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, e.getX(), e.getY() + e.getBbHeight() / 2, e.getZ(),
+                        12, e.getBbWidth() / 2, e.getBbHeight() / 3, e.getBbWidth() / 2, 0.02);
+            }
+            e.discard();
+            remove(id);
+            summonerGone(id);
+        } else if (home[row] == null) {
+            com.gaodynasty.gdynworld.api.script.NpcSpawn.dropVirtual(uuid[row]);
+        } else {
+            expire[row] = 1;   // 住在屋里：出来就消失
+        }
+    }
+
+    private static void tickExpiry(long now) {
+        while (!EXPIRING.isEmpty() && EXPIRING.peek().at() <= now) {
+            Expiry x = EXPIRING.poll();
+            int r = rowOf(x.id());
+            if (r >= 0 && expire[r] == x.at()) {   // 续期过的旧记录跳过
+                dismiss(r);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    static void onDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
+        if (!event.getEntity().level().isClientSide) {
+            summonerGone(event.getEntity().getUUID());
         }
     }
 
@@ -324,6 +605,22 @@ public final class NpcTable {
 
     public static CompoundTag saveColumns(int r) {
         CompoundTag out = unknown[r].copy();
+        if (tags[r].length > 0) {
+            net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+            for (int t : tags[r]) {
+                list.add(net.minecraft.nbt.StringTag.valueOf(TAG_NAME.get(t)));
+            }
+            out.put(TAGS_KEY, list);
+        }
+        if (summoner[r] != null || expire[r] != 0) {
+            CompoundTag s = new CompoundTag();
+            if (summoner[r] != null) {
+                s.putUUID("By", summoner[r]);
+            }
+            s.putLong("Until", expire[r]);
+            s.putBoolean("Bound", bound[r]);
+            out.put(SUMMON_KEY, s);
+        }
         for (Column c : COLUMNS) {
             if (c.spec.isPersistent()) {
                 Tag t = c.save(r);
@@ -338,6 +635,18 @@ public final class NpcTable {
     private static void loadColumns(int r, CompoundTag tag) {
         CompoundTag rest = new CompoundTag();
         for (String key : tag.getAllKeys()) {
+            if (key.equals(TAGS_KEY)) {
+                net.minecraft.nbt.ListTag list = tag.getList(key, Tag.TAG_STRING);
+                for (int i = 0; i < list.size(); i++) {
+                    addTag(r, list.getString(i));
+                }
+                continue;
+            }
+            if (key.equals(SUMMON_KEY)) {
+                CompoundTag s = tag.getCompound(key);
+                setSummon(r, s.hasUUID("By") ? s.getUUID("By") : null, s.getLong("Until"), s.getBoolean("Bound"));
+                continue;
+            }
             Column c = BY_ID.get(key);
             if (c != null) {
                 c.load(r, tag.get(key));
@@ -352,6 +661,10 @@ public final class NpcTable {
 
     /** 列变了（Column 调）。 */
     public static void changed(Column c, int row) {
+        GdynNpc e = row < entity.length ? entity[row] : null;
+        if (e != null) {
+            com.gaodynasty.gdynworld.internal.economy.Logistics.touch(e);   // 数据列变了：这个 NPC 的需求可能变了
+        }
         if (c.spec.isSynced() && row < dirty.length && dirty[row] != null) {
             dirty[row].set(c.index);
             DIRTY_ROWS.set(row);
@@ -360,6 +673,7 @@ public final class NpcTable {
 
     @SubscribeEvent
     static void onServerTick(ServerTickEvent.Post event) {
+        tickExpiry(event.getServer().overworld().getGameTime());
         // 坐标、生命值从实体抄过来
         for (int r = 0; r < size; r++) {
             GdynNpc e = entity[r];
@@ -432,6 +746,11 @@ public final class NpcTable {
         }
         size = 0;
         DIRTY_ROWS.clear();
+        for (var set : TAGGED) {
+            set.clear();
+        }
+        MINIONS.clear();
+        EXPIRING.clear();
     }
 
 }

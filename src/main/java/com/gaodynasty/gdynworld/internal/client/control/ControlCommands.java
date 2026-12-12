@@ -175,9 +175,17 @@ public final class ControlCommands {
 
     /** 住户离屋：调建筑的离屋技能（core:BuildingBasics.Leave，可以被脚本改写）。{@code resident} &lt; 0 = 全部出来。 */
     static void leave(UUID building, int resident) {
+        leave(building, resident, false);
+    }
+
+    /** {@code swap}：出来以后回去换到下一个职位（右键住户头像）。 */
+    static void leave(UUID building, int resident, boolean swap) {
         var args = new net.minecraft.nbt.CompoundTag();
         if (resident >= 0) {
             value(args, "resident", Integer.toString(resident));
+        }
+        if (swap) {
+            value(args, "swap", "1");
         }
         sendOrder(new com.gaodynasty.gdynworld.internal.script.ScriptNet.SubmitPayload("BuildingBasics.Leave", List.of(), List.of(building), args));
     }
@@ -345,7 +353,21 @@ public final class ControlCommands {
         }
     }
 
+    /** 给选中的原版生物下令（服务端按阵营或 OP 复核）。Shift 排到后面。 */
+    static void mobOrder(com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.Kind kind, Vec3 pos, int target) {
+        List<Integer> ids = ControlSelection.mobIds();
+        if (!ids.isEmpty()) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.gaodynasty.gdynworld.internal.mob.MobOrderPayload(kind,
+                    ids.size() > NpcCommandPayload.MAX_NPCS ? ids.subList(0, NpcCommandPayload.MAX_NPCS) : ids, pos, target,
+                    net.minecraft.client.gui.screens.Screen.hasShiftDown()));
+        }
+    }
+
     static void stop() {
+        if (ControlSelection.hasMobs()) {
+            mobOrder(com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.Kind.STOP, Vec3.ZERO, -1);
+            return;
+        }
         List<Integer> ids = selectionIds();
         if (!ids.isEmpty()) {
             sendOrder(new NpcCommandPayload(NpcCommandPayload.Kind.STOP, ids, Vec3.ZERO));

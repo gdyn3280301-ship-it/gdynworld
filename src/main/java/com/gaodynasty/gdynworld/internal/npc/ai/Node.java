@@ -1,35 +1,123 @@
 package com.gaodynasty.gdynworld.internal.npc.ai;
 
+import com.gaodynasty.gdynworld.internal.exec.Behavior;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
+import net.minecraft.core.BlockPos;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * NPC 行为的一个步骤，也就是行为树节点。节点每个游戏刻运行一小步，未结束时返回 {@link Status#RUNNING}，
- * 完成后返回 {@link Status#SUCCESS succeeded} 或 {@link Status#FAILURE failed}。复杂行为通过 {@link Nodes} 组合多个节点。
+ * NPC 的行为树节点（{@code Behavior<GdynNpc>}）。同一个节点定义既能单独下令（放在执行器根下就是任务栏里的一项），
+ * 也能当别的子树里的一步（攻击里的「接近」）。组合用 {@link Nodes}（NPC 专用的移动、战斗在 {@link Moves} / {@link Fight}），
+ * 通用的组合在 {@link com.gaodynasty.gdynworld.internal.exec.Behaviors}。
  * <p>
- * 每个节点都可以说它正在做什么 ({@link #phase()}, a 语言键);一个组合报告正在运行的孩子的阶段，因此 UI显示 e.g. "攻击 ›接近".
+ * 每个节点都可以说它正在做什么（{@link #phase()}，语言键）；组合报正在跑的子节点的阶段，界面显示「攻击 › 接近」。
  */
-public interface Node {
-    enum Status { RUNNING, SUCCESS, FAILURE }
+public interface Node extends Behavior<GdynNpc> {
+    /** 通用节点当 NPC 节点用（已经是 NPC 节点就原样返回）。 */
+    static Node of(Behavior<GdynNpc> b) {
+        if (b instanceof Node n) {
+            return n;
+        }
+        return new Node() {
+            @Override
+            public void start(GdynNpc npc) {
+                b.start(npc);
+            }
 
-    /** 在第一个 tick之前调用 (并且每次重启节点时再次调用). */
-    default void start(GdynNpc npc) {}
+            @Override
+            public Status tick(GdynNpc npc) {
+                return b.tick(npc);
+            }
 
-    Status tick(GdynNpc npc);
+            @Override
+            public void stop(GdynNpc npc) {
+                b.stop(npc);
+            }
 
-    /** 在节点完成或被打断时调用。 */
-    default void stop(GdynNpc npc) {}
+            @Override
+            public String phase() {
+                return b.phase();
+            }
 
-    /** 朗的关键正在发生的事情(最深的跑步), 或""无所作为。 */
-    String phase();
+            @Override
+            public long body() {
+                return b.body();
+            }
 
-    /** 没声明：沿用外层（任务）的身体部位。 */
-    long INHERIT = -1L;
+            @Override
+            public long fullBody() {
+                return b.fullBody();
+            }
 
-    /**
-     * 这一刻要占的身体部位（{@link com.gaodynasty.gdynworld.api.script.BodyParts} 掩码）。组合节点报当前在跑的子节点的；
-     * 走路、接近占腿，挖、放方块占手。阶段变了（比如走着走着要清路）由仲裁先放掉旧的再统一申请新的。
-     */
-    default long body() {
-        return INHERIT;
+            @Override
+            public void resumed(GdynNpc npc) {
+                b.resumed(npc);
+            }
+
+            @Override
+            @Nullable
+            public BlockPos displayTarget() {
+                return b.displayTarget();
+            }
+
+            @Override
+            @Nullable
+            public NpcActivity activity() {
+                return b.activity();
+            }
+
+            @Override
+            @Nullable
+            public String failReason() {
+                return b.failReason();
+            }
+
+            @Override
+            public long plannedBody(GdynNpc npc) {
+                return b.plannedBody(npc);
+            }
+
+            @Override
+            public String label() {
+                return b.label();
+            }
+
+            @Override
+            public int color() {
+                return b.color();
+            }
+
+            @Override
+            public boolean endless() {
+                return b.endless();
+            }
+
+            @Override
+            public java.util.List<? extends com.gaodynasty.gdynworld.internal.exec.Behavior<GdynNpc>> children() {
+                return b.children();
+            }
+
+            @Override
+            public String kind() {
+                return b.kind();
+            }
+
+            @Override
+            @Nullable
+            public String nodeId() {
+                return b.nodeId();
+            }
+
+            @Override
+            public boolean expanded() {
+                return b.expanded();
+            }
+
+            @Override
+            public java.util.Map<String, Object> params() {
+                return b.params();
+            }
+        };
     }
 }

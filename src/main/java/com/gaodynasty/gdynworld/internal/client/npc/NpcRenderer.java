@@ -40,6 +40,7 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
                 new HumanoidArmorModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR)),
                 new HumanoidArmorModel<>(context.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR)),
                 context.getModelManager()));
+        addLayer(new NpcCapeLayer(this));
         // 所有装备层包一层：LOD 1 以上不画
         List<RenderLayer<GdynNpc, NpcModel>> all = new ArrayList<>(layers);
         layers.clear();
@@ -47,21 +48,58 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
             layers.add(new LodLayer(this, layer));
         }
         layers.add(new ModelFxClient.Layer(this, this::getTextureLocation));   // 模型效果（冻结、闪白、溶解、描边……）
+        layers.add(new BonesLayer(this));   // 客户端脚本要的骨骼点（ClientBones）
+    }
+
+    /** 实体渲染开始时的姿势（骨骼点换回世界坐标用）。 */
+    private static final org.joml.Matrix4f BASE = new org.joml.Matrix4f();
+
+    /** 残影这一遍：皮肤半透明，装备、模型效果不画。 */
+    public static boolean ghostPass;
+
+    private static final class BonesLayer extends RenderLayer<GdynNpc, NpcModel> {
+        BonesLayer(net.minecraft.client.renderer.entity.RenderLayerParent<GdynNpc, NpcModel> parent) {
+            super(parent);
+        }
+
+        @Override
+        public void render(PoseStack pose, MultiBufferSource buffers, int light, GdynNpc npc, float limbSwing, float limbSwingAmount,
+                           float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
+            if (!ghostPass && com.gaodynasty.gdynworld.api.script.client.ClientBones.wanted(npc)) {
+                com.gaodynasty.gdynworld.api.script.client.ClientBones.capture(npc, BASE, pose.last().pose(), getParentModel(),
+                        npc.getPosition(partialTick));
+            }
+        }
     }
 
     /** 有替换类模型效果（溶解、幽灵）时不画原来的皮肤，由模型效果那一层画。 */
     @Override
     @org.jetbrains.annotations.Nullable
     protected net.minecraft.client.renderer.RenderType getRenderType(GdynNpc npc, boolean bodyVisible, boolean translucent, boolean glowing) {
+        if (ghostPass) {
+            return net.minecraft.client.renderer.RenderType.entityTranslucent(getTextureLocation(npc));
+        }
         if (ModelFxClient.replaced(npc)) {
             return null;
+        }
+        if (bodyVisible && !translucent) {
+            // 皮肤用镂空（原版僵尸、骷髅这些人形怪的做法），不用玩家模型默认的半透明：半透明要按面排序，
+            // 合批以后袖子外层和手臂贴得很近的面排错就会透出后面（近看侧后方像空心），镂空不靠顺序
+            return net.minecraft.client.renderer.RenderType.entityCutoutNoCull(getTextureLocation(npc));
         }
         return super.getRenderType(npc, bodyVisible, translucent, glowing);
     }
 
     @Override
     public ResourceLocation getTextureLocation(GdynNpc entity) {
-        return DefaultPlayerSkin.getDefaultTexture();
+        return skin(entity);
+    }
+
+    /** NPC 的皮肤：设了就按 ID 取（内置直接读，外置下载好以后才有），没设或还没好用默认。 */
+    public static ResourceLocation skin(GdynNpc npc) {
+        String id = npc.skinId();
+        ResourceLocation tex = id.isEmpty() ? null : com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(id);
+        return tex != null ? tex : DefaultPlayerSkin.getDefaultTexture();
     }
 
     @Override
@@ -71,7 +109,11 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
             return;   // 太远：只留 RTS 标记
         }
         shadowRadius = lod == 0 ? SHADOW : 0.0F;
-        super.render(npc, yaw, partialTick, pose, NpcBatch.route(buffers), light);   // 合批：同一种贴图整帧只提交一次
+        if (com.gaodynasty.gdynworld.api.script.client.ClientModels.render(npc, yaw, partialTick, pose, NpcBatch.route(buffers), light)) {
+            return;   // 换了外观模型：交给模型适配器（脚本登记的，或者原版实体的渲染器）
+        }
+        BASE.set(pose.last().pose());
+        super.render(npc, yaw, partialTick, pose, ghostPass ? buffers : NpcBatch.route(buffers), light);   // 合批：同一种贴图整帧只提交一次
     }
 
     /** 这一帧的档位（带滞回，记在实体上，模型也读它决定要不要采样脚本动画）。 */
@@ -106,7 +148,7 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         @Override
         public void render(PoseStack pose, MultiBufferSource buffers, int light, GdynNpc npc, float limbSwing, float limbSwingAmount,
                            float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
-            if (npc.renderLod < 2 && !ModelFxClient.replaced(npc)) {   // 盔甲、手持物品一直画到远档；溶解、幽灵这类替换皮肤的效果期间不画
+            if (npc.renderLod < 2 && !ghostPass && !ModelFxClient.hidesGear(npc)) {   // 盔甲、手持物品一直画到远档；替换皮肤照画，只有要求隐藏装备的（死亡溶解）期间不画
                 inner.render(pose, buffers, light, npc, limbSwing, limbSwingAmount, partialTick, ageInTicks, netHeadYaw, headPitch);
             }
         }

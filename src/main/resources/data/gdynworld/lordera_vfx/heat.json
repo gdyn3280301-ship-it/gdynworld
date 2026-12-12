@@ -1,0 +1,15 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:heat_haze",
+      "shape": "billboard",
+      "size": "radius",
+      "loop": true,
+      "follow": true,
+      "y": "h*0.6",
+      "params": [
+        5
+      ]
+    }
+  ]
+}

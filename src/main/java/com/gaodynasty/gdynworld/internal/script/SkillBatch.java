@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.script;
 
-import com.gaodynasty.gdynworld.api.script.Autonomy;
+import com.gaodynasty.gdynworld.internal.exec.Group;
+import com.gaodynasty.gdynworld.internal.exec.Groups;
 import com.gaodynasty.gdynworld.api.script.Casters;
 import com.gaodynasty.gdynworld.api.script.Command;
 import com.gaodynasty.gdynworld.api.script.Select;
@@ -16,10 +17,7 @@ import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.network.FailPayload;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.NpcCommands;
-import com.gaodynasty.gdynworld.internal.npc.task.JoinTask;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,9 +38,9 @@ import java.util.function.Function;
  * <ol>
  *   <li>完整选区（框选顺序）里每个人自己能不能放（技能索引、阵营权限、冷却、消耗、距离、where），作为 {@link Selecting#admit}；</li>
  *   <li>选择树的服务端部分：根节点 check / apply（默认有人能放就放行、剔掉放不了的人），再按树的顺序跑每个节点的 check / apply；</li>
- *   <li>权限独立复核，调一次 {@link Skill#cast(SkillTarget)}，参与者随目标传入，默认整批一个共享任务。</li>
+ *   <li>权限独立复核，调一次 {@link Skill#cast(SkillTarget)}，参与者随目标传入，默认整批一个分组。</li>
  * </ol>
- * 没有发动者时不调 {@code cast}：不建任务、不扣消耗、不进冷却。这里只管玩家提交；调度器、任务、世界脚本直接调用效果（{@code Effects}）。
+ * 没有发动者时不调 {@code cast}：不建分组、不扣消耗、不进冷却。这里只管玩家提交；调度器、任务、世界脚本直接调用效果（{@code Effects}）。
  */
 final class SkillBatch {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -87,7 +85,7 @@ final class SkillBatch {
             }
             ScriptHost host = ScriptRuntime.hostOf(npc);
             ScriptHost.SkillEntry e = host != null ? ScriptNet.entry(host, key) : null;
-            if (e == null || e.skill.interacts()) {   // 交互是提供给别人用的，NPC 自己不放
+            if (e == null || e.skill.spec().interact()) {   // 交互是提供给别人用的，NPC 自己不放
                 continue;
             }
             int priority = rootLeadPriority(playerSide.equals(npc.ownerKey()), false);
@@ -147,7 +145,7 @@ final class SkillBatch {
             }
         }
         if (actors.isEmpty()) {
-            return;   // 没有发动者：不建任务、不扣消耗、不进冷却
+            return;   // 没有发动者：不建分组、不扣消耗、不进冷却
         }
         SkillTarget result = s.result();
         NpcCasters casters = new NpcCasters(player, key, actors, result, target == null, NpcCommands.command(player));
@@ -253,79 +251,67 @@ final class SkillBatch {
                 return;
             }
             SkillTarget executionTarget = t.withParticipants(null);
-            TaskManager tasks = TaskManager.get(player.serverLevel());
+            Groups groups = Groups.get(player.serverLevel());
             var lead0 = actorOf.get(members.get(0)).entry().skill;
-            if (lead0.interacts() && (t.building() != null || t.entity() != null)) {
-                // 交互：同一个提供者（建筑或 NPC）、同一个交互和选项已经有任务就加入（和之前去的人一起），没有就新建；每人做自己那份，走普通命令的入队
+            if (lead0.spec().interact() && (t.building() != null || t.entity() != null)) {
+                // 交互：同一个提供者（建筑或 NPC）、同一个交互和选项已经有分组就加入（和之前去的人一起），没有就新建；每人做自己那份
                 Object identity = List.of(t.building() != null ? t.building().id() : t.entity().getUUID(), key, t.args().raw().toString());
                 Actor lead = actorOf.get(members.get(0));
-                Task existing = tasks.find("lordera:interact", identity);
-                Task joined = existing != null ? existing : tasks.create(TaskManager.simple("lordera:interact", identity,
+                Group existing = groups.find("lordera:interact", identity);
+                Group joined = existing != null ? existing : groups.create(Groups.simple("lordera:interact", identity,
                         npc -> new CastTask(lead.host(), lead.entry(), executionTarget, false)));   // 后来加入的人也用建筑那份
-                TaskManager.orderJoin(player, members, joined, BlockPos.containing(t.currentPos()));
+                Groups.order(player, members, joined, BlockPos.containing(t.currentPos()));
                 return;
             }
-            Task task = tasks.create(TaskManager.simple("lordera:skill", List.of(key, new Object()), npc -> {
+            Group made = groups.create(Groups.simple("lordera:skill", List.of(key, new Object()), npc -> {
                 Actor a = actorOf.get(npc);
                 return a == null ? null : new CastTask(a.host(), a.entry(), targetFor(npc, executionTarget), a.charge());
             }));
-            boolean approach = lead0.walksTo() && lead0.range() > 0 && t.type() != TargetType.NONE;
-            if (!approach) {
-                // 原地放的技能（不用走过去）：不管替换、排队尾还是插队首，都作为并发任务马上开始，不打断手上的事。
-                // 排队是按身体部位排的：比如边走边吃，吃只用手、走只用腿，不用等走完；要的部位真被占着（手在挖）就由仲裁等它空出来。
-                for (GdynNpc npc : members) {
-                    tasks.pend(task, npc);
-                    if (!npc.runConcurrent(new JoinTask(task.id, null), Autonomy.ORDER)) {
-                        tasks.unpend(task, npc);
-                    }
-                }
-                return;
-            }
-            TaskManager.orderJoin(player, members, task, t.type() == TargetType.NONE ? null : BlockPos.containing(t.currentPos()));
+            // 原地放的技能和走路的部位不冲突（吃只用手）：命令区按预计部位排，不冲突的马上同时做，冲突的等前面的做完
+            Groups.order(player, members, made, t.type() == TargetType.NONE ? null : BlockPos.containing(t.currentPos()));
         }
 
         @Override
         @Nullable
-        public UUID findTask(String kind, Object identity) {
-            Task t = TaskManager.get(player.serverLevel()).find(kind, identity);
-            return t != null ? t.id : null;
+        public UUID findGroup(String kind, Object identity) {
+            Group g = Groups.get(player.serverLevel()).find(kind, identity);
+            return g != null ? g.id : null;
         }
 
         @Override
-        public UUID newTask(String kind, Object identity, Function<GdynNpc, NpcTask> behaviour) {
-            return TaskManager.get(player.serverLevel()).create(TaskManager.simple(kind, identity, behaviour)).id;
+        public UUID newGroup(String kind, Object identity, Function<GdynNpc, Node> member) {
+            return Groups.get(player.serverLevel()).create(Groups.simple(kind, identity, member)).id;
         }
 
         @Override
-        public void join(UUID taskId, List<GdynNpc> group) {
-            Task task = TaskManager.get(player.serverLevel()).byId(taskId);
-            if (task == null) {
+        public void join(UUID groupId, List<GdynNpc> group) {
+            Group g = Groups.get(player.serverLevel()).byId(groupId);
+            if (g == null) {
                 FailPayload.toPlayer(player, "fail.gdynworld.task_gone");
                 return;
             }
-            TaskManager.orderJoin(player, members(group), task,
-                    target.type() == TargetType.NONE ? null : BlockPos.containing(target.currentPos()));
+            Groups.order(player, members(group), g, target.type() == TargetType.NONE ? null : BlockPos.containing(target.currentPos()));
         }
 
         @Override
         @Nullable
-        public Task task(UUID id) {
-            return TaskManager.get(level()).byId(id);
+        public Group group(UUID id) {
+            return Groups.get(level()).byId(id);
         }
 
         @Override
-        public <T extends Task> List<T> tasks(Class<T> type, java.util.function.Predicate<T> filter) {
-            return TaskManager.get(level()).query(type, filter);
+        public <T extends Group> List<T> groups(Class<T> type, java.util.function.Predicate<T> filter) {
+            return Groups.get(level()).query(type, filter);
         }
 
         @Override
-        public <T extends Task> T create(Function<net.minecraft.server.level.ServerLevel, T> factory) {
-            return TaskManager.get(level()).create(factory);
+        public <T extends Group> T create(Function<net.minecraft.server.level.ServerLevel, T> factory) {
+            return Groups.get(level()).create(factory);
         }
 
         @Override
-        public <T extends Task> T add(T task) {
-            return TaskManager.get(level()).add(task);
+        public <T extends Group> T add(T g) {
+            return Groups.get(level()).add(g);
         }
 
         @Override
@@ -368,7 +354,7 @@ final class SkillBatch {
             return false;
         }
         ScriptHost.SkillEntry entry = host != null ? ScriptNet.entry(host, p.key()) : null;
-        if (entry == null || !entry.skill.interacts()) {
+        if (entry == null || !entry.skill.spec().interact()) {
             return false;
         }
         Vec3 center = b != null ? Vec3.atCenterOf(b.bounds().getCenter()) : providerNpc.position();
@@ -478,7 +464,7 @@ final class SkillBatch {
             }
             ScriptHost host = ScriptRuntime.buildingHost(level, b.id());
             ScriptHost.SkillEntry e = host != null ? ScriptNet.entry(host, key) : null;
-            if (e != null && e.skill.interacts()) {
+            if (e != null && e.skill.spec().interact()) {
                 e = null;   // 交互由选中的 NPC 执行，建筑自己不放
             }
             if (e == null) {
@@ -493,7 +479,7 @@ final class SkillBatch {
             }
             Vec3 center = Vec3.atCenterOf(b.bounds().getCenter());
             SkillTarget t = ScriptNet.withMode(target != null ? target : SkillTarget.none(center), e, chosenMode);
-            String reason = e.skill.range() > 0 && t.type() != TargetType.NONE && center.distanceTo(t.currentPos()) > e.skill.range()
+            String reason = e.skill.spec().range() > 0 && t.type() != TargetType.NONE && center.distanceTo(t.currentPos()) > e.skill.spec().range()
                     ? "fail.gdynworld.out_of_range" : ScriptRuntime.blockReason(host, e, t);
             if (reason == null) {
                 reason = SelectionRules.checkImplied(host, e, t, player, center);
@@ -589,37 +575,37 @@ final class SkillBatch {
 
         @Override
         @Nullable
-        public UUID findTask(String kind, Object identity) {
+        public UUID findGroup(String kind, Object identity) {
             return null;
         }
 
         @Override
-        public UUID newTask(String kind, Object identity, Function<GdynNpc, NpcTask> behaviour) {
-            throw new UnsupportedOperationException("buildings do not join tasks");
+        public UUID newGroup(String kind, Object identity, Function<GdynNpc, Node> member) {
+            throw new UnsupportedOperationException("buildings do not join groups");
         }
 
         @Override
-        public void join(UUID taskId, List<BuildingInstance> group) {}
+        public void join(UUID groupId, List<BuildingInstance> group) {}
 
         @Override
         @Nullable
-        public Task task(UUID id) {
-            return TaskManager.get(level()).byId(id);
+        public Group group(UUID id) {
+            return Groups.get(level()).byId(id);
         }
 
         @Override
-        public <T extends Task> List<T> tasks(Class<T> type, java.util.function.Predicate<T> filter) {
-            return TaskManager.get(level()).query(type, filter);
+        public <T extends Group> List<T> groups(Class<T> type, java.util.function.Predicate<T> filter) {
+            return Groups.get(level()).query(type, filter);
         }
 
         @Override
-        public <T extends Task> T create(Function<net.minecraft.server.level.ServerLevel, T> factory) {
-            return TaskManager.get(level()).create(factory);
+        public <T extends Group> T create(Function<net.minecraft.server.level.ServerLevel, T> factory) {
+            return Groups.get(level()).create(factory);
         }
 
         @Override
-        public <T extends Task> T add(T task) {
-            return TaskManager.get(level()).add(task);
+        public <T extends Group> T add(T g) {
+            return Groups.get(level()).add(g);
         }
 
         @Override

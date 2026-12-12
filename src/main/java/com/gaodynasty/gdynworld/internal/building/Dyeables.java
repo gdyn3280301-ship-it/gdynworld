@@ -28,7 +28,7 @@ public final class Dyeables {
     /** 最长的颜色名字首先，所以"光蓝羊毛"不读为"蓝色". */
     private static final List<DyeColor> COLORS = Arrays.stream(DyeColor.values())
             .sorted(Comparator.comparingInt((DyeColor c) -> c.getName().length()).reversed()).toList();
-    private static final Map<Block, String> CACHE = new HashMap<>();
+    private static final Map<Block, String> CACHE = new java.util.concurrent.ConcurrentHashMap<>();   // 后台完整度复核也读
 
     private Dyeables() {}
 

@@ -30,6 +30,7 @@ import java.util.function.Function;
 public final class SelectionSpec {
     private final List<Select> nodes = new ArrayList<>();
     private boolean recheck;
+    private ReleaseMarkers markers = ReleaseMarkers.none();
     /** 根节点的函数（null = 默认的 {@link #filter}）。 */
     private Function<Selecting<Object>, Usable> rootFn;
     private Function<Object, Usable> ownerCheck;
@@ -139,7 +140,7 @@ public final class SelectionSpec {
         return this;
     }
 
-    /** 根节点对单个技能拥有者的条件，参与预览、正式释放和自动施放。 */
+    /** 根节点对单个技能拥有者的条件，参与预览、正式释放和直接调用（{@code Effects}）的复核。 */
     @SuppressWarnings("unchecked")
     public <O> SelectionSpec ownerCheck(java.util.function.Function<O, Usable> fn) {
         this.ownerCheck = (java.util.function.Function<Object, Usable>) Objects.requireNonNull(fn);
@@ -207,8 +208,26 @@ public final class SelectionSpec {
     }
 
     public CompoundTag save() {
+        return save(null);
+    }
+
+    /** 同上；{@code owner} 不为空时选项节点按它展开（行为树询问发给客户端用）。 */
+    /** 落点标记（选的时候地上画这招落在哪，见 {@link ReleaseMarkers}）。 */
+    public SelectionSpec markers(ReleaseMarkers m) {
+        this.markers = m == null ? ReleaseMarkers.none() : m;
+        return this;
+    }
+
+    public ReleaseMarkers markers() {
+        return markers;
+    }
+
+    public CompoundTag save(@org.jetbrains.annotations.Nullable Object owner) {
         CompoundTag t = new CompoundTag();
-        t.put("nodes", saveList(nodes));
+        if (!markers.isEmpty()) {
+            t.put("markers", markers.save());
+        }
+        t.put("nodes", saveList(nodes, owner));
         t.putBoolean("recheck", recheck);
         t.putInt("viewers", viewers);
         return t;
@@ -219,12 +238,17 @@ public final class SelectionSpec {
         s.nodes.addAll(loadList(t.getList("nodes", Tag.TAG_COMPOUND)));
         s.recheck = t.getBoolean("recheck");
         s.viewers = t.getInt("viewers");
+        s.markers = ReleaseMarkers.load(t);
         return s;
     }
 
     static ListTag saveList(List<Select> list) {
+        return saveList(list, null);
+    }
+
+    static ListTag saveList(List<Select> list, @org.jetbrains.annotations.Nullable Object owner) {
         ListTag l = new ListTag();
-        list.forEach(n -> l.add(n.save()));
+        list.forEach(n -> l.add(n.save(owner)));
         return l;
     }
 

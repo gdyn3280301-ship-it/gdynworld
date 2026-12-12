@@ -4,7 +4,7 @@ import com.gaodynasty.gdynworld.api.script.SkillTarget;
 import com.gaodynasty.gdynworld.api.script.TargetType;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -13,28 +13,34 @@ import org.jetbrains.annotations.Nullable;
  * 施法命令：目标在施法距离外就先走过去（路线用技能的颜色），到了再检查一次能不能放，然后放。
  * 冷却和法力在<b>真正放出来那一刻</b>才扣；技能返回任务的，在那个任务成功结束时才扣。
  */
-final class CastTask implements NpcTask {
+final class CastTask implements Node {
     static final int DEFAULT_COLOR = 0xFFB07CFF;
     private static final int STUCK_LIMIT = 100;
-    private static final int REPATH = 10;
 
     private final ScriptHost host;
     private final ScriptHost.SkillEntry entry;
     private final SkillTarget target;
     @Nullable
-    private NpcTask inner;
+    private Node inner;
     private boolean innerStarted;
     private boolean ok;
     @Nullable
     private String failReason;
     private int stuck;
-    private int repathIn;
     private double best = Double.MAX_VALUE;
+    /** 走过去用的普通移动子树（跟随模式，带下令时的修饰）；只在走的阶段开着。 */
+    @Nullable
+    private Node walk;
 
     /** 自己没有这个技能、借用 {@code host} 那份放的人：不扣消耗、不进冷却。 */
     private final boolean charge;
     /** 已经走到射程里（之后按技能的部位申请，拿到了才出手）。 */
     private boolean arrived;
+
+    @Override
+    public String work() {
+        return entry.skill.spec().work();
+    }
 
     CastTask(ScriptHost host, ScriptHost.SkillEntry entry, SkillTarget target) {
         this(host, entry, target, true);
@@ -49,7 +55,7 @@ final class CastTask implements NpcTask {
 
     /** 要不要先走过去（走的时候占腿；放出来那一刻按技能声明的部位，由技能返回的任务自己占）。 */
     private boolean approaches() {
-        return entry.skill.walksTo() && entry.skill.range() > 0 && target.type() != TargetType.NONE;
+        return entry.skill.spec().walkTo() && entry.skill.spec().range() > 0 && target.type() != TargetType.NONE;
     }
 
     @Override
@@ -57,7 +63,10 @@ final class CastTask implements NpcTask {
         if (inner != null) {
             return inner.body();
         }
-        return approaches() && !arrived ? com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit() : entry.skill.body();
+        if (walk != null) {
+            return walk.body();   // 走过去：照走路节点报（平时只占腿，清障时加手，拿到手才动手）
+        }
+        return approaches() && !arrived ? com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit() : 0;   // 部位由技能返回的节点自己报
     }
 
     @Override
@@ -74,14 +83,19 @@ final class CastTask implements NpcTask {
     }
 
     @Override
-    public boolean tick(GdynNpc npc) {
+    public Status tick(GdynNpc npc) {
+        return step(npc) ? (ok ? Status.SUCCESS : Status.FAILURE) : Status.RUNNING;
+    }
+
+    private boolean step(GdynNpc npc) {
         if (inner != null) {
             if (!innerStarted) {
                 innerStarted = true;
                 inner.start(npc);
             }
-            if (inner.tick(npc)) {
-                ok = inner.succeeded();
+            Status s = inner.tick(npc);
+            if (s != Status.RUNNING) {
+                ok = s != Status.FAILURE;
                 failReason = ok ? null : inner.failReason();
                 return true;
             }
@@ -93,7 +107,7 @@ final class CastTask implements NpcTask {
         if (!target.valid()) {
             return fail("fail.gdynworld.target_gone");
         }
-        double range = entry.skill.range();
+        double range = entry.skill.spec().range();
         Vec3 p = target.currentPos();
         if (approaches()) {
             double d = npc.position().distanceTo(p);
@@ -105,30 +119,34 @@ final class CastTask implements NpcTask {
                 } else if (++stuck > STUCK_LIMIT) {
                     return fail("fail.gdynworld.out_of_range");
                 }
-                if (--repathIn <= 0 || npc.getNavigation().isDone()) {
-                    repathIn = REPATH;
-                    npc.getNavigation().moveTo(p.x, p.y, p.z, 1.0);
+                if (walk == null) {
+                    walk = com.gaodynasty.gdynworld.internal.npc.ai.Moves.approachPos(n -> target.valid() ? target.currentPos() : null);
+                    walk.start(npc);
+                }
+                if (walk.tick(npc) == Status.FAILURE) {
+                    stopWalk(npc);
+                    return fail("fail.gdynworld.target_gone");
                 }
                 return false;
             }
-            npc.getNavigation().stop();
+            stopWalk(npc);
             npc.getLookControl().setLookAt(p);
             if (!arrived) {
-                // 刚走到射程里：先换阶段（body() 改报技能声明的部位），这一刻不出手；下一刻仲裁拿到这些部位才放
+                // 刚走到射程里：先放掉腿，这一刻不出手。技能返回节点以后，下一刻按那个节点自己报的部位仲裁，拿到了才开始
                 arrived = true;
                 return false;
             }
         }
-        String reason = charge || entry.skill.interacts() ? ScriptRuntime.blockReason(host, entry, target)   // 交互轮到时再查这座建筑
+        String reason = charge || entry.skill.spec().interact() ? ScriptRuntime.blockReason(host, entry, target)   // 交互轮到时再查这座建筑
                 : host.alive && !entry.broken ? null : "gui.gdynworld.skill.broken";
-        if (reason == null && entry.skill.interacts() && target.building() != null
+        if (reason == null && entry.skill.spec().interact() && target.building() != null
                 && (!target.building().functional() || target.building().demolishing())) {
             reason = "message.gdynworld.housing_not_working";
         }
         if (reason != null) {
             return fail(reason);
         }
-        NpcTask t = ScriptRuntime.begin(host, entry, npc, target, charge);
+        Node t = ScriptRuntime.begin(host, entry, npc, target, charge);
         if (entry.broken) {
             return fail("gui.gdynworld.skill.broken");
         }
@@ -136,32 +154,52 @@ final class CastTask implements NpcTask {
             ok = true;
             return true;
         }
-        inner = t;
+        inner = com.gaodynasty.gdynworld.internal.npc.ai.Nodes.withParams(b -> b.put(com.gaodynasty.gdynworld.api.script.Tasks.SKILL, target), t);   // 技能子树从参数表读这次的目标和参数
         return false;
     }
 
+
+    // 只读查看：已经建好的那个子节点（没开始时没有，报未展开；不调工厂、不推进）
     @Override
-    public void stop(GdynNpc npc) {
-        try {
-            if (inner != null && innerStarted) {
-                innerStarted = false;
-                inner.stop(npc);
-            }
-        } finally {
-            dropped(npc);
+    public java.util.List<? extends com.gaodynasty.gdynworld.internal.exec.Behavior<GdynNpc>> children() {
+        return walk != null ? java.util.List.of(walk) : inner != null ? java.util.List.of(inner) : java.util.List.of();
+    }
+
+    @Override
+    public boolean expanded() {
+        return walk != null || inner != null;
+    }
+
+    private void stopWalk(GdynNpc npc) {
+        if (walk != null) {
+            Node w = walk;
+            walk = null;
+            w.stop(npc);   // 放回池子、停导航
         }
     }
 
     @Override
-    public void dropped(GdynNpc npc) {
-        if (entry.automaticTask == this) {
-            entry.automaticTask = null;
+    public void resumed(GdynNpc npc) {
+        if (walk != null) {
+            walk.resumed(npc);
+        } else if (inner != null && innerStarted) {
+            inner.resumed(npc);
+        }
+    }
+
+    @Override
+    public void stop(GdynNpc npc) {
+        stopWalk(npc);
+        if (inner != null && innerStarted) {
+            innerStarted = false;
+            inner.stop(npc);
         }
     }
 
     @Override
     public NpcActivity activity() {
-        return inner != null ? inner.activity() : NpcActivity.MOVING;
+        NpcActivity a = inner != null ? inner.activity() : null;
+        return a != null ? a : NpcActivity.MOVING;
     }
 
     @Override
@@ -179,11 +217,6 @@ final class CastTask implements NpcTask {
     }
 
     @Override
-    public boolean succeeded() {
-        return ok;
-    }
-
-    @Override
     @Nullable
     public String failReason() {
         return failReason;
@@ -191,87 +224,11 @@ final class CastTask implements NpcTask {
 
     @Override
     public int color() {
-        return entry.skill.color() != 0 ? entry.skill.color() : DEFAULT_COLOR;
+        return entry.skill.spec().color() != 0 ? entry.skill.spec().color() : DEFAULT_COLOR;
     }
 
     @Override
     public String label() {
         return "effect." + entry.key;
-    }
-
-    /** 技能返回的任务：成功结束时才扣法力、开始冷却。 */
-    static final class Committing implements NpcTask {
-        private final NpcTask task;
-        private final ScriptHost host;
-        private final ScriptHost.SkillEntry entry;
-        private final boolean charge;
-
-        Committing(NpcTask task, ScriptHost host, ScriptHost.SkillEntry entry, boolean charge) {
-            this.task = task;
-            this.host = host;
-            this.entry = entry;
-            this.charge = charge;
-        }
-
-        @Override
-        public void start(GdynNpc npc) {
-            task.start(npc);
-        }
-
-        @Override
-        public boolean tick(GdynNpc npc) {
-            if (task.tick(npc)) {
-                if (task.succeeded() && charge) {
-                    ScriptRuntime.commit(host, entry);
-                }
-                return true;
-            }
-            return false;
-        }
-
-        @Override
-        public void stop(GdynNpc npc) {
-            task.stop(npc);
-        }
-
-        @Override
-        public NpcActivity activity() {
-            return task.activity();
-        }
-
-        @Override
-        public String phase() {
-            return task.phase();
-        }
-
-        @Override
-        public BlockPos displayTarget() {
-            return task.displayTarget();
-        }
-
-        @Override
-        public boolean succeeded() {
-            return task.succeeded();
-        }
-
-        @Override
-        public String failReason() {
-            return task.failReason();
-        }
-
-        @Override
-        public int color() {
-            return task.color() != 0 ? task.color() : entry.skill.color() != 0 ? entry.skill.color() : DEFAULT_COLOR;
-        }
-
-        @Override
-        public String label() {
-            return "effect." + entry.key;
-        }
-
-        @Override
-        public long body() {
-            return entry.skill.body();
-        }
     }
 }

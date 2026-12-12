@@ -47,9 +47,6 @@ public @interface Update {
      */
     int region() default 0;
 
-    /** 条件方法名（参数和这个方法的单个元素一样，返回 boolean），不满足的跳过。 */
-    String when() default "";
-
     /** 附近这么多格内没有玩家就休眠（不运行）。0 = 不管有没有人。 */
     double nearPlayers() default 0;
 

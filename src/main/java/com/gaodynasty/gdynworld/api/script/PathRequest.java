@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 寻路事件：一个移动节点开始（或交战后恢复、重新开始）寻路时发布，带着这个节点建树时拿到的命令修饰快照。
- * 规则脚本 / 维度脚本在 {@code onPath} 里读修饰、改这一次寻路允许的动作和代价（比如修饰 {@code lordera:clear} → 允许挖）。
+ * 一次移动的走法：移动子树每次定走法（开始、交战后恢复、按间隔重算）时新建一份，跑一遍 {@code lordera:move/rules} 节点（脚本套在它上面改），
+ * 然后套到原版寻路代价和导航上（见 {@link Movement}）。
  * 改的只是这一个节点这一次的寻路，不影响别的任务。
  */
 public final class PathRequest {

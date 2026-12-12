@@ -99,7 +99,7 @@ public final class BuildingPlacement {
         }
         BuildOrder order = new BuildOrder(level, todo, building.id());
         WorkSites.get(level).add(order);
-        com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, order, payload.origin());
+        com.gaodynasty.gdynworld.internal.exec.Groups.order(player, npcs, order, payload.origin());
     }
 
     /**
@@ -125,7 +125,7 @@ public final class BuildingPlacement {
         WorkSites sites = WorkSites.get(level);
         for (var site : sites.all()) {
             if (site instanceof BuildOrder existing && building.id().equals(existing.building()) && !existing.isFinished()) {
-                com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, existing, building.origin());
+                com.gaodynasty.gdynworld.internal.exec.Groups.order(player, npcs, existing, building.origin());
                 return;
             }
         }
@@ -161,7 +161,7 @@ public final class BuildingPlacement {
         }
         BuildOrder order = new BuildOrder(level, todo, building.id());
         sites.add(order);
-        com.gaodynasty.gdynworld.internal.npc.task.TaskManager.orderJoin(player, npcs, order, building.origin());
+        com.gaodynasty.gdynworld.internal.exec.Groups.order(player, npcs, order, building.origin());
     }
 
     /**

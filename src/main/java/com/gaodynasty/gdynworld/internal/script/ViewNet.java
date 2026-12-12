@@ -32,12 +32,14 @@ public final class ViewNet {
     private ViewNet() {}
 
     /** 客户端 → 服务端：要一份数据。 */
-    public record Request(String view, int entity, Optional<UUID> building) implements CustomPacketPayload {
+    /** {@code action} 非空：先让规则脚本处理这个界面操作（{@code RuleScript.viewAction}），再回一份新数据。 */
+    public record Request(String view, int entity, Optional<UUID> building, String action) implements CustomPacketPayload {
         public static final Type<Request> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "view_request"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(MAX_VIEW_ID), Request::view,
                 ByteBufCodecs.VAR_INT, Request::entity,
                 ByteBufCodecs.optional(UUIDUtil.STREAM_CODEC), Request::building,
+                ByteBufCodecs.stringUtf8(MAX_VIEW_ID), Request::action,
                 Request::new);
 
         @Override
@@ -81,6 +83,9 @@ public final class ViewNet {
                 if (b == null || b.bounds().getCenter().distSqr(player.blockPosition()) > range * range) {
                     return;
                 }
+            }
+            if (!req.action().isEmpty()) {
+                ScriptRuntime.viewAction(req.view(), player, target, req.action());
             }
             ViewData out = new ViewData();
             ScriptRuntime.fillView(req.view(), player, target, out);

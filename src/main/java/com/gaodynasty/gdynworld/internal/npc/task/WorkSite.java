@@ -21,7 +21,7 @@ public interface WorkSite {
     List<BlockPos> remaining();
 
     /** 加入这个网站时，一个 NPC得到的任务。 */
-    NpcTask newTask();
+    com.gaodynasty.gdynworld.internal.npc.ai.Node newTask();
 
     boolean isFinished();
 

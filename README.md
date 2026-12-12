@@ -7,7 +7,7 @@ Minecraft 1.21.1、NeoForge 21.1，开发环境使用 JDK 21 和仓库自带的 
 - `src/main/` 是领主纪元核心。
 - `vanilla-expansion/` 是原版扩展。
 - `combat-expansion/` 是战斗附属。
-- `run/gdynworld/scripts/`、`client_scripts/` 和 `shaders/` 存放根项目开发实例的外置脚本和 Shader。
+- `run/gdynworld/server_scripts/`、`client_scripts/` 和 `shaders/` 存放根项目开发实例的外置脚本和 Shader。
 - [COLLABORATION.md](COLLABORATION.md) 记录分工、接口和各模块的协作约定。
 
 ## 启动开发实例

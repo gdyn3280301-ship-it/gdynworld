@@ -1,0 +1,2737 @@
+# 领主纪元 脚本
+
+用 Java 写玩法：NPC、建筑的技能、钩子、交互、定时逻辑，以及改全局规则的规则脚本。脚本在**服务端**运行，玩家不用装任何东西。
+
+目录：
+
+1. 快速开始
+2. 写代码的环境（IntelliJ）
+3. 脚本：来源、ID、挂载、规则 / 维度脚本
+4. 钩子（原版回调）和编译期改写
+5. 技能 `@Effect`（含选择树、消耗、身体部位）
+6. 交互（`@Effect(interact = true)`）
+7. 定时逻辑 `@Update`
+8. 任务：同目标即同任务、并发、命令
+9. 建筑的界面：自定义条、住户光圈、住户显示
+10. 工具类 `Gdyn` 和常用的东西
+11. 失败原因
+12. 给 LLM 的说明
+13. 文字和语言文件
+14. 出错、重载和性能
+15. 示例
+16. NPC 数据列（SoA）、死亡与复活
+
+---
+
+## 1. 快速开始
+
+这个文件夹（`<游戏目录>/gdynworld/server_scripts/`）里的每个 `.java` 文件就是一个外置脚本。
+
+1. 新建 `mine/Hello.java`：
+
+   ```java
+   package mine;                                  // 包名随意，和文件夹对应即可
+
+   import com.gaodynasty.gdynworld.api.script.Effect;
+   import com.gaodynasty.gdynworld.api.script.NpcScript;
+   import com.gaodynasty.gdynworld.api.script.Skill;
+   import com.gaodynasty.gdynworld.api.script.SkillTarget;
+   import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+   import com.gaodynasty.gdynworld.internal.npc.ai.Node;
+
+   public class Hello extends NpcScript {        // 脚本 ID = server:mine/Hello，显示名 = 类名 "Hello"
+       @Effect(interval = 200)                    // 被动技能 "Wave"：每 200 tick（10 秒）一次
+       public static class Wave extends Skill<GdynNpc> {
+           @Override
+           public Node task(SkillTarget t) {
+               t.actor(GdynNpc.class).swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+               return null;
+           }
+       }
+   }
+   ```
+
+2. 保存。大约 2 秒后服务端会自动编译加载（只重编改了的和受影响的脚本）。
+3. 拿 **脚本法杖**（创造物品栏，需要管理员权限）**右键一个 NPC**，在左边列表点 `Hello` 加到右边，点「保存」。
+4. 这个 NPC 每 10 秒挥一下手。
+
+建筑脚本也一样，只是继承 `BuildingScript`，然后用脚本法杖**右键一座建筑**。脚本会挂到这种建筑的**类型**上，同类型的建筑都会运行它，每座建筑各有一份（各自的参数、冷却）。
+
+## 2. 写代码的环境（IntelliJ）
+
+用 IntelliJ IDEA 打开 领主纪元 主 Gradle 工程时，开发版脚本目录 `run/gdynworld/server_scripts/` 和核心内置脚本 `src/main/resources/lordera_scripts/` 会作为 `gameScripts` 源码集导入，有代码检查、补全和跳转。首次设置后重新加载 Gradle 项目。
+
+- 游戏每次启动都会在外置目录里重新生成 `scripts.iml` 和 `.idea/`，依赖就是当前运行的游戏的全部 jar。
+- 第一次打开时，如果提示选 SDK，选 **Java 21**。
+- `out/`、`build/` 和以 `.` 开头的文件夹不会被当成脚本。
+
+脚本用的东西大多在 `com.gaodynasty.gdynworld.api.script` 包里。
+
+## 3. 脚本：来源、ID、挂载、规则 / 维度脚本
+
+**来源和 ID**
+
+| 来源 | 放在哪 | ID 例子 |
+|---|---|---|
+| 本体内置（`core`） | 模组 JAR 的 `lordera_scripts/`（源码） | `core:Builder`、`core:BuildingBasics` |
+| 附属内置（附属的模组 ID） | 附属 JAR 的 `lordera_scripts/` | `lordera_combat:Conquest` |
+| 服务器外置（`server`） | `<游戏目录>/gdynworld/server_scripts/` | `server:mine/Hello` |
+
+脚本 ID = `来源:相对路径`，稳定、跨重载。显示名和语言键用类名（所有来源里类名不能重名）。
+
+**继承决定挂到哪**
+
+| 基类 | 挂在哪 | 说明 |
+|---|---|---|
+| `RuleScript` | 全服一份 | 改全局规则（「世界脚本」）。优先级最高，钩子和改写对所有 NPC / 建筑生效。数据列、阵营规则、默认玩法写在这里 |
+| `DimensionScript` | 一个维度 | 这个维度里的规则，优先级在规则之下、建筑 / NPC 之上 |
+| `BuildingScript` | 建筑（按类型） | 建筑的技能、交互、需求供给、界面 |
+| `LivingScript<E>` | 任何活体：玩家、原版和其他模组的生物、NPC | 通用效果（瘟疫、闪电、吸血……）写一份，谁都能挂 |
+| `MobScript<E>` | 任何 `Mob`：原版和模组的怪、NPC | 比 `LivingScript` 多了 `Mob` 才有的回调（`doHurtTarget`、`setTarget`）；Boss、精英战斗写在这层 |
+| `NpcScript` | 只挂 NPC | NPC 独有的玩法：背包、建筑、调度（`processes` / `acceptsJob`） |
+| `PlayerScript` | 只挂玩家 | 玩家独有的：技能栏、按键相关 |
+
+实体脚本照原版的继承分层（`NpcScript extends MobScript<GdynNpc>`，`PlayerScript extends LivingScript<ServerPlayer>`）：
+
+```
+LivingScript<E>      任何 LivingEntity
+ ├── PlayerScript    只挂玩家
+ └── MobScript<E>    任何 Mob（恶魂、史莱姆、僵尸、其他模组的怪、NPC）
+      └── NpcScript  只挂 NPC
+```
+
+写在哪一层，就能挂到那一层及以下的实体上。同一份 `LivingScript<LivingEntity>` 挂给僵尸、玩家、NPC 都生效，想对 NPC 多做一点就自己判断 `if (e instanceof GdynNpc npc)`。
+原版和模组生物、玩家的挂载列表跟着实体存档。限时效果用 `EffectScript.of` 构造，再用原版 `addEffect` 施加。OP 选中玩家按 Q+J 编辑常驻挂载。
+**默认启用的脚本只对 NPC 生效**（玩家脚本对玩家），不会自动挂到原版生物身上；没挂脚本的原版生物零开销。
+
+**挂载实例**
+
+- 每份挂载有**持久 ID**，自己存参数（`Param`）和状态（技能冷却），重载、入住、读档都不丢。脚本对象的普通字段重载后回到初始值。
+- `@Script(defaultOn = true)`：默认启用。规则 / 维度脚本第一次出现时自动挂上一份；NPC / 建筑脚本自动挂到每个 NPC / 每座建筑上。被 OP 关掉以后不会再自动挂回来。默认是不启用。
+- `@Script(multi = true)`：允许同一个宿主挂多份，技能用 `挂载ID:技能` 区分。默认单开（再挂一次还是原来那份）。
+- **NPC 有两种状态**：在世界里是实体（`GdynNpc`）；住进建筑后没有实体，但它在**数据表**里的那一行还在（第 16 节），`@Update(state = DATA / BOTH)` 照样对它运行。
+
+**生命周期方法**（不是原版回调的才用重写）：`onAttach` / `onDetach`（四种脚本都有）；建筑脚本还有 `onTick`、`onWorking`、`onBroken`、`canResidentEnter`、`onResidentEnter`、`onResidentLeave`、`residents`、`harassable`、`processes` / `shareStorage`；NPC 脚本还有 `processes` / `acceptsJob`；规则脚本、维度脚本还有 `keepRecord`（第 16 节）。仲裁不是方法，是修改点 `tree:lordera:tree/edit` 上的钩子（第 8 节「仲裁」）。
+
+## 4. 钩子（原版回调）和编译期改写
+
+**按层能用的回调。** NPC 能挂下面列的全部回调。`LivingScript`、`MobScript`、`PlayerScript` 只能用这一层的实体都有入口的（写了别的挂载时报错，提示改写成 `NpcScript`）：
+
+| 层 | 回调 |
+|---|---|
+| `LivingScript` / `PlayerScript`（所有活体） | `tick`、`aiStep`、`hurt`、`actuallyHurt`、`die`、`heal`、`setHealth`、`knockback`、`addEffect`、`canBeAffected`、`isInvulnerableTo`、`swing(hand, updateSelf)`、`jumpFromGround`、`travel`、`canAttack(LivingEntity)`、`killedEntity` |
+| `MobScript`（所有 `Mob`） | 上面的，加 `doHurtTarget`、`setTarget` |
+
+原版生物的入口包住的是原版基类那一段：某个怪重写了这个方法又没调 `super`，这一层的钩子就碰不到它。钩子的第一个参数写这一层的类型（`LivingEntity` / `Mob` / `ServerPlayer`）。规则、维度脚本的钩子只作用在 NPC 上。
+
+一套操作词：`@Before`、`@After`、`@Replace`、`@Around`，加上只用于改写的 `@Remove`。
+
+**挂原版 NPC 回调**：不用 `@Override`，直接在 NPC 脚本（或规则 / 维度脚本，对所有 NPC 生效）里写：
+
+```java
+@Before("hurt")                                    // 参数按 hurt(DamageSource, float) 匹配
+void halve(GdynNpc npc, Args a) { a.set(1, a.<Float>get(1) * 0.5F); }       // 改参数；a.cancel(值) 跳过原版
+
+@After("hurt")
+boolean reflect(GdynNpc npc, Args a, boolean result) { ...; return result; } // 能改返回值
+
+@Around("tick")
+void slow(GdynNpc npc, Orig<Void> orig) { if (npc.tickCount % 2 == 0) orig.call(); }   // orig.call(新参数...) 换参数
+
+@Replace("isPushable")
+boolean never(GdynNpc npc, Args a) { return false; }                           // 不调原版
+```
+
+目前开放 380 个回调签名。下面列出最初开放的 40 个，随后增加的 340 个在 [原版回调注册表](../../../src/main/java/com/gaodynasty/gdynworld/internal/npc/NpcVanillaHooks.java) 和 [NPC 自有逻辑注册表](../../../src/main/java/com/gaodynasty/gdynworld/internal/npc/GdynNpc.java) 中按签名列出。
+
+- 生命周期与交互包括 `tick`、`aiStep`、`die`、`remove`、`mobInteract` 和 `pickUpItem`。
+- 伤害和目标包括 `hurt`、`actuallyHurt`、`heal`、`doHurtTarget`、`killedEntity`、`canAttack`、`canAttackType`、`setTarget`、`hasLineOfSight`、`causeFallDamage` 和 `knockback`。
+- 移动与碰撞包括 `travel`、`move`、`jumpFromGround`、`push`、`isPushable`、`canBeCollidedWith`、`canCollideWith`、`canBeHitByProjectile`、`canTrample` 和 `canStandOnFluid`。
+- 物品使用包括 `startUsingItem`、`stopUsingItem`、`completeUsingItem` 和 `releaseUsingItem`。
+- 寻路、生成和拴绳包括 `checkSpawnRules`、`closeRangeLeashBehaviour`、`followLeashSpeed`、`getWalkTargetValue` 的两个重载、`handleLeashAtDistance`、`isPanicking`、`isPathFinding` 和 `shouldStayCloseToLeashHolder`。
+
+重载用 `params` 区分，例如 `@Before(value = "getWalkTargetValue", params = BlockPos.class)`。新增回调沿用 `GdynNpc` 的注册和覆写模板。未绑定时直接沿用对应实现。
+
+火焰免疫和牵引是可直接覆盖的判定。例如下面的脚本让 NPC 免疫火焰，并拒绝玩家给它拴绳。
+
+```java
+@Replace("fireImmune")
+boolean ignoreFire(GdynNpc npc, Args args) {
+    return true;
+}
+
+@Replace("canBeLeashed")
+boolean rejectLeash(GdynNpc npc, Args args) {
+    return false;
+}
+```
+
+**改写别的脚本（编译期）**：目标写 `脚本ID#方法`，用 `at` 定位：
+
+```java
+@Around(value = "core:Move#move", at = @At(step = "lordera:move/plan"))      // 别的脚本用 Step.mark("id", 值) 声明的步骤
+Path swim(GdynNpc npc, Orig<Path> orig) { return Paths.withSwim(orig.call()); }
+
+@Before(value = "core:Move#move", at = @At(call = "Tasks.follow(Path)"))   // 方法里的调用点（同样的调用多次时用 ordinal）
+void tag(GdynNpc npc, Args a) { ... }
+
+@After("core:Move#idle")                                                     // 不写 at：整个方法
+void after(GdynNpc npc, Args a) { ... }
+
+@Remove(value = "core:Move#move", at = @At(call = "Fx.play(GdynNpc,String)"))   // 去掉一条独立语句（连参数求值）
+boolean quietAtNight(GdynNpc npc) { return npc.level().isNight(); }                 // void = 一直去掉；boolean = true 才去掉
+```
+
+- 编译前引擎解析所有脚本，把目标里的这些位置换成「有绑定才走改写链」的调用，参数照原顺序只求值一次。改写后的目标仍是普通 Java 方法。
+- 改写方挂着（启用）才生效；启停、挂卸不重编。规则 / 维度脚本的改写对所有宿主生效，NPC / 建筑脚本的只对它挂着的那个。
+- 锚点找不到、有歧义、接收者是复杂表达式（只支持类型名、变量、this）、嵌套锚点：报错给改写方，这个改写不生效。
+- **行为树节点**：带稳定 ID 的节点（`Nodes.id("lordera:move/path", ...)`）可以用 `@Around("tree:lordera:move/path") Node x(GdynNpc npc, Orig<Node> orig)` 包装。
+
+**怎么运行（函数池）**：和原版 NPC 回调一样管理。每个改写点（调用点、命名步骤、整个方法、行为树节点）在改写时拿一个编号，直接写进生成的代码；宿主在挂载、启停、卸载、重载时把改写方法按编号绑成链，每一环绑着自己那份脚本实例（多开就是多环，停掉一份只少一环）。运行到点上只按编号取链，空链直接走原逻辑，不查脚本开没开。没人声明要改的点不会被改写。
+
+**推荐的修改点（修改钩子）**：编译期改写哪里都能改，但改到别人代码中间不好懂。核心和脚本可以留一个空壳标识，告诉别人「最好在这里改」：行为树用 `Nodes.id("ID", 节点)`，脚本里的一步用 `Step.mark("ID", 值)`，再用 `HookPoints.declare("ID", "说明的语言键")` 登记，`HookPoints.all()` 能列出来。核心现在留了：
+
+| ID | 用途 |
+|---|---|
+| `lordera:combat/utility` | 战斗选招（`UtilitySelector`）：`withCandidate` 加评分候选，`withOverride` 强制选招 |
+| `lordera:move/path` | 移动命令的寻路节点：包装或换掉走法 |
+
+
+**优先级**（钩子和改写共用）：宿主种类（规则 > 维度 > 建筑 / NPC）→ 来源（外置 > 附属 > 本体）→ 注解 `priority` → 挂载顺序。高的在外层；同一位置的 `@Replace` 只取最高的。
+
+## 5. 技能 `@Effect`
+
+NPC、建筑、规则脚本的技能都用 `@Effect`。技能显示在单位面板右边的技能栏里，冷却画在按钮上。
+
+- **主动技能**：点按钮，或者按技能键（默认 **Z X C V T G** 对应第 1～6 个）。
+- **被动技能**（`interval > 0`）：到点自己触发，按钮上显示离下次触发还有多久。
+
+### 一次提交怎么走：参数一步步过筛
+
+技能的全部参数都在一个 `SkillTarget` 里：**参与者**（框选的发动者）、**被选参数**（各节点选的东西），每个人执行时还有**执行者**（`target.actor(...)`）。
+选择的过程就是每个节点接一波参数、筛一波、告诉能不能往下走：
+
+```
+框选的完整名单（框选顺序）= 参与者参数
+  → 根节点：先筛掉不同阵营、没这个技能的（剩下的是分母），再筛掉冷却中、消耗不够、不满足条件的（剩下的是分子），
+           返回 Usable（按钮上的「能放 / 选中」）。筛掉的只是从参数里去掉，还没发动，外面感觉不到
+  → 子节点：选参数（目标、模式、选项……），各自筛、各自报能不能用，选完确认
+  → 服务端按最新状态重跑一遍
+  → 调一次 cast(SkillTarget)：没被筛掉的参与者「可能」发动（cast 可以有自己的逻辑）。默认整批一个共享任务，
+     每个人走到施法距离内执行 task(SkillTarget)；放出来那一刻才扣他自己的消耗、进冷却
+```
+
+这就是把别的游戏「选技能、选目标」的过程抽象成了参数和筛选，所以每一步都能改。
+
+根节点筛完没人时，`cast` 收到空名单直接返回：不建任务、不扣消耗、不进冷却。
+
+### 写法：技能只有类这一种
+
+技能是脚本里继承 `Skill` 的内部类，标上 `@Effect`。方法上标 `@Effect` 会直接报错。
+
+```java
+@Effect(interval = 100)                         // 被动：每 5 秒，受伤时回 1 血
+public static class Regen extends Skill<GdynNpc> {
+    @Override public SelectionSpec selection() {
+        return SelectionSpec.root().ownerCheck((GdynNpc npc) -> Usable.when(npc.getHealth() < npc.getMaxHealth(), ""));
+    }
+    @Override public Node task(SkillTarget t) { t.actor(GdynNpc.class).heal(1.0F); return null; }
+}
+```
+
+```java
+@Effect(cooldown = 600, costs = @Cost(column = "lordera_combat:mana", amount = 30))
+public static class LastStand extends Skill<GdynNpc> {
+    @Override
+    public SelectionSpec selection() {
+        return SelectionSpec.root().ownerCheck((GdynNpc npc) ->
+                Usable.when(npc.getHealth() < 10.0F, "effect.Regeneration.LastStand.reason"));
+    }
+    @Override public Node task(SkillTarget t) { /* 每个人做什么：t.actor(GdynNpc.class) */ return null; }
+}
+```
+
+- 技能 id 是**类名**。类继承 `Skill<GdynNpc>` 或 `Skill<BuildingInstance>`。每次挂载一个技能对象，字段各算各的。
+- 条件不写在注解里：「能不能点」写在根节点 `ownerCheck`，目标条件写在节点上（`.where((所属者, 候选) -> Usable)`）。
+- 可以重写的方法：
+
+  | 方法 | 作用 |
+  |---|---|
+  | `cast(target)` | **整批**：怎么派人（默认整批一个共享任务），见「整批发动 `Casters`」 |
+  | `selection()` 的 `check` / `apply` | **根节点**和每个节点：判断能不能往下走、执行自己的逻辑（默认剔掉放不了的人），见「根节点」 |
+  | `task(target)` | 每个执行者做什么（`target.actor(...)` 是他）：马上生效的直接做、返回 null；要做一会儿的返回任务 |
+  | `selection()` 的 `ownerCheck(...)` | 单个技能拥有者是否可用（按钮亮 / 灰 / 隐藏） |
+  | `selection()` | 参数选择树，见「参数选择树」 |
+
+- **注解的每一项都是一个同名方法的简写**（见「参数一览」）。写在注解里就用注解的值，**不再调用那个方法**；没写的才调用方法（默认实现就是注解的默认值）。
+  比如 `@Effect(cooldown = 300)` 和 `@Override protected int cooldown() { return 300; }` 等价；要按挂载时的状态算就写方法。挂载时解析一次，内核只读解析结果（`skill.spec()`），不读注解。
+- **身体部位不在技能上声明**：技能返回的节点自己报要占的部位（`Nodes.uses(部位, 节点)`、移动占腿等）；马上生效、返回 null 的不占。要走过去的技能走的时候占腿，到了以后按返回的节点申请。
+- 在脚本里用 `skill(LastStand.class)` 拿到技能对象，可以调用 `resetCooldown()`、`cooldownLeft()`、`isReady()`（比如击杀后重置冷却）。
+
+### 整批发动 `Casters`
+
+框选十个人放同一个技能，服务端只调**一次** `cast`，经根节点筛选的参与者放在 `target` 里，可用 `target.participants(GdynNpc.class)` 按框选顺序取得。默认把整批放进一个共享任务；要别的派法就重写：
+
+```java
+// 只派离目标最近的一个人
+@Override
+public void cast(SkillTarget target) {
+    var casters = target.participants(GdynNpc.class);
+    GdynNpc one = casters.nearest(target.currentPos());
+    if (one != null) casters.together(List.of(one));
+}
+
+// 挖掘：玩家点了一个正在挖的工地就加入它；否则这个方块已经有工地就加入，没有就新建
+@Override
+public void cast(SkillTarget target) {
+    var casters = target.participants(GdynNpc.class);
+    UUID site = target.args().has("site") ? target.args().task("site") : null;     // Select.task("site")
+    BlockPos at = BlockPos.containing(target.args().point("at"));
+    if (site == null) site = casters.findGroup("mylib:dig", at);
+    if (site == null) site = casters.newGroup("mylib:dig", at, npc -> Tasks.of(...));
+    casters.join(site, casters.all());
+}
+
+// 还想要默认的行为：
+super.cast(target);
+```
+
+| `Casters` 的方法 | 作用 |
+|---|---|
+| `all()` / `size()` / `isEmpty()` / `first()` / `nearest(pos)` | 发动者 |
+| `target()` / `command()` | 这次的参数、命令（入队方式、修饰、批次） |
+| `hasSkill(actor)` | 这个人自己会不会（根节点可以把不会的人也放进来） |
+| `together()` / `together(组)` / `together(组, 参数)` | 一组人一个分组（每人走到施法距离内各自放）。分几次调就分几组 |
+| `findGroup(种类, 身份)` | 查一个还有效的分组，没有返回 null |
+| `newGroup(种类, 身份, 每人的子树)` | 新建分组，返回 ID |
+| `join(分组ID 或分组, 组)` | 按这次命令的入队方式加入；分组还在不在、资格、人满没满，轮到时再查 |
+| `group(id)` / `groups(类型, 条件)` / `create(工厂)` / `add(分组)` | 按 ID 取、按类型查、用工厂建、登记一个自己 new 的分组 |
+
+- **复用不复用同目标的分组由 `cast` 决定**，内核不会按键自动合并。
+- 建筑发动的技能不会走、不加入任务：`together` 就是每座建筑当场放。
+- 无目标、不排队、不用走过去的技能（原来的「瞬发」）是**零资源的并发任务**：不打断手上的事；放出来要用身体部位时再按部位仲裁（见第 8 节「身体部位」）。
+
+### 注解就是系统帮你写选择树
+
+`@Effect` 里和选择、权限有关的字段不直接写死在内核里，而是生成选择树（`Skill.tree()` = 你在 `selection()` 写的 + 注解生成的），内核只读这棵树：
+
+- `target`（单位、点、建筑）：树里没有节点时生成一个隐式目标节点。客户端照常单目标瞄准（范围、准星、模式不变），服务端按这个节点复核目标。
+
+所以想改逻辑就改选择树：自己写 `selection()`，或者编译期改写它。
+
+**注解里写了的项才算写了。** 判断看的是类文件里实际写出来的注解成员（不是「和默认值不一样」）：`@Effect(cooldown = 0)` 也算写了，用 0、不调 `cooldown()` 方法；没写的才调同名方法。
+
+### 根节点：谁是发动者
+
+根节点**只有一个函数**：收到完整选区（参与者参数，框选顺序），一边筛一边返回 `Usable`。默认的 `SelectionSpec.filter`：
+
+1. 筛掉不同阵营（OP 不算）、没有这个技能的，剩下的是**分母**；
+2. 再筛掉冷却中、消耗不够、`ownerCheck` 不过的，剩下的是**分子**；
+3. 分母 0：按钮**不显示**；分子 0：**变灰**，写第一个人的原因；其余**能用**。按钮上的「能放 / 选中」就是分子 / 分母。
+
+筛掉只是从参数里去掉。预览时是副本，外面感觉不到；正式提交时剩下的参与者传给子节点，最后进 `cast`（「可能」发动，`cast` 可以有自己的逻辑）。
+按钮预览和正式提交是同一个函数。要换就整个换掉，可以先调默认的再加自己的规则：
+
+```java
+// 至少两个人能放才行
+return SelectionSpec.root(s -> {
+    Usable u = SelectionSpec.filter(s);
+    return u.isReady() && s.casters().size() < 2 ? Usable.disabled("fail.mymod.need_two") : u;
+}).then(Select.point("where"));
+
+// 三个人里只要有一个能放，玩家能指挥的人一起放（不会的人借用会的人那份技能，不扣消耗）
+return SelectionSpec.root(s -> {
+    boolean any = s.casters().stream().anyMatch(c -> s.hasSkill(c) && s.admit(c).isReady());
+    s.casters().removeIf(c -> !s.canCommand(c));
+    int n = s.casters().size();
+    return any && n > 0 ? Usable.ready().withCounts(n, n) : Usable.disabled("gui.gdynworld.skill.unavailable");
+}).then(Select.point("where"));
+```
+
+手写的根节点用这些读参与者：`s.casters()`（要筛的名单，直接删）、`s.sameFaction(人)`、`s.hasSkill(人)`、`s.admit(人)`（内核按最新状态算的「这个人自己能不能放」：冷却、消耗、`ownerCheck`，正式提交时还有距离和 `where`）、`s.canCommand(人)`。
+
+子节点也一样：每个节点接一波参数、筛一波、告诉能不能往下走。节点上的 `check(s -> Usable)` 判断能不能往下走（不行就拒绝整次请求），`apply(s -> ...)` 改参数（剔人、改值、换目标）。
+
+各节点共用同一个 `Selecting`，前一个节点用 `s.set(id, values)` 修改的值，后一个节点可用 `s.args()` 读到。最终节点值会交给 `cast` 的 `target.args()`。节点里可用 `s.player()` 或 `s.args().player()` 读取服务端提供的发令玩家，`cast` 里用 `target.args().player()`。没有玩家来源的调用（例如自动调度自行构造目标）得到 `null`。
+
+```java
+// 子节点也能改：选了点以后只派离它最近的 3 个
+return SelectionSpec.root().then(Select.point("at").apply(s -> s.keepNearest(3, s.point("at"))));
+```
+
+- 剔除不一定放在根节点，放在任意子节点的 `apply` 或者 `cast` 里都行。
+- 客户端可以把整片选区发上来；服务端按最新状态重跑所有节点，谁能放全由根节点（默认按 `viewers` 筛，见下）和 `cast` 决定，内核不在树外另外筛。
+- 没有发动者时不调 `cast`：不建任务、不扣消耗、不进冷却。
+
+### 直接调用效果 `Effects`
+
+选择树只管玩家提交。调度器、任务里套任务、世界脚本直接调用效果，带好参数，不走选择树、不查阵营权限，也不开放到网络：
+
+```java
+Node t = Effects.task(npc, "Smith.Forge", SkillTarget.none(npc.position()), false);   // false：不查冷却和消耗、不扣
+if (t != null) npc.runConcurrent(t, Autonomy.WORK);
+String why = Effects.cast(level, forge, "Forge.Smelt", SkillTarget.none(center), true);   // 建筑当场放；true：照常查冷却和消耗
+```
+
+### 参数选择树
+
+简单节点可以直接链式添加。例如 `SelectionSpec.root().points("from", "to").value("height")` 会按顺序选择两个点，再填写高度。单节点简写有 `.point(id)`、`.units(id)`、`.building(id)`、`.value(id)` 和 `.task(id, taskKind)`。
+
+需要条件的节点可以先配置好，再用 `.then(...)` 按顺序加入，也可以原样放进模式分支。
+
+```java
+return SelectionSpec.root().then(Select.mode("mode")
+        .branch("enemy", Select.enemyUnits("targets").healthAbove(10).between(1, 5).unique())
+        .branch("ally", Select.alliedUnits("targets").healthBelow(10).exactly(3).unique()));
+```
+
+`enemyUnits` 和 `alliedUnits` 已包含存活检查。`between(1, 5)` 表示选满 1 个就能确认，最多选 5 个。`between(0, 5)` 允许跳过。
+
+```java
+@Override
+public SelectionSpec selection() {
+    return SelectionSpec.root().recheckOnChange().then(Select.mode("mode")
+        .branch("enemy", Select.units("targets").alive().enemies().healthAbove(10).exactly(5).unique())
+        .branch("ally",  Select.units("targets").alive().allies().healthBelow(10).exactly(3).unique()));
+}
+```
+
+- 参数从根下的子节点开始，按顺序一个个选；模式节点可以分支。条件写在节点上，自定义条件用 `.where((所属者, 候选) -> Usable)`（只能服务端判断，客户端选的时候会问服务端）。
+- 选的过程中不算冷却、不扣东西；确认后才提交。`recheckOnChange()`：选的途中状态会变（目标血量、存活）时重验已选的。
+- 放的时候从 `target.args()` 取：`args().entities("targets")`、`args().is("mode", "enemy")`。
+- `@Effect(target = ...)` 是只有一个节点的树的简写；要自定义条件就自己写节点（`Select.units("target").where(...)`）。
+
+| 返回 | 意思 |
+|---|---|
+| `Usable.ready()` | 能用 |
+| `Usable.disabled("语言键")` | 不能用：按钮变灰，鼠标指着、点了都会说这个原因 |
+| `Usable.hidden()` | 按钮根本不显示（比如没学会、不是这个职业） |
+| `Usable.when(条件, "语言键")` | 条件成立就 ready，否则 disabled |
+
+根节点通过 `admit(...)` 读取拥有者条件、冷却和消耗。`ownerCheck(...)` 只写这个技能额外的拥有者条件。
+
+### 落点标记 `ReleaseMarkers`
+
+选的时候在地上画「这招会落在哪」，写在选择树上，跟着树一起发给客户端，客户端每帧按已经选好的参数算位置（单位按插值位置，跟着走）：
+
+```java
+SelectionSpec.root().then(Select.mode("mode")
+        .branch("enemy", Select.units("targets").enemies().exactly(5))
+        .branch("ally", Select.units("targets").allies().exactly(3)))
+    .markers(ReleaseMarkers.of(
+        ReleaseMarkers.averageOf("targets").when("mode", "enemy").needs(5).radius(3),
+        ReleaseMarkers.follow("targets").when("mode", "ally")));
+```
+
+`at(点参数)` 固定在选的点上，`follow(单位参数)` 每个单位脚下一个，`averageOf(单位参数)` 选中单位的平均位置一个，`casters()` 每个发动者脚下一个。
+`.when(模式节点, 值)` 只在那个分支画，`.needs(n)` 选够 n 个才画，`.radius` / `.color`（0 = 技能颜色）改样子。只画样子，不影响服务端复核和 `cast`。
+
+### 选目标（瞄准）
+
+```java
+@Effect(target = TargetType.UNIT, range = 6, cooldown = 200, color = 0xFF34C759)
+public void heal(SkillTarget target) {
+    target.entity().heal(6.0F);
+}
+```
+
+- 光标变成准星，有施法距离的技能在施法者脚下画一圈范围。**左键**选，**右键 / Esc** 取消，取消什么都不扣。
+- 按住 Shift 或开着多步模式时，放完不退出瞄准，可以连着点（每一下都排进队列）。
+
+| `target` | 玩家要点 | `SkillTarget` 里有 |
+|---|---|---|
+| `NONE`（默认） | 不用点，按了就放 | `pos` = 自己的位置 |
+| `POINT` | 地上一个点 | `pos` |
+| `UNIT` | 一个单位 | `entity`、`pos` |
+| `BUILDING` | 一座建筑 | `building`、`pos` = 入口 |
+| `BUILDING_OR_POINT` | 建筑或者地点 | 点建筑时有 `building`（`pos` = 入口），否则只有 `pos` |
+| `CHUNK` | 一个区块 | `chunk`、`pos` = 区块中心 |
+
+`target.currentPos()` 是目标现在的位置（单位会动），`target.valid()` 判断目标还在不在。
+
+### 冷却：上限是属性，进度默认由内核计时
+
+冷却分两个值：**冷却上限**（技能属性 `lordera:cooldown`，`@Effect(cooldown = 300)` 填它的基础值）和**已经冷却了多少**。一轮开始时取上限当时的有效值，修饰从下一轮起生效。已经冷却了多少默认由内核的时间轮计时（每刻 +1），**不重写 `cooled()` 就不会调用它**。要按别的东西攒就重写：
+
+```java
+@Effect(cooldown = 300)                      // 上限 300
+public static class Execute extends Skill<GdynNpc> {
+    @Override protected double cooled() {
+        return killsThisRound() * 100;          // 发动者自己击杀 3 次就好了
+    }
+}
+```
+
+- `elapsedTicks()`：这一轮过了多少刻；`killsThisRound()`：这一轮里发动者自己的击杀数；`addCooldownProgress(量)`：脚本自己加进度（事件冷却）；`cooldownProgress()`：脚本攒的进度（不含时间）。
+- **规则自己写**：重写 `onKill(被击杀的)`（这一轮里发动者自己击杀时调用），按目标推进；别的事件在脚本自己的回调里调 `addCooldownProgress`。
+
+```java
+@Effect(cooldown = 300)
+public static class Execute extends Skill<GdynNpc> {
+    @Override protected double cooled() { return cooldownProgress(); }   // 只按攒的进度，不按时间
+    @Override protected void onKill(LivingEntity victim) {
+        if (victim.getMaxHealth() >= 100) addCooldownProgress(100);       // 只有 Boss 推进 100，3 次好
+    }
+}
+```
+- 按钮：计时冷却写剩余秒数，自定义冷却写进度。冷却状态存在挂载实例里，跨重载、读档。
+
+### 技能属性：射程、冷却上限和脚本自己的数
+
+每个技能实例有自己的属性（`skill.attributes()`）：基础值加来源独立的修饰（算法和原版属性一样），有效值只在变了时重算。存储是 SoA（每个属性一列，技能实例按槽位取，摘掉时槽位放回）。`@Effect(range = 8)` 填射程的基础值；选择节点没写 `.within(...)` 时，**不走过去的技能**（`walkTo = false`）默认按射程筛，走过去的技能射程外的目标照样能选（先走过去再放）。一个技能要用几处范围时，多的几处也存成属性（自己的 ID），外部修饰照样生效。
+
+```java
+for (Skill<?> s : Skills.withTag(ally, SkillTags.ATTACK)) {   // 附近友方的攻击类技能（含近战、远程）射程 ×2
+    s.attributes().modify(SkillAttributes.RANGE, "mymod:aura", AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0);
+}
+// 撤掉：s.attributes().removeSource("mymod:aura")，别的来源和基础值都留着
+```
+
+### 技能语义：标签、查询、光环、事件
+
+- **标签 `SkillTags`**：`@Effect(tags = {SkillTags.RANGED, SkillTags.AREA})`。标签有上级：近战、远程算攻击，控制算减益，
+  所以 `hasTag(SkillTags.ATTACK)` 也认近战技能。核心标准标签：`attack` `melee` `ranged` `heal` `buff` `debuff` `control` `defense`
+  `mobility` `summon` `magic` `area` `projectile` `utility` `unavoidable`（不带命名空间，直接写字符串也行）。附属登记自己的：
+  `SkillTags.register("mymod:fire", "skill_tag.mymod.fire", SkillTags.MAGIC)`（火系算魔法）。按钮悬停提示会列出标签名。
+  内置的移动是 `mobility`，攻击是 `attack`，挖掘和快速建造是 `utility`。
+- **查**：`Skills.of(实体)` / `withTag(实体, 标签)` / `has(实体, 标签)` 收 NPC、玩家、挂了脚本的原版生物；
+  `Skills.near(level, 中心, 半径, 实体筛选, 标签)` 查范围里谁带着哪类技能（查一次区域实体，按间隔调）。
+- **限时修饰 `SkillAuras`**：光环、阵地加成这种「在范围里就有、离开或到期就撤」的修饰。
+  `SkillAuras.apply(来源, 实体, 标签, 属性, 算法, 数值, 刻数)` 或 `around(level, 中心, 半径, 筛选, 来源, 标签, 属性, 算法, 数值, 刻数)`：
+  同一来源再施加只更新数值和截止时间，到期自动撤（按到期队列，每刻只看队首），提前撤用 `remove`。
+  冷却上限的修饰从下一轮冷却开始算，正在倒数的这一轮不变。
+- **事件**：`Skills.onUsed(id, u -> ...)`：技能**生效**（扣消耗、开始冷却）那一刻发，`u.owner()` 是 NPC / 玩家 / 原版生物 / 建筑，
+  `u.hasTag(SkillTags.HEAL)` 判断类型。没人听时不花开销。「要打过来了」不在这里，见下一节「预告」。
+- **标签按位判断**：标签第一次出现时分一个位号，上级关系算成位，`hasTag` 是一次按位与。一组标签用 `TagSet`
+  （`TagSet.of(...)`、`has`、`any`、`all`、`with`、`without`），技能的是 `skill.spec().tagSet()`。标准标签还有 `unavoidable`（必中）。
+
+```java
+@Update(interval = 20)   // 军旗：12 格内友方的攻击技能射程 ×2，离开 30 刻后失效
+public void banner(GdynNpc self) {
+    SkillAuras.around((ServerLevel) self.level(), self.position(), 12, e -> Sides.relation(self, e) == Relation.ALLY,
+            "mymod:banner", SkillTags.ATTACK, SkillAttributes.RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0, 30);
+}
+```
+
+### 预告 `Intents`：要打过来了（画面、AI、命中一份定义）
+
+一个技能可以有好几段子行为（蓄力 → 射一箭 → 砸一圈），每段各自宣告「打这里，几刻后落下」。同一份声明三个用途：
+**客户端画出来**（默认地面红圈，不用另放预警特效）、**AI 收到 `onThreat` 决定躲不躲**、**落地时按同一个形状算命中**。画的范围就是打的范围。
+
+**声明**（静态常量，所有施放共享一份）：
+
+```java
+static final IntentSpec SLAM = IntentSpec.of("mymod:slam")
+        .shape(IntentShapes.circle(4))                       // 形状：unit / circle / ring / line / cone，或者自己实现 IntentShape
+        .tags(SkillTags.AREA, SkillTags.UNAVOIDABLE)         // 这一段的标签（必中：躲闪默认不躲）
+        .color(0xFFFF4020);                                  // 默认外观的颜色
+// 外观可选：.look("server:my_warn", Shaders.ground(4))   自己的着色器（Progress = 预告进度）
+//          .look("mymod:glyph")                         客户端脚本 ClientIntents.look 登记的画法
+//          .noLook()                                    不画（客户端还是知道，HUD 能用）
+// 谁看得见：.visibleTo(Visible.ALL / CASTER_SIDE / TARGETED / NONE)，或者 .visibleTo((intent, player) -> ...)
+// AI 不知道：.hiddenFromAi()（偷袭、陷阱）
+```
+
+**发**：
+
+```java
+Intent i = Intents.announce(SLAM, npc, npc.position(), npc.getLookAngle(), 20)   // 20 刻后落地
+        .onImpact(hit -> hit.hitEnemies().forEach(e -> e.hurt(npc.damageSources().mobAttack(npc), 8)));
+Intents.announce(BOLT, npc, enemy, 16);           // 冲着一个目标：跟着它走（lock() 锁定位置）
+```
+
+- 句柄 `Intent` 可以存、可以放进 lambda：预告结束以后 `alive()` 是 false，读到的都是空值。
+- 读：`pos` `dir` `end`（线的终点）`progress` `ticksLeft` `caster` `target` `tags` `covers(实体)` `hits()` `hitEnemies()`。
+- 改：`move` `face` `follow` `lock` `target` `retime(刻)` `param(i, 值)`（同步给客户端），同一刻改几次只同步一次。
+- 结束：到点自动落地（`onImpact`），`impactNow()` 提前落地（箭真的射出去了），`withdraw()` 撤回（`onWithdraw`）。
+- 行为树里：`Intents.during(ref, me -> Intents.announce(...), 子节点)`：开始时预告，被打断或失败就撤回，成功结束不撤。
+  后面的步骤用 `ref.get()` 读这次的预告。
+
+**AI 反应**：实体脚本（任何 `LivingScript`）写 `onThreat(自己, 预告)`，预告刚发、挪动、改时间时，范围里的（和目标本人）被调用。
+在里面约一个反应：
+
+```java
+@Override
+public void onThreat(GdynNpc me, Intent i) {
+    if (i.hasTag(SkillTags.UNAVOIDABLE) || !i.hasTag(SkillTags.ATTACK)) return;
+    i.react(me, 4, () -> { if (i.covers(me)) sidestep(me, i); });   // 落地前 4 刻；同一个人再约是替换
+}
+```
+
+预告撤回、改时间、自己没了，约好的反应都跟着处理。`Intents.covering(实体)` 主动查现在有哪些预告罩着它（走位避开用）。
+
+**客户端**：核心只收和算进度，画法全在客户端脚本（内置 `core:BasicTelegraph` 给圆、环、线、扇形、单体登记了默认画法，
+用内置着色器 `gdynworld:telegraph`；还会在快被打中时屏幕边缘泛红，可关）：
+
+- `ClientIntents.shape(种类, (intent, draw, partial) -> ...)`：某种形状默认怎么画（自定义形状在这里登记）；
+- `ClientIntents.look(ID, ...)`：服务端声明 `look("ID")` 的用这个画；
+- `ClientIntents.onShow` / `onHide`（第二个参数：落地还是撤回）、`all()`：HUD、屏幕边缘箭头、音效、落地特效；
+- `ClientIntent`：`pos(partial)`、`progress(partial)`、`ticksLeft`、`coversMe()`、`shape()`、`tags()`、`color()`、`param(i)`。
+
+**开销**：声明建一次；每个预告是核心表里的一格（数组，槽位复用，不是对象池里的对象），反应在时间轮上；
+只通知覆盖区块（最多 9×9）里挂了 `onThreat` 的实体，没有脚本写 `onThreat` 时根本不找人；只发给 96 格内看得见的玩家，
+声明每人每个版本只发一次，之后每次只发位置和时间，进度客户端自己算。现在的限制：预告开始以后才走进 96 格的玩家看不到这一次。
+
+示例（创造附属 `demo/`）：`ChargedShot`（锁定位置预告一条线，出手时 `impactNow`）、`Dodge`（落地前侧跳出范围，不躲必中和近战）、
+`TripleStrike`（横扫扇形 → 突刺直线 → 震地圆形必中、换了着色器外观）。
+
+### 冷却什么时候开始
+
+**冷却和消耗只在技能真正生效那一刻、从放的那个人自己那份扣**：
+
+- 目标在 `range` 之外：先走过去（只占腿），到了再检查一遍，才放、才扣。走不到就失败，什么都不扣。
+- 返回 `Node` 的（或重写了 `task` 的）：这棵子树**成功结束**时才扣；半路被打断、失败都不扣。
+- 根节点放进来、自己不会这个技能的人不扣。
+
+### 消耗 `costs`
+
+三种来源：NPC 的数据列（第 7 节「数据列」，由规则脚本或附属模组注册，内核没有法力、饱食度这些属性）、发动者的物品（NPC 背包 / 建筑仓储）、建筑库存。全部够才能放，生效时一起扣：
+
+```java
+@Effect(costs = { @Cost(column = "lordera_combat:mana", amount = 30), @Cost(item = "minecraft:fire_charge", amount = 1) })
+@Effect(costs = @Cost(stock = "item:minecraft:coal", amount = 4))   // 建筑技能：扣建筑库存
+```
+
+构造器里也可以用 `cost(列, 数量)`、`costItem(物品, 数量)`、`costStock(资源, 数量)`。
+
+没装注册这一列的附属时，技能显示「需要的数值没有注册」，不能放。
+
+### 模式（像传参）
+
+```java
+@Effect(target = TargetType.POINT, cooldown = 100, modes = {"return", "stay"})
+```
+
+- 瞄准时按 **←/→** 切换，第一个是默认的，每个技能记住你上次用的。`target.isMode("return")` 读。
+- 显示的名字是语言键 `effect.<脚本名>.<技能id>.mode.<模式id>`。
+
+### 放出来时、瞄准时的效果
+
+- 生效时播 `castFx`（默认 `Fx.CAST`），写 `castFx = ""` 就不播；瞄准的准星是 `reticle`。都来自效果库（第 10 节）。
+
+### 参数一览
+
+每一项都可以写在注解里，也可以重写 `Skill` 里的同名方法（`protected`）；注解里写了的不调用方法。
+
+| 参数 / 方法 | 默认 | 说明 |
+|---|---|---|
+| `interval` | 0 | 大于 0 是**被动技能**，每隔这么多 tick 自己触发；0 是主动技能 |
+| `cooldown` | 0 | 冷却上限的基础值（技能属性 `lordera:cooldown`；计时冷却就是刻数） |
+| `costs` | {} | 消耗（注解写 `@Cost(column / item / stock, amount)`；方法返回 `Map`，键是列 ID、`Skill.ITEM + 物品`、`Skill.STOCK + 库存`），生效时才一起扣 |
+| `button` | true | 显示在技能栏；基础命令写 false。交互永远不上技能栏 |
+| `target` | `NONE` | 要选什么目标（见上表） |
+| `range` | 0 | 施法距离（格，技能属性 `lordera:range` 的基础值），超出就先走过去；0 = 不限 |
+| `color` | 0 | 技能颜色（ARGB）；0 = 默认紫色 |
+| `modes` | {} | 技能的模式 |
+| `reticle` / `castFx` | 见上 | 准星、生效效果 |
+| `tags` | {} | 语义标签（`SkillTags`，带上级；`Skills.withTag`、`SkillAuras`、`Skills.onUsed` 按它找） |
+| `manual` | false | 被动技能也能手动点 |
+| `walkTo` | true | 目标在射程外先走过去；false 时射程外的目标选不了 |
+| `whileObeying` | false | 听令（H）时也自动触发 |
+| `interact` | false | 交互技能（第 6 节） |
+| `isDefault` / `order` | false / 0 | 交互菜单里排最前（直接右键就是它）/ 顺序 |
+
+### 谁能放（阵营）
+
+谁能放全由选择树和 `cast` 决定，内核不另外按阵营剔除。默认根节点只留「玩家对它是自己这一方或无主」的发动者（OP 算自己人），按钮预览和提交用同一套。要放宽就在根节点写 `viewers(...)`，更细的规则（比如要至少两个人）写在自定义根节点 `SelectionSpec.root(s -> ...)` 里：
+
+```java
+@Override public SelectionSpec selection() {
+    return SelectionSpec.root().viewers(Relation.SELF, Relation.ALLY, Relation.NONE);   // 盟友也能让它放：呼叫增援
+}
+@Override public SelectionSpec selection() {
+    return SelectionSpec.root().viewers(Relation.values()).then(Select.units("target"));   // 谁都能点：招降
+}
+```
+
+| 关系 `Relation` | 什么时候 |
+|---|---|
+| `SELF` | 同一方（同阵营；没阵营时是同一个主人） |
+| `ALLY` | 结盟的阵营 |
+| `NEUTRAL` | 中立阵营；两个无阵营的 NPC 之间也是中立 |
+| `HOSTILE` | 敌对。两个不同的阵营**默认就是敌对** |
+| `NONE` | 无阵营：有一边不属于任何人（无主的建筑、无主 NPC）。无阵营 ≠ 中立阵营 |
+
+阵营关系由 OP 设：`/lordera faction relation red blue ally`（`ally` / `neutral` / `hostile`）。
+
+## 6. 交互 `@Effect(interact = true)`（建筑脚本、NPC 脚本）
+
+交互**就是提供者（建筑或 NPC）的技能**，写法和别的技能完全一样。区别只在表现上：普通技能是「点技能、再选目标」，交互是「先选好 NPC、再点提供它的建筑或 NPC」，
+玩家看上去更自然。逻辑上一样：**选中的 NPC 是发动者**（`target.participants(GdynNpc.class)`），被点的建筑或 NPC 是**提供技能的一方**，
+也是目标（`target.building()` / `target.entity()`）。
+
+- 选中单位后**右键建筑**执行默认交互；**按住右键约 0.3 秒**弹出全部交互（建筑或 NPC 都行），用不了的变灰并说原因。
+- 写法和别的技能一样：类 `Skill<BuildingInstance>`（NPC 提供的是 `Skill<GdynNpc>`，泛型是技能的拥有者），重写 `task` / `cast`。选中的 NPC 是参与者，因为任务树就分发给参与者。
+- 根节点的 `ownerCheck` 判断的是**提供者**（建筑或 NPC），`viewers(...)` 看玩家和提供者的关系。
+- 默认 `cast`：同一个提供者、同一个交互和选项已有任务就加入（这一批人和之前去的人一起，每人做自己那份），没有就新建。
+  要别的分法重写 `cast(SkillTarget)`，用 `Casters` 自己分组、建任务。交互能排队，轮到时再查一遍提供者的条件。
+- 执行者用提供者那份技能，不扣执行者的消耗。
+
+```java
+@Effect(interact = true, isDefault = true, color = 0xFFFF453A)
+public static class Collect extends Skill<BuildingInstance> {
+    @Override public SelectionSpec selection() {
+        return SelectionSpec.root().ownerCheck(MyScript::hasRedstone);   // 判断提供者
+    }
+    @Override public Node task(SkillTarget target) {
+        return Tasks.visit(target.building(), "withdrawing",
+                (n, storage) -> Tasks.withdraw(n, storage, stack -> stack.is(Items.REDSTONE), 64));
+    }
+}
+static Usable hasRedstone(BuildingInstance b) { ... }
+```
+
+- `isDefault`：排在前面（直接右键建筑就是它）；`order`：菜单里的顺序。
+- **菜单里分成几项**（比如按职位）：选择树里放一个选项节点，选项由脚本按提供者给出；选的选项是这个节点的参数：
+
+```java
+@Effect(interact = true)
+public static class Hire extends Skill<BuildingInstance> {
+    @Override public SelectionSpec selection() {
+        return SelectionSpec.root().then(Select.option("job").from(Hire::jobs));
+    }
+    static List<Select.Option> jobs(BuildingInstance b) {
+        return List.of(Select.Option.of("smith", "job.mymod.smith").detail("1/2"),
+                       Select.Option.of("guard", "job.mymod.guard").disabled("fail.mymod.no_room"));
+    }
+    @Override public Node task(SkillTarget t) {
+        String job = t.args().string("job"); ...
+    }
+}
+```
+
+  执行前服务端按最新的选项复核（不存在或灰掉的不执行）。
+- NPC 脚本也能写交互（比如商人 NPC 的「交易」）：长按那个 NPC 弹出菜单，选中的别的 NPC 去执行，`target.entity()` 是那个商人。
+- 只有**正在运作**的建筑才有脚本交互。
+- 占领、袭扰不在内核里，由战斗附属的内置脚本提供。
+
+建筑脚本可以改：
+
+```java
+@Override public Use residents(BuildingInstance b) { return Use.ANYONE; }   // 谁都能住（中立旅馆）
+@Override public boolean harassable(BuildingInstance b) { return false; }  // 不能被袭扰
+```
+
+## 7. 定时逻辑 `@Update`
+
+交给脚本管理器调度的定时逻辑：每隔 `interval` tick 调用一次，不同实例自动错开，不会都挤在同一刻。
+
+```java
+@Update(interval = 20)                                // 每秒，每个 NPC 各一次
+public void tick(GdynNpc npc) { ... }
+
+@Update(interval = 40, region = 4)                    // 每 2 秒；每 4×4 区块一片只有一个负责人，拿到这一片所有挂了这个脚本的
+public void area(List<GdynNpc> group) { ... }
+
+@Update(interval = 200, state = Update.State.BOTH)    // 住在建筑里的（数据状态）也算
+public void slowRegen(NpcData npc) { npc.setHealth(npc.health() + 1); }
+```
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `interval` | 20 | 间隔（tick） |
+| `region` | 0 | 区域大小（区块边长）。0 = 每个各跑各的；大于 0 时，同一片 N×N 区块只叫一个负责人，方法参数变成 `List<...>`，拿到这一片的全部成员 |
+| `nearPlayers` | 0 | 这么多格内没有玩家就休眠，不运行；0 = 不管有没有人 |
+| `state` | `ENTITY` | NPC 脚本：`ENTITY` 只对世界里的实体；`DATA` 只对住在建筑里的；`BOTH` 两种都要 |
+| `whileWorking` | false | 建筑脚本：只在建筑运作时运行 |
+
+方法参数：
+
+| 脚本 | `state` | 参数（有 `region` 时是 `List<…>`） |
+|---|---|---|
+| NPC | `ENTITY` | `GdynNpc` |
+| NPC | `DATA` / `BOTH` | `NpcData` |
+| 建筑 | （忽略） | `BuildingInstance` |
+
+**`NpcData`** 是「一个 NPC，不管它是实体还是住在建筑里的数据」：
+
+- `health()` / `setHealth()`、`attribute(原版属性)`、`uuid()`、`position()`：两种状态都能读写。
+- `persistentData()`：会存档的自定义数据，两种状态是同一份。
+- `isEntity()` / `entity()`：是不是实体，是的话拿到 `GdynNpc`。
+- `home()` / `tag()`：住在哪座建筑、它的存档数据（是实体时为 null）。
+
+住户用的脚本对象在它住着期间保留，字段在这期间也保留。
+
+### 数据列（饱食度、法力这类属性）
+
+内核只有生命值。饱食度、士气、法力等由规则脚本或附属模组**注册成数据列**，所有 NPC 一列一个数组（按 UUID 定位到行），在场、入住、存档都是同一行：
+
+```java
+// 规则脚本里注册（静态字段，加载时注册一次）
+static final Column.Floats MANA = NpcData.floatColumn("lordera_combat:mana", 100F,
+        ColumnSpec.of().persistent().syncToClient().display("mana", 0xFF5AA0FF, 100F, "stat.lordera_combat.mana"));
+
+MANA.get(npc);  MANA.set(npc, 50F);  MANA.get(uuid);     // 按 NPC 或 UUID 读写
+MANA.forEachRow((row, v) -> ...);                         // 整列扫（定时恢复这类批量逻辑）
+```
+
+- `persistent()` 存档；`syncToClient()` 同步到客户端；`display(...)` 显示在单位面板上（图标、颜色、上限、语言键）。
+- 技能的 `costs` 扣的就是这些列。原版属性（`Attribute`）走原版结算，`NpcData.attribute(...)` 在入住时也能读。
+
+## 自主决策 `Autonomy` 和「听令」（H）
+
+NPC 自己会做的事（调度派的活、被打了还手、看见敌人去打、被动技能返回的任务、脚本提出的事）都在**一条优先级**上比，
+和玩家的命令放在一起看（参照 RimWorld 的「征召」和工作优先级）：
+
+| 优先级 | 是什么 |
+|---|---|
+| `CRITICAL` 20 | 十万火急：自救、饿得快死了。**连玩家的命令都能打断**，被打断的命令放回队首，做完接着做 |
+| `ORDER` 15 | 玩家的命令 |
+| 12 | 被打了还手 |
+| `HIGH` 10 | 工地等料、快饿了 |
+| 6 | 闲着看见敌人去打 |
+| `NORMAL` 5 | 一般的调度活、修建筑、被动技能返回的任务 |
+| `LOW` 1 | 有空再说 |
+
+新的事**比手上的更急**才换；手上是玩家命令时，只有比命令还急的才行。调度派的活不会打断玩家命令。
+
+**听令（按 H 或点按钮，开关）**：NPC 只做玩家的命令，上面这些自主的事一概不做——不领调度活、不自动打人（被打也不还手）、
+被动技能不自动放、不自救、不自己吃东西。军队就该这样：不会突然跑回村里搬砖。听令的 NPC 头顶菱形上多一道金色人字，闲着时稍微蹲着。
+
+脚本怎么控制：
+
+```java
+// 1. 原地自救：常驻分支，快死时包扎（优先级 20，在做玩家命令也先救自己；听令时常驻区暂停）
+@Override public void onAttach(GdynNpc npc) {
+    Tasks.resident(npc, "mymod:rescue", 20, Nodes.repeat(Nodes.sequence(
+            Nodes.waitUntil("", n -> n.getHealth() < 4),
+            Tasks.waitTicks("bandaging", 60), Tasks.run("bandaging", n -> n.heal(6)))));
+}
+
+// 2. 天赋：听令时也生效
+@Effect(interval = 100, whileObeying = true)
+public static class Regen extends Skill<GdynNpc> {
+    @Override public Node task(SkillTarget t) { t.actor(GdynNpc.class).heal(1); return null; }
+}
+
+// 3. 不接某些调度的活：卫兵不搬东西
+@Override
+public boolean acceptsJob(GdynNpc npc, Res res, Channel channel) { return channel != Channel.HAUL; }
+
+// 4. 自己提出要做一件事（比如 @Update 里发现着火了就跑）
+Autonomy.propose(npc, Urgency.HIGH, Tasks.moveTo(安全的地方));
+```
+
+- **听令（H）打开时**：正在跑的自主分支和上层派来的分支立刻中止（回执 `ABORTED`），常驻区暂停；之后仲裁直接拒绝自主的和调度的新分支
+  （说「正在听令」）。只有玩家命令能进。关掉 H 常驻区恢复，调度下一轮重新派。
+- 上层调度者之间的抢占顺序：玩家命令 > 紧急（`CRITICAL`）> 攻城这类拿了授权的上层 > 普通调度（主调度器）。被一个上层授权的 NPC，别的上层（包括主调度器）不派。
+- 被动技能返回的任务一律按 `NORMAL` 比；要更急（比如原地自救），在 `task` 里自己 `Autonomy.propose(npc, Urgency.HIGH, 节点)` 并返回 null。
+- 被动技能**不返回任务**（马上生效的）就只是一个效果，不用和别的事比；但听令时照样不自动放，除非 `whileObeying = true`。
+- `Autonomy.obeying(npc)` 查是否在听令，`Autonomy.busy(npc)` 查手上的事有多急（闲着 -1）。
+
+### 愿不愿意：`Consider` 和任务类型 `Work`
+
+调度派给某个 NPC 的活（搬运、上工、上门）和它自己的打算（`Autonomy.propose`、看见敌人去打、闲着时的反应）都先打一次分：
+**愿不愿意**。玩家命令和被打还手不打分。核心不知道精力、忠诚、职业是什么，附属在修改点 `lordera:decide/score` 里乘倍率或否决：
+
+```java
+@Around("tree:lordera:decide/score")                         // 规则脚本或维度脚本
+public Consider tired(ServerLevel level, Orig<Consider> orig) {
+    Consider c = orig.call();
+    float e = ENERGY.get(c.actor());
+    if (Work.isLabor(c.work()) && e < 35) c.scale("mymod:tired", e / 35f);   // 越累越不想干活
+    if (Work.REST.equals(c.work())) c.scale("mymod:tired", 2 - e / 100f);   // 越累越想歇
+    if (e < 5 && Work.isLabor(c.work())) c.veto("mymod.reason.exhausted");   // 实在干不动了
+    return c;
+}
+```
+
+- `Consider` 能读：`actor()` 谁、`work()` 任务类型、`source()`（`FACTION` 阵营派的 / `SELF` 自己的打算）、`process()` 对应的转换、
+  `res()`、`urgency()`、`distance()`；改：`scale(来源, 倍率)`、`veto(原因语言键)`。
+- 分数默认 1，先乘职业偏好（见下）。否决或低于 0.05 就不做；调度挑人时按 `16 × ln(分数)` 加到策略分数上（乘 2 ≈ 近 11 格）；
+  自主的按分数调急迫（小于 1 按比例降、最低 1，大于 1 最多翻倍，不会因此超过玩家命令）。
+- **任务类型** `Work`：内置 `MINE` `CHOP` `HAUL` `BUILD` `PRODUCE` `COMBAT` `PATROL` `HEAL` `REST` `EAT` `SOCIAL`，前五种算劳动（`Work.isLabor`）。
+  附属用 `Work.register(id, 语言键, 算不算劳动)` 加。转换写 `.work(...)`，自主提出写 `Autonomy.propose(npc, 急迫, Work.XXX, 节点)`，
+  看见敌人自动算 `COMBAT`，搬运算 `HAUL`，修建筑算 `BUILD`。
+- `Consider.recent(npc)`：这个 NPC 最近 8 次打分（分数、每个修正项、否决原因），诊断界面和创造附属直接读。
+
+### 任务结束事件和自动职业
+
+- **`WorkDone.on(id, e -> ...)`**：NPC 命令区里带任务类型的分支开始过、现在结束了就发一次。`e.npc()`、`e.work()`、`e.success()`、
+  `e.state()`、`e.reason()`、`e.ticks()`（做了多少刻）、`e.source()`（玩家 / 脚本 / 自主 / 调度）。经验、熟练度、疲劳由附属在这里记。
+- 分支的任务类型从哪来：调度派的（搬运 `HAUL`、修建筑 `BUILD`、上门按转换的 `work`）、`Autonomy.propose(..., Work.XXX, ...)`、
+  看见敌人去打（`COMBAT`）、技能声明的 `@Effect(work = Work.MINE)` 或重写 `work()`。内置的攻击、巡逻、挖掘、快速建造已经写了。没写类型的不发。
+- **职业 `Professions`**：每个 NPC 一个职业（存档），一开始都是通才 `lordera:generalist`。职业是「任务类型 → 偏好倍率」的表，
+  `Consider` 打分时自动乘上（最低 0.15：矿工也能打仗，只是排得靠后）。
+  - `Professions.register(id, 语言键, Map.of(Work.MINE, 2.0, Work.COMBAT, 0.2))` 登记；
+  - `change(npc, id)` 自动转职（锁定了不转），`set(npc, id)` 直接设；`onChanged(id, 回调)` 听变化。
+  - 玩家在 I 详情里看到职业，能指挥这个 NPC 的人可以点「锁定职业」。
+- 核心不管经验和什么时候转职：附属听 `WorkDone` 记数，够了调 `change`。
+
+```java
+Professions.register("mymod:miner", "profession.mymod.miner", Map.of(Work.MINE, 2.0, Work.COMBAT, 0.2));
+WorkDone.on("mymod:miner_xp", e -> {
+    if (e.success() && Work.MINE.equals(e.work()) && MINED.add(e.npc(), 1) >= 50) Professions.change(e.npc(), "mymod:miner");
+});
+```
+
+- **界面操作**：面板按钮调 `ClientViews.act(视图 ID, 操作)`，服务端规则脚本重写 `viewAction(viewId, player, target, action)` 处理（自己判断权限），
+  引擎马上回一份新数据。职业锁定就是这么做的。
+
+### 私人财产：`Properties` 和 `Holdings`
+
+- **建筑归 NPC 所有**：和阵营归属分开（张三的房子可以同时是红方的建筑），所有者和住户也分开。
+  `Properties.give(建筑, npc, 原因ID)` / `take(建筑, 原因ID)` 改所有者，两边一起改（建筑存档记所有者，NPC → 房产的反向表读档时重建），发 `Properties.onChanged`。
+  `Properties.of(npc)` 查它的房产，`owner(建筑)`、`isPrivate`、`estate`。
+- **房主死了**：房子和东西原样留着，标成遗产，发 `Properties.onOwnerDied(id, (level, 死者UUID, 房产) -> ...)`；继承、充公、变无主由附属处理。
+  墓档用同一个 UUID 复活时遗产标记自动撤掉。
+- **默认规则**：私宅入住、存放、取出默认只有房主（`Properties.allows`，修改点 `lordera:property/access` 拿 `Properties.Access` 可放行租客、家人）；
+  主调度器（脚本 `core:BasicDispatch`）默认不从私宅搬东西、不派别人上门。机制在核心，规则在脚本，要改就改脚本或挂修改点。
+- **物资换持有者 `Holdings`**：持有者是 NPC 背包（`Holdings.of(npc)`）或建筑库存（`Holdings.of(建筑)`）。
+  `Holdings.transfer(from, to, res, 数量, 动手的人)` 按两边实际能拿能放的移动，返回移动了多少。核心的存放、取出、搬运、交到人手上都走这里。
+  先过修改点 `lordera:economy/transfer`（`Holdings.Transfer`：`amount(n)` 改数量、`veto(语言键)` 否决、`takesFromOther()` 判断是不是拿别人的），
+  真移动了发 `Holdings.onTransfer`。阵营的「法律」（偷窃、罚款）由附属在这两处定。
+- **寄放**：`Holdings.store(npc, 建筑, res, 数量)` 放进别处但仍算自己的（登记引用），`retrieve` 取回。`Holdings.deposits(npc)` 列出来；
+  I 详情「财产」一段按引用显示房产和寄放（别人拿走了，按实际库存封顶并标红）。
+
+```java
+@Around("tree:lordera:economy/transfer")
+public Holdings.Transfer law(ServerLevel level, Orig<Holdings.Transfer> orig) {
+    Holdings.Transfer t = orig.call();
+    if (t.takesFromOther()) t.veto("fail.mymod.theft");
+    return t;
+}
+```
+
+### 排队的顺序怎么看
+
+选中 NPC 时，路线上每一步一块**编号牌**（1 是正在做的，下面一道白线）：左边一条这一步的颜色，技能和交互在编号后面写名字的第一个字，
+比如「3 土」「4 放」，几个技能一眼分得清。**原地的步骤**（不走路的技能、进食、原地放的土墙）没有自己的位置，
+就叠在上一站的牌子上面，从下往上按顺序排成一列；第一步就是原地的，叠在 NPC 脚下。
+
+## 8. 执行器和行为树：让 NPC 去做事
+
+每个 NPC（以及战斗、攻城这类上层调度者）有一个**执行器**。执行器的根下面分两区：
+
+- **命令区**：玩家命令、技能、脚本 `Tasks.order` 提交的**分支**（一棵行为树 + 来源命令 + 修饰），排成队列。客户端任务栏、路线编号牌显示的就是这一区的第一层分支。
+- **常驻区**：一直挂着的分支（自动吃东西、需求上报这类），按优先级跑，被命令区占了身体部位就等。
+
+没有单独的「任务类」了：移动、攻击、挖、建都只是**节点**（`Node`），同一个节点放在根下就是一条单独的移动命令，放在攻击子树里就是攻击的一步。
+
+| 方法 | 作用 |
+|---|---|
+| `Tasks.order(npc, 节点)` | 替换当前命令（像新命令）。听令中、被仲裁拒绝返回 false |
+| `Tasks.queue(npc, 节点)` | 排到命令区队尾（像按住 Shift） |
+| `Tasks.resident(npc, 键, 优先级, 节点)` / `Tasks.removeResident(npc, 键)` | 装 / 撤一个常驻分支（同键替换） |
+| `Tasks.of(步骤...)` | 几个步骤拼一个顺序子树 |
+| `Tasks.run(phase, npc -> ...)` / `Tasks.waitTicks(phase, 刻)` | 做一件事 / 等一会儿 |
+| `Tasks.moveTo(点)` / `Tasks.walkTo(点)` | 走过去（可以垫方块）/ 只沿地形走、只占腿 |
+| `Tasks.visit` / `deposit` / `withdraw` | 去建筑门口对仓储做事 |
+| `Tasks.eat()` / `Tasks.hasFood(npc)` | 吃背包里最顶饱的食物（占手，走原版 `ItemUse`）/ 有没有吃的 |
+| `Tasks.need(想要, 能自己解决, 自己解决的节点, 上报)` | 需求节点：每秒看一次，能自己解决就做，不能就发布需求上报（`Reports.NEED`）让自动调度派人送；停下时撤回上报 |
+
+`phase` 是头顶 / 面板上的「在干什么」，语言键 `phase.gdynworld.<phase>`。
+
+```java
+// 饿了自己吃；背包没吃的就上报需求，等调度派人送（食堂、搬运）
+Tasks.resident(npc, "mymod:hunger", 10, Tasks.need(
+        n -> Hunger.of(n) < 10, Tasks::hasFood, Tasks.eat(),
+        n -> Process.of("eat").in(Res.SERVICE_FOOD, 1).urgency(Urgency.HIGH)));
+```
+
+### 行为树节点
+
+`Nodes`：`sequence`、`fallback`、`select`/`when`/`otherwise`、`guard`、`retry`、`timeout`、`repeat`、`until`、`every`、
+`parallel`（宽松：只看当前阶段的部位，走路时吃东西）、`parallelStrict`（严格：按全程部位错开）、`uses`（声明部位）、
+`reserve`（跨执行者的共享资源，比如法阵、工位；拿着一个再要别的只试一次，拿不到就失败）、`withParams`（这个节点自己的参数表）、`subtree`（懒展开，见下）、`id`（稳定 ID，可被脚本改写）。
+叶子 `action`、`run`、`waitTicks`、`waitUntil`；移动、战斗在 `Moves`、`Fight`。
+
+节点本身也可以是一棵树：`Nodes.subtree(声明的部位, npc -> 造树, 收起)` 开始时才把整棵树造出来（或从对象池拿），结束时收起。
+没开始前（排队中）它只是个壳子，只报声明的部位。移动就是这样做的，见下面「移动子树」。
+
+状态：`RUNNING` 在做、`SUCCESS` 做完了、`SKIPPED` 不用做（顺序节点当它过了，接着下一步）、`FAILURE` 没做成（回退、条件分支去试下一个），
+被外面撤掉的分支是 `ABORTED`（只在回执里）。以失败结束的分支算失败，技能不扣冷却。
+
+- **守卫** `Nodes.guard(条件, 节点)`：开始时不成立就跳过；做到一半条件不成立了，马上停下、判失败（`fail.gdynworld.condition_lost`），外层的回退就去试下一个。每刻判断，条件要便宜。
+- **参数表** `Nodes.withParams(表 -> 填参数, 节点)`：每个节点都可以有自己的一张。子树里 `Exec.board()` 拿最近的一张，读不到往外层找（最外层是分支的），写只写自己这张，不影响兄弟子树。
+- **只收尾一次**：组合节点里的每个子节点开始过才停、只停一次；对象池、共享资源只还一次。
+- **只读快照** `TreeView.of(npc)`：命令区、常驻区每个分支下面的整棵树（路径、稳定 ID、种类、阶段、状态、部位、参数表、有没有展开），不展开懒子树、不调回调。给创造附属的调试界面和 OP 工具用。
+
+### 仲裁：动态改树的钩子
+
+每个 NPC 的行为树一开始不挂任何任务，是动态的。根下面分两块：
+- **命令区**：玩家命令、技能、自主、调度派的任务。按顺序排队，身体部位不冲突的同时做；客户端的任务栏就是它。
+- **常驻区**：一直挂着的分支（饿了吃、残血撤退），按优先级和命令区一起抢身体部位。
+
+下令、技能、自主、调度、常驻**都调同一个改树函数**：`submit` 放进来，`remove` / `reorder` / `stop` 撤、挪、全停。
+放在哪、怎么排（替换、排队尾、插队首、并发、常驻）由 `Edit` 的操作决定。这个函数是修改点 `tree:lordera:tree/edit`，
+**仲裁就是挂在它上面的钩子**，参数是 `Edit`：
+
+```java
+// 规则脚本：士气太低不接玩家命令
+@Before("tree:lordera:tree/edit")
+public void lowMorale(Object actor, Args args) {
+    Edit edit = args.get(0);
+    if (edit.command().fromPlayer() && actor instanceof GdynNpc npc && Morale.low(npc)) edit.reject("fail.mymod.low_morale");
+}
+```
+
+- 钩子顺序和别的修改点一样：规则 → 维度 → NPC 自己的脚本，优先级高的在外层。最里面的原逻辑是内置规则（听令时拒绝自主和调度的）。
+- 可以 `edit.op(...)` 改入队方式、`edit.index(...)` 改位置、`edit.priority(...)` 改优先级、`edit.reject("语言键")` 拒绝。
+- `@Around` 不调 `orig.call()` 就连内置规则都跳过（比如 OP 脚本让听令的 NPC 也接调度）。
+- 原来的 `RuleScript.arbitrate` / `DimensionScript.arbitrate` 删了。
+
+### 深层改树：换掉正在跑的某个节点
+
+`Tasks.swap(npc, 节点ID, 旧 -> 新)` 把正在跑的分支里稳定 ID 是这个的节点（`Nodes.id` 包过的）换掉，也经过仲裁（`Edit` 的操作是 `SWAP`，`edit.nodeId()` 是换的哪个）。
+不马上换：那个节点下一次被推进时（安全点）旧的收尾（放资源、停导航）、新的从头开始；还没开始的直接换。返回改了几个分支。
+
+```java
+Tasks.swap(npc, "lordera:move/path", old -> Nodes.sequence(Tasks.run("", n -> Gdyn.say(n, Component.literal("改道"))), old));
+```
+
+### 技能子树里读这次的目标
+
+技能返回的子树外面包了一张参数表，`Exec.board().get(Tasks.SKILL)` 就是这次的 `SkillTarget`（和 `task(SkillTarget)` 收到的同一个），子树里的节点不用自己带着它。
+
+### 建筑也有行为树 `BuildingTasks`
+
+规则复杂、要自己按步骤推进的建筑（攻城器械、守城塔轮流开火、按阶段生产）可以用和 NPC 一样的执行器：
+`BuildingTasks.order(建筑, 树, 入队方式)`、`resident(建筑, key, 优先级, 树)`、`removeResident`、`swap`、`stop`。节点用通用的 `Behaviors`，执行者是 `BuildingInstance`。
+建筑的「部位」由脚本自己定（第 0 位炮台、第 1 位工坊……），节点 `body()` 报要哪几位。没下过树的建筑没有执行器，不花时间；树都跑完了也不再每刻看。
+
+### 分组：同一个目标的人一起管
+
+十个人打同一个敌人是一个**分组**（`Group`），每人有自己的子树、路径和进度，分组只是归类和共享状态（工地格位、搬运数量）——
+**不管调度、不管进度**。取消整组要显式 `group.cancel()`。
+
+- **显式**：`Groups.get(level)` 只提供查询、新建、按 ID 加入，不会按键自动合并。复用不复用由调用方定（玩家命令、技能 `cast`、调度规则）。
+- 加入时原子检查：还在、资格、容量（「人满了」）、重复加入。排在队里的人先登记「待加入」，轮到才加入，被清掉自动撤。
+- 一个人退出只清理自己那份；分组在共享目标完成（目标死了、工地挖完）或没人时结束。
+- 工地（`DigOrder`、`BuildOrder`）、调度的搬运和上门都是分组。
+
+### 身体部位：同时做几件事
+
+NPC 有手、腿两种部位（附属可以注册更多）。走路、接近占腿，挖、放方块、吃东西占手。部位不冲突的分支同时跑。
+
+- 一次拿全要的部位才开始；拿不到就一个都不占、等着，部位空了被唤醒。换阶段（走着走着要清路，要多占手）先放掉旧的再统一申请。
+- 部位被占着时，比占着的急（优先级高，或同是玩家命令、更新的）就把它暂停，交出导航；部位空了它接着做（重算路径）。等久了排序慢慢靠前，不会饿死。
+- 结束、失败、取消、出错、NPC 卸载时统一停下并放掉部位。
+- 不用走过去的技能（吃金苹果）不管 Shift 不 Shift 都马上和手上的事一起做，部位真冲突才等。Shift 排队时新命令和前面的不冲突也直接并发。
+
+### 基础命令也是技能（core:BasicCommands）
+
+移动、攻击、巡逻、挖掘、快速建造都是内置脚本 `core:BasicCommands` 里的 `@Effect(button = false)` 技能：不在技能栏里，由右键、A、Ctrl 左键、Alt 左键这些输入直接填好参数提交。怎么复用任务写在各自的 `cast` 里，附属可以用编译期改写或者自己的脚本换掉：
+
+| 技能 | 参数 | 复用规则 |
+|---|---|---|
+| `Move` | `at`（点） | 去同一点、同样走法的加入已有移动任务，往外排阵位 |
+| `Attack` | `target`（单位）或 `at`（点） | 点地时优先加入落点 10 格内目标最近的有效战斗任务，其次攻击最近敌人。攻击脚本按目标查表 |
+| `Patrol` | `at` | 每批新建 |
+| `Dig` | `from`、`to`（两个方块，单击时相同） | 同一区域复用；单击到已有工地的方块就加入它；部分重叠时重叠的方块留给原工地，只挖剩下的 |
+| `QuickBuild` | `shape`、`from`、`to`、`height`、`material`（可不填） | 每批新建 |
+
+工地（挖掘、建造）本身就是分组（`DigOrder`、`BuildOrder` 继承 `Group`），同一套加入、退出、双向索引。
+
+命令修饰（小键盘，可在原版「控制」设置里改键）：**0 攻击移动、1 清路、2 可以游泳**。短按：下一个命令带上（再短按取消）；长按：按住期间的命令都带上；几个可以一起。技能里用 `casters.command().has("lordera:clear")` 读。
+
+```java
+// 不用瞄准、参数已经填好的输入：值节点由输入层直接填
+SelectionSpec.root().then(Select.mode("shape")...).then(Select.point("from")).then(Select.value("height")).then(Select.value("material").optional());
+```
+
+### 给任何实体下树：`Orders` 和通用移动 `Go`
+
+NPC、玩家、原版和其他模组的 `Mob` 都有同一种执行器（命令区、常驻区、部位仲裁、守卫、计时）。一份写法到处用：
+
+| 方法 | 作用 |
+|---|---|
+| `Orders.order(实体, 树)` / `front` / `queue` | 替换 / 插队首 / 排队尾（部位不冲突就马上并发） |
+| `Orders.resident(实体, 键, 优先级, 树)` / `removeResident` | 常驻分支 |
+| `Orders.stop(实体)` / `busy` / `held` | 撤掉命令区 / 有没有活 / 占着的部位 |
+| `Go.to(点, 距离)` / `runTo` / `approach(实体, 距离)` / `follow(实体, 距离)` / `root(刻)` | 通用移动节点，占腿 |
+
+`Go` 在节点开始时看是谁在走：NPC 用普通移动子树（寻路、清障、命令修饰、移动方式都照旧），玩家用 NPC 的寻路带着走，
+原版生物用它自己的原版导航（飞的、游的各用各的）。`Tasks.order` 这些 NPC 写法是 `Orders` 的简写。
+
+原版生物第一次被下树时，往它的原版目标表里加两个最高优先级的目标：行为树占着腿时原版的移动类目标让开；命令区有活时原版不自己换目标。
+没活了原版 AI 照常。行为树不存档（卸载、换维度撤掉），和 NPC 一样。
+
+`MobScript` / `LivingScript` 的技能在原版生物和玩家身上同样能放：被动技能定时触发，返回的树按自主任务交给它自己的执行器。
+技能的物品消耗：NPC 扣背包，玩家扣物品栏（创造模式不扣），原版生物没有物品来源。战斗树的效用选择器 `UtilitySelector` 现在仍只给 NPC 用，
+原版生物的组合用 `Behaviors` 的顺序、回退、并行。
+
+**控制模式指挥原版生物。** Esc → 领主纪元设置里打开「框选原版生物」后，控制模式能框选、点选原版和模组的生物（框里有 NPC 只选 NPC，再是玩家，最后是生物）。
+右键地面移动，右键活物攻击（设成它的原版攻击目标，打法照它自己的原版目标），停止键停下，Shift 排队。服务端复核：OP 都能指挥，
+否则只能指挥自己这一方的（`Sides.key`，驯服的跟主人，无主的谁都不算）。
+
+## 客户端脚本
+
+**放哪**：
+
+- 内置（随模组发布）：模组 JAR 的 `lordera_scripts/` 里，写成服务端脚本的静态内部类 `extends ClientScript`（服务端编译时自动去掉）。
+- 本机外置：游戏目录下 `gdynworld/client_scripts/`，可以直接写顶层的 `extends ClientScript` 类。只在本机编译运行，服务器不分发（外置客户端脚本怎么分发另外定）。
+
+**管理（开关、参数）**：控制界面工具栏右边的「客户端脚本」按钮，或者 Esc → 领主纪元设置 → 客户端脚本 → 管理。分「内置（按模组）」和「本机外置（按文件夹）」两类，每个脚本可以开关（记在本机 `config/gdynworld-client-scripts-off.txt`，只重新 init 不重编），下面列出它的 `Param` 参数，点一下改值。把 `core:BasicCommands` 的客户端部分关掉以后工具栏按钮也没了，这时从 Esc 设置里打开。
+
+**底部工具栏**：引擎只登记界面动作（`lordera:top_down` 俯视、`lordera:units_window` 单位窗口、`lordera:inventory` 背包、`lordera:buildings` 建筑列表、`lordera:chunks` 区块视图、`lordera:manual` 说明书），按钮放哪边、什么顺序、什么图标由客户端脚本登记，内置的在 `core:BasicCommands` 的客户端部分：
+
+```java
+ClientUi.toolbar("mymod:units", ClientUi.Side.LEFT, 10, "lordera:units", Component.translatable("..."), "lordera:units_window");   // 绑动作，悬停自动写快捷键
+ClientUi.toolbar("mymod:alarm", ClientUi.Side.RIGHT, 5, new ItemStack(Items.BELL), Component.translatable("..."),
+        () -> ClientUi.run("lordera:manual"), () -> false);                                                         // 物品图标、自己写点击
+ClientUi.removeTool("core:chunks");                                                                                 // 拿掉内置的
+```
+
+**单位面板的命令格**：和技能按钮一样是格子里的一项，但不放技能，只执行界面动作或者自己的点击（移动、停止、打开详情……）。引擎登记的动作：`lordera:move`、`stop`、`attack`、`hold`、`dig`、`build`、`buildings`、`detail`（选 NPC 时），`lordera:building_detail`、`evict_all`、`demolish`、`abandon`（选建筑时）。内置的按钮在 `core:BasicCommands` 的客户端部分：
+
+```java
+ClientUi.command("core:detail", ClientUi.For.UNITS, 70, "lordera:detail", Component.translatable("..."), "lordera:detail");
+ClientUi.command("mymod:look", ClientUi.For.UNITS, 80, new ItemStack(Items.SPYGLASS), Component.translatable("..."),
+        () -> ClientUi.run("lordera:detail"), () -> false);
+ClientUi.removeCommand("core:build");
+```
+
+内置像素图标 ID：`lordera:top_down`、`units`、`inventory`、`buildings`、`chunks`、`help`、`detail`、`stop`、`move`、`dig`、`build`、`attack`、`hold`、`eat`、`backpack`、`heart`、`food`、`morale`、`mana`（都带 `lordera:` 前缀）。
+
+内置脚本源文件里写一个继承 `ClientScript` 的静态内部类，它只在客户端注册、运行；同一个文件的服务端部分照常在服务端跑（服务端编译时自动去掉客户端部分，专用服务器也能编）。首版只有随模组发布的内置脚本能这样写。
+
+```java
+public class BasicCommands extends NpcScript {
+    // ……服务端的技能……
+
+    public static class Client extends ClientScript {
+        @Override
+        public void renderWorld(WorldDraw draw) {
+            for (ClientView.Site site : ClientView.sites()) {          // 服务端同步的工地：任务 ID、种类、方块
+                site.blocks().forEach(p -> draw.lineBox(new AABB(p), 0xC8FF594D));
+            }
+            BoundingBox dragging = ClientView.digDrag();                // 客户端当前的两个方块坐标
+            if (dragging != null) draw.lineBox(AABB.of(dragging), 0xFFFF594D);
+        }
+    }
+}
+```
+
+| 入口 | 作用 |
+|---|---|
+| `renderWorld(WorldDraw)` | 世界里画：`lineBox`、`xrayLineBox`（隔着地形也看得到）、`fillBox`、`ghostBlock`（虚影方块，每帧有上限） |
+| `renderHud(GuiGraphics, partial)` | 屏幕上画 |
+| `tick()` | 每客户端刻 |
+| `ClientView` | 只读：`sites()`、`hoveredSite()`、`digDrag()`、`digHover()`、`placing()`、`placeCells()`、`cellFree()`、`buildings()`、`blueprintCells()`、`matches()` |
+
+挖掘的红框由 `core:BasicCommands` 的客户端脚本画，建筑的虚影（摆放预览、没建完 / 损坏的缺的格位）由 `core:BuildingBasics` 的客户端脚本画。一个回调出错只关掉它自己。
+
+### 客户端脚本的渲染工具
+
+- **渲染阶段**：重写 `renderStage(WorldDraw.Stage stage, WorldDraw draw)`，阶段有 `SKY` `SOLID` `ENTITIES` `TRANSLUCENT` `PARTICLES` `WEATHER`。没重写的脚本不会被调。
+- **自定义网格 `Mesh`**：`Mesh.sphere / dome / cylinder / torus / ring / ribbon`，或者 `vertex` / `triangle` / `quad` 自己加，`translate` `scale` `rotateX/Y` `color` 改。
+  - 常驻的：`ClientShaders.mesh(位置或实体, mesh, 着色器, look)`，和别的着色器效果一起排序、裁剪。
+  - 每帧现画的：`draw.shaderMesh(着色器, mesh, 原点, look)`，拖尾、刀光用。
+- **丝带拖尾**：每帧记下点（比如武器尖端），`Mesh.ribbon(点, 半宽, draw.camera(), 颜色)`，尾细头粗、尾部透明。
+- **残影**：`draw.afterimage(实体, 位置, 朝向, ARGB)`，把实体半透明地画在别处。动作用它现在的；NPC 只画皮肤。脚本自己记位置、每帧降透明度就是渐隐。
+- **骨骼点 `ClientBones.of(npc, "right_tip")`**：人形 NPC 这一帧的世界坐标，动画算进去。
+  - 骨骼：`head` `eyes` `body` `right_hand` `left_hand` `right_tip` `left_tip` `right_foot` `left_foot`。
+  - 第一次问之后才开始记，所以第一帧可能是 null。
+- **镜头 `ClientCamera`**：`fovPulse(量, 秒)`、`shake(度, 秒)`、`roll(度)`、`hitstop(毫秒)`。顿帧只停客户端的实体动画和插值。
+- **氛围 `ClientEnv`**：`set(id, Look.of().fog(色).sky(色).fogRange(近, 远), 强度0~1)` 改雾色、天空色、雾距离，只改显示；`clear(id)`。
+- **背景音乐 `ClientMusic`**：`play(id, 音量, 淡入刻)`、`stop(淡出刻)`。放的时候原版音乐不插进来。
+- **头顶 HUD `HudDraw`**：`above(实体, partial, 往上几格, 范围)` 投到屏幕，带距离淡出和缩放；`text` `bar` `segment` `box`。在 `renderHud` 里用。
+- **接服务端事件 `ClientEvents.on(频道, e -> ...)`**：读 `e.entity(key, level)` `e.text` `e.num` `e.vec` `e.str`；`ClientEvents.emit` 自己发。
+
+## 表现事件：服务端发、客户端脚本画（`ScriptEvents`、`Hud`、`core:BasicHud`）
+
+内核只送事件，不画任何表现。服务端：`ScriptEvents.of("mymod:x").entity(...).num(...).text(...).tracking(实体)`（或 `to` / `near` / `dimension` / `all`）。客户端脚本 `ClientEvents.on("mymod:x", ...)` 接。
+
+现成频道走 `Hud`，内置客户端脚本 `core:BasicHud` 画（客户端脚本管理里能关、能调参数，附属可以换成自己的）：
+
+| 服务端调 | 表现 |
+|---|---|
+| `Gdyn.say(npc, 文本)` | 头顶半透明圆角气泡，距离淡出（参数可同时进聊天栏） |
+| 自动 | 头顶生命条：满血且最近没挨打不显示，挨打 / 准星指着淡入；扣掉的一段先白再追上 |
+| 自动 | 生命变化飘字：扣血白、回血绿 `+N` 并冒小爱心 |
+| `Hud.popup(实体, 文本, 颜色, 大小)` | 飘机制词条、暴击数字 |
+| `Hud.cast(实体, 名字, 刻)` / `castEnd` | 头顶读条 |
+| `Hud.emote(实体, "alert"\|"question"\|"sleep"\|"sweat"\|"heart"\|物品ID\|精灵图, 刻)` | 头顶表情（`core:BasicCombat` 发现敌人时冒 `!`） |
+| `Hud.mark(实体, 刻)` | 点名：头顶闪红色准星 |
+| `Hud.banner(level, 位置, 范围, 标题, 副标题, 秒)` | 屏幕中上方横幅字幕 |
+| `Hud.fov` / `Hud.shake` / `Hud.hitstop` | 视野脉冲、镜头晃动、顿帧（离事件点越远越弱） |
+| `Hud.env(level, 中心, 半径, id, Hud.Env.of().fog(..).sky(..).fogRange(..), 秒)` / `envClear` | 区域氛围（血月染红、圣光、起雾），边上渐变 |
+| `Hud.music(玩家或范围, id, 音量, 淡入刻)` / `musicStop` | Boss 战背景音乐，外置 `.ogg` 自动分发 |
+
+## 职位（岗位）和入住
+
+建筑脚本返回职位表，几个脚本取并集（同一个 ID 取最大容量）：
+
+```java
+@Override
+public List<Role> roles(BuildingInstance b) {
+    return List.of(Role.of("smith", 2).name("role.Forge.smith").color(0xFFE0A060));
+}
+```
+
+- 住户存档记 NPC 和职位 ID（`Housing.roleOf(tag)`）。容量缩小时已有的住户不动，只是不再收新的。
+- 内置的 `core:BuildingBasics` 给有住房的建筑一个「住户」职位（`Role.RESIDENT`），容量来自建筑类型。
+- 入住是内置的类形式交互 `BuildingBasics.Enter`：选择树里有一个选项节点 `Select.option("role").from(...)`，按建筑的职位列出选项（「入住：住户 1/3」），交互菜单每个选项列成一项，执行时 `task(target)` 里 `target.args().string("role")` 是选的职位 ID。到门口时再看那个职位还有没有空位。
+
+## 外交积分 `Diplomacy`
+
+每一对阵营一个分数（-100～100），关系由分数推出：小于等于 -30 敌对，大于等于 30 同盟，中间中立；新的一对默认 -50（敌对）。两个都无阵营的单位之间是中立。
+
+```java
+Diplomacy.add(server, a.ownerKey(), b.ownerKey(), -10);   // 打了对方：关系变差
+Relation r = Diplomacy.relation(server, x, y);
+```
+
+OP 命令 `/lordera faction relation red blue ally` 直接设成同盟（50）、中立（0）或敌对（-50）。
+
+## 逻辑 LOD
+
+`Lod.at(level, pos)`：按离最近玩家的区块曼哈顿距离分 `OFF`（近）、`MEDIUM`、`HIGH`（远或这个维度没玩家），阈值在服务端设置 `serverconfig/gdynworld-server.toml` 里调。`@Update` 声明允许降到哪一档：
+
+```java
+@Update(interval = 20, lod = Lod.HIGH)        // 远了降频，最远一档暂停
+public void slow(GdynNpc npc, int deltaTime) { // deltaTime：上次实际执行到这次隔了多少刻（降频、跳过的都算）
+    grow(npc, deltaTime);
+}
+```
+
+## 说一句话
+
+内核不再调用任何模型、不自动触发台词，只留通用的文本展示：`Gdyn.say(npc, Component.translatable("..."))` 发表现事件 `lordera:say`，内置客户端脚本 `core:BasicHud` 画头顶气泡（它的参数可以同时进聊天栏）。AI 台词由「领主纪元-创造」提供。
+
+## 移动子树和命令修饰
+
+`Moves.goTo(点, 修饰)` 是一棵**懒展开、走对象池**的移动子树（`MoveTree`），排队时只是个壳子，开始走才从池子里拿一棵、走完放回去。
+「怎么动」全部交给 NPC 当前的**移动方式适配器** `MoveMode`（见下一节），代价用原版 `PathType` 的 malus（结束时恢复），
+原版 `Goal` 可以用 `GoalNode.of(...)` 包成节点。节点都有稳定 ID，脚本可以 `@Around("tree:ID")` 改：
+
+```
+lordera:move/path          整棵（外面可以再套一层，比如攻击移动）
+ └ sequence
+   ├ lordera:move/plan      定走法（开始时、之后重新找路时最多每秒一次）
+   │  ├ lordera:move/rules  走法规则：改这一次的 PathRequest（默认不改；清路、游泳就是脚本套在这里）
+   │  └ lordera:move/apply  套用：原版寻路代价 + 移动方式的 apply（地面：能不能挖、垫、开门）
+   └ 驱动（到了成功 / 卡住失败 / 中途换了移动方式就重新定走法，每刻挑一步）
+      ├ lordera:move/arrive 最后一小段直接挪过去（移动方式的 steer）
+      ├ lordera:move/find   找路
+      │  ├ lordera:move/leg   这一段去哪：远的分段（移动方式的 leg），跟随时近处隔墙绕到侧面
+      │  └ lordera:move/route 按这一段找路并开始走（移动方式的 pathTo）
+      ├ lordera:move/clear  清障：路上要挖、垫，这一刻申请手
+      └ lordera:move/follow 跟着路走（只看进展）
+```
+
+改的时候用 `Movement.current()` 读这一次移动（目的地、修饰、`request()` 走法）：
+
+```java
+@Around("tree:lordera:move/rules")
+public Node noFire(GdynNpc npc, Orig<Node> orig) {
+    Movement m = Movement.current();
+    return Nodes.sequence(Nodes.run("", n -> m.request().malus.put(PathType.DAMAGE_FIRE, -1F)), orig.call());
+}
+```
+
+`m.following()` 是跟随模式（攻击接近、技能接近、送货这类追着目标走的）。内置攻击移动修饰只包普通移动、不包跟随，不然追着打的人见敌又去打别人。
+
+路径重算是通知式的：沿路的方块变了（原版 `shouldRecomputePath`）才在后台重找，旧路先接着走；卡住交给原版导航的卡住检测。不再按时间轮询进展。
+
+### 移动方式 `MoveMode`（地面、飞行……）
+
+移动树只问适配器：找路（`pathTo`）、这段走完没（`idle`）、停（`stop`）、直接挪（`steer`）、剩多远（`remaining`）、算不算到（`arrived`）、
+能不能直接挪（`canSteer`）、远的怎么分段（`leg`）、要不要动手（`hands`）、占哪些部位（`body`）、换上 / 换下时装什么（`enter` / `exit`）、
+这一次的走法怎么套（`apply`）。攻击接近、技能接近、送货、施工走位全走这棵树，所以换了移动方式它们一起变。
+
+| 内置 | 用什么 |
+|---|---|
+| `MoveModes.GROUND`（`lordera:ground`，默认） | 原版地面导航 + `MoveControl`，清路、垫方块、开门、游泳；水平距离 + 高差，远的按地面高度分段 |
+| `MoveModes.FLY`（`lordera:fly`） | 原版 `FlyingPathNavigation` + `FlyingMoveControl`，无重力，速度读原版属性 `FLYING_SPEED`（默认 0.4）；三维距离，不挖不垫 |
+
+```java
+MoveModes.set(npc, MoveModes.FLY);      // 起飞：正在走的移动下一刻按飞行重新找路
+MoveModes.set(npc, MoveModes.GROUND);   // 落地
+MoveModes.register(new MyMode());       // 自己写一种（实现 MoveMode：id、pathTo、idle、stop、steer 必写，其余有三维直线的默认）
+```
+
+移动方式跟着 NPC 存档。
+
+### 外观模型 `NpcLook`
+
+缩放：`NpcLook.scale(npc, 2.0)`（原版 `generic.scale` 属性，模型、碰撞箱、步幅一起变，存档同步）；临时的 `NpcLook.scale(npc, "mymod:rage", 1.5)` / `unscale(npc, "mymod:rage")`。
+
+服务端只设模型 ID、皮肤 ID 和碰撞箱，自动同步、跟着存档；UUID、阵营、任务、生命、脚本都不变：
+
+```java
+NpcLook.model(npc, "minecraft:bat");               // 任何原版或模组的实体类型 ID：直接用那个实体的模型、贴图、动画
+NpcLook.model(npc, "server:models/golem");         // 外置几何体模型（见下）
+NpcLook.skin(npc, "server:skins/knight");          // 外置皮肤
+NpcLook.skin(npc, "minecraft:entity/player/wide/alex");   // 内置贴图：原版、模组、资源包里的都行
+NpcLook.cape(npc, "server:capes/red");             // 披风（原版披风贴图格式），人形才画，穿鞘翅时不画
+NpcLook.size(npc, 0.5F, 0.9F);                     // 碰撞箱（碰撞、寻路、选取都按它）
+NpcLook.reset(npc);                                // 模型、皮肤、披风、碰撞箱都回到人形
+```
+
+模型 ID 在客户端按这个顺序找画法（`ClientModels`）：
+
+1. 客户端脚本 `ClientModels.register(id, (npc, yaw, partialTick, pose, buffers, light) -> ...)` 登记的；
+2. 几何体模型：外置 `server:models/x`，或资源包 / 模组里的 `assets/命名空间/lordera_models/x.geo.json`。贴图用同名 `.png`，没有就用 NPC 的皮肤。
+   名叫 `head`、`left_arm`、`right_arm`、`left_leg`、`right_leg` 的骨骼按原版人形的方式跟着看向和走路摆动；
+3. 实体类型 ID：借一个只在客户端的同类替身（每刻抄位置、朝向、走路摆动、受伤闪红），用原版渲染器画；
+4. 都不是：画人形。
+
+名牌、阵营标记、选中框照常由核心画。
+
+### 线程：脚本只在主线程跑
+
+NPC 的地面寻路在后台线程算（读区块拷贝，算完下一刻交回主线程装上，NPC 等路一般就一刻）。为此：
+
+- 原版回调（`@Before` / `@After` / `@Around` / `@Replace` 挂在原版方法上的）只在服务端主线程上触发。后台寻路时原版寻路器会问 NPC `getPathfindingMalus`、`maxUpStep`、
+  `getMaxFallDistance`，拿到的是下单那一刻（钩子改过以后）的值，所以改这几个回调照样影响寻路；别的回调在后台线程上走原版。
+- 改寻路代价请照旧用 `PathRequest.malus`（移动子树的 `lordera:move/rules`），下单时就带上了。
+- 服务端设置 `performance.asyncPathfinding = false` 可改回原版同步寻路（排查问题用）。`/lordera workers` 看线程池和寻路的计数。
+
+### 区块加载 `ChunkLoading`
+
+有活干的 NPC（玩家命令、调度派的活、战斗、自主的事）所在的区块自动保持加载，玩家走远了照常干活；离区块边 4 格以内时连旁边那块一起加载。
+闲下来 5 秒放掉，闲着的 NPC 跟着区块照原版卸载。每个主人最多持有 256 张票（服务端设置 `chunkLoading`）。加载的区块只算实体，默认不长作物、不刷怪。
+
+```java
+ChunkLoading.keep(god, true);        // 神明类：闲着也一直加载（存档，仍受预算限制）
+int n = ChunkLoading.held(npc);      // 现在拿着几块（0 = 没加载：闲着或预算用完）
+```
+
+### 异步：重的计算放到后台 `Async`
+
+三步：**主线程拍快照 → 后台算 → 主线程用结果**。比如消防员要找周围几个区块里的火：
+
+```java
+Async.findBlocks(level, new ChunkPos(npc.blockPosition()), 3, npc.getBlockY() - 8, npc.getBlockY() + 16,
+        s -> s.is(BlockTags.FIRE), 32, npc, fires -> {      // 回调在主线程，已经按当前世界复核过
+    if (!fires.isEmpty()) Autonomy.propose(npc, Autonomy.Urgency.HIGH, putOut(fires.get(0)));
+});
+```
+
+- `findBlocks` 按区块段的调色板跳过：一段里根本没有火就整段不看，所以稀少的方块扫起来很快。
+- 自己的计算：`BlockSnapshot snap = Async.snapshot(level, box)`（只读、原版 `BlockGetter`，能 `clip` 射线、`find` 找方块、`clear` 查视线），
+  再 `Async.run(npc, () -> 只用 snap 和自己的数据算, 结果 -> 主线程里用)`。`npc` 没了回调就不调。
+- **后台那一段的规矩**：只读快照和自己准备好的数据；不碰世界、实体、建筑、背包，不调别的脚本 API，不改共享的字段。
+  违反了不一定马上出错，但会出很难查的问题。回调时世界可能已经变了一刻，要用的东西回调里再查一次。
+- `Targeting.findAsync(npc, e -> ...)`：寻敌的视线放到后台查，下一刻回调；空闲寻敌（`onSighted`）和攻击移动已经用它。GPU 开着时同一刻所有射线攒成一批交给显卡。
+  策略重写了 `visible` 的照旧当场查（脚本的视线规则只在主线程跑）。延后反应用 `Reactions.react(npc, 优先级, 任务)`，会重新复核能不能反应。
+
+### 多体节 `NpcBody`（像末影龙）
+
+NPC 本体是头（寻路、移动、自己的碰撞箱都照旧），身后或身上挂几节碰撞箱。用的是原版和 NeoForge 的多部件机制
+（`PartEntity`、`isMultipartEntity()`、`getParts()`），所以剑、箭、爆炸、准星都能打中某一节，伤害转给本体：
+
+```java
+NpcBody.set(npc, NpcBody.chain(12, 0.9, 1.0F, 0.8F)   // 蛇 / 蜈蚣：12 节沿走过的路排开，间距 0.9 格
+        .taper(0.4F)                                  // 越往尾巴越细
+        .damage(11, 2.0F));                           // 尾巴尖是弱点
+NpcBody.set(npc, NpcBody.fixed()                      // 固定部位：跟着身体朝向转（x 右、y 上、z 前）
+        .part("wing_l", new Vec3(-2, 1.5, 0), 2F, 0.4F)
+        .part("wing_r", new Vec3(2, 1.5, 0), 2F, 0.4F).damage(0.5F));
+NpcBody.clear(npc);
+```
+
+- **怎么排是适配器**（`BodyLayout`）：`segments()` 给每节的名字、大小、受伤倍率；`place(npc, trail, out)` 每刻写每节的位置朝向，
+  `trail`（`BodyTrail`）是本体走过的路，`trail.at(往回多远)` 取点。自己写一种用 `NpcBody.register(种类, 参数 -> 排法)`，
+  **服务端脚本和客户端脚本都要登记同一个种类**（客户端的准星、近战判定靠它；没登记时按直线链排）。只用两边都有的东西算，别用随机数。
+- 节不单独存档、不单独同步：服务端和客户端各按同一个排法算。部件的网络 ID 在设体节时从原版实体计数器预留一段连号，同步给客户端；
+  中途换节数会重新登记到世界的部件表。
+- **打中某一节**：先过修改点 `tree:lordera:body/hurt`（参数 `PartHit`：`part()`、`index()`、`amount(新值)`、`cancel()`），再按原版受伤流程转给本体。
+- 控制模式点中任何一节都等于点中本体（按 `getParts()` 判断，末影龙也一样）；F3+B 能看到每节的碰撞箱。视锥裁剪按本体加所有节的范围。
+- 画：几何体模型里顶层骨骼叫 `segment_0`、`segment_1`…… 的画在对应那一节，只有一个 `segment` 骨骼时每节画一遍；骨骼建在原点（那一节的脚下中心）。
+  客户端适配器用 `NpcBody.poses(npc)` 读每节的位置。
+- 试：`/lordera look <NPC> chain 12`，`/lordera look <NPC> reset` 去掉。
+- 开销：每节每刻一次路径取点；世界里按范围找实体时原版会把所有部件过一遍，所以多体节的 NPC 别太多。
+
+### 内置资源和外置资源
+
+| | 放在哪 | ID 写法 | 怎么到客户端 |
+|---|---|---|---|
+| 内置 | 原版、各模组 JAR、资源包 | 贴图 `命名空间:路径`（= `textures/路径.png`，也可以写全 `xxx.png`）；模型 `命名空间:名字`（`lordera_models/名字.geo.json`）或实体类型 ID | 客户端自己有，按 ID 直接读 |
+| 外置 | 服务端 `gdynworld/assets/`：`skins/名字.png`、`capes/名字.png`、`models/名字.geo.json`（+ `models/名字.png`） | `server:skins/名字`、`server:capes/名字`、`server:models/名字` | 服务端分发 |
+
+外置的分发：进服时只发一份清单（路径 → 内容哈希）；之后每秒看一次文件，改了的只发那一条。客户端第一次要画某个文件时才下载，按哈希存在本机
+`gdynworld/asset_cache/`，内容没变就不会再下载（重连、换服也一样）；下载好之前先画默认的。单个文件最大 512 KB。
+几何体是 Blockbench 导出的 Bedrock 格式（`.geo.json`，盒子 UV）。
+
+**下载命令（OP）**，下载好直接进外置目录、一秒内分发：
+
+| 命令 | 作用 |
+|---|---|
+| `/lordera asset skin <名字> <正版玩家名>` | 按原版查玩家档案的做法（和玩家头颅同一条路）取他的皮肤存成 `skins/<名字>.png`，有披风同时存 `capes/<名字>.png` |
+| `/lordera asset url <skin\|cape\|model\|model_texture> <名字> <网址>` | 从 http / https 网址下载 PNG 或 `.geo.json`（查文件头和格式，最大 512 KB） |
+| `/lordera asset list`、`/lordera asset delete <路径>` | 列出、删除外置资源 |
+| `/lordera look <NPC 选择器> skin\|cape\|model <ID>`、`/lordera look <NPC> reset` | 直接给 NPC 换上（试效果用，脚本里用 `NpcLook`） |
+
+例：`/lordera asset skin knight Notch` 之后 `/lordera look @e[type=gdynworld:npc,limit=1,sort=nearest] skin server:skins/knight`。
+
+**小键盘 0 / 1 / 2 就是在改这棵树**（内置规则脚本 `core:BasicMoveRules`，关掉它修饰就不起作用）：
+
+- 0 攻击移动：在 `lordera:move/path` 外面套「附近有敌人 → 打（按寻敌策略），否则 → 接着走」（`AttackMoveTask.wrap`）。
+- 1 清路：在 `lordera:move/rules` 前加一步 `dig = true; place = true`。
+- 2 游泳：同样加一步 `swim = true`。
+
+几个修饰可以组合：攻击移动的走路分支就是原来那棵移动子树，带着 1、2。移动技能只负责把修饰传给移动节点，原来的 `onPath` 寻路事件删了。
+
+- 默认移动会开沿路的木门。规划路线和实际开门时都会查权限：只开自己这一方、盟友或无主建筑的门。
+- 清路（`dig`）也能**往下挖**：挖开脚下那格下去。只在那格是可挖的自然方块、旁边没有液体、再下面一格是实地时才走这一步。
+
+**目标点样式。** 客户端脚本按修饰登记目标点的形状和颜色，确认时的闪烁、执行中和排队的路点都照着画（服务端把每一步命令带的修饰同步给客户端）：
+
+```java
+ClientInputs.marker("lordera:clear", ClientInputs.MarkerShape.TRIANGLE, 0x64FF8C);   // 清路：绿色空心三角
+ClientInputs.marker("lordera:attack_move", ClientInputs.MarkerShape.DIAMOND, 0xFF453A);
+ClientInputs.marker("lordera:swim", ClientInputs.MarkerShape.CIRCLE, 0x4DB8FF);
+```
+
+形状有 `SQUARE`（普通移动）、`TRIANGLE`、`DIAMOND`、`CIRCLE`；颜色写 0 就用任务自己的颜色。几个修饰同时有时先登记的优先。
+
+## 生成 NPC `NpcSpawn`、名字、标签
+
+```java
+GdynNpc minion = NpcSpawn.at(level, pos).reason(SpawnReason.SUMMON).summoner(boss).lifetime(600)
+        .name(Component.literal("血仆")).tag("mymod:blood").configure(n -> n.setItemSlot(...)).spawn();
+NpcData later = NpcSpawn.at(level, pos).record(nbt).virtual();      // 只建数据，不放进世界
+NpcSpawn.at(level, pos).into(building, "worker");                   // 直接作为住户住进去
+later.materialize(level, somewhere);                                 // 要时再放出来（住户从门口出来）
+```
+
+- `spawn()` 放进世界；`virtual()` 只有数据（跟着存档，按 UUID 能读写数据列、名字、标签，带 `lordera:virtual` 标签）；`into(建筑, 职位)` 直接住进去。
+- 设置：`reason` `pos` `yaw` `owner` `faction` `name` `tag` / `tags` `record`（复制库、墓档那样的实体数据，UUID 换新，`keepUuid()` 沿用） `summoner` `lifetime`（刻） `boundToSummoner`（召唤者死了跟着消失，默认是） `fullHealth` `configure`。
+- 原因 `SpawnReason`：`COMMAND` `LIBRARY` `SCRIPT` `SUMMON` `REVIVE` `BUILDING` `MATERIALIZE`，原版途径（刷怪蛋、`/summon`、NPC 法杖）是 `minecraft:<类型>`；附属自己起 `SpawnReason.of("mymod:xxx")`。
+- **全局修改点** `tree:lordera:npc/spawn`：规则脚本和维度脚本 `@Around("tree:lordera:npc/spawn") NpcSpawn onSpawn(ServerLevel level, Orig<NpcSpawn> orig)` 拿到它，改任何一项或 `cancel()`。原版途径也过，那时位置已定，改名字、标签、主人、阵营、召唤者、寿命照样生效。
+- 召唤关系：`summoner` 自动加 `NpcTags.MINION`，没设主人时用召唤者的主人和阵营。`NpcSpawn.minionsOf(召唤者)`、`summonerOf(npc)` 反查；`NpcSpawn.dismiss(uuid)` 让它消失（不算死亡：不掉落、不进墓档）。
+- **名字**在 NPC 数据表里（SoA，室内、未加载也有）：`NpcData.name()` / `setName(...)`，在场时就是原版自定义名（命名牌、命令改的都同步）。
+- **标签** `NpcTags`：带命名空间的字符串，存在数据表里、跟着存档、同步给客户端。`add` `remove` `has` `of`，`tagged(标签)` 反查所有带它的 NPC（同一个入口维护，不扫表）。客户端 `NpcTags.hasClient(npc, 标签)`。
+
+## OP：暂停 NPC 时间、NPC 复制库
+
+- **Q+P**：暂停 / 恢复所有 NPC 的时间（整个服务器）。暂停时 NPC 不走实体刻，任务、调度、脚本的 `@Update` 和每刻回调都停，技能冷却按 NPC 时钟算也停。不存档。
+- **NPC 复制库**（Q+U、控制界面工具栏右边的按钮，或者「NPC 复制法杖」）：把 NPC 的名字、标签、背包、装备、挂载的脚本和参数、属性记成一条记录（不记阵营、主人、当前生命值、冷却）。
+  左边是分类，右边是记录；拖记录到分类上就移过去，输入框加按钮给记录 / 分类改名、建分类。「放出」：控制模式里关掉窗口再点地面（按住 Shift 接着放，右键取消），法杖打开的放在看着的地方。
+  放出来的 NPC 主人是放的 OP（跟着 OP 的阵营），生命值满。复制法杖右键 NPC 直接记进「未分类」。
+- 放出走统一生成入口 `NpcSpawn`（原因 `lordera:library`）。
+- 记录存在存档目录 `lordera/npc_library/<分类>/<名字>.nbt`，一个分类一个文件夹，直接改文件夹也行。所有操作都要 OP（权限等级 2）。
+
+## 动画（客户端脚本声明）
+
+客户端脚本在 `init()` 里注册动画（原版 `AnimationDefinition`）和优先级，并指定默认姿势用哪个：
+
+```java
+ClientAnimations.register(ResourceLocation.parse("mymod:npc/cast"), def, 15);
+ClientAnimations.setDefault("walk", null);    // 停用默认走路动画，回到原版玩家模型
+```
+
+服务端用 `NpcAnimation.play(npc, id, 刻数)` 播动作，用 `stop` 停。同步只发动画 ID、起始刻和实例号，只在变化时发；玩家开始看见这个 NPC 时补发一次。
+
+客户端按骨骼混合：同一骨骼冲突时高优先级赢，没被任何动作写到的骨骼照常走路。默认姿势（空闲、走路）由内置 `core:NpcAnimations` 声明。
+
+**服务端声明的关键帧动画（按需同步）**：脚本运行中可以声明或热改动画，客户端第一次要放时按版本要一次定义、组装成原版动画后缓存（这次连接里，多个 NPC 共用）。定义迟到时按原来的开始刻接着放，已经结束的直接跳过；改了内容版本 +1，正在放的继续用旧版，下次再放用新版。
+
+```java
+AnimationDefs.define(ResourceLocation.parse("mymod:npc/salute"), KeyframeAnim.of(20, false, 15)   // 20 刻、不循环、优先级 15
+        .rotation("right_arm", 0, 0, 0, 0)
+        .rotation("right_arm", 6, -150, 0, -20)
+        .rotation("right_arm", 20, -150, 0, -20));
+NpcAnimation.play(npc, ResourceLocation.parse("mymod:npc/salute"), 20);
+```
+
+动画全部由脚本声明，模型层只留中立姿势：
+
+- `ClientAnimations.registerProcedural(id, bones, priority, fn)` 注册程序动画（每帧算），`addBase(id)` 设为底层。内置 `core:NpcAnimations` 用它注册 `gdynworld:npc/vanilla_motion`（原版走路摆臂、攻击挥手、优先级 -100），所以闲时摆臂也是脚本管的，只是优先级最低。
+- `setDefault(状态, id)` 按状态（`pose`、`guard`、`obey`、`walk`、`idle`）选默认姿势；内置脚本给 `guard` 设了 `gdynworld:npc/guard_hold`（双手持械，优先级 5）。
+- 层从低到高套用，每层先把自己写的骨骼复位。攻击会挥手（原版 `swing`），并且占用手部身体资源，哪怕只占一下。
+- 远处的 NPC（渲染 LOD 1 以上）只套底层动作；盔甲和手持物品一直画到最远档。
+
+## 物品使用 `ItemUse` 和 `Tasks.useItem`
+
+```java
+Tasks.useItem(s -> s.is(Items.BONE_MEAL), ItemUse.Target.block(pos, Direction.UP), true)
+```
+
+按顺序尝试：
+
+1. 先找注册的物品适配器（`ItemUse.register(匹配, 用法)`）。
+2. 再走原版实体接口：吃、喝，或放方块。
+3. 都不行且允许代理时，借一次 FakePlayer：只在这一次交互里用，站在 NPC 的位置。用完后，它手上和背包里的东西全部还给 NPC。
+
+用之前会复核目标还在、在交互距离内、这一块能改。
+
+## 自定义投掷物 `CustomProj`
+
+写一个继承 `CustomProj` 的类，重写需要的设置和回调；同一个对象可以发很多发，每一发自己的状态在 `Proj` 里。飞行、碰撞、同步都是原版的，投射物不存档。
+
+```java
+static final class Orb extends CustomProj {
+    @Override public double gravity() { return 0; }          // 不受重力（负数 = 原版默认）
+    @Override public int lifetime() { return 120; }          // 到点调 onExpire 再消失（0 = 不限）
+    @Override public int pierce() { return 2; }              // 能多穿 2 个
+    @Override public int bounces() { return 1; }             // 撞墙弹 1 次（bounceKeep 保留速度）
+    @Override public Motion motion() { return Motion.homing(0.12).after(10); }   // 先直飞 10 刻再追踪
+    @Override public boolean canHit(Proj p, Entity e) { return super.canHit(p, e) && e instanceof LivingEntity; }
+    @Override public void onHitEntity(ServerLevel level, Proj p, EntityHitResult hit) { hit.getEntity().hurt(...); }
+}
+Proj p = new Orb().launch(level, npc, from, dir.scale(0.8), new ItemStack(Items.ENDER_PEARL), 1.5F, enemy);
+```
+
+- **发射**：`launch(...)` 投掷物，`appearance` 是物品外观（空 = 不画，只靠 `Shaders.on(p.entity(), ...)` 或粒子）；`arrow(level, 主人, 起点, 速度, 伤害, 能否捡回, 目标)` 发原版箭（插地、暴击、原版伤害击退，`pierce()` 用原版穿透等级）。
+- **设置**：`gravity` `drag` `lifetime` `pierce` `hitInterval`（穿透时同一实体多久能再被打） `bounces` `bounceKeep` `motion` `canHit`。
+- **回调**（服务端）：`onLaunch` `onTick` `onHitEntity` `onHitBlock`（原版方块回调之后、弹跳之前） `onExpire`。默认的消失、穿透计数、弹跳在回调之后由内核做，回调里 `p.discard()` 提前结束。
+- **运动 `Motion`**：每刻在原版飞行前改速度，可以 `then` 叠加、`after(刻)` 延后：`homing(转向 0～1)`、`accelerate(每刻, 上限)`、`wave(振幅, 周期)`、`orbit(半径, 每刻度数, 高度)`（绕目标或主人）、`boomerang(飞出刻数, 转向)`；自己写就是 `(p, v) -> 新速度`。运行中 `p.setMotion(...)`、`p.setTarget(...)` 换。
+- `Proj`：`entity()`（原版实体）、`owner()`、`target()`、`age()`、`pierced()`、`bouncesLeft()`、`data()`（这一发的脚本数据）。
+
+## 自定义射线和区域场
+
+- `CustomBeam` 用原版碰撞查询先定位挡住射线的方块，再找这段以内第一个符合条件的生物。脚本通过 `accepts`、`draw`、`onHitEntity` 和 `onHitBlock` 控制资格、外观和命中行为。示例 `PrismBeam`、`PullBeam` 暂存在 `test/script-staging/`（见第 15 节）。
+- `CustomField` 用原版效果云显示场，每 8 刻采样一次成员，提供 `onEnter`、`onStay` 和 `onLeave`。恢复法阵在进入时治疗，迟滞场给停留的敌方 NPC 刷新短缓速效果。
+- 烟雾也继承 `CustomField`，用 `configure(cloud)` 配置半径变化和原版药水效果，用 `tracksMembers()` 关闭额外的脚本采样。见 `effects/SmokeCloud.java`。
+
+## 询问节点：行为树里直接用选择树的节点
+
+技能的选择树节点（`Select.units / enemyUnits / point / block / building / task / mode().branch(...) / option().from(...)`，
+`exactly / between / within / where`）可以原样放进行为树，让 NPC 问玩家：
+
+```java
+Nodes.sequence(
+    Tasks.ask("mymod.ore", GdynNpc::ownerPlayer, SelectionSpec.root()
+            .then(Select.mode("how")
+                .branch("dig", Select.block("at").within(32))
+                .branch("buy", Select.building("shop").where((npc, b) -> ...))))
+        .timeout(600),
+    Nodes.run("phase.mymod.go", npc -> {
+        SelectedArgs a = Exec.board().get(Tasks.ANSWER);   // 读法和技能的 target.args() 一样
+        if (a.is("how", "dig")) { ... a.point("at") ... } else { ... a.building("shop") ... }
+    }))
+```
+
+**服务端只管复核和收答案，怎么选全在客户端。**
+
+- 服务端（`Choices.select`）发出去的只是树的结构；选项节点按问话的 NPC 先展开好（`from(npc)`），一起发。
+- 答案回来按树复核：数量、种类、声明式规则、`where`（所属者是问话的 NPC）、`within`（从 NPC 量）、选项是不是还能选。
+  不过就在动作栏提示原因、重新发同一个请求；过了写进 `Tasks.ANSWER`、调 `.then`。
+- 客户端按请求的种类（`.kind(...)`，默认 `Choices.NPC`）找客户端脚本登记的渲染器：
+
+```java
+// 客户端脚本：NPC 的询问画成头顶气泡，自己选完交答案
+ClientChoices.renderer("mymod:bubble", r -> {
+    SelectionSpec tree = r.tree();             // 结构：节点种类、数量、分支、选项（node.listed()）
+    ...
+    ClientChoices.answer(r.id(), ClientChoices.args().value("how", "buy").building("shop", buildingId));
+});
+// 只想改标题、其余照默认：
+ClientChoices.renderer(Choices.NPC, r -> ClientChoices.select(r.withTitle(...)));
+```
+
+- 没登记的种类、或渲染器调 `ClientChoices.select(r)`：默认流程，和技能的选择会话同一套——控制模式里按节点瞄准，
+  模式节点 ←/→，选项节点弹窗，带 `where` 的节点每选一个问服务端一次。取消（右键 / Esc / 关弹窗）就是 `ClientChoices.reply(id, -1)`。
+- 内置 `core:BasicViews` 给 `Choices.NPC` 的询问在标题前加上是谁问的，然后走默认流程。
+- 语言键：标题 `ask.<询问ID>`，节点提示 `ask.<询问ID>.<节点>`，模式名 `ask.<询问ID>.mode.<值>`；选项的名字是选项自己的语言键。
+- 值节点（`Select.value`）只能由输入层填，询问里请用 `optional()` 或换成选项节点。
+
+技能和询问的区别只在发起：技能是玩家点按钮、选完整批交给 `cast`；询问是行为树抛出来、选完交回这个节点。原来的 `Tasks.pickTarget`、
+`Choices.requestTarget` 和只给一串选项的 `Tasks.ask` 都删了，用一个节点的询问代替（`Select.point("at")`、`Select.option("pick").from(...)`）。
+
+## 战斗树的效用选择器
+
+战斗树先确定敌人，再进入 `tree:lordera:combat/utility` 选招。挂在 NPC 上的脚本可以监听这个节点，追加可评分的候选，或在评分前直接指定一招。选中的动作结束后才重新评分。没招可用时继续接近或守位，并每 10 刻重试。
+
+```java
+@Around("tree:lordera:combat/utility")
+public Node addCombatActions(GdynNpc npc, Orig<Node> orig) {
+    Node original = orig.call();
+    var selector = UtilitySelector.as(original, LivingEntity.class);
+    return selector == null ? original : selector.withTask(2, this::throwTask);
+}
+```
+
+`throwTask(npc, enemy)` 收到战斗树给的目标。脚本先检查距离、弹药和冷却，通过后用现有的 `Effects.task(..., true)` 返回技能任务。条件不满足时返回 `null`。任务仍由战斗树推进，身体资源由任务系统分配。分数需要随情况变化时用 `withCandidate`。完整例子见 `combat/ThrowTnt.java`。
+
+**防连放**：选中一招后，这招在这个 NPC 身上减分 `分数 × (1 - 力度 × 剩余比例)`，在窗口内线性恢复（默认力度 0.5、100 刻）。`selector.withRepeatPenalty(力度, 刻数)` 调，力度 0 关掉。招按候选函数认；几个候选想共用一份减分，`new Choice(分, 动作).key("mymod:fire")`。
+
+`withOverride((npc, enemy) -> ...)` 的规则在评分前执行。比如目标超过 10 格且射击技能可用时直接返回射击节点，其余候选不再评分。返回 `null` 就继续尝试后续规则和评分。这个选招属于当前战斗任务，在执行玩家攻击命令时也能使用。战斗之外的自主行为写成常驻分支或挂在上层调度者的树里（旧的逐 NPC 技能评分扫描 `@Effect(auto)` / `utility` / `autoTarget` 已删除）。
+
+## 改配方、标签、掉落（规则脚本）
+
+规则脚本（`RuleScript`，Q+L 挂）重写这三个方法就能改原版和别的模组的数据，摘掉脚本就还原：
+
+```java
+public class MyPack extends RuleScript {
+    @Override public void recipes(RecipeEdits r) {
+        r.remove("minecraft:iron_sword");                          // 按配方 ID
+        r.removeOutput(Items.TNT);                                 // 产出 TNT 的全删
+        r.shaped("mypack:blaze_sword", new ItemStack(Items.DIAMOND_SWORD), new String[] {" D ", " D ", " B "},
+                 'D', Items.DIAMOND, 'B', "#c:rods/blaze");          // 原料：物品、物品 ID、#标签、Ingredient
+        r.shapeless("mypack:easy_bread", new ItemStack(Items.BREAD, 2), Items.WHEAT, Items.WHEAT);
+        r.smelting("mypack:flesh_to_leather", Items.ROTTEN_FLESH, new ItemStack(Items.LEATHER), 0.1F, 200);
+        r.json("mypack:cut", "{\"type\":\"minecraft:stonecutting\", ...}");   // 任何配方类型，模组的也行
+    }
+    @Override public void tags(TagEdits t) {
+        t.items("c:foods", Items.ROTTEN_FLESH);
+        t.add(Registries.ITEM, "mypack:blades", "#minecraft:swords", "#minecraft:axes");   // 任何注册表
+        t.remove(Registries.ITEM, "c:foods", Items.POISONOUS_POTATO);
+    }
+    @Override public void loot(LootEdit l) {                       // 每次掉落都调：怪物、箱子、方块、钓鱼……
+        if (l.is("minecraft:entities/zombie") && l.killer() instanceof Player) l.add(new ItemStack(Items.EMERALD));
+        l.replace(Items.IRON_INGOT, new ItemStack(Items.GOLD_INGOT));
+    }
+}
+```
+
+- 配方和标签在数据包加载完（包括 `/reload`）、脚本重载后各算一次，每次都从数据包原来的内容重新算，然后发给所有玩家。用到标签的配方、掉落和别的模组马上按新的算。
+- 掉落用一个全局战利品修改器（`gdynworld:script_loot`），每次掉落现改，不用重载；没有脚本写 `loot` 时什么都不做。
+- 多个规则脚本按挂载顺序执行。示例：`demo/DataEditsDemo.java`。
+
+## 伤害语义（`Damage`、`Hit`）
+
+每一次伤害（原版的、别的模组的、脚本的）在原版算护甲之前，先过我们自己的受伤事件，带一组语义标签（和技能标签同一套，认上级）：
+
+1. 从原版伤害类型翻译：投射物 → `projectile`、`ranged`；直接动手 → `melee`；火 → `fire`；爆炸 → `explosion`、`area`；魔法 → `magic`。
+2. 脚本打的自己带：`Damage.hurt(目标, 来源, 6, TagSet.of(SkillTags.LIFESTEAL))`；技能执行中打出的伤害自动带这个技能的标签。
+3. 依次交给：攻击者身上脚本的 `onDeal(self, hit)` → 被打的 `onDamaged(self, hit)` → 规则 / 维度脚本的修改点 `@Around("tree:lordera:combat/damage")`。都可以改 `hit.amount`、`hit.tag(...)` / `untag(...)`、`hit.cancelled = true`。
+
+原版真的扣了血以后，`Damage.onDealt(id, (hit, 扣了多少) -> ...)` 的监听者拿到这一下。
+
+**吸血**是默认开着的内置规则脚本 `core:BasicLifesteal`：带 `lifesteal` 的伤害扣了血，攻击者按比例（参数，默认 0.5）经 `Lifesteal.of` 回血，所以 `lordera:combat/lifesteal` 的翻倍、减疗、转吸收照样生效。让原版攻击也吸血，挂一个效果脚本：
+
+```java
+@Script(tags = "buff")
+public class Bloodlust extends EffectScript<LivingEntity> {
+    @Override public void onDeal(LivingEntity self, Hit hit) {
+        if (hit.has(SkillTags.MELEE)) hit.tag(SkillTags.LIFESTEAL);   // 这段时间近战都吸血
+    }
+}
+```
+
+## 脚本物品和方块（`ScriptItem` / `ScriptBlock`）
+
+### 独立内容脚本与已有注册对象
+
+每个文件放一个同名、非抽象、有无参构造的顶层类。直接继承 `BlockScript` 或 `ItemScript`，无需 `@Script` 和世界规则挂载。每次加载每个类只创建一个共享实例。不要把单个方块或物品堆的状态放在实例字段里。
+
+**示例一**　保存为 `LampBlock.java`。在脚本 `lang/zh_cn.json` 和 `lang/en_us.json` 分别追加 `"block.example.lamp": "晶灯"` 和 `"block.example.lamp": "Crystal Lamp"`。重载后用 `/lordera give @s example:lamp` 测试。
+
+```java
+import com.gaodynasty.gdynworld.api.script.BlockScript;
+import com.gaodynasty.gdynworld.api.script.ScriptBlock;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+
+public final class LampBlock extends BlockScript {
+    public String id() { return "example:lamp"; }
+    public void configure(ScriptBlock def) {
+        def.cube("minecraft:block/amethyst_block").hardness(1.5F).light(12);
+    }
+    public void onPlace(BlockState state, Level level, BlockPos pos) {
+        level.levelEvent(2001, pos, net.minecraft.world.level.block.Block.getId(state));
+    }
+}
+```
+
+**示例二**　保存为 `AppleHook.java`。吃完原版苹果时额外恢复一点生命，苹果保留原有注册对象和外观，不分配物品空位。
+
+```java
+import com.gaodynasty.gdynworld.api.script.After;
+import com.gaodynasty.gdynworld.api.script.ItemScript;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+public final class AppleHook extends ItemScript {
+    public String id() { return "minecraft:apple"; }
+    @After("finish")
+    public void afterEating(ItemStack stack, Level level, LivingEntity user) {
+        user.heal(1.0F);
+    }
+}
+```
+
+- 新 ID 使用 `configure(ScriptBlock)` 或 `configure(ScriptItem)` 的完整 builder 和已有空位池。物品语言键为 `item.<命名空间>.<路径>`。仅重写的回调替换 builder 上的同名回调。方块定时回调须同时重写 `tickInterval()` 返回正数和 `onTick`，仅存数据可重写 `keepsData()`。掉落返回 null 时默认掉自身，空列表表示不掉落。
+- 已注册的物品和方块 ID 跳过 configure，使用切面注解挂接。方块切点为 `use`、`place`、`break`，物品切点为 `use`、`useOn`、`hit`、`finish`、`tick`、`tooltip`。远程专服不会下发 Java tooltip 回调。
+- `BlockScript.blockOf("example:lamp")`、`ItemScript.itemOf("minecraft:apple")` 先找逻辑绑定，再找注册表。两个类的 `holderOf(id)` 和 `registryIdOf(id)` 返回真实 Holder 和注册 ID，未找到时静态查询返回 null。实例可直接用 `block()` 或 `item()`、`stack(count)`、`is(state)` 或 `is(stack)`。在回调里查询新对象，收集阶段可能尚未绑定。
+
+### 静态句柄
+
+游戏运行中新加、热改物品和方块，不用重启。写成任何脚本类里的静态常量（脚本不用挂上，加载了就生效）：
+
+```java
+static final ScriptItem WAND = ScriptItem.define("mypack:frost_wand")      // ID 自己起，带命名空间
+        .texture("server:items/frost_wand").handheld().emissive()           // 外观
+        .shader("gdynworld:model_frozen", 0xCC88DDFF).glint()               // 特效
+        .durability(64).rarity(Rarity.RARE)                                 // 性质（原版物品组件）
+        .onUse((level, player, hand, stack) -> { ...; return InteractionResult.SUCCESS; });
+static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
+        .cube("server:blocks/glow_ore").emissive().light(9)
+        .hardness(4).tool("pickaxe").needsTool().drops(s -> List.of(RUBY.stack(2)));
+```
+
+- **外观**：物品有平面 `texture`（多层）、`handheld`、Java 模型 `model`（Blockbench 导出的 json，或内置模型 ID）、`obj`、3D 几何体 `geo`；方块有 `cube`（1 张或顶、侧、底 3 张）、`model`、`obj`。加 `emissive` 自发光，`.png.mcmeta` 动画贴图原样生效，物品还能 `shader` 叠一层模型着色器（开光影包时不画）。
+- **文件**：外置放服务端 `gdynworld/assets/items/`、`blocks/`，写 `server:items/名字`；模型 json、mtl 里引用的 `server:` 贴图和父模型一起下发。内置的直接写 ID。
+- **方块的四个池子**：原版启动时按方块定死碰撞、遮挡，所以按声明自动选实心（默认）、透明（`cutout` / `translucent`）、无碰撞（`noCollision`）、自定义形状（`shape`）。硬度、亮度、声音、掉落、挖掘工具（自动进 `mineable/` 标签）、行为随时可改。
+- **名字**：脚本语言表 `item.命名空间.名字`、`block.命名空间.名字`。
+- **拿到**：`WAND.stack(n)`、`ScriptItem.stackOf("mypack:frost_wand", n)`、`/lordera give @s mypack:frost_wand`、创造栏「脚本物品和方块」。
+- **热改**：服务端改了文件或脚本，客户端先把要用的外置文件下齐（按哈希缓存在本机）。只改了贴图像素（尺寸、透明轮廓、是否动画都没变）时直接写进方块图集，不卡；换模型、新物品等重载一次资源（像 F3+T）。物品性质改了以后，世界里已有的物品马上按新的算。
+- **脚本之间怎么对上**：都按 ID。物品、方块用 `define` 的 ID（`ScriptItem.stackOf` / `idOf`、`ScriptBlock.blockOf` / `idOf`），效果用效果脚本的 ID（`EffectScript.of(level, "Chill", ticks)`）。示例：`demo/SlotContentDemo.java`、`demo/Chill.java`。
+
+## 方块实体、按键、附魔、伤害类型
+
+**脚本方块的方块实体**：`ScriptBlock` 写了下面任何一项，就自动带一个方块实体（只有这些方块才有，矿石这种普通方块不带）：
+- `geo("server:blocks/x", "minecraft:block/stone")`：3D 几何体，跟着朝向转；第二个参数是破坏粒子用的贴图。
+- `shader("gdynworld:model_frozen", 0xAARRGGBB)`：再叠一层着色器特效。
+- `keepsData()`：每一格存自己的数据，`ScriptBlock.data(level, pos)` 拿到 `CompoundTag`，改完 `ScriptBlock.save(level, pos)`（存档、同步客户端）。
+- `onTick(间隔, (state, level, pos, data) -> ...)`：定时回调，按位置错开。
+
+已经放着的方块改成要方块实体、要定时的，要重新放才生效。
+
+**脚本按键**（客户端脚本）：`ClientKeys.define("mypack:dash", GLFW.GLFW_KEY_V).onPress(...)`，出现在「选项 → 按键 → 领主纪元 · 脚本」里，玩家能改键；名字在脚本语言表 `key.命名空间.名字`。同一个 ID 在本机一直占同一个位，改过的键重启也在。`ClientKeys.Where` 选游戏里、控制模式或任何时候生效。
+
+**脚本附魔**：`ScriptEnchant.define("mypack:vampiric").items("#minecraft:swords").inTable().onDeal((等级, 攻击者, hit) -> ...)`。附魔台、铁砧、附魔书、`/enchant` 都按原版走，效果写在 `onDeal`（主手）、`onDamaged`（身上最高）、`onMine`（挖掉方块）。名字 `enchantment.命名空间.名字`，最高 5 级。`/lordera give @s enchanted_book/mypack:vampiric` 给一本书。
+
+**脚本伤害类型**：`ScriptDamage.define("mypack:frost").tags(SkillTags.MAGIC).vanilla("minecraft:bypasses_armor")`，打人用 `target.hurt(FROST.source(level, 凶手), 6)`。用它打的伤害自带这些语义标签，原版标签（无视护甲、算火焰……）也生效。死亡信息 `death.attack.命名空间.名字`（`.player` 是被谁打死）。
+
+附魔、伤害类型原版进世界时就读死了，所以用的是内置数据包里预留的空位（各 64 个，数量在 `config/gdynworld-slots.json`，不够时重启服务器翻倍；客户端跟着服务器走，不用重启）。示例：`demo/SlotContentDemo.java`、客户端 `client_scripts/demo/KeyDemo.java`。
+
+## 界面视图：服务端给数据，客户端脚本排版
+
+点中一个单位、打开详情，本质上是向服务端要这个单位的数据，再拿来排版。分两半：
+
+- **数据**（服务端）：规则脚本重写 `view(viewId, player, target, out)`，往 `ViewData` 里填这个界面要的东西。所有规则脚本按顺序都会被问，别的脚本可以往同一个视图里加字段。只填这个玩家该看的（先用 `Relation` 判断）。
+- **排版**（客户端）：`ClientUi.panel(viewId, needsData, (data, out) -> ...)`，用 `Layout` 一行行放：`section`、`row`、`text`、`bar`、`items`、`button`、`space`。`needsData` 时面板显示期间每半秒向服务端要一次数据，不显示就不要。
+
+引擎按 ID 在固定位置画面板，内置的在 `core:BasicViews`：
+
+| 视图 ID | 位置 | 数据 |
+|---|---|---|
+| `lordera:unit_stats` | 单位面板（U）里单个 NPC 的数值行、指着单位时的悬停提示 | 生命值、金心（吸收）、数值列 |
+| `lordera:npc_detail` | I 详情窗口模型右边 | 生命值、金心（吸收）、数值列、当前任务、排队步数、听令 |
+| `lordera:manual` | 说明书（F1） | 纯客户端，按当前绑定的键写 |
+| `lordera:building_detail` | 建筑详情窗口的头部 | 状态、完整度、在做的配方和进度（配方显示名的语言键是 `recipe.<命名空间>.<名字>`） |
+
+```java
+// 服务端：往 I 详情里加一行法力（别的规则脚本里）
+@Override public void view(String id, ServerPlayer p, ViewTarget t, ViewData out) {
+    GdynNpc npc = t.npc(p.serverLevel());
+    if (id.equals("lordera:npc_detail") && npc != null) out.put("mymod:mana", Mana.of(npc));
+}
+// 客户端：换掉 I 详情的排版
+ClientUi.panel("lordera:npc_detail", true, (data, out) -> {
+    out.bar("lordera:heart", (float) data.number("health"), (float) data.number("maxHealth"), 0xFFFF453A);
+    out.bar("lordera:mana", (float) data.number("mymod:mana"), 100, 0xFFB07CFF);
+});
+```
+
+物品格子、按钮的点击和悬停说明由引擎处理。窗口框、背包和仓储的物品格（原版容器同步）还在核心里。
+
+## 匿名挂载定义 `ScriptDef`
+
+在现有脚本或普通辅助类中声明 `public static final ScriptDef`，一个文件可放多份定义。加载时也会扫描嵌套类。每份定义使用独立的命名空间 ID，不能与其他定义或脚本文件 ID 重复。存档按这个 ID 找回挂载，改字段名或移动文件时请保留 ID。用 `/lordera scripts list` 检查加载结果。
+
+```java
+public static final Param.Int CHARGES = Param.integer("charges", 3).range(0, 20);
+public static final ScriptDef SHIELD = ScriptDef.npc("demo:god_shield")
+        .multi().tags("demo:shield").param(CHARGES)
+        .hook("hurt", (script, self, args) -> {
+            int left = CHARGES.getInt(script);
+            if (left > 0) {
+                CHARGES.set(script, left - 1);
+                args.cancel(false);
+            }
+        });
+```
+
+上例已放在 `demo/ShieldDefinitions.java`，不要再复制相同 ID。对 NPC 调用 `demo.ShieldDefinitions.giveTwo(npc)` 或在挂载编辑器添加两次。每份默认挡三击，第一次受伤后两份应分别剩 2 和 3 次。重载或读档后次数保留。先耗尽第一份，下一次伤害才交给第二份。格挡取消后，链内层和原版受伤逻辑都不会执行。
+
+- `npc`、`living`、`mob`、`player`、`rule` 沿用同层脚本的挂载范围和默认启用规则。用 `.defaultOn()`、`.multi()`、`.hidden()`、`.tags(...)`、`.cancels(...)` 配置。隐藏定义不列入挂载编辑器，已有挂载仍保留。
+- 自带参数用 `.param(handle)` 声明，每个句柄只属于一份定义。读写传入回调首参 `script`，例如 `CHARGES.getInt(script)`。每份挂载的槽位和存档独立，外层脚本不会重复收集这个句柄。实体面板可调参，外置规则的参数进入服务端外置脚本设置。默认语言键为 `script.demo:god_shield` 和 `param.demo:god_shield.charges`。
+- 外引参数用 `.uses(column1, column2)` 声明现有的 `Column` 句柄。可通过 `Mounts.columns(id)` 查看依赖。回调中用 `if (self instanceof GdynNpc npc)` 取得 NPC，再用 `column.get(npc)`、`column.set(npc, value)` 读写共享列。持久化取决于该列的 `ColumnSpec`。
+- `.hook(name, fn)` 等价于 `.before(name, 0, fn)`。四类钩子都可把优先级放在名称和回调之间。优先级高的在外层，名称须对应当前层可用且无歧义的回调。每份挂载直接参与原有回调链。
+- `.after(name, (script, self, args) -> ...)` 保留返回值，四参版本 `(script, self, args, result) -> ...` 返回修改后的结果。`.around(name, (script, self, next) -> next.call())` 可通过 `next.args()` 访问参数。`.replace(name, (script, self, args) -> ...)` 直接返回结果，替换 void 方法时返回 null。
+- `.onAttach`、`.onDetach`、`.update(间隔刻数, fn)` 接收 `(script, self)`。规则的这些回调没有单个实体，self 为 null。定时更新使用已有调度器。`.onDeal` 和 `.onDamaged` 接收 `(script, self, hit)`，self 分别为攻击者和受伤者，规则层监听全局伤害。
+- 动态挂载时用 `Mounts.enable(entity, SHIELD, source)` 获取成功标记，或用 `Mounts.add(entity, SHIELD, source)` 获取精确的挂载记录，仲裁拒绝时返回 null。多开定义每次新增一份。用 `Mounts.disable(entity, rec, source)` 暂停，用 `Mounts.enable(entity, rec, source)` 恢复原参数，用 `Mounts.remove(entity, rec, source)` 删除。`find`、`disable`、`remove` 按定义操作时取第一份。
+
+## 常驻挂载的启停 `Mounts`
+
+脚本里启停 NPC 的某一份挂载，只增删这一份的脚本对象、技能和回调绑定，不重建这个 NPC 的脚本宿主、不重新编译，别的脚本、冷却、进行中的任务都不动。启用只调这一份的 `onAttach`，关闭只调它的 `onDetach`；多开的几份互不影响。
+最后一个参数是谁挂的（施法者、建筑，可以 null），仲裁的钩子能读到。
+
+```java
+Mounts.disable(npc, Mounts.find(npc, "server:combat/Rage"), null);         // 关掉一份（挂载记录留着）
+for (var rec : Mounts.withTag(npc, "debuff")) Mounts.remove(npc, rec, caster);   // 净化：摘掉全部 debuff
+```
+
+### 脚本类型标签和抵消
+
+```java
+@Script(tags = {"debuff", "fire"})                  // 燃烧
+public class Burning extends NpcScript { ... }
+
+@Script(tags = {"debuff", "ice"}, cancels = "fire") // 冰冻：挂到燃烧的 NPC 上，两个一起没了（灭火）
+public class Frozen extends NpcScript { ... }
+```
+
+- `tags`：随便起的类型标签（`debuff`、`buff`、`control`……），`Mounts.withTag`、`Mounts.tags(脚本ID)` 和仲裁的钩子按它查。
+- `cancels`：抵消。动态挂这个脚本时，身上已经挂着、带这些标签的脚本被摘掉，这次挂载也不生效（`fail.gdynworld.cancelled_out`）。
+  反过来，已经挂着的脚本声明抵消新来的标签也一样。同一个脚本再挂（刷新时长）不算。
+
+### 挂载仲裁：修改点 `tree:lordera:script/mount`
+
+动态挂、摘脚本（`Mounts` 的方法）和原版施加脚本效果都会经过挂载仲裁，参数是 `MountEdit`：
+
+```java
+// NPC 脚本「霸体」：免疫控制类
+@Before("tree:lordera:script/mount")
+public void unstoppable(GdynNpc npc, Args args) {
+    MountEdit e = args.get(0);
+    if (e.enabling() && e.has("control")) e.reject("fail.mymod.unstoppable");
+}
+// 规则脚本：Boss 身上的 debuff 时间减半
+@Before("tree:lordera:script/mount")
+public void bossResist(Object owner, Args args) {
+    MountEdit e = args.get(0);
+    if (e.enabling() && e.has("debuff") && e.ticks() > 0 && isBoss(e.target())) e.ticks(e.ticks() / 2);
+}
+```
+
+- `MountEdit`：`op()`（`ENABLE` / `DISABLE`）、`target()`、`script()`、`tags()` / `has(标签)`、`source()`（谁挂的）、`ticks()` / `ticks(新时长)`、`reject(语言键)`。
+- 顺序：规则 → 维度 → 这个 NPC 自己的脚本，优先级高的在外层；最里面是内置的抵消规则，`@Around` 不调 `orig` 就连抵消都跳过。
+- OP 在编辑器里改挂载、效果到期或被清掉不经过仲裁。
+
+### 限时挂载就是原版药水效果，效果脚本 `EffectScript`
+
+`EffectScript.of(level, id, ticks[, amplifier])` 构造原版效果实例，`target.addEffect(instance, caster)` 负责施加。原版通过免疫检查后，挂载仲裁可以拒绝、抵消或修改时长。药水瓶、喷溅药水、滞留云、药箭和命令走同一个入口。效果生效时挂上脚本，移除时摘掉由效果产生的挂载。
+
+```java
+var bleed = EffectScript.of(target.level(), "server:combat/Bleed", 100, 0);
+if (bleed != null) target.addEffect(bleed, caster);
+```
+
+`holder(server, id)` 和 `holder(level, id)` 返回原版 `Holder<MobEffect>`，首次请求时分配槽位。客户端、找不到效果脚本或池子满时，`of` 返回 `null`。`EffectScript.get(entity, id)` 查询当前等级和剩余时间。只给 NPC 使用的效果可写成 `EffectScript<GdynNpc>`。
+效果栏、背包有图标和剩余时间，`/effect clear`、牛奶、死亡、别的模组的驱散都能清掉，原版所有移除方式都算。
+挂载实例里的截止刻（`Mounts.until`）只是记录。已经有了再施加照原版规则：等级更高或者同级更久才换。
+
+```java
+@Script(tags = "debuff")                       // 减益：药水提示红色、算坏效果
+public class Bleed extends EffectScript<LivingEntity> {
+    @Override public int color() { return 0xAA0000; }
+    @Override public String icon() { return "server:icons/bleed"; }   // 外置贴图 gdynworld/assets/icons/bleed.png；也可以写物品 ID
+
+    @Override public void onStart(LivingEntity e, MobEffectInstance effect) { ... }         // 第一次加上（onAttach 之后）
+    @Override public void onRefresh(LivingEntity e, MobEffectInstance effect) { ... }       // 再施加、原版换成了新的
+    @Override public void onEnd(LivingEntity e, MobEffectInstance effect, boolean expired) { ... }   // 到期（true）或被清掉（onDetach 之前）
+
+    @Update(interval = 20)
+    public void bleed(LivingEntity e) {
+        var fx = EffectScript.get(e, "server:combat/Bleed");      // 等级、剩余时间
+        e.hurt(e.damageSources().magic(), 1 + (fx != null ? fx.getAmplifier() : 0));
+    }
+}
+```
+
+- 进哪个池子看 `@Script(tags)`：`debuff` 和它的下级（`control`）是减益，`buff` 是增益，其余中性。原版效果的好坏注册时就定了，已经占了位的改标签不换池子。
+- 名字是脚本语言表里的 `script.类名`。图标：物品 ID、内置贴图（`minecraft:textures/mob_effect/poison.png`）、外置贴图（`server:路径`，放在 `gdynworld/assets/` 下，进服自动下载），什么都不写画一个颜色块。颜色、图标、名字改了重载脚本就生效。
+- 命令：`/lordera effect give <实体> <脚本ID> [秒] [等级]`、`clear <实体> [脚本ID]`；`/lordera slots` 看所有空位池用了多少。原版 `/effect` 也能用，要写空位名。
+- **空位。** 原版效果只能在启动时注册，所以启动时先注册一批通用效果（增益、减益、中性各 64 个，`gdynworld:effect_debuff_3` 这样），脚本第一次用时占一个，跟着存档记住哪个脚本占了哪个位。用到四分之三时下次启动自动翻倍；用完了这次加不上，聊天栏红字提示 OP，下次启动翻倍。数量存在 `config/gdynworld-slots.json`。客户端连上空位更多的服务器会断开，同时记下服务器的数量，重启客户端就能进。
+
+## 九类独立内容脚本
+
+每个文件写一个与文件同名、有无参构造的顶层类，继承下表中的基类，重写 `public String id()` 返回带命名空间的逻辑 ID。配置写在对应的 `public void configure(句柄类型 def)` 里。引擎在收集阶段创建实例并传入句柄，脚本不需要挂到世界规则上。`/lordera scripts list` 会列出这些内容，挂载编辑器不会列出它们。
+
+| 基类 | configure 参数 | 反查和实例方法 |
+|---|---|---|
+| `FluidScript` | `ScriptFluid` | 静态 `fluidOf(id)`、`blockOf(id)`、`bucketOf(id)`。实例 `fluid()`、`bucket()`、`is(state)`，判断时包括流动形态。 |
+| `ArmorMaterialScript` | `ScriptArmor` | `holderOf(id)`、`materialOf(id)` 返回材质引用和材质。 |
+| `AttributeScript` | `ScriptAttribute` | `defaultValue()` 默认 0，可重写。用 `attributeOf(id)`、`holderOf(id)` 查询，用 `value(entity)` 读取、`base(entity, n)` 设置基础值。 |
+| `PotionScript` | `ScriptPotion` | `potionOf(id)`、`holderOf(id)` 查询，`stack()` 生成一瓶普通药水。 |
+| `EnchantScript` | `ScriptEnchant` | `keyOf(id)` 返回附魔注册键。可重写 `onDeal(int, LivingEntity, Hit)`、`onDamaged(int, LivingEntity, Hit)`、`onMine(int, Player, BlockPos, BlockState)`。 |
+| `DamageTypeScript` | `ScriptDamage` | `keyOf(id)` 返回伤害类型注册键。 |
+| `TabScript` | `ScriptTabs` | `tabOf(id)` 查询创造栏。 |
+| `SoundScript` | `ScriptSounds` | 必须重写 `public String source()` 返回外置音频路径，例如 `"server:sounds/roar"`。用 `soundOf(id)` 查询声音事件。 |
+| `StatScript` | `ScriptStats` | `statOf(id)` 查询自定义统计项，`award(player, amount)` 为服务端玩家累加正数。 |
+
+例如，保存为 `SpringWater.java`。这个流体只处理实体进入流体的回调，不开启定时更新。
+
+```java
+import com.gaodynasty.gdynworld.api.script.FluidScript;
+import com.gaodynasty.gdynworld.api.script.ScriptFluid;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.FluidState;
+
+public final class SpringWater extends FluidScript {
+    @Override public String id() { return "example:spring_water"; }
+    @Override public void configure(ScriptFluid def) {
+        def.color(0xFF58DAD1).light(5);
+    }
+    @Override public void onInside(Level level, BlockPos pos, FluidState state, Entity entity) {
+        if (entity.isOnFire()) entity.clearFire();
+    }
+}
+```
+
+- 定时更新需要同时重写 `public int tickInterval()` 返回正数和 `public void onTick(ServerLevel level, BlockPos pos, FluidState state)`。`ScriptFluid.tickRate(...)` 控制流动速度。只重写间隔不会注册空回调。重写的回调优先于 configure 里设置的同名回调。
+- 静态字段和独立类可以并用。同一类内容的相同 ID 只保留先收集的一份，跨类别的同名 ID 独立。不要依赖文件加载顺序覆盖定义。
+- 反查先找已绑定的逻辑 ID，再按原版或其他模组的实际注册名查找，未命中返回 null。附魔和伤害类型的原版键需要当前服务器的动态注册表。新内容在绑定完成后才能可靠反查，建议在运行时回调中查询。
+- 自定义内容用 `@Override` 实现自身行为。对已有对象的切面沿用已经开放的 `@Before`、`@After`、`@Around`、`@Replace` 切点。上述九类提供内容定义和反查，未增加新的原版事件切点。
+
+## 原版流体空位 `ScriptFluid`
+
+在脚本里声明带命名空间的静态句柄。每个流体占用一组固定注册项，包含类型、源流体、流动流体、流体方块和桶。默认 16 组，空位分配随存档保存。扩容后需要重启，联机两端使用相同的空位数量。
+
+```java
+static final ScriptFluid OIL = ScriptFluid.define("lordera:oil")
+        .color(0xFF1A1614).viscosity(4000)
+        .tickRate(15).flowDistance(4).infinite(false)
+        .flammable(true);
+```
+
+- `color` 接受 ARGB，RGB 会补为不透明。默认复用原版动态水纹，`textures(still, flowing)` 可传贴图 ID 或 `server:blocks/example`。外置 PNG 和可选的 `.png.mcmeta` 放到 `gdynworld/assets/` 对应路径，脚本中省略扩展名。贴图下载并进入图集前显示原版水纹。
+- `fogColor` 默认跟随色调的 RGB，`light` 范围是 0–15。可设置黏度、密度和温度，黏度独立于 `tickRate`。平地流动距离为 1–8 格，下落和寻坡遵循原版流动规则。
+- `onInside((level, pos, state, entity) -> ...)` 在服务端处理接触。`onTick(interval, ...)` 复用原版定时方块刻，只给声明了回调的流体安排周期任务。`flammable(true)` 允许火焰在液面上存留，脚本决定何时放置火焰。
+- 分配后可用 `source()`、`flowing()`、`block()`、`bucket()`、`bucketStack()` 和 `is(state)`。静态反查为 `fluidOf(id)`、`bucketOf(id)`、`blockOf(id)`、`idOf(fluid)`。未绑定时对象反查返回 `null`，`bucketStack()` 返回空堆叠。
+- 示例见 `demo/slots/OilFluidDemo.java`。输入 `/lordera give @s lordera:oil` 取得石油桶，`/lordera give list fluid_bucket` 查看已绑定流体。创造栏的「脚本物品和方块」也会显示流体桶。名称键为 `fluid.lordera.oil` 和 `item.lordera.oil_bucket`。流动规则热改后由下一次已排定的流体刻采用新值。
+
+## 批量导入 `ScriptImport`
+
+服务端主线程调用 `ScriptImport.apply(server, entries)`。每项传白名单目录、相对路径和字节数组，`null` 表示删除。先校验整批，单个文件用同目录原子替换。试编失败会还原文件，再重载旧版。返回 `result.ok()` 和 `result.errors()`。调用方负责授权，核心提供的远程导入包要求 OP 二级权限。
+
+| 根目录 | 相对位置 | 后缀 |
+| --- | --- | --- |
+| `SCRIPTS` | `gdynworld/server_scripts` | `.java` |
+| `CLIENT_SCRIPTS` | `gdynworld/client_scripts` | `.java` |
+| `SHADERS` | `gdynworld/shaders` | `.fsh`、`.vsh`、`.glsl`、`.json` |
+| `ASSETS` | `gdynworld/assets` | `.png`、`.mcmeta`、`.json`、`.obj`、`.mtl`、`.ogg` |
+| `LANG` | `gdynworld/server_scripts/lang` | `.json`，键值都是字符串 |
+
+```java
+var result = ScriptImport.apply(server, List.of(
+        new ScriptImport.Entry(ScriptImport.Root.SCRIPTS, "demo/Gather.java",
+                source.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+```
+
+文本文件最多 512 KiB，着色器受同步协议的 65,536 字符限制，PNG 和 OGG 受资源同步的 960 KiB 单文件限制。服务端调用每批最多 128 个文件、16 MiB，远程包每批最多 64 个文件、960 KiB 内容。路径须在白名单内，目录跳转和符号链接会被拒绝。
+导入着色器和素材会触发在线同步。同一目录的 GLSL 可用 `#moj_import "helpers.glsl"` 引用。
+多人联机的 Java 客户端脚本仅在客户端启动参数配置了 `-Dlordera.trustedClientScriptServer=服务器地址`，且地址与多人列表一致时运行。远程脚本留在本次连接内存中，断开后卸载。单人游戏使用本机目录。
+
+## 临时修饰 `Modifiers`
+
+基础值（存档的阵营、主人、权限）不动，每条修饰按 NPC、种类、来源独立登记。同来源再施加只更新值和截止刻，较早的到期不会提前撤掉续期过的记录。临时阵营几条同时有效时最后施加的生效，全部撤掉回到基础阵营；不听令有一条有效就不听令。临时值不存档。
+
+```java
+Modifiers.faction(enemy, "mymod:charm", caster.faction(), 200);   // 魅惑 10 秒：临时归到施法者的阵营（敌友、阵营标记都按它）
+Modifiers.faction(enemy, "mymod:charm", caster.faction(), 200);   // 再中一次：只把同一条记录续到 10 秒后
+Modifiers.faction(npc, "mymod:rogue", null, 100);                 // 临时无阵营
+Modifiers.disobey(enemy, "mymod:confuse", 60);                      // 混乱 3 秒：玩家下不了命令，队列留着
+Modifiers.remove(enemy, "mymod:charm");                              // 提前解除这个来源的（别的来源、基础阵营不动）
+```
+
+## 生产：在自己的建筑工位里做
+
+生产就是写了 `ticks` 的转换（见「转换：需求和供给合在一起」）。建筑挂一个 `ProductionSkill` 被动效果，它按评分在这些转换里挑一个做：
+只有正在做的那条对外要原料（调度派人送），齐了、职位有人在岗、工位方块在时计时；做完扣原料、产物进库存（进了库存就是供给）。
+**不读原版工作台、熔炉和配方表**（会被别的模组改），一切按转换声明结算；蓝图里的工作台、铁砧只当工位和外观。
+
+```java
+@Override
+public void processes(BuildingInstance b, Processes out) {
+    out.add("forge:sword")
+       .in(Res.item(Items.IRON_INGOT), 2).in(Res.item(Items.STICK), 1)
+       .out(Res.item(Items.IRON_SWORD), 1)
+       .ticks(200).role("forge:smith").station(Blocks.ANVIL).work("lordera:produce");
+}
+
+@Effect(interval = 20)                       // 每 20 刻推进一次
+public static class Forge extends ProductionSkill {}
+```
+
+- 默认评分：产物库存没到 `cap`（默认 64）就想做，越少越想，原料已经齐的再加一点。`.score(b -> ...)` 自己写。
+- `runs(0)` 的不做（只登记到转换图）。
+- 推荐的修改点 `lordera:production`：建筑上挂的脚本写 `@Around("tree:lordera:production") Object x(BuildingInstance b, Orig<Object> orig)`，拿到原来的 `Production`，返回 `withCandidate` / `withOverride` 改过的。
+
+## 谁在打谁 `Targets`、寻敌策略 `Targeting`、反应 `Reactions`
+
+**目标索引**（两层，分开查）：
+
+```java
+List<Group> fights = Targets.groups(enemy);     // 以它为目标的分组（已登记的，不管有没有人开始追）
+List<GdynNpc> hunters = Targets.attackers(npc); // 正在实际锁定它的 NPC（真的在追、在瞄的）
+Entity mine = Targets.lockedBy(npc);            // 这个 NPC 现在锁定的
+Targets.register(group, target);                // 自己的分组登记目标（分组结束自动撤掉）
+Targets.lock(npc, target);                      // 自己写的行为报「现在锁定谁」，停下时报 null
+```
+
+普通攻击任务建好就登记目标；攻击、攻击移动、空闲索敌每刻报实际锁定（没变不动）。目标死了、离开世界，任务结束、有人退出、换目标都会清掉。
+
+**被盯上的通知**（不轮询）：任何生物（NPC、原版和模组的 Mob）换了锁定目标时调一次。两个来源：原版 `setTarget`，和 NPC 的实际锁定（攻击任务、`Targets.lock`，不一定调 `setTarget`）；同一次变化只发一次。
+
+```java
+Targeting.onTargetChanged("mymod:aggro", (mob, from, to) -> {   // 规则脚本 onAttach 里登记，onDetach 里 removeTargetChanged
+    if (to instanceof ServerPlayer) Hud.mark(mob, 40);          // 谁盯上了玩家：在它头上点名两秒
+});
+```
+
+**吸血 `Lifesteal`**：吸血都调 `Lifesteal.of(攻击者, 受害者, 回多少)`（返回实际回了多少），回血走原版 `heal`。装备、Buff、Boss 机制在修改点
+`lordera:combat/lifesteal` 统一改：规则脚本 `@Around("tree:lordera:combat/lifesteal")` 拿到 `Lifesteal.Heal`，改 `multiplier`（翻倍、减疗）、
+`cancelled`（禁疗）、`overflowToAbsorption`（回满后多出来的转金心，上限 `absorptionCap`）。
+带来源标签：`Lifesteal.of(攻击者, 受害者, 量, TagSet.of(SkillTags.MELEE))`，改写方用 `h.tags.has(...)` 区分「近战吸血翻倍、法术不变」。
+查询只读这个目标自己的桶。内置的 A 点地就是用 `Targets.groups` 找落点附近现成的战斗加入。区块战斗也按寻敌策略的 `candidate` 判断打不打；被打还手（`lordera:retaliate`）按策略的 `retaliate`。
+
+**谁算敌人（`Sides`）。** NPC、玩家、原版和模组生物统一一个入口：`Sides.key(实体)` 是它属于哪一方，`Sides.relation(a, b)` 是两方的关系。NPC 按归属，玩家按加入的阵营（没加入就是自己一方），原版和模组生物用脚本设的（`Sides.set(e, "f:red")`），被驯服的跟主人，其余无主。默认：
+
+- NPC **只主动打敌对阵营**（NPC 和玩家都算）。原版生物（包括怪物）、无主的、中立阵营一视同仁不主动打，同阵营、盟友不打。
+- 被打了还手（策略的 `retaliate`：不是自己人、不是盟友就还手，原版怪物打过来也还手）。
+- 手动下令攻击、技能手动选目标不受这条限制。
+
+**寻敌策略**：NPC 自己找敌人（空闲寻敌、攻击移动）和自己找的攻击还追不追，都按现在生效的策略：
+
+```java
+Targeting.use("mymod:smoke", 10, new Targeting.Policy() {
+    @Override public boolean candidate(GdynNpc npc, LivingEntity e) {
+        return Targeting.DEFAULT.candidate(npc, e) && !Smoke.inside(e);   // 进烟的不能成为新目标
+    }
+    // keep 不重写：已经锁定的照默认规则继续追
+});
+Targeting.remove("mymod:smoke");
+LivingEntity e = Targeting.find(npc);   // 按策略找一个
+```
+
+`range`（默认 `FOLLOW_RANGE`，32 格）、`candidate`（默认敌对）、`visible`（默认看得见，只对排在前面的查）、`score`（默认距离，小的先）、
+`keep`（默认活着且在两倍范围内）、`recheck`（见下）都能单独重写。优先级高的策略生效。
+`score` 是默认（按距离）时由近到远一圈圈区块找，近处凑够候选就停，射程很大（神明 96 格、几百格）也只看附近有人的区块；重写了 `score` 就全范围找完再排。
+
+**看到敌人时做什么**（通知式，不轮询）：
+
+```java
+Targeting.onSighted("mymod:guard", 6, (npc, enemy) -> Tasks.attack(enemy));   // 闲着、比手上的事急时才问
+Targeting.removeSighted("mymod:guard");
+```
+
+闲着的 NPC 登记在射程覆盖的区块上，这些时候才找一次：有活体进来（进世界、跨区块）或在这里换了阵营、它自己闲下来或换了区块、
+阵营关系改了、策略换了；上次范围里有候选只是看不见（被墙挡着）时一秒后再看。附近没人的闲着的 NPC 不花时间。
+候选条件会自己变的策略（烟散了、天黑了）有两种办法：变的时候叫一下 `Targeting.wakeAround(level, 位置, 半径)` / `Targeting.wake(npc)`，
+或者重写 `recheck(npc)` 返回一个定时间隔（刻）。
+
+空闲主动寻敌就是内置规则脚本 `core:BasicCombat` 登记的 `onSighted`。关掉它 NPC 就不会自己去找敌人；被打还手、手动攻击、攻击移动照常。
+
+**反应**：被打时、闲着时（每秒问一次，只适合真要定时做的事）问一下，可以回一个任务（优先级和 `Autonomy` 一把尺子，听令的不问）：
+
+```java
+Reactions.onHurt("mymod:flee", 14, (npc, attacker) -> npc.getHealth() < 4 ? Tasks.walkTo(home) : null);
+Reactions.onIdle("mymod:patrol", 3, npc -> nextPatrolStep(npc));
+Reactions.remove("mymod:flee");
+```
+
+## 组合特效 `Vfx`（数据驱动，不用懂着色器）
+
+每个特效是一个 JSON 定义：内置在数据包 `data/<命名空间>/lordera_vfx/<名字>.json`（ID `命名空间:名字`，`/reload` 重载），外置在服务端 `gdynworld/vfx/<名字>.json`（ID `server:名字`，改了自动重载）。附近的玩家都看得见。
+
+```java
+Vfx.play("server:my_burst", Vfx.args(boss).target(enemy).radius(4).color(0xFF453A).set("power", 2));
+Vfx.Handle h = Vfx.play("gdynworld:aura", Vfx.args(boss).radius(2.5).color(0x34C759));   // 有循环层的返回句柄
+h.stop();
+// 内置的简写：charge slam explosion lightning beam slash teleport magicCircle shield aura heat fireball shake
+Vfx.slam(level, pos, 6, 0xFF453A);
+```
+
+定义是一串层，每层一种：
+
+```json
+{ "layers": [
+  {"shader": "gdynworld:shockwave", "shape": "ground", "size": "radius*1.8", "seconds": 0.7, "color": "color", "params": [0.18]},
+  {"shader": "gdynworld:glow", "follow": true, "loop": true, "size": "h*0.8", "y": "h*0.5", "params": {"1": 0.4}},
+  {"beam": "gdynworld:energy_beam", "from": "self", "to": "target", "width": 0.35, "seconds": "seconds", "y": "h*0.6"},
+  {"particle": "minecraft:flame", "count": 40, "spread": "radius*0.3", "speed": 0.12, "y": 0.5},
+  {"particle": {"texture": "server:particles/spark", "color": -30652, "size": 0.3, "life": 16, "glow": true}, "count": 20, "spread": 1},
+  {"sound": "server:sounds/boom", "volume": 1.5, "pitch": 0.9, "source": "hostile", "delay": 0.2},
+  {"shake": true, "size": "radius*3", "seconds": 0.6, "strength": 14}
+]}
+```
+
+- 数值可以写数字或表达式（`+ - * /`、括号、`min` `max`）。变量：`Args.set` 设的、`radius` `seconds`、`color`、`h` `w`（主体高宽）、`th`（目标高）、`dist`（from 到 to 的距离）。颜色还可以写 `"#RRGGBB"`。
+- 锚点 `at`：`self`（默认；没有主体就是 `pos`）、`target`、`pos`、`from`、`to`；`y` 往上、`forward` 沿主体朝向往前。`follow` 跟着锚点实体走；`loop` 一直放到 `stop`（音效循环要实体锚点）；`delay` 延后几秒。
+- 试：`/lordera vfx <ID>`（OP；主体是自己，落点在面前 5 格，目标是最近的生物，一直挂着的 5 秒后撤）。
+
+「挂到实体上」的意思：特效是一块平面（地面、面向镜头、或两点之间的光束），每一帧放在实体的位置（脚下加高度偏移）跟着走，不改实体的模型。
+**光束**：`Shaders.beam(半宽)`，`Shaders.beam(level, 起点, 终点, 着色器, look)`、`Shaders.beam(实体, 实体, …)`、`Shaders.beam(实体, 点, …)`，
+uv.x 沿着光束 0→1。内置着色器一共：`shockwave` `glow` `vignette` `heat_haze` `shock_distort` `screen_warp` `magic_circle` `shield`
+`energy_beam` `lightning` `vortex` `fireball` `slash`（都在 `gdynworld:` 下）。
+
+## 音效库 `Sounds`
+
+内置和外置写法一样：内置是任何声音事件 ID（原版、模组、资源包 `sounds.json` 里的），一次性的走原版放音包；外置 `server:sounds/名字` = 服务端 `gdynworld/assets/sounds/名字.ogg`（OGG Vorbis，单声道才有方位，最大 960 KB），进服只发清单，第一次放时客户端才下载，按哈希缓存，改了文件自动换。
+
+```java
+Sounds.at(level, pos, "minecraft:entity.generic.explode", 1.2F, 0.8F);
+Sounds.on(boss, "server:sounds/roar", 2.0F, 1.0F);           // 跟着实体
+long hum = Sounds.loop(boss, "server:sounds/hum", 1F, 1F, 0); // 循环（后来看见 Boss 的玩家也会听到），实体没了自动停
+Sounds.stop(level, hum);
+Sounds.to(player, "server:sounds/ding", 1F, 1F);             // 只给一个玩家
+```
+
+音量大于 1 传得更远（16 × 音量 格）。下载：`/lordera asset url sound <名字> <网址>`。
+
+## 粒子库 `Particles`
+
+`Particles.of("minecraft:flame")` 取原版或模组的无参数粒子；`Particles.sprite(贴图)` 是贴图粒子：内置 `命名空间:路径`（= 资源包 `textures/路径.png`）、外置 `server:particles/名字`（服务端 `gdynworld/assets/particles/名字.png`）。参数链式改：`color(ARGB)` `size` `life` `gravity`（负数往上飘） `frames`（竖排多帧） `glowing()`（叠加发光） `noFade()` `spin`。发：`Particles.send(level, 粒子, 位置, 数量, 散布, 速度)`、`Particles.line(...)`。走原版粒子包，贴图还没下载好的那一个不画。
+
+## 模型效果 `ModelFx`（改 NPC 模型本身）
+
+和 `Vfx` 不一样：这些直接改 NPC 模型的样子（冻住、闪白、溶解……），不是在旁边贴一块图。
+
+```java
+ModelFx.flash(npc);                          // 受击闪白
+ModelFx.frozen(npc, 3.0);                    // 冻住 3 秒（冰蓝、冰裂纹，最后化开）
+ModelFx.dissolve(npc, 1.5, 0xFF7A1A);        // 1.5 秒一块块烧掉消失（死亡演出、传送）
+long h = ModelFx.outline(boss, 0xFFD60A);    // 一直描金边（精英怪、目标标记）
+ModelFx.stone(npc, 5);                       // 石化
+ModelFx.ghost(npc, 5, 0x7FDBFF);             // 幽灵：半透明、边缘亮、扫描线
+ModelFx.tint(npc, 5, 0x34C759, 0.5);         // 一明一暗地叠色（绿中毒、红狂暴、金增益）
+ModelFx.remove(boss, h);
+```
+
+试：`/lordera modelfx <flash|frozen|dissolve|outline|stone|ghost|poison|clear>`，作用在离你最近（16 格内）的 NPC 上（OP）。
+
+- 三种画法：`OVERLAY` 叠一层（冻结、闪白、石化、着色）、`REPLACE` 换掉皮肤（溶解、幽灵；期间不画盔甲和手持物品）、`OUTLINE` 描边。
+- 开销：只有正在生效的 NPC 多画一遍；远处的不画叠加层和描边；同一种效果的所有 NPC 一次提交。
+- 自己写：`ModelFx.apply(npc, "server:my_fx", ModelFx.Mode.OVERLAY, 秒数, 颜色, 参数)`。片段着色器里有皮肤贴图 `Sampler0`、`uv`、`lightColor`（光照）、
+  `normal`、`vertexColor`（颜色）、`fx.x`（进度 0~1）、`fx.y`（参数）、`GameTime`。服务端 `gdynworld/shaders/` 下写 `.fsh` 也行（自动配内置的
+  `gdynworld:model_fx` 顶点着色器，热编译）。参考内置的 `gdynworld:model_frozen`。
+
+## NPC 渲染优化
+
+- **合批**：NPC 的模型、盔甲、手持物品先攒在 NPC 自己的缓冲里，所有实体画完时每种贴图只提交一次（原来每换一种贴图提交一次，几百个 NPC 是几千次）。
+- **近处细节名额**：只有离镜头最近的 64 个 NPC 画全细节（影子、完整动画层），再多的自动降一档。
+- 原来的三档渲染 LOD 照旧（客户端设置里调边界）。
+
+## 玩家脚本 `PlayerScript` 和玩家技能
+
+挂在玩家身上，和 NPC 脚本平级：`onAttach(ServerPlayer)`、`onDetach`、`@Update(ServerPlayer)`。挂载列表和参数存在玩家身上，死亡重生、换维度都会重新挂。
+OP 在控制模式里选中玩家按 **Q+J** 编辑。
+
+玩家脚本里的 `@Effect` 就是这个玩家自己的技能。目标是准星指着的（64 格内的实体，或者方块）：`target = UNIT` 要指着单位，`POINT` 是指着的点，`NONE` 不用指。执行者 `t.actor(ServerPlayer.class)`。
+
+- **放**：不在控制模式时按技能键 **Alt + 1～6**（可改键）放当前页技能槽里的技能，**反引号 `** 切页（两页共 12 个槽）；准星没指中时自动吸附视线 ±13° 内最近的敌人（`ClientPlayerSkills.softTarget`，客户端脚本可以拿它画提示框）；按**鼠标侧键 5**（可改键）打开技能界面，点技能再点槽位放进去（本机记住），双击直接放，右键槽位清空。
+- **马上生效的**：`task` 里直接做、返回 null，当场扣消耗、进冷却。
+- **要做一会儿的**：`task` 返回 `Behavior<ServerPlayer>`，交给玩家自己的执行器跑。执行器和 NPC 的一样，有身体部位仲裁、守卫、计时、并行，成功结束才扣消耗、进冷却。
+  - 占着**腿**时玩家自己不能走（键盘移动、跳、潜行断掉）；占着**手**时不能挖、放、攻击、用物品、中键。没声明部位的节点默认全身。
+  - 只占手的写 `Behaviors.uses(BodyParts.HANDS.bit(), 节点)`，可以边走边读条。
+  - 按**退格**（可改键）中止玩家自己的行为树。死亡时全部撤掉。
+- **移动节点用通用的 `Go`**（见第 8 节「给任何实体下树」）：`Go.to(点, 距离)`、`runTo`（疾跑）、`approach(实体, 距离)`、`follow(实体, 距离)`（不结束）、`root(刻)`（定身）。
+  - 玩家执行时，路线用 NPC 的寻路算（门、建筑权限、非整方块踏面都一样），客户端按路线换算成前后左右的输入自动走，镜头不动。玩家的移动和物理还是原版在客户端算。
+  - 卡住 2 秒或者目标挪远了会重算，连续三次找不到路就失败。
+- **脚本直接下给玩家**：`Orders.order(player, 树)`（替换）、`queue`（排后面，部位不冲突就并发）、`front`、`resident`、`stop`、`busy`、`held`。
+
+```java
+@Effect(target = TargetType.POINT, cooldown = 200)
+public static class Charge extends Skill<ServerPlayer> {
+    @Override public Behavior<ServerPlayer> task(SkillTarget t) {
+        return Behaviors.sequence(
+                Go.<ServerPlayer>runTo(t.pos(), 1.5),                                               // 跑过去（占腿）
+                Behaviors.uses(BodyParts.HANDS.bit(), Behaviors.waitTicks("phase.mymod.slam", 10, p -> {})),   // 蓄力半秒（只占手）
+                Behaviors.run("", p -> Vfx.slam(p.serverLevel(), p.position(), 4)));
+    }
+}
+```
+
+- **显示全在客户端脚本**：核心只给数据 `ClientPlayerSkills`（`list`、`slot`、`assign`、`cast`、`cancel`、`legsLocked`、`handsLocked`、`path`），
+  内置客户端脚本 `core:PlayerHud` 画右下角的技能栏（当前页）、「自动行进中」提示，以及技能界面（界面 ID `player_skills`，`ClientUi.replaceScreen` 可以整个换掉）。
+
+示例 `player/HeroSkills`（闪现、落雷、护盾）暂存在 `test/script-staging/`（见第 15 节）。
+
+## 区块脚本 `ChunkScript`
+
+挂在区块上的脚本，和 NPC 脚本、建筑脚本平级。默认启用的（`@Script(defaultOn = true)`）每个区块都有一份。
+
+```java
+@Script(defaultOn = true)
+public class Weather extends ChunkScript {
+    @Override public void onLoad(ChunkArea chunk) { ... }       // 区块加载
+    @Override public void onUnload(ChunkArea chunk) { ... }     // 区块卸载
+    @Override public void onWake(ChunkArea chunk) { ... }       // 区块里有动静（NPC 受伤、锁定新目标，或 Chunks.wake）
+    @Update(interval = 200, lod = Lod.MEDIUM) void storm(ChunkArea chunk) { ... }
+}
+```
+
+- 写了 `onLoad` / `onUnload` / `@Update` 的，区块一加载就挂上；只写了 `onWake` 的，区块第一次被叫醒才挂上，平时不占东西。
+- 同一个区块的叫醒最多每秒处理一次。`ChunkArea`：`level()`、`chunk()`、`pos()`、`center()`、`living()`、`npcs()`。
+- **编辑**：控制模式里打开区块视图，选中一个区块按 **Q+J**（OP）编辑这个区块挂的区块脚本；单独编辑过的区块存档，没编辑过的用默认启用的。
+- 叫醒：`Chunks.wake(entity)` / `Chunks.wake(level, chunk)`。
+
+## 上层调度者 `Coordinator`
+
+战斗、攻城、主调度器这类**不对应实体**的行动：和 NPC 一样有自己的执行器和树，默认每 `interval()` 刻（20）`decide()` 一次，
+通过**派单**把个体动作交给 NPC。NPC 的树只跑收到的那一条分支。
+
+```java
+public static class Battle extends Coordinator {
+    Battle(ServerLevel level) { super(level, "mymod:battle"); }
+    @Override protected void decide() {
+        for (GdynNpc npc : ...) {
+            Group g = Targets.groups(enemy).stream().findFirst().orElse(Groups.get(level()).create(Groups.attack(enemy)));
+            assign(npc, g, 7);                      // 让它加入分组（自主优先级 7）
+        }
+        if (平静了) end();                           // 撤掉自己派的单，授权交还
+    }
+    @Override protected void onReceipt(Dispatch.Ticket t) { ... }   // 单子结束、被顶掉、被拒的回执
+}
+Battle b = Coordinator.start(level, new Battle(level));
+b.addChunk(c); Coordinator.covering(level, Battle.class, chunk); b.absorb(other);   // 管区块、按区块查、合并
+```
+
+- `dispatch(npc, 节点或分支, 优先级)` 派单，返回票据；`revoke(票据)` / `revoke(npc)` 只撤这张单的分支，不碰玩家命令。上层 ↔ NPC ↔ 分支有双向索引。
+- `authorize(npc)` / `release(npc)`：临时接管一组 NPC，主调度器和别的上层不派它们。没授权就派单时自动先申请（被别人拿着就派不了）。
+- 派单按自主规则仲裁：比 NPC 手上冲突的都急才接、听令不接、玩家命令顶掉它。
+- 区块都在远处（LOD HIGH）时不决策，区块都卸载了就结束。
+- **主调度器**就是一个普通的上层调度者，写在内置规则脚本 `core:BasicDispatch` 里（见下面「自动调度」）。`main()` 返回 true 的上层不申请授权，只派没被别的上层授权的 NPC。
+
+**内置 `core:BasicBattle`**（区块脚本）：区块被叫醒时看有没有交战，没被战斗管着就并入附近的战斗（挨着两场就合并），都没有就开一场（3×3 区块）。
+战斗每秒：区块跟着双方扩张；敌人按寻敌策略的 `candidate`；按血量从低到高集火，每个目标限制围攻人数；连续 3 秒没交战就结束、撤掉派出的单子。
+已经有人在打的目标（比如玩家下的命令）只加入那个分组，战斗结束不会收掉玩家的命令。
+
+## 自动调度（供需撮合）
+
+核心只有**机制**（`SupplyDemand`）：收集需求和供给、查余量、执行撮合的结果。**怎么配对、派谁、多久一次**全在脚本里：
+内置规则脚本 `core:BasicDispatch`（默认开）给每个维度开一个主调度器（`Coordinator`，`main() = true`），按间隔撮合一轮。
+关掉它自动调度就停了（派出去的单照常做完）；想整个换掉就关掉它、写自己的调度器。
+
+| 机制 `SupplyDemand` | 作用 |
+|---|---|
+| `collect(level, 修理人数)` | 收集一轮：建筑和 NPC 脚本的转换、肯共享的仓储、坏了的建筑、有人等料的工地、行为树需求节点、常驻需求上报；需求的急迫沿转换图往上游传。返回 `Snapshot`（需求列表 + 按资源分好的供给）。需求带 `process`（哪条转换要它）和 `cause`（急迫从哪种产出传上来） |
+| `wanted(level, 需求)` / `remaining(level, 供给)` | 还缺多少（减掉在路上的）/ 还能分多少（减掉分出去的，增量记账，不遍历分组） |
+| `accepts(需求, 供给, 渠道)` | 两边都接受这个渠道，而且这对需求和供给能走它（同一方、远程要两座建筑……） |
+| `available(npc, 优先级, 资源, 渠道)` | 这个人能不能接：不听令、没有玩家命令、没授权给别的上层、比手上的急、脚本 `acceptsJob` 不拒绝 |
+| `canFetchForSite(npc)` / `backingOff(npc)` / `nearby(level, 位置, 范围, 一方)` | 等料的建造者能自己去拿 / 上门失败还在退避 / 附近同一方的 NPC（只查这个范围） |
+| `transfer` / `repair` / `visit` / `haul` | 执行：远程转运、派人修、让要服务的人上门、派人搬运。都按传进去的上层派单（带回执） |
+| `canStaff(npc, 需求)` / `staff(上层, npc, 需求, 任务类型)` | 缺人：在这里做的生产（写了 `ticks` 和 `role` 的转换）职位有空位时，核心发 `Res.staff(职位)` 需求（数量 = 空位），调度挑附近闲着、愿意的人去入职。路上的人从 `wanted` 里扣；没进去（走不到、满了、被拒）退避一阵 |
+
+**试玩**：`run/gdynworld/server_scripts/demo/DispatchDemo.java`（默认开）给原石提炼厂（4 圆石 → 1 铁粒）和铁匠铺（9 铁粒 → 1 铁剑）写了转换。
+造一座仓库放圆石、一座提炼厂、一座铁匠铺，旁边留几个不听令的 NPC：调度会派人入职两座生产建筑、把圆石搬去提炼厂、把铁粒搬去铁匠铺。
+
+### 改默认调度：修改点 `tree:lordera:dispatch/policy`
+
+`core:BasicDispatch` 每一轮建一份 `DispatchPolicy`（默认值来自它的参数：间隔、心跳、修理人数、找供给的距离），交给这个修改点。
+规则脚本或维度脚本拿到它、加规则、返回（和战斗选招的效用选择器一样，每个 `with...` 是累加的，不盖掉别人加的）：
+
+```java
+@Around("tree:lordera:dispatch/policy")
+public DispatchPolicy depotsFirst(ServerLevel level, Orig<DispatchPolicy> orig) {
+    return orig.call()
+            .withSupplyScore((snap, d, s) -> s.building() != null && isDepot(s.building()) ? 32 : 0)   // 偏向仓库
+            .withDemandFilter((snap, d) -> !d.key().startsWith("b:") || !paused(d.building()))         // 某些需求先不管
+            .withOverride((snap, d) -> handledByMyCaravan(snap, d));                                    // 自己处理，返回 true 就跳过默认撮合
+}
+```
+
+| `DispatchPolicy` | 默认 | 作用 |
+|---|---|---|
+| `interval(刻)` / `heartbeat(刻)` / `repairCrew(n)` / `range(格)` / `haulRange(普通, 紧急)` | 20 / 400 / 2 / 128 / 64、128 | 看变化的间隔、全部重算的间隔和其他数值 |
+| `channels(...)` | 远程 → 上工 → 上门 → 搬运 | 渠道顺序，取第一个两边都接受的；不在里面的不用 |
+| `order(比较器)` | 急的先 | 需求处理顺序 |
+| `withDemandFilter` / `withOverride` | — | 过滤需求 / 自己处理某些需求（新加的先跑） |
+| `withSupplyFilter` / `withSupplyScore` | 一条「越近越高」 | 候选供给过滤、加分（分数相加，取最高的；返回负无穷就排除） |
+| `withHaulerScore` | 一条「越近越高」 | 挑搬运工的加分（需求自带的帮手总是优先） |
+| `clearScores()` | — | 去掉默认的「越近越好」，只用自己加的 |
+
+维度范围的修改点用 `HookPoints.wrap(level, "ID", 值)` 跑，自己的调度器也可以这样把策略交出去。
+
+### 通知式：没变化就不撮合
+
+核心每个维度记一本供需账，按来源（建筑、工地、NPC）存。来源状态变了才**标脏**，收集时只重算脏的来源，没变就直接用上次的快照：
+
+| 自动通知 | 时机 |
+|---|---|
+| 建筑 | 经 `Stock` / 搬运存取库存、完整度变化、住户 / 归属 / 拆除变化、建筑被移除 |
+| 工地 | 有人加入或离开、建造者开始或停止等料 |
+| NPC | 进世界（生成、读档、出屋）、任何数据列（`NpcData`）变了、手上的命令分支结束（空下来了） |
+| 行为树需求节点、需求上报 | 声明或撤回时 |
+| 在途 / 已分出去的量 | 派单、拿完、退出时（只让调度器再撮合一次，不重算来源） |
+
+`SupplyDemand.version(level)` 没变就是什么都没变：`core:BasicDispatch` 每 `interval`（默认 20 刻）只比一下这个数，变了才撮合。
+没有通知的变化（玩家直接往箱子里放东西、脚本的需求取决于时间）靠保底心跳（参数 `heartbeat`，默认 400 刻全部重算一次），
+或者脚本自己调 `SupplyDemand.touch(建筑)` / `touch(npc)`。
+
+## 区块普查 `ChunkCensus`（运算复用）
+
+每个区块里的活体列表按事件维护（实体进世界、跨区块、离开世界时改），谁问都用同一份、不过期：寻敌（`Targeting.find`）、区块脚本、上层任务都从这里取候选，不做范围查询。
+实体跨区块的事件也用来叫醒在附近等敌人的 NPC。
+`ChunkCensus.in(level, chunk)`、`ChunkCensus.around(level, pos, range, 条件)`。视线走原版 `Sensing`（同一刻同一对只算一次）。
+逻辑 LOD 的区块档位按维度缓存，只在玩家换区块时重算。
+
+## 着色器 `Shaders`：服务端写、自动分发、热编译
+
+**写**：在服务端的 `gdynworld/shaders/` 下放 `名字.fsh`（子文件夹也行），ID 就是 `server:名字`。只写片段着色器就行：
+顶点着色器默认用内置的 `gdynworld:fx_quad`，json 由客户端按源码里声明的 `uniform` 自动生成（想自己写也可以放 `名字.vsh`、`名字.json`）。
+
+```glsl
+#version 150
+in vec2 uv;            // 0~1，中心 0.5
+in vec4 vertexColor;   // 放的时候给的颜色
+uniform float Time;     // 开始后的秒数
+uniform float Progress; // 0~1（一直放的是 0）
+uniform vec4 Params;    // 放的时候给的 4 个参数
+out vec4 fragColor;
+void main() {
+    float d = length(uv - 0.5) * 2.0;
+    fragColor = vec4(vertexColor.rgb, (1.0 - d) * (1.0 - Progress));
+}
+```
+
+**分发和热编译**：玩家进服时收到全部源码；之后服务端每秒看一次文件，改了、加了、删了的只发那一个。客户端收到就在渲染线程编译：
+成功马上换成新版（正在放的效果下一帧就用新版），失败继续用上一版，日志里有编译错误，OP 的聊天栏也会提示。不用重启、不用资源包。
+资源包里的核心着色器（`assets/<命名空间>/shaders/core/`）照样能用，按资源 ID 引用，资源重载时重新加载。
+
+**放**：一行。
+
+```java
+Shaders.at(level, pos, "server:ripple", Shaders.ground(4).seconds(3).color(0x4DB8FF));            // 地上
+long h = Shaders.on(npc, "gdynworld:glow", Shaders.billboard(1.2).loop().color(0x8E5BFF).y(1));   // 跟着 NPC，一直放
+Shaders.stop(level, h);
+Shaders.screen(player, "gdynworld:vignette", Shaders.screen().seconds(0.6).color(0xFF2020));      // 只给这个玩家的屏幕
+ClientShaders.on(npc, "server:ripple", Shaders.ground(2).loop());                                 // 客户端脚本：只在本机画
+```
+
+- 形状：`ground(半径)` 地上水平铺开、`billboard(半径)` 面向镜头、`screen()` 铺满屏幕、`beam(半宽)` 光束；
+  真 3D：`sphere(半径)`、`dome(半径)`（半球罩，底面在锚点）、`cylinder(半径, 高)`（`.top(顶半径)` 变圆台 / 圆锥）、`torus(大半径, 管半径)`、`ring(外半径, 内半径)`。
+- 3D 形状的 uv：球 / 穹顶 = (经度, 纬度 0 顶→1 底)，圆柱 = (绕一圈, 高度 0 底→1 顶)，圆环体 = (绕大圈, 绕管子)，平圆环 = (绕一圈, 内 0→外 1)。
+- `seconds` / `ticks` 时长，`loop()` 一直放（跟着实体的，实体没了也停），`color`，`y` 离地高度，`param(0~3, 值)` 自定义参数。
+- 内置：`gdynworld:shockwave`（扩散的环，`Params.x` 环粗细）、`gdynworld:glow`（呼吸的光晕）、`gdynworld:vignette`（屏幕边缘泛色）。
+- 只画看得见的：超过 96 格、不在视野里的不画，同时最多画 64 个（近的优先）。
+- 试：`/lordera shader play <id> [半径] [秒数] [ground|billboard|screen]` 在自己脚下放，`/lordera shader list` 列出服务端的着色器（OP）。
+
+**常见用法**：
+
+```java
+// 1. 给一个实体挂光环（技能放出来时）：一直跟着它，技能结束或者它死了就停
+long aura = Shaders.on(npc, "server:holy_aura", Shaders.ground(1.5).loop().color(0xFFD60A));
+// ……效果结束时
+Shaders.stop((ServerLevel) npc.level(), aura);
+
+// 2. 给弹幕挂拖尾 / 发光：发射时挂一次，跟着弹幕飞，弹幕没了（命中、消失）自动停，不用每刻发包
+var proj = new Fireball().launch(level, npc, from, velocity, new ItemStack(Items.FIRE_CHARGE));
+if (proj != null) Shaders.on(proj, "gdynworld:glow", Shaders.billboard(0.6).loop().color(0xFF7A1A));
+
+// 3. 命中时在落点炸一圈
+@Override public void onHit(ServerLevel level, ThrowableItemProjectile p, HitResult hit) {
+    Shaders.at(level, hit.getLocation(), "gdynworld:shockwave", Shaders.ground(3).seconds(0.5).color(0xFF453A));
+    p.discard();
+}
+
+// 4. 选择树瞄准时在本机画范围（客户端脚本，不发包）
+long ring = ClientShaders.at(cursorPos, "gdynworld:shockwave", Shaders.ground(range).loop().param(0, 0.04));
+```
+
+- 同一个效果反复放（比如每秒一次的光环脉冲）用有时长的 `at`，不用 `loop`；一直存在的用 `on(...).loop()`，只发一次包。
+- 自己的着色器想要什么参数就声明 `uniform vec4 Params;`，放的时候 `.param(0, 值)`；要动画就用 `Time` 或 `Progress`。
+
+**着色器还能拿到的**（声明了才有，自动生成的 json 会带上）：
+
+| 名字 | 是什么 |
+|---|---|
+| `in vec3 fragPos` | 这个像素相对镜头的世界位置（内置顶点着色器给） |
+| `uniform vec3 Center` | 锚点相对镜头的位置。球的法线 `normalize(fragPos - Center)`，视线 `normalize(fragPos)`，菲涅尔边缘光就够了 |
+| `uniform vec3 CameraPos` | 镜头的世界坐标（`fragPos + CameraPos` 是绝对世界坐标，做世界空间噪声、扫描线） |
+| `uniform mat4 InvProjMat`、`InvViewMat` | 投影、视图的逆矩阵：屏幕坐标 + 深度还原世界位置 |
+| `uniform vec3 SunDir` | 太阳方向（单位向量，夜里朝下） |
+| `uniform sampler2D DepthSampler` | 当前画面的深度（每帧最多拷一次）：软粒子、地形扫描雷达、体积雾、贴地描边 |
+| `uniform sampler2D 任意名字` | `.texture("名字", 贴图ID)` 绑的贴图：内置 `命名空间:路径`、外置 `server:路径`（下载好才画） |
+| `uniform float/vec2/vec3/vec4 任意名字` | `.uniform("名字", 值...)` 设的 |
+
+```glsl
+// 雷达扫描：用深度还原地面世界坐标，按到中心的距离画一圈扫过去的光
+uniform sampler2D DepthSampler; uniform mat4 InvProjMat; uniform mat4 InvViewMat; uniform vec3 CameraPos; uniform vec2 ScreenSize;
+vec2 s = gl_FragCoord.xy / ScreenSize;
+vec4 view = InvProjMat * vec4(s * 2.0 - 1.0, texture(DepthSampler, s).r * 2.0 - 1.0, 1.0);
+vec3 world = (InvViewMat * vec4(view.xyz / view.w, 1.0)).xyz + CameraPos;
+```
+
+**扭曲（变形、折射、热浪）**：着色器声明 `uniform sampler2D SceneSampler;` 和 `uniform vec2 ScreenSize;`，内核在画它之前把当前画面拷一份给它
+（每帧最多拷一次，没有扭曲效果就不拷），按偏移读背后的画面就是扭曲：
+
+```glsl
+uniform sampler2D SceneSampler;
+uniform vec2 ScreenSize;
+...
+vec2 screen = gl_FragCoord.xy / ScreenSize;                 // 这个像素在屏幕上的位置
+vec2 offset = vec2(sin(uv.y * 25.0 + Time * 7.0), 0.0) * 6.0 / ScreenSize;   // 偏 6 个像素
+fragColor = vec4(texture(SceneSampler, screen + offset).rgb, 1.0);
+```
+
+- 内置：`gdynworld:heat_haze`（热浪，`Params.x` 强度像素）、`gdynworld:shock_distort`（冲击波折射环）、`gdynworld:screen_warp`（整屏水波，用 `Shaders.screen()`）。
+- 示例 `server:lens`（`gdynworld/shaders/lens.fsh`）：引力透镜，`/lordera shader play server:lens 2 5 billboard`。
+- 公告板（`billboard`）上的扭曲最常用：给弹幕挂一个就是「空气被压扁着飞过去」，给技能落点放一个 `shock_distort` 就是冲击波。
+
+## 编译和重载
+
+游戏启动时在后台线程预编译（服务端的内置和外置脚本、客户端脚本），不卡启动。进世界时服务端只增量编改过的；客户端脚本编好了才在主线程 `init`，没编好就先不跑，编好的那一刻接上。
+
+游戏里重载时只重编改过的脚本。内置脚本默认不重编，除非外置脚本要改它里面一个**还没生成过**的点（比如第一次对某个方法写 `@Before`）：这时只重编那个目标。已经生成过的点直接复用（函数池按编号重新绑定），改写方加、删、改方法体都不用重编目标。
+
+## 其他
+
+- **距离 `Distance`**：`manhattan`、`chunkManhattan` 用来粗筛；`within`、`band`、`nearest` 用欧氏距离平方，不开方。默认索敌也走这里。
+- **自动用技能**：没有单独的技能评分扫描。战斗中用 `tree:lordera:combat/utility` 加候选；其余的在常驻分支或上层调度者的树里用 `Effects.task(npc, 技能键, 目标, true)` 直接放（查冷却和消耗）。
+- **装备磨损**：盔甲、盾牌、近战武器、弓、挖掘工具都走原版磨损。属性 `gdynworld:wear_multiplier` 是磨损倍率，天赋、物品、药效都可以改。
+- **客户端脚本参数**：`ClientScript` 里也写 `Param` 静态句柄（同一套）。值存在本机，在 Esc → 领主纪元设置里按脚本分组修改。
+- **蓝图热更新**：`Blueprints.reload(server, 模板ID)`。读不出来就继续用上一份。法杖保存后马上生效；用这个蓝图的建筑会尽快复核完整度。
+- **内置 / 外置蓝图**：
+  - 内置：模组资源和数据包里的 `data/<命名空间>/structure/`，ID `命名空间:路径`。
+  - 外置：服务端 `gdynworld/blueprints/路径.nbt`，ID `server:路径`，所有存档通用。每个外置蓝图自动是一种建筑类型。
+    旁边可以放 `路径.json`：`{"name": "泥土屋", "category": "constructible", "housing": 2, "storage": 0, "claim": 8, "purpose": "housing"}`。
+  - 文件改了、加了、删了自动重读。建筑法杖保存的写到 `gdynworld/blueprints/buildings/`（连同名字和分类的 `.json`）。
+  - OP：`/lordera blueprint list | reload | delete <路径>`。
+- **OP 管理外置文件**：安装创造附属后，用 `/lordera_creation sync init` 初始化本地镜像 `gdynworld/op_sync/`。用 `/lordera_creation sync pull` 拉取，在镜像的 `server_scripts/` 中编辑脚本和 `server_scripts/lang/` 下的语言文件，再用 `/lordera_creation sync push` 上传。用 `/lordera_creation sync log` 查看版本，`/lordera_creation sync rollback <rev>` 回滚。同步需要二级 OP 权限，内置脚本不参与同步。
+- **世界（规则）脚本挂载**：按住 Q 再按 L。
+
+## 第三批开放的接口
+
+| 接口 | 作用 |
+|---|---|
+| `Ownership.transfer(level, building, owner, faction)` | 改建筑归属：请出住户、取消它的工地、只给可换色方块换色、刷新领地并同步。占领玩法自己决定什么时候调。 |
+| `Footing.top / clear / snap` | 实际碰撞面的踏面（半砖、楼梯、栏杆、耕地）。移动落点、编队格位都用它复核。 |
+| `Alerts.send(level, side, pos, text, color)` | 发给这一方和盟友的位置告警，客户端在视野边缘画（内置 `BasicCommands.Client` 画）。重复的合并计数。 |
+| `Modifiers.attribute / faction / disobey / remove` | NPC 临时修饰：有来源和到期刻；数值走原版属性修饰器，临时阵营只影响敌友，临时不听令时保留队列。 |
+| `RuleScript.buildable(player, type)`、`unlocked(side, id)`、`Unlocks` | 建造资格和解锁查询，提交建造时服务端复核。科技树由战斗附属实现。 |
+| `BuildingScript.upgrades / upgradeShape`、`Upgrades.start` | 建筑升级：纯玩法升级立刻生效，结构升级只把差量做成工地，完工才算完成；修复按已完成的升级合成结构。 |
+| `BuildingScript.matches(b, pos, expected, current)` | 完整度的格位得分，默认对了 1 分、不对 0 分。 |
+| `BuildingType.withPurpose(...)` | 建筑用途分类，建造界面可按用途筛。 |
+| `Selection.set / add(player, npcs)` | 服务端设置或追加玩家的选区（只选他能下令的）。 |
+| `Choices.ask(player, title, options, pick -> ...)` | 选项界面，回调在服务端执行，购物确认在回调里按服务端库存扣费；关掉算 -1。`Choices.showItems` 是只读物品格子（背包、有权限的容器）。 |
+| `Choices.request(player, kind, source, title, options, timeoutTicks, pick -> ...)` / `Choices.withdraw(id)` | 选择请求：按种类 `kind` 交给客户端脚本画（弹窗、NPC 头顶气泡、HUD 提示都行），`source` 是发起的实体。内置种类 `Choices.SCREEN`、`ITEMS`、`NPC`。 |
+| `Tasks.ask("询问ID", npc -> 玩家, 选择树或节点...)` `.kind(种类)` `.timeout(刻)` `.then((npc, args) -> ...)` | 询问节点：请玩家按一棵**选择树**选（节点和技能完全一样），答案写进黑板 `Tasks.ANSWER`（`SelectedArgs`）并成功；取消、超时、没人可问就失败；分支被撤时撤回。不占身体部位。见下方「询问节点」。 |
+| `ClientChoices.renderer(kind, r -> ...)`（客户端脚本） | 登记一种请求的画法；`ClientChoices.open()` 是还没回答的请求，`source(r)` 取发起实体，`remaining(r)` 剩余刻数，`reply(id, 下标)` 回答，`popup(r)` 用默认弹窗。没登记的种类用默认弹窗；`core:BasicViews` 给 `NPC` 种类登记了「谁问的」弹窗。 |
+| `Badges.flash(npc, 物品或精灵图, 刻数)` | NPC 阵营标记上方的短时图标（内置：捡到东西闪一下）。 |
+
+客户端脚本还可以用：
+
+- `NpcBadges.status(id, npc -> 图标或 null)`：阵营标记下方的持续状态（内置：生命低于三分之一画一颗心）。
+- `ClientUi.button(id, 文字, 显示条件, 点击)`：控制模式工具栏上方的一排按钮。`ClientUi.replaceScreen(界面ID, parent -> 新界面)` 替换内核界面（`settings`、`script_editor`、`choices`）。`ClientUi.pulse(技能键, 颜色, 毫秒)` 让技能按钮闪一下。
+
+参数面板：中键（或 Ctrl+右键）一个参数把它固定到左栏；有固定的参数时左栏只显示它们，点「参数」标题切到全部。
+
+## 9. 建筑的界面：自定义条、住户光圈、住户显示
+
+建筑脚本重写这几个方法（有人看着这座建筑时才会调用，大约每 0.2 秒一次，里面别做重活）：
+
+```java
+// 自定义条：表示冷却表示不了的属性，比如「能量 37/100」。显示在单位面板里（选中这座建筑时）。
+@Override
+public List<Bar> bars(BuildingInstance b) {
+    return List.of(Bar.of("bar.Mine.energy", energy, 100, 0xFFFFD60A));
+}
+
+// 住户头像外的光圈（建筑窗口里）：比如升级台，每个人各自的进度。返回 null 不显示。
+@Override
+public Ring residentRing(BuildingInstance b, CompoundTag resident) {
+    return Ring.of(progressOf(resident));       // 默认蓝色；Ring.of(进度, 颜色) 自定义
+}
+
+// 住户待的位置：玩家离建筑 32 格以内时，用 NPC 模型把住户画在这里（带装备）。按住户顺序一人一个。
+@Override
+public List<Spot> residentSpots(BuildingInstance b) {
+    return List.of(Spot.sit(2.5, 1, 3.5, 90), Spot.stand(4.5, 1, 2.5, 180), Spot.sleep(1.5, 1, 1.5, 0));
+}
+```
+
+- 条子**只是视图**：显示什么由脚本算，本身不存数据。比如「绿宝石条」只是把库存里的绿宝石数显示出来，并不存在一个「绿宝石」属性。
+- `Bar.of(语言键, 进度0～1)`、`Bar.of(语言键, 进度, 颜色)`、`Bar.of(语言键, 数值, 最大值, 颜色)`（右边显示「数值/最大值」）。
+- **渐变色**：`Bar.gradient(语言键, 进度, 颜色1, 颜色2)`、`Bar.gradient(语言键, 数值, 最大值, 颜色1, 颜色2)`，条子从左到右在两种颜色之间渐变。
+- **库存视图**：`Bar.stock(建筑, 语言键, Res.item(Items.EMERALD), 满格数量, 颜色1, 颜色2)`，直接显示这座建筑库存里有多少这种资源（物品、液体、电、自定义都行）。
+- `.withText("…")` 换右边的文字。
+- `Ring.of(进度)` 是蓝色的，`Ring.of(进度, 颜色)` 自定义颜色。每个住户只有一圈；多个脚本都返回时，按挂载顺序取第一个。
+- `Spot` 的坐标是蓝图里的相对坐标（方块中心是 `x.5`），建筑转了方向会自动跟着转；`yaw` 是朝向（0 = 朝南，90 = 朝西）。画出来的只是样子，不是实体。
+- 建筑自己的技能（`@Effect`）放在技能栏里，冷却就画在按钮上，不需要另做条子。
+
+## 参数面板 `Param` / `@Button`（像游戏引擎的属性栏）
+
+脚本可以申请一些让玩家调的参数。选中**一个** NPC 或**一座**建筑时，单位面板左边（头像和状态条下面）会出现「参数」一栏：
+
+参数是脚本类里的**静态常量句柄**：
+
+```java
+static final Param.Bool OPEN = Param.bool("open", true).order(0);                          // 开关
+static final Param.Dbl MEAL = Param.decimal("meal_size", 2.0).range(0.5, 6).step(0.5).order(1)    // 滑动条
+        .when((CanteenMeals s, BuildingInstance b) -> OPEN.get(s) ? Usable.ready() : Usable.hidden());   // 关门时藏起来
+static final Param.Choice<Menu> MENU = Param.choice("menu", Menu.PLAIN).order(2);            // 选项（枚举）
+
+double size = MEAL.getDouble(this);                 // 读：一次数组读（getInt / getDouble / is 不装箱，get 通用）
+MEAL.set(this, 3.0);                                // 脚本自己改也行（按范围、步长修正，会存档）
+
+@Button(order = 3)                                  // 按钮：点了就调用这个方法；条件在方法里自己判断
+void sendOut(BuildingInstance b) {
+    if (b.residents().isEmpty()) return;
+    ...
+}
+```
+
+| 句柄 | 控件 | 说明 |
+|---|---|---|
+| `Param.integer` / `Param.decimal` | 滑动条 | 限制在 `range(min, max)`，按 `step` 取整（整数至少 1）。拖动调 |
+| `Param.bool` | 开关 | 点一下切换 |
+| `Param.choice` | 选项 | 左键下一个、右键上一个 |
+| 方法 `void x(所属者)` 加 `@Button` | 按钮 | 点了在服务端调用 |
+
+- **SoA**：一个句柄就是这一列，按挂载实例的槽位存（同一个脚本类的参数共用一张槽位表，摘掉的空槽给后来的用）。读是一次数组读；
+  整列可以 `forEach((script, v) -> ...)`、`setAll(v)`，别的脚本拿到句柄就能批量改（比如所有铁匠铺的目标库存 ×2）。
+- **存档**：调过的值存在这个 NPC / 建筑的挂载实例里（按参数 ID），重载脚本、重进存档都还在；多开的各是各的。ID 改了就回到默认值。
+- **变灰 / 消失**：句柄的 `when((脚本, 所属者) -> Usable)`；按钮的 `when` 指向一个返回 `Usable` 的方法（参数是所属者）。`disabled(原因键)` 变灰、点不了；`hidden()` 不显示。
+  按钮按下、开关切换后会马上刷新，别的控件可以跟着出现或消失。
+- **显示名**：语言键 `param.<脚本名>.<参数 ID>`；枚举的每个值是 `param.<脚本名>.<参数 ID>.<值名>`（没写就显示值名）。也可以 `.label("...")`。
+- **谁能改**：能指挥这个 NPC 的人；建筑是它这一方的人（或者 OP）。
+- **性能**：只有被玩家选中、正看着的单位才会算参数状态（和技能按钮一起，每几 tick 一次，内容没变就不发）。
+  `when` 方法也只在那时调用，所以别在里面做重活。拖动滑动条时客户端先显示，最多每 100ms 发一次。
+
+## 需求 / 供给（调度）
+
+NPC 去哪吃饭、建造缺料去哪拿，都不写在 NPC 或任务里。改成：**谁需要什么**、**谁能提供什么**各自声明，由调度撮合，再派活给 NPC。参考了环世界的工作分配和预约、异星工厂的物流请求、模拟人生的智能物件。
+
+### 资源 `Res`
+
+需求、供给、库存都用 `Res` 说「是什么东西」：
+
+| 写法 | 类别 | 结算 |
+|---|---|---|
+| `Res.item(Items.STONE)` | 物品 | 库存：守恒，可以搬运或远程转移 |
+| `Res.fluid(Fluids.WATER)` | 液体（毫桶） | 库存 |
+| `Res.ENERGY` | 电（FE） | 库存 |
+| `Res.custom("Mine:mana")` | 自定义库存（存在建筑身上） | 库存 |
+| `Res.HUNGER` / `Res.HEALTH` / `Res.MORALE` / `Res.stat("…")` | 状态值 | 只能由服务补上，不能搬 |
+| `Res.service("…")` | 服务（治疗、住宿……） | 上门享受 |
+
+**建筑的库存**不只物品：蓝图里能装液体的方块（储罐）、能存电的方块（电池）也算这座建筑的仓储，走 NeoForge 的通用接口，别的模组的储罐、电池也行。自定义资源存在建筑自己身上（会存档）。读写用 `Gdyn.Stocks.amount / put / take(建筑, Res, 数量)`。
+
+### 转换：需求和供给合在一起
+
+一条转换（`Process`）= 每次吃什么 → 每次出什么、现在想做几次（`runs`）、怎么来怎么走。只有输入就是纯需求，没有输入就是纯供给，
+两头都有就看得出因果：提炼厂要原石，是因为要拿它做铁粒。
+
+```java
+// 建筑脚本：食堂。想服务 32 次：缺的面包是需求；凑得齐几次，就提供几次上门的饱食度
+@Override
+public void processes(BuildingInstance b, Processes out) {
+    out.add("canteen:meal")
+       .in(Res.item(Items.BREAD), 1).out(Res.HUNGER, 8)
+       .runs(32).work("lordera:eat")
+       .serve((npc, amount) -> { 让它入座、吃掉一个面包; return amount; });
+}
+
+// 自己要用的库存别让人搬走
+@Override
+public boolean shareStorage(BuildingInstance b) { return false; }
+
+// NPC 脚本：累了要休息（只有输入）
+@Override
+public void processes(GdynNpc npc, Processes out) {
+    if (累了) out.add("mymod:rest").in(Res.service("mymod:rest"), 1).urgency(Urgency.HIGH);
+}
+```
+
+调度怎么读：
+
+- **需求**：每种输入缺 `每次的量 × runs - 手上已有`（建筑按库存、NPC 按背包；状态、服务类没有库存，全算缺）。
+  需求会**继承下游的急迫**：要这条转换产出的东西的人越急，缺的输入也跟着急（每层降一点，最多 4 层）。
+- **供给**：库存类产出按建筑里实际有多少（还没做出来的不算）；状态、服务、劳动类产出 = 每次的量 × 现在凑得齐的次数。
+- 写了 `ticks` 的是在这里做的生产（上一节），只有正在做的那条对外要原料。
+- 可以接：`.urgency(...)` / `.priority(数)`、`.via(Channel...)`（输入怎么来，库存默认搬运和远程，状态 / 服务默认上门）、
+  `.give(Channel...)`（产出怎么给，库存默认搬运，状态 / 服务默认上门，`CONSTRUCTION` 默认上工）、`.serve(...)`（上门服务，状态 / 服务类产出必须写）、
+  `.toAnyone()`（别的阵营也能用）、`.work("任务类型")`（派活打分和经验用）。
+- 内置的：建筑仓储里的物品默认都可以被拿走（`shareStorage` 返回 false 就不给）；工地缺的材料是需求；坏了的建筑要施工。
+
+**转换图**（只读，诊断、创造附属、HTN 规划用）：`Processes.producers(level, res)` 谁能产、`Processes.consumers(level, res)` 谁要、
+`Processes.all(level)` 整张图、`Processes.of(建筑)` 这座建筑的。状态没变就是缓存，不会重跑脚本。
+
+### 渠道 `Channel`：怎么送到
+
+| 渠道 | 做法 |
+|---|---|
+| `HAUL` 搬运 | 有 NPC 去供给方拿，送到需求方（物品）。工地的料由这个工地等料的建造者自己去拿 |
+| `VISIT` 上门 | 需求方的 NPC 自己去供给方享受服务（吃饭、治疗） |
+| `REMOTE` 远程 | 两边都支持就当场转过去，不用人（以后的线上交易、电网、管道） |
+| `WORK` 上工 | 供给方是一个 NPC 的劳动：派这个人去需求方干活（现在是修建筑） |
+
+### 修建筑：要人来修
+
+建筑建好以后又缺了方块（被炸、被挖、方块不对），**不会自己变好**。它会发出「施工」需求（`Res.CONSTRUCTION`，渠道 `WORK`），
+一座建筑最多同时派 2 个人。谁来修？提供「施工」的 NPC——模组自带一个库脚本 **`Builder`（建筑工）**，用脚本法杖挂到 NPC 身上就行：
+
+```java
+public class Builder extends NpcScript {
+    @Override
+    public void processes(GdynNpc npc, Processes out) {
+        out.add("core:build").out(Res.CONSTRUCTION, 1).work("lordera:build");   // 纯供给：劳动
+    }
+}
+```
+
+建筑工闲着时调度会派它去：缺的方块变成工地，料照常走工地的需求（建筑工自己去仓库拿）。你也可以写自己的「工程队」脚本，
+只要提供 `CONSTRUCTION` / `WORK` 就会被派去修。以后的「自动修复」科技可以做成一个建筑脚本，自己产出施工——但默认没有。
+
+「要什么」和「怎么送到」是分开的：前期绿宝石靠人搬，后期开了线上交易，只要两边加上 `REMOTE`，建筑和任务都不用改。
+
+### 调度怎么跑
+
+- 每 2 秒收集一次需求和供给，按优先级从高到低，给每个需求找**同一方、最近、还有余量**的供给，选一个两边都接受的渠道。
+- 远程的当场转过去。要人跑的就生成一个「活」，**预约**好数量（别人不会再抢这一份），派给一个具体的 NPC。
+- NPC **闲着**（或者工地上的建造者在等料）时自己来领活。活都是自主的：玩家一下命令就让开，预约随之释放。30 秒没人领就作废。
+- **没有「搬运工」这种身份**：同一方谁闲着、离得近，谁就去搬。工地缺料时先让等料的建造者自己去拿，他们忙不过来，附近的闲人会拿了**送到建造者手上**。
+
+### 多急 `Urgency`
+
+| 档位 | 数 | 例子 | 效果 |
+|---|---|---|---|
+| `LOW` | 1 | 日常补货 | 有空再说 |
+| `NORMAL` | 5 | 一般的建筑需求、修建筑 | |
+| `HIGH` | 10 | 工地等料、快饿了 | 能把正在做**更不急的调度活**的人叫走 |
+| `CRITICAL` | 20 | 饿得快死了 | 同上，还会找得更远（128 格） |
+
+越急越先配到供给。「叫走」只针对调度派的活（搬运、上门）：**玩家下的命令永远不会被调度打断**，不管多急。
+同一档之间不会互相抢人（不然大家都在半路换活）。
+
+## 10. 工具类 `Gdyn` 和常用的东西
+
+`Gdyn` 是专门给写脚本的人用的工具，常用操作一行搞定：
+
+| 分组 | 方法 |
+|---|---|
+| `Gdyn.Buildings` | `all(level)`、`near(level, pos, 半径)`、`ofType(level, "gdynworld:warehouse")`、`ownedBy(npc)`、`nearestStorage(npc, 半径)`、`at(level, pos)`、`center(b)` |
+| `Gdyn.Npcs` | `inArea(level, 中心, 半径)`、`sameSide(npc, 半径)`、`enemies(npc, 半径)`、`residentsOf(b)`（返回 `NpcData`，可以直接改住户） |
+| `Gdyn.Items` | `count(物品栏, 物品)`、`put(物品栏, stack)`、`take(物品栏, 物品, 数量)`、`give(npc, stack)` |
+| `Gdyn.Stocks` | `amount(建筑, Res)`、`put(建筑, Res, 数量)`、`take(建筑, Res, 数量)`：建筑的库存（物品、液体、电、自定义） |
+| `Gdyn.World` | `faction(npc)`、`faction(level, b)`、`owners(level, 区块)`、`isMine(npc, 区块)`、`hostile(a, b)` |
+| 其他 | `Gdyn.later(level, tick 数, () -> ...)` 延迟执行；`Gdyn.say(npc, "hurt")` 让 NPC 说话；`Gdyn.fail(npc, "语言键")` 失败并说原因；`Gdyn.log("...")` 写日志 |
+
+**NPC（`GdynNpc`）**，它本身就是原版的生物，原版方法都能用（`getHealth`、`heal`、`addEffect`、`getMainHandItem`……），另外有：
+
+| 方法 | 说明 |
+|---|---|
+| `backpack()` | 背包（标准物品栏 `IItemHandler`） |
+| `storeLoot(stack)` | 往背包里塞东西，返回放不下的部分 |
+| `currentTask()` / `setTask(task)` / `queueTask(task)` | 当前任务；换任务；排队 |
+| `freeToReact()` | 闲着（没在做命令） |
+| `activity()` / `phase()` | 当前在干什么（大类 / 具体阶段） |
+| `owner()` / `faction()` / `ownerKey()` | 主人、阵营、归属键（同一方的东西归属键一样） |
+| `fail(语言键, 参数...)` | 失败并说原因（见第 11 节） |
+| `getPersistentData()` | 会存档的数据（见第 3 节） |
+
+**建筑（`BuildingInstance`）**
+
+| 方法 | 说明 |
+|---|---|
+| `id()` / `typeId()` | 这座建筑的 id / 建筑类型 id |
+| `origin()` / `rotation()` / `bounds()` | 位置、朝向、范围 |
+| `owner()` / `faction(factions)` / `ownerKey(factions)` | 主人、阵营、归属键 |
+| `completeness()` | 完成度 0～1 |
+| `activated()` / `functional()` / `demolishing()` | 建好过 / 现在能运作 / 正在拆 |
+| `residents()` | 住户（存档数据） |
+| `storage()` | 仓储（见下） |
+| `level()` | 所在维度 |
+
+**仓储**：`building.storage()` 是这座建筑**蓝图里画了容器的位置**上那些容器（箱子、仓储箱……）合在一起的一个物品栏：
+
+- 玩家手动打开、漏斗、NPC 存取，动的都是同一批物品。
+- 玩家自己在建筑里另外放的箱子**不算**。蓝图位置上的容器被换掉或拆掉，那一个也不算了。
+- 没有容器的建筑，`storage().getSlots()` 是 0。
+
+**阵营**：NPC 归生成它的玩家（主人），默认跟随主人的阵营；建筑也一样。不同阵营的 NPC 互相是敌人。
+
+### 效果库 `Fx`
+
+放技能时的扩散菱形、点地标记、瞄准准星都是效果库里的「效果」。脚本可以直接播内置的，也可以自己做：
+
+```java
+// 定义一个（比如在 onAttach 里；定义一次就会同步给所有玩家，重载脚本时清空，会再定义）
+Fx.define("Mine:shockwave", Fx.create()
+        .ring().size(0.5F, 5).alpha(1, 0).time(0, 500)                  // 第一层：一圈快速扩大的环
+        .diamond().size(1, 3).alpha(0.8F, 0).time(150, 600).spin(90));   // 第二层：晚一点出来、边转边变大的菱形
+
+Fx.on(npc, "Mine:shockwave", 0xFFFF453A);       // 在 NPC 脚下播（跟着它走）
+Fx.at(level, pos, Fx.BURST, 0);                 // 在一个点播内置的「爆开」
+
+// 自己的准星：屏幕上以像素为单位，要 loop
+Fx.define("Mine:sniper", Fx.create().ring().size(10, 8).alpha(1, 1).time(0, 800).thickness(1)
+        .cross().size(5, 5).alpha(1, 1).time(0, 800).thickness(1).loop());
+@Effect(target = TargetType.UNIT, reticle = "Mine:sniper", castFx = "Mine:shockwave")
+```
+
+- **内置**：`Fx.CAST`（两圈扩散的菱形）、`Fx.PING`（收缩的方框）、`Fx.BURST`（爆开），准星 `Fx.RETICLE_BRACKETS / CIRCLE / CROSS / DIAMOND / ARROW`。
+- **一层的写法**：先选图形 `ring()` `diamond()` `square()` `cross()` `brackets()` `arrow()` `dot()`，或者 `lines(x1,y1,x2,y2,...)` 自己画（-1～1 的方块里）。然后可以接：
+  - `size(从, 到)`：大小变化；
+  - `alpha(从, 到)`：透明度变化；
+  - `time(第几毫秒开始, 持续多久)`；
+  - `spin(每秒转几度)`；
+  - `color(ARGB)`：这一层固定颜色（不写就用播放时给的颜色）；
+  - `thickness(粗细)`。
+- 地上的效果以「格」为单位，屏幕上的（准星）以「像素」为单位。播放时颜色给 0 就用效果自己的颜色。
+
+## 11. 失败原因
+
+做不成的事一定要说原因。失败的原因会：
+
+- 在主人的控制界面光标旁弹红字（同样的连着来只显示一条，后面加 ×N）；
+- 记在 NPC 身上，鼠标停在它上面时的信息里显示「最近失败」。
+
+脚本里这样做：
+
+- `npc.fail("语言键", 参数...)` 或 `Gdyn.fail(npc, "语言键")`：直接报失败。
+- 行为树：节点以 `FAILURE` 结束、`failReason()` 返回语言键，分支结束时自动报。
+- 技能、交互：判断返回 `Usable.disabled("语言键")`，那个语言键就是原因（见第 5 节「两步判断」）。
+
+## 12. 给 LLM 的说明（让 AI 知道在干什么）
+
+NPC 说的台词可以由 LLM 写。脚本告诉 AI「这是在干什么」，台词就会贴着这件事说：
+
+- **技能**：在技能类里重写 `llm(owner, target)` 返回一句话。NPC 放这个技能时会喊一句，AI 照着这句说明写台词。没写就用技能的说明（`.desc`）。
+- **NPC 脚本**：重写 `llmContext(npc)`，返回这个 NPC 是谁、在干什么（比如「他是铁匠，正在打铁」）。它说的所有台词都会带上这句。
+- 两者都可以写一句话，也可以写语言键（会翻译成玩家的语言）。
+- 台词按这句说明分别缓存，所以**别放每刻都在变的数字**（比如坐标、血量），不然缓存没用，会一直请求 AI。
+- 没开 LLM 时用内置台词。
+
+## 13. 文字和语言文件
+
+所有显示的文字都写在 `lang/zh_cn.json`、`lang/en_us.json` 等文件里，**不要写死在代码里**。服务端会把它们同步给玩家，改了保存就生效。
+
+| 键 | 用途 |
+|---|---|
+| `script.<脚本名>` | 脚本名称（脚本法杖里显示） |
+| `effect.<脚本名>.<技能id>` | 技能名称 |
+| `effect.<脚本名>.<技能id>.desc` | 技能说明（鼠标悬停） |
+| `interaction.<脚本名>.<方法名或类名>` | 交互名称（右键菜单） |
+| `phase.gdynworld.<phase>` | 任务阶段（NPC 在干什么） |
+| 其他 | `reason`、条子的名字之类自己起名，建议带上脚本名 |
+
+没写的键会直接显示键名，一眼就能看出漏了哪个。
+
+## 14. 出错、重载和性能
+
+- **自动重载**：保存任意脚本或语言文件后，大约 2 秒内自动重新编译加载。也可以手动 `/lordera scripts reload`。`/lordera scripts list` 列出脚本 ID、种类和技能数，标出未加载或有诊断信息的脚本。
+- **编译错误**：写进日志，并发给在线的管理员；脚本法杖里出错的脚本标红，并显示前几行错误。游戏不会崩溃，其他脚本照常运行。
+- **运行时报错**：
+  - 某个事件方法抛异常，只关掉**这一份挂载的这个事件**，并写日志。
+  - 技能报错就关掉这个技能，按钮提示「技能出错了」。
+  - `@Update` 报错就关掉这一份的这个方法。
+  - 重新加载后都会恢复。
+- **性能**：
+  - 没重写的事件不调用。
+  - 被动技能、`@Update` 只在到点时调用。
+  - 很多 NPC 都要做的区域性的事，用 `region` 只叫一个负责人。
+  - 远离玩家时不用跑的，加 `nearPlayers`。
+  - 根节点的 `ownerCheck`、`Select.where`、`bars`、`residentRing` 会被经常调用（刷新按钮、菜单、界面），里面别做很重的事。比如别每次都遍历所有建筑，可以缓存一下。
+
+## 15. 示例
+
+原来 `examples/` 里的示例（`Regeneration`、`Medic`、`Courier`、`EnergyOutput`、`TrainingCamp`、`Empty`）、`custom/` 里的建筑脚本、
+`effects/`（`PrismBeam`、`PullBeam` 等）和 `player/HeroSkills` 暂时移到了源码仓库的 `test/script-staging/`，不参与编译和加载；
+按现在的接口改好后再迁回来。首次运行只生成 README 和语言文件。
+
+## 脚本注册空位
+
+在脚本里用 `static final` 声明。已分配的 ID 和槽位跟随世界存档，删掉脚本也不会把槽位转给另一个 ID。同一物品 ID 的原版类要在第一次声明时选定。从普通物品改为盔甲、弓或盾时，请用新 ID。`/lordera slots` 查看使用量。
+
+| 声明 | 用法 |
+|---|---|
+| `ScriptAttribute.define("demo:crit_chance", 0.25).range(0, 1)` | `holder()` 交给原版属性修饰，`value(entity)` 读有效值，`base(entity, n)` 写基础值。属性名用 `attribute.name.demo.crit_chance`。 |
+| `ScriptPotion.define("demo:bleed_potion").effect("BleedPotionDemo", 120, 0).brew(Potions.AWKWARD, Items.REDSTONE)` | 酿造台照常使用。`/lordera give @s demo:bleed_potion` 取一瓶。药水名用 `item.minecraft.potion.effect.demo.bleed_potion`，喷溅、滞留和药箭各用各的物品前缀。 |
+| `ScriptTabs.define("demo:slot_demos").icon(Items.NETHER_STAR).items(Items.COMPASS)` | `stack(() -> ScriptItem.stackOf(id, 1))` 可加入其他静态声明的物品。默认标题键 `itemGroup.demo.slot_demos`。 |
+| `ScriptStats.define("demo:slot_boss_kills")` | `award(player, n)` 增加原版统计，`stat()` 可取得对应条目。语言键 `stat.demo.slot_boss_kills`。 |
+| `ScriptSounds.define("demo:slot_chime", "server:sounds/slot_demo_chime").subtitle("subtitles.demo.slot_chime")` | `holder()` 可交给原版放音。`/playsound` 补全的是注册表里的 `gdynworld:sound_slot_N`，开字幕可显示声明的字幕。外置音频为 `gdynworld/assets/sounds/*.ogg`。 |
+
+酿造表构造时注册一个读取当前绑定的配方适配器。增删脚本配方靠脚本重载，适配器不用依赖 `/reload` 重新创建酿造表。
+
+专用物品仍用 `ScriptItem.define(...)`。`armor(material, ArmorItem.Type.HELMET)` 等用 `ScriptArmor.material(...)` 声明材质。`.layers("server:armor/ruby")` 读取 `gdynworld/assets/armor/ruby_layer_1.png` 和 `ruby_layer_2.png`，也可引用 `minecraft:iron` 等内置穿戴贴图。已装备的盔甲在调整防御数值后可重新穿戴复核。
+
+- `.bow(28, 1.15F)`、`.crossbow(32, 1.1F)` 沿用原版发射流程，可声明三张 `.useFrames(...)`，并用 `.onShoot(projectile -> ...)` 调整射出的原版投射物。
+- `.shield()` 继承原版格挡逻辑，可用一张 `.useFrames(...)` 设置格挡外观。
+- `.spawnEgg("minecraft:zombie", 0x305760, 0xB8FF90)` 使用原版生成流程。`.npcEgg("unsorted", "Guard", ...)` 在方块上按本世界已有的复制库记录生成 NPC。
+
+运行目录的 `demo/slots/` 有按池划分的示例。它们的静态声明在重载后可用，暴击与首领统计示例需要先把对应脚本挂给实体。药水喝下时自动挂效果脚本。示例音频是合成的短铃声。

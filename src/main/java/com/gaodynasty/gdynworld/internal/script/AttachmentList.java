@@ -82,8 +82,13 @@ public final class AttachmentList {
     }
 
     /** 按给的脚本顺序排挂载（顺序就是改写、钩子的先后）。不在列表里的排在后面。 */
-    public void reorder(List<String> scripts) {
-        recs.sort(java.util.Comparator.comparingInt(r -> { int i = scripts.indexOf(r.script); return i < 0 ? Integer.MAX_VALUE : i; }));
+    void reorderInstances(List<Rec> ordered) {
+        // Leave hidden records in their original positions.
+        var visible = new java.util.HashSet<>(ordered);
+        int next = 0;
+        for (int i = 0; i < recs.size(); i++) {
+            if (visible.contains(recs.get(i))) recs.set(i, ordered.get(next++));
+        }
     }
 
     /** 让挂载正好是这些脚本（编辑器用）：留下的保留原来的挂载（参数、冷却不丢），新的挂上，没有的卸掉。 */

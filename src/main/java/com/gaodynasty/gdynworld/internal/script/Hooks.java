@@ -1,6 +1,9 @@
 package com.gaodynasty.gdynworld.internal.script;
 
 import com.gaodynasty.gdynworld.api.script.After;
+import com.gaodynasty.gdynworld.api.script.ScriptBase;
+import com.gaodynasty.gdynworld.api.script.ScriptDef;
+import net.minecraft.world.entity.LivingEntity;
 import com.gaodynasty.gdynworld.api.script.Args;
 import com.gaodynasty.gdynworld.api.script.Around;
 import com.gaodynasty.gdynworld.api.script.Before;
@@ -36,11 +39,37 @@ public final class Hooks {
 
     private Hooks() {}
 
-    /** 登记一个能挂钩子的回调（NPC 实体的类初始化时调）。 */
-    public static int register(String name, Class<?> returns, Class<?>... params) {
+    /** 每个回调最低在哪一层的实体上有入口：NPC（只有 GdynNpc 的重写）、MOB（{@code Mob} 上的 mixin）、LIVING（{@code LivingEntity} 上的 mixin）。 */
+    private static final List<ScriptType.Kind> LAYER = new ArrayList<>();
+
+    /** 登记一个能挂钩子的回调（NPC 实体的类初始化时调）。同名同参数的登记过就返回原来的编号（原版生物的入口和 NPC 的共用一个编号）。 */
+    public static synchronized int register(String name, Class<?> returns, Class<?>... params) {
+        for (Spec s : SPECS) {
+            if (s.name.equals(name) && Arrays.equals(s.params, params) && s.returns == returns) {
+                return s.id;
+            }
+        }
         Spec s = new Spec(SPECS.size(), name, params, returns);
         SPECS.add(s);
+        LAYER.add(ScriptType.Kind.NPC);
         return s.id;
+    }
+
+    /** 登记一个所有 {@code LivingEntity}（{@code mob = false}）或所有 {@code Mob}（{@code mob = true}）都有入口的回调。 */
+    public static synchronized int registerVanilla(boolean mob, String name, Class<?> returns, Class<?>... params) {
+        int id = register(name, returns, params);
+        LAYER.set(id, mob ? ScriptType.Kind.MOB : ScriptType.Kind.LIVING);
+        return id;
+    }
+
+    /** 这个回调在这一层的实体上有没有入口。 */
+    static boolean available(int id, ScriptType.Kind layer) {
+        ScriptType.Kind at = LAYER.get(id);
+        return switch (layer) {
+            case NPC, RULE, DIMENSION -> true;
+            case MOB -> at == ScriptType.Kind.MOB || at == ScriptType.Kind.LIVING;
+            default -> at == ScriptType.Kind.LIVING;
+        };
     }
 
     public static int count() {
@@ -72,10 +101,28 @@ public final class Hooks {
 
     /** 脚本类里的一个钩子方法。 */
     /** {@code target} 是原版回调（钩子）；{@code key} 是脚本改写的点（改写）。两者只有一个。 */
-    record Def(Op op, @Nullable Spec target, String key, Method method, int priority) {}
+    record Def(Op op, @Nullable Spec target, String key, @Nullable Method method, int priority,
+               @Nullable ScriptDef.Hook callback) {
+        Def(Op op, Spec target, String key, Method method, int priority) {
+            this(op, target, key, method, priority, null);
+        }
+    }
+
+    static Def defined(ScriptDef.Hook hook, ScriptType.Kind layer) {
+        Spec spec = find(hook.name(), new Class<?>[0]);
+        if (spec == null || !available(spec.id(), layer))
+            throw new IllegalArgumentException("Unavailable " + layer + " hook: " + hook.name());
+        return new Def(Op.valueOf(hook.op().name()), spec, "", null, hook.priority(), hook);
+    }
 
     /** 解析脚本类里挂原版回调的钩子方法（值里不带 # 的）。签名不对直接报错。 */
-    static List<Def> parse(Class<?> cls, Class<?> host) {
+    static List<Def> parse(Class<?> cls, ScriptType.Kind kind) {
+        Class<?> host = switch (kind) {
+            case PLAYER -> net.minecraft.server.level.ServerPlayer.class;
+            case MOB -> net.minecraft.world.entity.Mob.class;
+            case LIVING -> net.minecraft.world.entity.LivingEntity.class;
+            default -> GdynNpc.class;   // NPC 脚本，以及规则 / 维度脚本（它们的回调钩子作用在 NPC 上）
+        };
         List<Def> out = new ArrayList<>();
         for (Method m : cls.getDeclaredMethods()) {
             Op op;
@@ -99,6 +146,10 @@ public final class Hooks {
             Spec target = find(value, params);
             if (target == null) {
                 throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): no such hookable callback on NPCs");
+            }
+            if (!available(target.id, kind)) {
+                throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): only NPCs have this callback; "
+                        + "write it in an NpcScript (" + kind + " scripts can use the callbacks listed for their layer in the README)");
             }
             check(m, op, target, host);
             m.setAccessible(true);
@@ -153,7 +204,7 @@ public final class Hooks {
 
     private static void check(Method m, Op op, Spec t, Class<?> host) {
         Class<?>[] p = m.getParameterTypes();
-        boolean ok = p.length >= 2 && (p[0].isAssignableFrom(GdynNpc.class));
+        boolean ok = p.length >= 2 && p[0].isAssignableFrom(host);
         boolean isVoid = t.returns == void.class;
         switch (op) {
             case BEFORE -> ok &= p.length == 2 && p[1] == Args.class;
@@ -201,15 +252,18 @@ public final class Hooks {
                 return orig.apply(args);
             }
             Link l = links[i];
+            var callback = l.def.callback();
             try {
                 switch (l.def.op()) {
                     case BEFORE -> {
                         Args a = new Args(args);
-                        l.def.method().invoke(l.script, self, a);
+                        if (callback != null) callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, a, null);
+                        else l.def.method().invoke(l.script, self, a);
                         return a.cancelled() ? a.result() : run(i + 1, self, a.values(), orig);
                     }
                     case AFTER -> {
                         Object r = run(i + 1, self, args, orig);
+                        if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), r);
                         if (l.def.method().getParameterCount() == 3) {
                             return l.def.method().invoke(l.script, self, new Args(args), r);   // 能改返回值
                         }
@@ -223,9 +277,11 @@ public final class Hooks {
                             @Override public Object call(Object... newArgs) { return run(i + 1, self, newArgs, orig); }
                             @Override public Args args() { return a; }
                         };
+                        if (callback != null) return callback.around().apply((ScriptBase) l.script, (LivingEntity) self, next);
                         return l.def.method().invoke(l.script, self, next);
                     }
                     default -> {
+                        if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), null);
                         return l.def.method().invoke(l.script, self, new Args(args));
                     }
                 }
@@ -263,10 +319,19 @@ public final class Hooks {
         return (R) (c == null ? orig.apply(args) : c.run(0, self, args, orig));
     }
 
-    /**
-     * 给一个 NPC 建钩子表：规则、维度脚本的钩子加上它自己挂的。按优先级排好；同一个回调上有多个 {@code @Replace}，
-     * 只留最外层（优先级最高）的那个。没有任何钩子时返回 null（NPC 回调就只判一次空）。
-     */
+    /** 外层在前：规则 > 维度 > 实体自己挂的（实体的四层脚本同级，按挂载顺序）。 */
+    static int kindRank(ScriptType.Kind k) {
+        return k.entity() ? 0 : k.ordinal();
+    }
+
+    /** 原版 / 模组生物、玩家的入口（{@code LivingEntity} / {@code Mob} 上的 mixin）里调：有钩子走链，没有走原来的实现。 */
+    @SuppressWarnings("unchecked")
+    public static <R> R callOn(net.minecraft.world.entity.LivingEntity self, Object[] chains, int id, Object[] args, Function<Object[], Object> orig) {
+        Chain c = id < chains.length ? (Chain) chains[id] : null;
+        return (R) (c == null ? orig.apply(args) : c.run(0, self, args, orig));
+    }
+
+    /** Bind all active attachments into one ordered chain per target. */
     @Nullable
     static Object[] table(List<ScriptHost> hosts) {
         Map<Integer, List<Link>> per = new HashMap<>();
@@ -278,7 +343,7 @@ public final class Hooks {
                 ScriptHost.Attached a = h.attached.get(order);
                 for (Def d : a.type().hookDefs) {
                     per.computeIfAbsent(d.target().id(), id -> new ArrayList<>())
-                            .add(new Link(d, a.script(), a.type().kind.ordinal(), originRank(a.type().origin), order));
+                            .add(new Link(d, a.script(), kindRank(a.type().kind), originRank(a.type().origin), order));
                 }
             }
         }

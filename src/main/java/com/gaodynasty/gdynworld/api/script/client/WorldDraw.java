@@ -27,7 +27,21 @@ public final class WorldDraw {
     private final float partialTick;
     private int ghostBudget = MAX_GHOSTS;
 
+    /**
+     * 渲染阶段（{@code ClientScript.renderStage} 收到的）：天空之后、实心方块之后、实体之后、半透明方块之后（{@code renderWorld} 也在这），
+     * 粒子之后、天气之后。挑合适的阶段画：要被半透明挡住的早画，要盖在粒子上的晚画。
+     */
+    public enum Stage { SKY, SOLID, ENTITIES, TRANSLUCENT, PARTICLES, WEATHER }
+
+    private final Stage stage;
+    private boolean ghosts;
+
     public WorldDraw(PoseStack pose, MultiBufferSource.BufferSource buffers, Vec3 cam, float partialTick) {
+        this(pose, buffers, cam, partialTick, Stage.TRANSLUCENT);
+    }
+
+    public WorldDraw(PoseStack pose, MultiBufferSource.BufferSource buffers, Vec3 cam, float partialTick, Stage stage) {
+        this.stage = stage;
         this.pose = pose;
         this.buffers = buffers;
         this.cam = cam;
@@ -36,6 +50,29 @@ public final class WorldDraw {
 
     public Vec3 camera() {
         return cam;
+    }
+
+    public Stage stage() {
+        return stage;
+    }
+
+    /**
+     * 用脚本着色器现画一块网格（这一帧画完就没了，每帧要画就每帧调）：{@code origin} 是网格原点的世界坐标。
+     * 着色器、uniform、贴图和 {@code ClientShaders} 一样；{@code Time} 是游戏时间（秒）。拖尾、刀光这种每帧在变的用它。
+     */
+    public void shaderMesh(String shader, Mesh mesh, Vec3 origin, com.gaodynasty.gdynworld.api.script.Shaders.Look look) {
+        flush();   // 先把前面攒的提交掉，顺序不乱
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.drawNow(net.minecraft.resources.ResourceLocation.parse(shader), look, mesh,
+                origin, cam, pose.last().pose(), partialTick);
+    }
+
+    /**
+     * 残影：把实体（用它现在的动作）半透明地画在 {@code at}、朝向 {@code yaw}（度）。{@code argb} 的透明度是残影的透明度、RGB 乘上去染色。
+     * NPC 只画皮肤一层。脚本自己记下位置、每帧画、慢慢降透明度就是渐隐残影。
+     */
+    public void afterimage(net.minecraft.world.entity.Entity entity, Vec3 at, float yaw, int argb) {
+        ghosts = true;
+        com.gaodynasty.gdynworld.internal.client.fx.Afterimages.draw(pose, buffers, cam, entity, at, yaw, argb, partialTick);
     }
 
     public float partialTick() {
@@ -75,6 +112,10 @@ public final class WorldDraw {
 
     /** 引擎用：这一帧画完，提交各批。 */
     public void flush() {
+        if (ghosts) {
+            ghosts = false;
+            buffers.endBatch();   // 残影用了实体的各种渲染类型：全部提交
+        }
         buffers.endBatch(Sheets.translucentCullBlockSheet());
         buffers.endBatch(RenderType.debugFilledBox());
         buffers.endBatch(RenderType.lines());

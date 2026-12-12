@@ -1,0 +1,57 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:shockwave",
+      "shape": "ground",
+      "size": "radius",
+      "seconds": 0.6,
+      "color": "color",
+      "params": [
+        0.18
+      ]
+    },
+    {
+      "shader": "gdynworld:shock_distort",
+      "shape": "billboard",
+      "size": "radius",
+      "seconds": 0.5,
+      "y": 1,
+      "params": [
+        26
+      ]
+    },
+    {
+      "particle": "minecraft:explosion",
+      "count": 6,
+      "spread": [
+        "radius*0.4",
+        0.2,
+        "radius*0.4"
+      ],
+      "speed": 0,
+      "y": 0.3
+    },
+    {
+      "particle": "minecraft:campfire_cosy_smoke",
+      "count": 30,
+      "spread": [
+        "radius*0.5",
+        0.1,
+        "radius*0.5"
+      ],
+      "speed": 0.02,
+      "y": 0.2
+    },
+    {
+      "sound": "minecraft:entity.generic.explode",
+      "volume": 1.2,
+      "pitch": 0.7
+    },
+    {
+      "shake": true,
+      "size": "radius*2.5",
+      "seconds": 0.5,
+      "strength": 10
+    }
+  ]
+}

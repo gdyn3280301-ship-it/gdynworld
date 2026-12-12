@@ -28,7 +28,7 @@ import com.gaodynasty.gdynworld.api.script.SelectionSpec;
 import com.gaodynasty.gdynworld.api.script.SkillTarget;
 import com.gaodynasty.gdynworld.api.script.TargetType;
 import com.gaodynasty.gdynworld.api.script.Usable;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -95,7 +95,7 @@ public final class ScriptNet {
      */
     public record SkillState(String key, boolean passive, int cooldownLeft, int cooldownTotal, boolean usable, String reason, String costs,
                              boolean manual, byte target, float range, int color, List<String> modes, String reticle,
-                             net.minecraft.nbt.CompoundTag selection, boolean timedCooldown) {
+                             net.minecraft.nbt.CompoundTag selection, boolean timedCooldown, List<String> tags) {
         static final StreamCodec<RegistryFriendlyByteBuf, SkillState> CODEC = StreamCodec.of(
                 (buf, s) -> {
                     buf.writeUtf(s.key, 256);
@@ -114,11 +114,13 @@ public final class ScriptNet {
                     buf.writeUtf(s.reticle, 128);
                     buf.writeNbt(s.selection);
                     buf.writeBoolean(s.timedCooldown);
+                    buf.writeVarInt(s.tags.size());
+                    s.tags.forEach(t -> buf.writeUtf(t, 64));
                 },
                 buf -> new SkillState(buf.readUtf(256), buf.readBoolean(), buf.readVarInt(), buf.readVarInt(), buf.readBoolean(),
                         buf.readUtf(256), buf.readUtf(512), buf.readBoolean(), buf.readByte(), buf.readFloat(), buf.readInt(),
                         readModes(buf), buf.readUtf(128), java.util.Objects.requireNonNullElseGet(buf.readNbt(), net.minecraft.nbt.CompoundTag::new),
-                        buf.readBoolean()));
+                        buf.readBoolean(), readModes(buf)));
 
         private static List<String> readModes(RegistryFriendlyByteBuf buf) {
             int n = Math.min(buf.readVarInt(), 16);
@@ -360,7 +362,7 @@ public final class ScriptNet {
                 if (entry.broken || !entry.button) {   // 谁能用由选择树的根节点定（下面按它预览），这里不另外筛
                     continue;
                 }
-                boolean passive = entry.skill.isPassive();
+                boolean passive = entry.skill.spec().passive();
                 int left = passive ? (int) Math.max(0, entry.nextFire - now) : entry.skill.cooldownLeft();
                 Usable admission = ScriptRuntime.admission(host, entry, passive);
                 if (admission.isHidden()) {
@@ -376,7 +378,7 @@ public final class ScriptNet {
                 }
                 if (left > 0 && left < group.cooldownLeft) {
                     group.cooldownLeft = left;
-                    group.cooldownTotal = Math.max(1, passive ? entry.skill.intervalTicks() : entry.skill.cooldownTotal());
+                    group.cooldownTotal = Math.max(1, passive ? entry.skill.spec().interval() : entry.skill.cooldownTotal());
                 }
             }
         }
@@ -396,12 +398,13 @@ public final class ScriptNet {
                 continue;
             }
             var skill = entry.skill;
-            SkillState state = new SkillState(entry.key, skill.isPassive(),
+            SkillState state = new SkillState(entry.key, skill.spec().passive(),
                     group.cooldownLeft == Integer.MAX_VALUE ? 0 : group.cooldownLeft, group.cooldownTotal,
                     usable.isReady(), usable.reason(), costText(skill), entry.manual,
-                    (byte) skill.targetType().ordinal(), (float) skill.range(), skill.color(), List.of(skill.modes()),
-                    skill.reticle(), spec == null || spec.isEmpty() ? new net.minecraft.nbt.CompoundTag() : spec.save(),
-                    skill.isPassive() || skill.timedCooldown());   // 自定义冷却（击杀之类）按钮写进度，不写秒数
+                    (byte) skill.spec().target().ordinal(), (float) skill.spec().range(), skill.spec().color(), List.of(skill.spec().modes()),
+                    skill.spec().reticle(), spec == null || spec.isEmpty() ? new net.minecraft.nbt.CompoundTag() : spec.save(),
+                    skill.spec().passive() || skill.timedCooldown(),   // 自定义冷却（击杀之类）按钮写进度，不写秒数
+                    List.of(skill.spec().tags()));
             int ready = usable.readyCount() >= 0 ? usable.readyCount() : usable.isReady() ? preview.admittedCount() : 0;
             int total = usable.totalCount() >= 0 ? usable.totalCount() : preview.skillOwnerCount();
             out.add(new SkillGroupState(state, ready, total, building));
@@ -434,7 +437,7 @@ public final class ScriptNet {
     /** 消耗写成 "列ID=数量;列ID=数量"，客户端按列的显示名翻译。 */
     private static String costText(com.gaodynasty.gdynworld.api.script.Skill<?> s) {
         StringBuilder sb = new StringBuilder();
-        s.costs().forEach((k, v) -> sb.append(sb.isEmpty() ? "" : ";").append(k).append('=').append(v));
+        s.spec().costs().forEach((k, v) -> sb.append(sb.isEmpty() ? "" : ";").append(k).append('=').append(v));
         return sb.toString();
     }
 
@@ -665,7 +668,7 @@ public final class ScriptNet {
         for (GdynNpc npc : NpcCommands.inRange(player, npcIds)) {
             ScriptHost host = ScriptRuntime.hostOf(npc);
             ScriptHost.SkillEntry e = host != null ? entry(host, key) : null;
-            if (e != null && !e.skill.interacts()) {   // 谁能放由根节点定（提交时整批交给它）；交互不是自己放的
+            if (e != null && !e.skill.spec().interact()) {   // 谁能放由根节点定（提交时整批交给它）；交互不是自己放的
                 return new Object[] {host, e, npc.position()};
             }
         }
@@ -673,7 +676,7 @@ public final class ScriptNet {
             BuildingInstance b = BuildingManager.get(level).get(id);
             ScriptHost host = b != null ? ScriptRuntime.buildingHost(level, id) : null;
             ScriptHost.SkillEntry e = host != null ? entry(host, key) : null;
-            if (e != null && e.skill.interacts()) {
+            if (e != null && e.skill.spec().interact()) {
                 continue;
             }
             if (e != null) {
@@ -751,7 +754,7 @@ public final class ScriptNet {
         ScriptHost host = (ScriptHost) owner[0];
         ScriptHost.SkillEntry e = (ScriptHost.SkillEntry) owner[1];
         // 服务端权威复核：数量、规则、目标还在
-        SelectionRules.Resolved r = SelectionRules.resolveStructure(e.spec, payload.args(), player, host, e,
+        SelectionRules.Resolved r = SelectionRules.resolveStructure(e.spec, payload.args(), player, host.owner, e,
                 (net.minecraft.world.phys.Vec3) owner[2]);
         if (r.reason() != null) {
             com.gaodynasty.gdynworld.internal.network.FailPayload.toPlayer(player, r.reason());
@@ -815,6 +818,11 @@ public final class ScriptNet {
         if (!(context.player() instanceof ServerPlayer player)) {
             return;
         }
+        if (payload.key().startsWith(Asks.KEY_PREFIX)) {   // 行为树的询问：按请求复核
+            String why = Asks.verify(player, payload.key(), payload.node(), payload.candidate());
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, new VerdictPayload(payload.session(), payload.step(), why == null ? "" : why));
+            return;
+        }
         Object[] owner = firstOwner(player, payload.key(), payload.npcIds(), payload.buildings());
         String reason = "gui.gdynworld.skill.bad_target";
         if (owner != null) {
@@ -823,7 +831,7 @@ public final class ScriptNet {
             var node = findNode(e.spec.nodes(), payload.node());
             Object v = SelectionRules.decode(player.serverLevel(), payload.candidate());
             if (node != null && v != null) {
-                String why = SelectionRules.check(node, v, player, host, e, List.of(), (net.minecraft.world.phys.Vec3) owner[2]);
+                String why = SelectionRules.check(node, v, player, host.owner, e, List.of(), (net.minecraft.world.phys.Vec3) owner[2]);
                 reason = why != null ? why : "";
             }
         }
@@ -853,7 +861,7 @@ public final class ScriptNet {
 
     /** 填上玩家选的模式（不是这个技能的模式就用它的第一个，没有模式就是空）。 */
     static SkillTarget withMode(SkillTarget t, ScriptHost.SkillEntry e, String mode) {
-        String[] modes = e.skill.modes();
+        String[] modes = e.skill.spec().modes();
         if (modes.length == 0) {
             return t.withMode("");
         }
@@ -870,7 +878,7 @@ public final class ScriptNet {
     static ScriptHost.SkillEntry entry(ScriptHost host, String key) {
         ScriptHost.SkillEntry first = null;
         for (ScriptHost.SkillEntry e : host.skills) {
-            if (e.key.equals(key) && !e.broken && (!e.skill.isPassive() || e.manual)) {
+            if (e.key.equals(key) && !e.broken && (!e.skill.spec().passive() || e.manual)) {
                 if (first == null) {
                     first = e;
                 }
@@ -917,15 +925,34 @@ public final class ScriptNet {
     }
 
     /** 服务端发给客户端：为 NPC（{@code npcId} ≥ 0）或一个建筑类型打开编辑器。 */
+    public record EditorRow(String name, long instance) {
+        static final StreamCodec<RegistryFriendlyByteBuf, EditorRow> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(256), EditorRow::name,
+                ByteBufCodecs.VAR_LONG, EditorRow::instance, EditorRow::new);
+
+        /** Zero denotes a newly selected script. Existing rows carry their saved attachment ID. */
+        public EditorRow(String name) { this(name, 0); }
+    }
+
+    static List<EditorRow> editorRows(AttachmentList list) {
+        List<EditorRow> rows = new ArrayList<>();
+        for (var rec : list.recs()) {
+            var type = ScriptRuntime.type(rec.script);
+            if (type == null || !isHidden(type))
+                rows.add(new EditorRow(type == null ? rec.script : type.name, rec.id));
+        }
+        return rows;
+    }
+
     public record OpenEditorPayload(int npcId, String buildingType, String targetName, List<CatalogEntry> catalog,
-                                    List<String> current) implements CustomPacketPayload {
+                                    List<EditorRow> current) implements CustomPacketPayload {
         public static final Type<OpenEditorPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script_editor"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenEditorPayload> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, OpenEditorPayload::npcId,
                 ByteBufCodecs.stringUtf8(256), OpenEditorPayload::buildingType,
                 ByteBufCodecs.stringUtf8(256), OpenEditorPayload::targetName,
                 CatalogEntry.CODEC.apply(ByteBufCodecs.list(1024)), OpenEditorPayload::catalog,
-                ByteBufCodecs.stringUtf8(256).apply(ByteBufCodecs.list(256)), OpenEditorPayload::current,
+                EditorRow.CODEC.apply(ByteBufCodecs.list(256)), OpenEditorPayload::current,
                 OpenEditorPayload::new);
 
         @Override
@@ -946,6 +973,20 @@ public final class ScriptNet {
     /** 世界（规则）脚本的编辑目标（放在 buildingType 字段里）。 */
     public static final String RULE_TARGET = "@rule";
 
+    static boolean isHidden(ScriptType type) {
+        if (type.definition != null) return type.definition.hidden();
+        if (type.kind.content() || type.effectTarget != null) {
+            return true;
+        }
+        // 纯客户端脚本外壳（服务端无任何钩子、技能、定时更新、改写或参数）：自动不出现在服务端挂载列表
+        if (type.hooks == 0 && type.effects.isEmpty() && type.updates.isEmpty()
+                && type.hookDefs.isEmpty() && type.patchDefs.isEmpty() && type.params.isEmpty()) {
+            return true;
+        }
+        var ann = type.type.getAnnotation(com.gaodynasty.gdynworld.api.script.Script.class);
+        return ann != null && ann.hidden();
+    }
+
     /** OP：打开世界（规则）脚本的挂载编辑。列表里只有规则脚本。 */
     public static void openRuleEditor(ServerPlayer player) {
         if (!player.hasPermissions(2)) {
@@ -953,30 +994,30 @@ public final class ScriptNet {
         }
         List<CatalogEntry> catalog = new ArrayList<>();
         for (ScriptType type : ScriptRuntime.types().values()) {
-            if (type.kind == ScriptType.Kind.RULE) {
+            if (type.kind == ScriptType.Kind.RULE && !isHidden(type)) {
                 catalog.add(CatalogEntry.of(type));
             }
         }
         PacketDistributor.sendToPlayer(player, new OpenEditorPayload(-1, RULE_TARGET, "", catalog,
-                ScriptRuntime.namesOf(ScriptState.get(player.server).rule.scripts())));
+                editorRows(ScriptState.get(player.server).rule)));
     }
 
     /** 玩家脚本的编辑目标：{@code @player:<UUID>}。 */
     public static final String PLAYER_TARGET = "@player:";
 
-    /** OP：打开一个玩家的玩家脚本挂载编辑（控制模式选中玩家 Q+J）。列表里只有玩家脚本。 */
+    /** OP：打开一个玩家的脚本挂载编辑（控制模式选中玩家 Q+J）。列表里是玩家脚本和通用的 LivingScript。 */
     public static void openPlayerEditor(ServerPlayer op, ServerPlayer target) {
         if (!op.hasPermissions(2)) {
             return;
         }
         List<CatalogEntry> catalog = new ArrayList<>();
         for (ScriptType type : ScriptRuntime.types().values()) {
-            if (type.kind == ScriptType.Kind.PLAYER) {
+            if (ScriptType.Kind.PLAYER.accepts(type.kind) && !isHidden(type)) {   // 玩家脚本和通用（LivingScript）的
                 catalog.add(CatalogEntry.of(type));
             }
         }
         PacketDistributor.sendToPlayer(op, new OpenEditorPayload(-1, PLAYER_TARGET + target.getUUID(), target.getGameProfile().getName(),
-                catalog, ScriptRuntime.playerScriptNames(target)));
+                catalog, editorRows(ScriptRuntime.listOf(target))));
     }
 
     /** 区块脚本的编辑目标（放在 buildingType 字段里）：{@code @chunk:<区块 long>}，维度是玩家所在的。 */
@@ -989,23 +1030,23 @@ public final class ScriptNet {
         }
         List<CatalogEntry> catalog = new ArrayList<>();
         for (ScriptType type : ScriptRuntime.types().values()) {
-            if (type.kind == ScriptType.Kind.CHUNK) {
+            if (type.kind == ScriptType.Kind.CHUNK && !isHidden(type)) {
                 catalog.add(CatalogEntry.of(type));
             }
         }
         var pos = new net.minecraft.world.level.ChunkPos(chunk);
         PacketDistributor.sendToPlayer(player, new OpenEditorPayload(-1, CHUNK_TARGET + chunk,
                 pos.x + ", " + pos.z, catalog,
-                ScriptRuntime.chunkScriptNames(player.serverLevel(), chunk)));
+                ScriptRuntime.chunkScriptNames(player.serverLevel(), chunk).stream().map(EditorRow::new).toList()));
     }
 
-    public static void openEditor(ServerPlayer player, @Nullable GdynNpc npc, @Nullable BuildingInstance building) {
+    public static void openEditor(ServerPlayer player, @Nullable net.minecraft.world.entity.LivingEntity npc, @Nullable BuildingInstance building) {
         List<CatalogEntry> catalog = new ArrayList<>();
         Path root = ScriptFiles.root();
-        ScriptType.Kind want = npc != null ? ScriptType.Kind.NPC : ScriptType.Kind.BUILDING;
+        ScriptType.Kind want = npc != null ? ScriptRuntime.layerOf(npc) : ScriptType.Kind.BUILDING;
         for (ScriptType type : ScriptRuntime.types().values()) {
-            if (type.kind != want) {
-                continue; // 规则 / 维度脚本有自己的编辑入口
+            if (!want.accepts(type.kind) || isHidden(type)) {
+                continue; // 规则 / 维度 / 效果 / 隐藏脚本不进单位挂载列表
             }
             catalog.add(CatalogEntry.of(type));   // 内置的也列出来（默认挂着，可以关掉）
         }
@@ -1014,20 +1055,20 @@ public final class ScriptNet {
             catalog.add(new CatalogEntry(name, false, List.of(), String.join("\n", msgs.subList(0, Math.min(6, msgs.size()))), false, ""));
         });
         if (npc != null) {
-            PacketDistributor.sendToPlayer(player, new OpenEditorPayload(npc.getId(), "", npc.getName().getString(), catalog, ScriptRuntime.namesOf(npc.attachments().scripts())));
+            PacketDistributor.sendToPlayer(player, new OpenEditorPayload(npc.getId(), "", npc.getName().getString(), catalog, editorRows(ScriptRuntime.listOf(npc))));
         } else if (building != null) {
             PacketDistributor.sendToPlayer(player, new OpenEditorPayload(-1, building.typeId().toString(), "",
-                    catalog, ScriptAssignments.get(player.server).scripts(building.typeId())));
+                    catalog, ScriptAssignments.get(player.server).scripts(building.typeId()).stream().map(EditorRow::new).toList()));
         }
     }
 
     /** 客户端发给服务端：保存该 NPC 或建筑类型的新脚本列表。 */
-    public record SetScriptsPayload(int npcId, String buildingType, List<String> scripts) implements CustomPacketPayload {
+    public record SetScriptsPayload(int npcId, String buildingType, List<EditorRow> scripts) implements CustomPacketPayload {
         public static final Type<SetScriptsPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "set_scripts"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SetScriptsPayload> STREAM_CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, SetScriptsPayload::npcId,
                 ByteBufCodecs.stringUtf8(256), SetScriptsPayload::buildingType,
-                ByteBufCodecs.stringUtf8(256).apply(ByteBufCodecs.list(256)), SetScriptsPayload::scripts,
+                EditorRow.CODEC.apply(ByteBufCodecs.list(256)), SetScriptsPayload::scripts,
                 SetScriptsPayload::new);
 
         @Override
@@ -1041,15 +1082,15 @@ public final class ScriptNet {
             return;
         }
         if (payload.npcId() >= 0) {
-            if (player.serverLevel().getEntity(payload.npcId()) instanceof GdynNpc npc) {
+            if (player.serverLevel().getEntity(payload.npcId()) instanceof net.minecraft.world.entity.LivingEntity npc) {
                 // 按实例增删：不重建这个 NPC 的脚本宿主，没动的脚本对象、冷却和进行中的任务都留着
-                ScriptRuntime.applyScripts(npc, payload.scripts().stream().map(ScriptRuntime::idOf).toList());
+                ScriptRuntime.applyEditor(player, npc, payload.scripts());
             }
         } else if (payload.buildingType().startsWith(PLAYER_TARGET)) {
             try {
                 ServerPlayer target = player.server.getPlayerList().getPlayer(UUID.fromString(payload.buildingType().substring(PLAYER_TARGET.length())));
                 if (target != null) {
-                    ScriptRuntime.setPlayerScripts(target, payload.scripts().stream().map(ScriptRuntime::idOf).toList());
+                    ScriptRuntime.applyEditor(player, target, payload.scripts());
                 }
             } catch (IllegalArgumentException ignored) {
                 // 坏目标：不管
@@ -1057,20 +1098,20 @@ public final class ScriptNet {
         } else if (payload.buildingType().startsWith(CHUNK_TARGET)) {
             try {
                 long chunk = Long.parseLong(payload.buildingType().substring(CHUNK_TARGET.length()));
-                ScriptRuntime.setChunkScripts(player.serverLevel(), chunk, payload.scripts().stream().map(ScriptRuntime::idOf).toList());
+                ScriptRuntime.setChunkScripts(player.serverLevel(), chunk, payload.scripts().stream().map(EditorRow::name).map(ScriptRuntime::idOf).toList());
             } catch (NumberFormatException ignored) {
                 // 坏目标：不管
             }
         } else if (RULE_TARGET.equals(payload.buildingType())) {
             // 世界（规则）脚本：改挂载列表后重载（只重建绑定，没改的脚本不重编）
             ScriptState state = ScriptState.get(player.server);
-            state.rule.setScripts(player.server, payload.scripts().stream().map(ScriptRuntime::idOf).toList());
+            ScriptRuntime.applyEditor(player, null, payload.scripts());
             state.setDirty();
             ScriptRuntime.reload(player.server);
         } else {
             ResourceLocation type = ResourceLocation.tryParse(payload.buildingType());
             if (type != null) {
-                ScriptAssignments.get(player.server).set(type, payload.scripts());
+                ScriptAssignments.get(player.server).set(type, payload.scripts().stream().map(EditorRow::name).toList());
             }
         }
     }

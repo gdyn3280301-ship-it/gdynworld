@@ -13,6 +13,11 @@ final class ScriptClassLoader extends ClassLoader {
         this.classes = classes;
     }
 
+    /** 这一轮编出来的某个类的字节码（没有是 null）。 */
+    byte[] bytes(String name) {
+        return classes.get(name);
+    }
+
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
         byte[] bytes = classes.get(name);

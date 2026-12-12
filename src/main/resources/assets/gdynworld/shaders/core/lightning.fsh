@@ -36,9 +36,10 @@ void main() {
     float rate = Params.y > 0.0 ? Params.y : 12.0;
     float seed = floor(Time * rate) * 13.0;
     float trunk = abs(uv.y - bolt(uv.x, seed, amp));
-    float branch = abs(uv.y - bolt(uv.x * 1.7 + 0.3, seed + 50.0, amp * 1.4)) * step(0.35, uv.x) * step(uv.x, 0.8);
+    float branch = abs(uv.y - bolt(uv.x * 1.7 + 0.3, seed + 50.0, amp * 1.4));
+    float branchMask = step(0.35, uv.x) * step(uv.x, 0.8);   // 分叉只在中段：遮罩乘在亮度上（乘在距离上会把两端变成实心）
     float a = (1.0 - smoothstep(0.0, 0.035, trunk)) + (1.0 - smoothstep(0.0, 0.05, trunk)) * 0.5
-            + (1.0 - smoothstep(0.0, 0.02, branch)) * 0.6;
+            + (1.0 - smoothstep(0.0, 0.02, branch)) * 0.6 * branchMask;
     float fade = Progress > 0.0 ? 1.0 - Progress : 1.0;
     a = clamp(a, 0.0, 1.0) * fade * vertexColor.a;
     if (a <= 0.004) {

@@ -24,6 +24,8 @@ public final class ControlSelection {
     private static final Set<java.util.UUID> buildings = new LinkedHashSet<>();
     /** 选中的玩家（实体 ID）。NPC、玩家、建筑三类互斥，同一时间只会选中其中一类。 */
     private static final Set<Integer> players = new LinkedHashSet<>();
+    /** 选中的原版和模组生物（实体 ID；设置里开了「框选原版生物」才会有）。和 NPC、玩家、建筑互斥。 */
+    private static final Set<Integer> mobs = new LinkedHashSet<>();
 
     private ControlSelection() {}
 
@@ -60,6 +62,30 @@ public final class ControlSelection {
         return result;
     }
 
+    public static boolean hasMobs() {
+        return !mobs.isEmpty();
+    }
+
+    /** 选中的、还在的原版和模组生物。 */
+    public static List<net.minecraft.world.entity.Mob> mobs() {
+        Minecraft mc = Minecraft.getInstance();
+        List<net.minecraft.world.entity.Mob> result = new ArrayList<>();
+        if (mc.level == null) {
+            mobs.clear();
+            return result;
+        }
+        mobs.removeIf(id -> !(mc.level.getEntity(id) instanceof net.minecraft.world.entity.Mob m) || !m.isAlive());
+        for (int id : mobs) {
+            result.add((net.minecraft.world.entity.Mob) mc.level.getEntity(id));
+        }
+        return result;
+    }
+
+    public static List<Integer> mobIds() {
+        mobs();
+        return List.copyOf(mobs);
+    }
+
     public static boolean hasBuildings() {
         return !buildings.isEmpty();
     }
@@ -76,7 +102,7 @@ public final class ControlSelection {
 
     /** Shift 点击：加选一座建筑。已经选着单位或玩家时不加（三类互斥）。 */
     static void addBuilding(java.util.UUID id) {
-        if (!selected.isEmpty() || !players.isEmpty()) {
+        if (!selected.isEmpty() || !players.isEmpty() || !mobs.isEmpty()) {
             return;
         }
         buildings.add(id);
@@ -93,7 +119,7 @@ public final class ControlSelection {
     }
 
     public static boolean isSelected(Entity entity) {
-        return selected.contains(entity.getId()) || players.contains(entity.getId());
+        return selected.contains(entity.getId()) || players.contains(entity.getId()) || mobs.contains(entity.getId());
     }
 
     public static boolean isEmpty() {
@@ -106,6 +132,7 @@ public final class ControlSelection {
         inside.clear();   // 主动取消：进屋的人出来时不抢回选区
         buildings.clear();
         players.clear();
+        mobs.clear();
         dead.clear();
     }
 
@@ -184,13 +211,14 @@ public final class ControlSelection {
         add(entity);
     }
 
-    /** 加选一个 NPC 或玩家。和当前已选的不是同一类时不加（三类互斥：先选了谁就是谁）。 */
+    /** 加选一个 NPC、玩家或原版生物。和当前已选的不是同一类时不加（几类互斥：先选了谁就是谁）。 */
     static void add(Entity entity) {
-        boolean player = entity instanceof net.minecraft.world.entity.player.Player;
-        if (!buildings.isEmpty() || (player ? !selected.isEmpty() : !players.isEmpty())) {
+        Set<Integer> mine = entity instanceof GdynNpc ? selected : entity instanceof net.minecraft.world.entity.player.Player ? players : mobs;
+        if (!buildings.isEmpty() || mine != selected && !selected.isEmpty() || mine != players && !players.isEmpty()
+                || mine != mobs && !mobs.isEmpty()) {
             return;
         }
-        (player ? players : selected).add(entity.getId());
+        mine.add(entity.getId());
         if (entity instanceof GdynNpc npc) {
             uuids.put(npc.getId(), npc.getUUID());
         }

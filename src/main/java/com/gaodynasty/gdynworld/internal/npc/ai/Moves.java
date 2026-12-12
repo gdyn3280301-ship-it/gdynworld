@@ -19,79 +19,111 @@ public final class Moves {
     private Moves() {}
 
     /**
-     * 走到指定点。远距离移动分段进行，因为原版路径受跟随距离属性限制。路径会定期更新，最后一段直接走到精确目标点。持续无法前进时判定失败。
+     * 走到指定点：一棵懒展开的移动子树（找路、跟路、清障、最后一段，见 {@link com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree}）。
+     * 远的分段找路（原版寻路范围有限），最后一段直接走到精确点，持续没进展判失败。
      */
     public static Node goTo(Vec3 target) {
-        return new GoTo(target, java.util.Set.of());
+        return com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.goTo(target, java.util.Set.of());
     }
 
     /** 同上，带命令修饰快照：每次开始寻路都发布寻路事件（{@link com.gaodynasty.gdynworld.api.script.PathRequest}），规则脚本据此改这一次的走法。 */
     public static Node goTo(Vec3 target, java.util.Set<String> modifiers) {
-        return new GoTo(target, modifiers);
+        return com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.goTo(target, modifiers);
     }
 
-    /** 走向一个 (移动) 实体。永远不会独自结束 */
+    /**
+     * 跟着一个（会动的）实体走：普通移动子树的跟随模式（{@link com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree#follow}），
+     * 带下令时的修饰（清路、游泳、攻击移动照样生效）。永远不会自己结束；目标没了失败。
+     */
     public static Node approach(Function<GdynNpc, LivingEntity> target) {
-        return new Node() {
-            private int repathIn;
-            /** 上次算路时目标的位置：目标没怎么动、路还在走就不重算（重算会让 NPC 回头一下）。 */
-            private net.minecraft.world.phys.Vec3 lastGoal;
-
-            @Override
-            public void start(GdynNpc npc) {
-                repathIn = 0;
-                lastGoal = null;
+        return com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.follow(npc -> {
+            LivingEntity t = target.apply(npc);
+            if (t == null) {
+                return null;
             }
-
-            @Override
-            public Node.Status tick(GdynNpc npc) {
-                LivingEntity t = target.apply(npc);
-                if (t == null) {
-                    return Node.Status.FAILURE;
-                }
-                npc.getLookControl().setLookAt(t, 30.0F, 30.0F);
-                boolean moved = lastGoal == null || lastGoal.distanceToSqr(t.position()) > 1.5 * 1.5;
-                if (--repathIn <= 0 && (npc.getNavigation().isDone() || moved)) {
-                    repathIn = 10;
-                    lastGoal = t.position();
-                    Vec3 delta = t.position().subtract(npc.position());
-                    if (delta.lengthSqr() > 56 * 56) {
-                        // 远距离追击分段寻路，把这次搜索留在导航范围内。
-                        Vec3 waypoint = npc.position().add(delta.normalize().scale(32));
-                        npc.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, 1.1);
-                    } else if (delta.lengthSqr() > 36 || npc.getSensing().hasLineOfSight(t) || !moveToClearSide(npc, t)) {
-                        npc.getNavigation().moveTo(t, 1.1);
-                    }
-                }
-                return Node.Status.RUNNING;
-            }
-
-            @Override
-            public void stop(GdynNpc npc) {
-                npc.getNavigation().stop();
-            }
-
-            @Override
-            public String phase() {
-                return Nodes.PREFIX + "approaching";
-            }
-
-            @Override
-            public long body() {
-                return com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit();
-            }
-        };
+            npc.getLookControl().setLookAt(t, 30.0F, 30.0F);
+            return t.position();
+        });
     }
 
-    private static boolean moveToClearSide(GdynNpc npc, LivingEntity target) {
-        Vec3 side = npc.position().subtract(target.position()).multiply(1, 0, 1).normalize();
+    /** 跟着一个会动的位置走（技能接近目标点）。永远不会自己结束；位置没了失败。 */
+    public static Node approachPos(Function<GdynNpc, Vec3> target) {
+        return com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.follow(target, 0, false);
+    }
+
+    /**
+     * 任务里面「边干活边走」用的：要走时 {@link #toward} 每刻调（目标变了自动跟上），不走了 {@link #stop}。
+     * 里面是普通移动子树的跟随模式（带下令时的修饰、清路、对象池），挖、建、进屋都用它，不直接调原版导航。
+     * 任务的 {@code stop} / {@code resumed} 里要转给它。
+     */
+    public static final class Walker {
+        @Nullable
+        private Node walk;
+        private Vec3 goal = Vec3.ZERO;
+        private final double reach;
+
+        /** {@code reach}：离目标多近算到（0 = 走到那个点；挖、放方块填够得着的距离，目标可以是实心方块）。 */
+        public Walker(double reach) {
+            this.reach = reach;
+        }
+
+        /** 往 {@code target} 走一刻。返回子树的状态（跟随模式不会自己成功；失败 = 子树出错）。 */
+        public Node.Status toward(GdynNpc npc, Vec3 target) {
+            goal = target;
+            if (walk == null) {
+                walk = com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.follow(n -> goal, reach, false);
+                walk.start(npc);
+            }
+            Node.Status s = walk.tick(npc);
+            if (s == Node.Status.FAILURE) {
+                stop(npc);
+            }
+            return s;
+        }
+
+        /** 不走了：停导航、把子树放回池子。没在走什么也不做。 */
+        public void stop(GdynNpc npc) {
+            if (walk != null) {
+                Node w = walk;
+                walk = null;
+                w.stop(npc);
+            }
+        }
+
+        public void resumed(GdynNpc npc) {
+            if (walk != null) {
+                walk.resumed(npc);
+            }
+        }
+
+        public boolean walking() {
+            return walk != null;
+        }
+
+        /** 这一刻走路要的部位（没在走是 0）。 */
+        public long body() {
+            return walk != null ? walk.body() : 0;
+        }
+    }
+
+    /** 近处隔着障碍看不见目标时，找目标侧面一个站得住、看得见、走得到的位置走过去。找到了返回 true。 */
+    public static boolean tryClearSide(GdynNpc npc, Vec3 target) {
+        if (npc.level().clip(new ClipContext(npc.getEyePosition(), target.add(0, 1, 0), ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, npc)).getType() == HitResult.Type.MISS) {
+            return false;   // 看得见：直接走
+        }
+        return moveToClearSide(npc, target);
+    }
+
+    private static boolean moveToClearSide(GdynNpc npc, Vec3 target) {
+        Vec3 side = npc.position().subtract(target).multiply(1, 0, 1).normalize();
         if (side.lengthSqr() < 0.01) {
             return false;
         }
         var level = npc.level();
         var navigation = npc.getNavigation();
         for (float angle : CLEAR_SIDE_ANGLES) {
-            BlockPos feet = BlockPos.containing(target.position().add(side.yRot(angle).scale(1.65)));
+            BlockPos feet = BlockPos.containing(target.add(side.yRot(angle).scale(1.65)));
             if (!level.isLoaded(feet) || !level.getWorldBorder().isWithinBounds(feet)) {
                 continue;
             }
@@ -101,7 +133,7 @@ public final class Moves {
             }
             Vec3 eyes = stand.add(0, npc.getEyeHeight(), 0);
             if (!level.noCollision(npc, npc.getBoundingBox().move(stand.subtract(npc.position())))
-                    || level.clip(new ClipContext(eyes, target.getEyePosition(), ClipContext.Block.COLLIDER,
+                    || level.clip(new ClipContext(eyes, target.add(0, 1, 0), ClipContext.Block.COLLIDER,
                             ClipContext.Fluid.NONE, npc)).getType() != HitResult.Type.MISS) {
                 continue;
             }
@@ -119,179 +151,5 @@ public final class Moves {
             npc.getNavigation().stop();
             return Node.Status.RUNNING;
         });
-    }
-
-    private static final class GoTo implements Node {
-        private static final double ARRIVE_DISTANCE = 0.3;
-        private static final double ARRIVE_HEIGHT = 0.6;
-        private static final double FINAL_APPROACH = 2.0;
-        private static final double MAX_LEG = 40.0;
-        private static final int REPATH_INTERVAL = 20;
-        private static final int STUCK_LIMIT = 100;
-        private static final double SPEED = 1.0;
-
-        private final Vec3 target;
-        private int repathIn;
-        private int stuckTicks;
-        private double bestDistance;
-        private boolean arriving;
-
-        private final java.util.Set<String> modifiers;
-        /** 这一次寻路覆盖前的代价（结束时恢复）。 */
-        private final java.util.Map<net.minecraft.world.level.pathfinder.PathType, Float> previousMalus =
-                new java.util.EnumMap<>(net.minecraft.world.level.pathfinder.PathType.class);
-
-        GoTo(Vec3 target, java.util.Set<String> modifiers) {
-            this.target = target;
-            this.modifiers = java.util.Set.copyOf(modifiers);
-        }
-
-        /** 发布寻路事件：从任务给的基础走法出发，规则脚本按修饰改，然后用到这一次寻路上。 */
-        private void plan(GdynNpc npc) {
-            restore(npc);
-            var base = basePolicy != null ? basePolicy : npc.pathPolicy();
-            var req = new com.gaodynasty.gdynworld.api.script.PathRequest(npc, target, modifiers);
-            req.dig = base.dig;
-            req.place = base.place;
-            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.firePath(req);
-            npc.setPathPolicy(req.dig ? com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.DIG_AND_BRIDGE
-                    : req.place ? com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE : com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.NONE);
-            if (req.swim) {
-                req.malus.putIfAbsent(net.minecraft.world.level.pathfinder.PathType.WATER, 0.0F);
-            }
-            req.malus.forEach((type, cost) -> {
-                previousMalus.put(type, npc.getPathfindingMalus(type));
-                npc.setPathfindingMalus(type, cost);
-            });
-            if (npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav) {
-                nav.setOpenDoors(req.openDoors);
-            }
-        }
-
-        private void restore(GdynNpc npc) {
-            for (var entry : previousMalus.entrySet()) {
-                npc.setPathfindingMalus(entry.getKey(), entry.getValue());
-            }
-            previousMalus.clear();
-        }
-
-        @Override
-        public void start(GdynNpc npc) {
-            if (basePolicy == null) {
-                basePolicy = npc.pathPolicy();   // 任务给的基础走法（之后每次重算都从它出发，不叠加上次改过的）
-            }
-            // 寻路事件在 repath 里发：每次开始（含恢复）和每次重算都按修饰重新问一遍
-            lastPlan = -1;
-            lastCheckDistance = Double.MAX_VALUE;
-            clearing = false;
-            if (npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav) {
-                nav.allowHands(false);   // 先只拿腿，路上要动手时再申请
-            }
-            stuckTicks = 0;
-            bestDistance = Double.MAX_VALUE;
-            arriving = false;
-            repath(npc);
-        }
-
-        @Override
-        public Node.Status tick(GdynNpc npc) {
-            double distance = horizontal(npc);
-            double height = Math.abs(npc.getY() - target.y);
-            boolean sameLevel = height <= ARRIVE_HEIGHT;
-            if (distance < ARRIVE_DISTANCE && sameLevel) {
-                return Node.Status.SUCCESS;
-            }
-            double remaining = Math.hypot(distance, height);
-            // 这一刻能跑说明上一刻声明的部位都拿到了：上一刻在清路（声明了手）才放行动手
-            if (npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav) {
-                nav.allowHands(clearing);
-                clearing = nav.currentAction() != null;
-            } else {
-                clearing = false;
-            }
-            if (clearing || remaining < bestDistance - 0.1) { // 上台阶也算有进展
-                bestDistance = remaining;
-                stuckTicks = 0;
-            } else if (++stuckTicks > STUCK_LIMIT) {
-                return Node.Status.FAILURE; // 不能到达那里。放弃，而不是永远走进墙上
-            }
-            arriving = !clearing && distance < FINAL_APPROACH && sameLevel
-                    && npc.level().noCollision(npc, npc.getBoundingBox().expandTowards(target.x - npc.getX(), 0, target.z - npc.getZ()));
-            if (arriving) {
-                // 寻路只负责走到目标方块内，最后一小段直接走到精确目标点。
-                npc.getNavigation().stop();
-                npc.getMoveControl().setWantedPosition(target.x, target.y, target.z, SPEED);
-            } else if (npc.getNavigation().isDone()) {
-                repath(npc);   // 这一段走完了（或者没路）：算下一段
-            } else if (--repathIn <= 0) {
-                // 路还在走：有进展就不重算。每次重算新路径都从脚下那格的中心开始，已经走过中心的话会回头一下，看着像走着走着停一下、往回退
-                if (remaining < lastCheckDistance - 0.5 || clearing) {
-                    repathIn = REPATH_INTERVAL;
-                } else {
-                    repath(npc);   // 一整个间隔没进展：重算
-                }
-                lastCheckDistance = remaining;
-            }
-            return Node.Status.RUNNING;
-        }
-
-        @Override
-        public void stop(GdynNpc npc) {
-            npc.getNavigation().stop();
-            if (npc.getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav) {
-                nav.allowHands(true);
-            }
-            clearing = false;
-            restore(npc);
-        }
-
-        @Override
-        public String phase() {
-            // 一段时间没有进步：说吧 (稍后就放弃了).
-            return Nodes.PREFIX + (stuckTicks > STUCK_LIMIT / 2 ? "blocked" : arriving ? "arriving" : "pathing");
-        }
-
-        /** 走路占腿；路上在挖障碍、垫方块时再加上手。 */
-        @Override
-        public long body() {
-            long legs = com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit();
-            return clearing ? legs | com.gaodynasty.gdynworld.api.script.BodyParts.HANDS.bit() : legs;
-        }
-
-        /** 这一刻在不在挖 / 垫（由 tick 更新）。 */
-        private boolean clearing;
-        /** start 时任务给的基础走法。 */
-        private com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy basePolicy;
-        /** 上次发寻路事件的 tickCount（-1 = 这次开始后还没发过）。 */
-        private int lastPlan = -1;
-        /** 上次检查进展时离目标的距离。 */
-        private double lastCheckDistance = Double.MAX_VALUE;
-
-        private void repath(GdynNpc npc) {
-            repathIn = REPATH_INTERVAL;
-            if (lastPlan < 0 || npc.tickCount - lastPlan >= REPATH_INTERVAL) {   // 重新发寻路事件（找不到路时 repath 每刻都来，事件按间隔发）
-                lastPlan = npc.tickCount;
-                plan(npc);
-            }
-            Vec3 goal = target;
-            double distance = horizontal(npc);
-            if (distance > MAX_LEG) {
-                double f = MAX_LEG / distance;
-                double x = npc.getX() + (target.x - npc.getX()) * f;
-                double z = npc.getZ() + (target.z - npc.getZ()) * f;
-                BlockPos column = BlockPos.containing(x, npc.getY(), z);
-                double y = npc.level().isLoaded(column)
-                        ? npc.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column.getX(), column.getZ())
-                        : npc.getY();
-                goal = new Vec3(x, y, z);
-            }
-            npc.getNavigation().moveTo(goal.x, goal.y, goal.z, goal == target ? 0 : 2, SPEED);
-        }
-
-        private double horizontal(GdynNpc npc) {
-            double dx = target.x - npc.getX();
-            double dz = target.z - npc.getZ();
-            return Math.sqrt(dx * dx + dz * dz);
-        }
     }
 }

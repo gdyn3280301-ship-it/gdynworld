@@ -17,6 +17,9 @@ public abstract class ClientScript extends com.gaodynasty.gdynworld.api.script.P
     /** 屏幕上画东西（HUD），每帧一次。 */
     public void renderHud(net.minecraft.client.gui.GuiGraphics g, float partialTick) {}
 
+    /** 在某个渲染阶段画（世界坐标，见 {@link WorldDraw.Stage}）。只重写要用的；没重写的脚本不会被每个阶段调。 */
+    public void renderStage(WorldDraw.Stage stage, WorldDraw draw) {}
+
     /** 每客户端刻一次。 */
     public void tick() {}
 }

@@ -47,8 +47,16 @@ public final class Stock {
         };
     }
 
-    /** 放进去最多 {@code amount}，返回放进去了多少。 */
+    /** 放进去最多 {@code amount}，返回放进去了多少。真放了就通知调度（这座建筑的供需要重算）。 */
     public static long insert(ServerLevel level, BuildingInstance b, Res res, long amount, boolean simulate) {
+        long n = insert0(level, b, res, amount, simulate);
+        if (!simulate && n > 0) {
+            Logistics.touch(b);
+        }
+        return n;
+    }
+
+    private static long insert0(ServerLevel level, BuildingInstance b, Res res, long amount, boolean simulate) {
         if (amount <= 0) {
             return 0;
         }
@@ -93,6 +101,14 @@ public final class Stock {
 
     /** 取出最多 {@code amount}，返回取出了多少（物品要拿到手里用 {@link #takeItems}）。 */
     public static long extract(ServerLevel level, BuildingInstance b, Res res, long amount, boolean simulate) {
+        long n = extract0(level, b, res, amount, simulate);
+        if (!simulate && n > 0) {
+            Logistics.touch(b);
+        }
+        return n;
+    }
+
+    private static long extract0(ServerLevel level, BuildingInstance b, Res res, long amount, boolean simulate) {
         if (amount <= 0) {
             return 0;
         }

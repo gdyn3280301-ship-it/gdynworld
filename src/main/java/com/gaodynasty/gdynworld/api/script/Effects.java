@@ -2,7 +2,7 @@ package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
@@ -13,7 +13,7 @@ import org.jetbrains.annotations.Nullable;
  * <p>
  * {@code charge = true} 时照常检查冷却和消耗、成功才扣；{@code false} 时都不管（调度派的活不占玩家的技能冷却）。
  * <pre>{@code
- * NpcTask t = Effects.task(npc, "Smith.Forge", SkillTarget.none(npc.position()), false);
+ * Node t = Effects.task(npc, "Smith.Forge", SkillTarget.none(npc.position()), false);
  * if (t != null) npc.runConcurrent(t, Autonomy.WORK);          // 或者交给任务、排进队列
  * String why = Effects.cast(level, forge, "Forge.Smelt", SkillTarget.none(center), true);
  * }</pre>
@@ -24,7 +24,7 @@ public final class Effects {
 
     /** NPC 的效果包成任务（要走过去、要占身体部位的都在里面）。没有这个效果返回 null。 */
     @Nullable
-    public static NpcTask task(GdynNpc npc, String key, SkillTarget target, boolean charge) {
+    public static Node task(GdynNpc npc, String key, SkillTarget target, boolean charge) {
         return ScriptRuntime.effectTask(npc, key, target, charge);
     }
 

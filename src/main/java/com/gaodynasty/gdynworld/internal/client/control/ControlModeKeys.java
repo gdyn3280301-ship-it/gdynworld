@@ -70,6 +70,8 @@ public final class ControlModeKeys {
     public static final KeyMapping BUILDINGS = controlKey("building_list", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B);
     /** Chunk视图：地面上的领土网格，点击块以了解其细节。 */
     public static final KeyMapping CHUNK_VIEW = controlKey("chunk_view", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N);
+    /** 开关「建筑优先」：开着时选建筑按射线和建筑范围求交（方块没了也能点中），关着按点中的方块。 */
+    public static final KeyMapping BUILDING_FIRST = controlKey("building_first", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_CAPS_LOCK);
     /** 设置缓冲器下方的窗口重新设置到其最初位置和大小。 */
     public static final KeyMapping WINDOW_RESET = controlKey("reset_windows", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_HOME);
     /** 打开单个选定的 NPC的细节窗口 (设备 + 背包). */
@@ -230,6 +232,7 @@ public final class ControlModeKeys {
         event.register(STOP);
         event.register(DESTROY_MODIFIER);
         event.register(BUILD_MODIFIER);
+        event.register(BUILDING_FIRST);
         event.register(UNITS_WINDOW);
         event.register(WINDOW_COLLAPSE);
         event.register(WINDOW_RESET);

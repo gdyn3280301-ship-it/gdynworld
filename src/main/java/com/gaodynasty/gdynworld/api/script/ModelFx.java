@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * ModelFx.apply(npc, "server:my_fx", ModelFx.Mode.OVERLAY, 2.0, 0x34C759, 0.5);   // 自己写的模型着色器
  * }</pre>
  * <ul>
- *   <li>三种画法：{@link Mode#OVERLAY} 在原模型上叠一层（冻结、闪白、石化、着色）；{@link Mode#REPLACE} 用它代替皮肤（溶解、幽灵）；
+ *   <li>三种画法：{@link Mode#OVERLAY} 在原模型上叠一层（冻结、闪白、石化、着色）；{@link Mode#REPLACE} 用它代替皮肤（溶解、幽灵，
+ *       盔甲和手持物品照画；要连装备一起不画的传 {@code hideGear}，比如死亡溶解）；
  *       {@link Mode#OUTLINE} 把模型放大一点只画背面，露出一圈轮廓。</li>
  *   <li>着色器拿到：皮肤贴图 {@code Sampler0}、光照、法线、顶点颜色（{@code color}），{@code fx.x} = 进度（0~1，一直挂着的是 0），
  *       {@code fx.y} = 参数。每个 NPC 的进度和参数在顶点里，几百个 NPC 用同一种效果也是一次提交。</li>
@@ -51,7 +52,8 @@ public final class ModelFx {
     public enum Mode { OVERLAY, REPLACE, OUTLINE }
 
     /** 一个模型效果（同步给客户端的样子）。 */
-    public record Effect(long handle, ResourceLocation shader, Mode mode, int ticks, int color, float param, long start) {}
+    /** {@code hideGear}：期间不画盔甲和手持物品（死亡溶解这种整个人消失的）；替换皮肤本身不隐藏装备。 */
+    public record Effect(long handle, ResourceLocation shader, Mode mode, int ticks, int color, float param, long start, boolean hideGear) {}
 
     /** 一直挂着的（要给后来走近的玩家补发）：实体 UUID → 效果。 */
     private static final Map<UUID, List<Effect>> LOOPING = new HashMap<>();
@@ -72,7 +74,7 @@ public final class ModelFx {
 
     /** 溶解：一块块烧掉消失，边缘发 {@code color} 的光（替换皮肤，适合死亡演出、传送）。 */
     public static long dissolve(Entity e, double seconds, int color) {
-        return apply(e, "gdynworld:model_dissolve", Mode.REPLACE, seconds, color, 0);
+        return apply(e, "gdynworld:model_dissolve", Mode.REPLACE, seconds, color, 0, true);   // 整个人溶解：装备一起不画
     }
 
     /** 一直描边（精英、选中、目标标记）。 */
@@ -102,13 +104,18 @@ public final class ModelFx {
      * {@code param} 是着色器的 {@code fx.y}。返回句柄。
      */
     public static long apply(Entity e, String shader, Mode mode, double seconds, int color, double param) {
+        return apply(e, shader, mode, seconds, color, param, false);
+    }
+
+    /** 同上，{@code hideGear} 时期间也不画盔甲和手持物品（替换皮肤和隐藏装备是两件事，默认只换皮肤、装备照画）。 */
+    public static long apply(Entity e, String shader, Mode mode, double seconds, int color, double param, boolean hideGear) {
         if (!(e.level() instanceof ServerLevel level)) {
             return 0;
         }
         long handle = NEXT.getAndIncrement();
         int ticks = seconds <= 0 ? 0 : Math.max(1, (int) Math.round(seconds * 20));
         int argb = (color >>> 24) == 0 ? 0xFF000000 | color : color;
-        Effect fx = new Effect(handle, ResourceLocation.parse(shader), mode, ticks, argb, (float) param, level.getGameTime());
+        Effect fx = new Effect(handle, ResourceLocation.parse(shader), mode, ticks, argb, (float) param, level.getGameTime(), hideGear);
         if (ticks == 0) {
             LOOPING.computeIfAbsent(e.getUUID(), k -> new ArrayList<>()).add(fx);
         }
@@ -126,7 +133,7 @@ public final class ModelFx {
             }
         }
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(e,
-                new Payload(e.getId(), new Effect(handle, ResourceLocation.withDefaultNamespace("empty"), Mode.OVERLAY, 0, 0, 0, 0), true));
+                new Payload(e.getId(), new Effect(handle, ResourceLocation.withDefaultNamespace("empty"), Mode.OVERLAY, 0, 0, 0, 0, false), true));
     }
 
     @SubscribeEvent
@@ -159,12 +166,13 @@ public final class ModelFx {
                     buf.writeVarInt(p.fx.ticks());
                     buf.writeInt(p.fx.color());
                     buf.writeFloat(p.fx.param());
+                    buf.writeBoolean(p.fx.hideGear());
                 },
                 buf -> {
                     int entity = buf.readVarInt();
                     boolean remove = buf.readBoolean();
                     return new Payload(entity, new Effect(buf.readLong(), buf.readResourceLocation(), buf.readEnum(Mode.class), buf.readVarInt(),
-                            buf.readInt(), buf.readFloat(), 0), remove);
+                            buf.readInt(), buf.readFloat(), 0, buf.readBoolean()), remove);
                 });
 
         @Override

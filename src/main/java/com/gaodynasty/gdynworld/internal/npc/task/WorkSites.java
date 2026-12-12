@@ -27,7 +27,8 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
- * 一个维度的活跃工地 (挖掘和构建).网站是运行时间工作 (如NPC任务，不保存).完成或被遗弃的网站每一个tick被删除，列表被同步到维度中的玩家 (推翻) 所以他们的标志总是与实际网站匹配。
+ * 一个维度的活跃工地（挖掘和施工；运行时的，不存档）。列表<b>按通知</b>同步给这个维度的玩家：工地新建、结束、进度、
+ * 有人加入退出、施工队背包变了（材料清单）时标脏，最多每 10 刻发一次。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class WorkSites {
@@ -37,8 +38,6 @@ public final class WorkSites {
 
     private final ServerLevel level;
     private boolean dirty;
-    /** 上次同步时的工地（工地增减时也要同步）。 */
-    private java.util.Set<UUID> lastIds = java.util.Set.of();
 
     private WorkSites(ServerLevel level) {
         this.level = level;
@@ -49,60 +48,42 @@ public final class WorkSites {
     }
 
     /** 工地就是共享任务：登记到任务管理器（同一套加入、退出、双向索引）。 */
-    public <T extends Task & WorkSite> T add(T site) {
-        TaskManager.get(level).add(site);
+    public <T extends com.gaodynasty.gdynworld.internal.exec.Group & WorkSite> T add(T site) {
+        com.gaodynasty.gdynworld.internal.exec.Groups.get(level).add(site);
         dirty = true;
         return site;
     }
 
     @Nullable
     public WorkSite get(UUID id) {
-        return TaskManager.get(level).byId(id) instanceof WorkSite s ? s : null;
+        return com.gaodynasty.gdynworld.internal.exec.Groups.get(level).byId(id) instanceof WorkSite s ? s : null;
     }
 
     /** 还在的工地。 */
     public java.util.List<WorkSite> all() {
         java.util.List<WorkSite> out = new ArrayList<>();
-        for (Task t : TaskManager.get(level).query(Task.class, t -> t instanceof WorkSite)) {
+        for (com.gaodynasty.gdynworld.internal.exec.Group t : com.gaodynasty.gdynworld.internal.exec.Groups.get(level).query(com.gaodynasty.gdynworld.internal.exec.Group.class, t -> t instanceof WorkSite)) {
             out.add((WorkSite) t);
         }
         return out;
     }
 
-    void markDirty() {
+    /** 工地有变化（新建、结束、进度、成员、施工队背包）：下次同步时发。 */
+    public void markDirty() {
         dirty = true;
     }
 
-    /** 停止一个站点的每一个工人。然后站点消失。 */
+    /** 取消工地（显式命令）：分组结束，加入它的分支跟着结束。 */
     public void cancel(UUID id) {
         WorkSite site = get(id);
         if (site == null) {
             return;
         }
-        ((Task) site).cancel();
-        for (int workerId : new ArrayList<>(site.workerIds())) {
-            Entity entity = level.getEntity(workerId);
-            if (entity instanceof GdynNpc npc && npc.currentTask() != null && npc.currentTask().workSite() == site) {
-                npc.setTask(null);
-            }
-        }
+        ((com.gaodynasty.gdynworld.internal.exec.Group) site).cancel();   // 分组结束：各人执行器里属于它的分支下一刻以 ABORTED 结束
         dirty = true;
     }
 
     private void tick() {
-        if (level.getGameTime() % 10 != 0) {
-            return;
-        }
-        java.util.List<WorkSite> sites = all();
-        if (level.getGameTime() % 40 == 0 && sites.stream().anyMatch(s -> s instanceof BuildOrder)) {
-            dirty = true; // 建筑师背包的变更：清新材料列表
-        }
-        java.util.Set<UUID> ids = new java.util.HashSet<>();
-        sites.forEach(s -> ids.add(s.id()));
-        if (!ids.equals(lastIds)) {
-            lastIds = ids;
-            dirty = true;
-        }
         if (dirty && level.getGameTime() % 10 == 0) {
             dirty = false;
             PacketDistributor.sendToPlayersInDimension(level, payload());

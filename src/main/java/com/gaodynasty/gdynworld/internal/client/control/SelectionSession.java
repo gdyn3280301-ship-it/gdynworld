@@ -27,6 +27,8 @@ import java.util.UUID;
  *   <li>声明式规则（存活、敌我、血量、不重复）本地马上判断；带 {@code where} 的节点每选一个问服务端一次，回答带会话 ID 和步序，过期的丢掉。</li>
  *   <li>数量：到 max 自动进下一个节点；到了 min 可以按 Enter 提前确认。模式节点：←/→ 选，左键确认，然后走那个分支。</li>
  *   <li>全部选完才提交（{@link ScriptNet.SubmitPayload}），服务端再复核一遍；技能的冷却从真正生效时才开始。</li>
+ *   <li>行为树的询问（{@link #beginAsk}）走同一套：节点、瞄准、{@code where} 问服务端都一样，只是答案交回那个请求
+ *       （{@code ClientChoices.answer}），选项节点按服务端展开好的选项弹窗，语言键用 {@code ask.<询问 ID>.*}。</li>
  * </ul>
  */
 public final class SelectionSession {
@@ -41,6 +43,8 @@ public final class SelectionSession {
     private final double skillRange;
     private final Deque<Select> todo = new ArrayDeque<>();
     private final CompoundTag args = new CompoundTag();
+    /** 落点标记（选择树带来的）。 */
+    private com.gaodynasty.gdynworld.api.script.ReleaseMarkers markers = com.gaodynasty.gdynworld.api.script.ReleaseMarkers.none();
     @Nullable
     private Select node;
     private final List<Object> picked = new ArrayList<>();
@@ -50,6 +54,10 @@ public final class SelectionSession {
     private CompoundTag pending;
     @Nullable
     private Object pendingObject;
+    /** 询问的请求 ID（0 = 技能）。 */
+    private int askId;
+    private String askName = "";
+    private Component askTitle = Component.empty();
 
     private SelectionSession(String key, boolean buildings, int color, double skillRange) {
         this.id = nextId++;
@@ -73,15 +81,54 @@ public final class SelectionSession {
      * 全都填好了就直接提交，不进瞄准。
      */
     static void begin(String key, CompoundTag selection, boolean buildings, int color, double skillRange, CompoundTag prefill) {
+        cancel();   // 正在答一个询问：当取消
         SelectionSession s = new SelectionSession(key, buildings, color, skillRange);
         s.args.merge(prefill);
-        s.todo.addAll(SelectionSpec.load(selection).nodes());
+        SelectionSpec spec = SelectionSpec.load(selection);
+        s.markers = spec.markers();
+        s.todo.addAll(spec.nodes());
         current = s;
         s.next();
     }
 
     static void cancel() {
+        SelectionSession s = current;
         current = null;
+        if (s != null && s.askId != 0) {
+            com.gaodynasty.gdynworld.api.script.client.ClientChoices.reply(s.askId, -1);   // 询问：告诉服务端不答了
+        }
+    }
+
+    /** 开始答一个询问（{@code ClientChoices.select} 调）。 */
+    public static void beginAsk(com.gaodynasty.gdynworld.api.script.Choices.Request r) {
+        cancel();
+        SelectionSession s = new SelectionSession(com.gaodynasty.gdynworld.internal.script.Asks.KEY_PREFIX + r.id(), false, 0xFFFFD25A, 0);
+        s.askId = r.id();
+        s.askName = r.ask();
+        s.askTitle = r.title();
+        s.todo.addAll(r.tree().nodes());
+        current = s;
+        ControlToasts.local("gui.gdynworld.aim.choice_open");
+        s.next();
+    }
+
+    /** 询问结束了（答了、撤回了）：还在答它就停。 */
+    public static void askEnded(int id) {
+        if (current != null && current.askId == id) {
+            current = null;
+            ControlTargeting.cancel();
+        }
+    }
+
+    /** 正在答询问。 */
+    static boolean asking() {
+        return current != null && current.askId != 0;
+    }
+
+    /** 询问的模式名（不在答询问返回 null）。 */
+    @Nullable
+    static Component askModeName(String mode) {
+        return asking() ? Component.translatable("ask." + current.askName + ".mode." + mode) : null;
     }
 
     static boolean picksBlock() {
@@ -162,6 +209,71 @@ public final class SelectionSession {
         return true;
     }
 
+    /** 一个要画的落点：位置、半径、颜色。 */
+    record Marker(Vec3 pos, float radius, int color) {}
+
+    /** 这一帧要画的落点（按已经选好的参数，跟着的单位按插值位置）。不在选就是空的。 */
+    static List<Marker> markers(float partial) {
+        SelectionSession s = current;
+        if (s == null || s.markers.isEmpty()) {
+            return List.of();
+        }
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (level == null) {
+            return List.of();
+        }
+        List<Marker> out = new ArrayList<>();
+        for (var m : s.markers.marks()) {
+            if (!m.whenArg().isEmpty() && !m.whenValue().equals(s.modeOf(m.whenArg()))) {
+                continue;
+            }
+            int color = m.color() != 0 ? m.color() : (0xC8 << 24) | (s.color & 0xFFFFFF);
+            if (m.kind() == com.gaodynasty.gdynworld.api.script.ReleaseMarkers.Kind.CASTERS) {
+                for (var npc : ControlSelection.npcs()) {
+                    out.add(new Marker(npc.getPosition(partial), m.radius(), color));
+                }
+                continue;
+            }
+            List<Vec3> at = new ArrayList<>();
+            ListTag list = s.args.getList(m.arg(), net.minecraft.nbt.Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag t = list.getCompound(i);
+                switch (t.getString("t")) {
+                    case "e" -> {
+                        Entity e = level.getEntity(t.getInt("id"));
+                        if (e != null) {
+                            at.add(e.getPosition(partial));
+                        }
+                    }
+                    case "p" -> at.add(new Vec3(t.getDouble("x"), t.getDouble("y"), t.getDouble("z")));
+                    default -> {}
+                }
+            }
+            if (at.size() < Math.max(1, m.needs())) {
+                continue;
+            }
+            if (m.kind() == com.gaodynasty.gdynworld.api.script.ReleaseMarkers.Kind.AVERAGE) {
+                Vec3 sum = Vec3.ZERO;
+                for (Vec3 v : at) {
+                    sum = sum.add(v);
+                }
+                out.add(new Marker(sum.scale(1.0 / at.size()), m.radius(), color));
+            } else {
+                at.forEach(v -> out.add(new Marker(v, m.radius(), color)));
+            }
+        }
+        return out;
+    }
+
+    /** 模式节点选的值（还在选这个模式时是当前模式）。 */
+    private String modeOf(String arg) {
+        if (node != null && node.kind() == Select.Kind.MODE && node.id().equals(arg)) {
+            return ControlTargeting.currentMode();
+        }
+        ListTag list = args.getList(arg, net.minecraft.nbt.Tag.TAG_COMPOUND);
+        return list.isEmpty() ? "" : list.getCompound(0).getString("v");
+    }
+
     /** 服务端的判定。 */
     public static void onVerdict(int session, int step, String reason) {
         SelectionSession s = current;
@@ -234,6 +346,10 @@ public final class SelectionSession {
             submit();
             return;
         }
+        if (askId != 0 && node.kind() == Select.Kind.OPTION) {
+            option(node);
+            return;
+        }
         TargetType t = switch (node.kind()) {
             case UNITS -> TargetType.UNIT;
             case BUILDING -> TargetType.BUILDING;
@@ -258,7 +374,42 @@ public final class SelectionSession {
         return range == Double.POSITIVE_INFINITY ? skillRange : range;
     }
 
+    /** 询问里的选项节点：按服务端展开好的选项弹窗（不能选的灰掉）。 */
+    private void option(Select n) {
+        List<com.gaodynasty.gdynworld.api.script.Choices.Option> shown = new ArrayList<>();
+        for (Select.Option o : n.listed()) {
+            Component label = Component.translatable(o.name());
+            if (!o.detail().isEmpty()) {
+                label = label.copy().append(" ").append(Component.translatable(o.detail()));
+            }
+            var opt = com.gaodynasty.gdynworld.api.script.Choices.Option.of(label);
+            shown.add(o.reason().isEmpty() ? opt : opt.disabled());
+        }
+        Component title = askTitle.copy().append(" · ").append(Component.translatable("ask." + askName + "." + n.id()));
+        com.gaodynasty.gdynworld.api.script.client.ClientChoices.popupLocal(title, shown, i -> {
+            if (current != this) {
+                return;
+            }
+            if (i < 0 || i >= n.listed().size()) {
+                cancel();
+                ControlTargeting.cancel();
+                return;
+            }
+            CompoundTag t = new CompoundTag();
+            t.putString("t", "m");
+            t.putString("v", n.listed().get(i).id());
+            accept(t, n.listed().get(i).id());
+        });
+    }
+
     private void submit() {
+        if (askId != 0) {
+            current = null;
+            com.gaodynasty.gdynworld.api.script.client.ClientChoices.answer(askId,
+                    com.gaodynasty.gdynworld.api.script.client.ClientChoices.Answer.of(args));
+            ControlTargeting.cancel();
+            return;
+        }
         current = null;
         ControlCommands.sendOrder(new ScriptNet.SubmitPayload(key, npcIds(), buildingIds(), args));
         if (!ControlCommands.queued()) {
@@ -267,11 +418,11 @@ public final class SelectionSession {
     }
 
     private List<Integer> npcIds() {
-        return buildings ? List.of() : ControlSelection.ids();
+        return buildings || askId != 0 ? List.of() : ControlSelection.ids();
     }
 
     private List<UUID> buildingIds() {
-        return buildings ? ControlSelection.buildingViews().stream().map(ClientBuildings.View::id).toList() : List.of();
+        return buildings && askId == 0 ? ControlSelection.buildingViews().stream().map(ClientBuildings.View::id).toList() : List.of();
     }
 
     /** 声明式规则本地先判（服务端还会复核）。 */
@@ -302,6 +453,10 @@ public final class SelectionSession {
             return null;
         }
         String count = s.node.max() > 1 ? " (" + s.picked.size() + "/" + s.node.max() + ")" : "";
+        if (s.askId != 0) {
+            return s.askTitle.copy().append(" · ").append(Component.translatable("gui.gdynworld.select.node",
+                    Component.translatable("ask." + s.askName + "." + s.node.id()), count));
+        }
         return Component.translatable("gui.gdynworld.select.node", Component.translatable("select." + s.key + "." + s.node.id()), count);
     }
 }

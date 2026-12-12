@@ -1,0 +1,25 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:fireball",
+      "shape": "billboard",
+      "size": "radius",
+      "loop": true,
+      "follow": true,
+      "color": "color",
+      "params": [
+        4
+      ]
+    },
+    {
+      "shader": "gdynworld:heat_haze",
+      "shape": "billboard",
+      "size": "radius*1.6",
+      "loop": true,
+      "follow": true,
+      "params": [
+        4
+      ]
+    }
+  ]
+}

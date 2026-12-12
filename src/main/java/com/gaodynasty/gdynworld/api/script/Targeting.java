@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.ai.Fight;
+import com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import org.jetbrains.annotations.Nullable;
@@ -20,9 +21,10 @@ import java.util.List;
  *     }
  *     // keep 不改：已经锁定的照默认规则继续追
  * });
- * LivingEntity enemy = Targeting.find(npc);       // 按现在生效的策略找一个
+ * LivingEntity enemy = Targeting.find(npc);       // 按现在生效的策略找一个（当场查视线）
+ * Targeting.findAsync(npc, e -> { ... });          // 视线放到后台线程查，下一刻在主线程回调
  * }</pre>
- * 空闲主动寻敌本身是内置规则脚本 {@code core:BasicCombat} 登记的反应（{@link Reactions}），关掉它 NPC 就不会自己去找敌人，
+ * 空闲主动寻敌本身是内置规则脚本 {@code core:BasicCombat} 登记的 {@link #onSighted}（通知式，不轮询），关掉它 NPC 就不会自己去找敌人，
  * 手动下令攻击照常能用。攻击移动扫描敌人的频率由攻击移动任务自己控制，只问策略「找谁」「还追不追」。
  */
 public final class Targeting {
@@ -37,7 +39,15 @@ public final class Targeting {
 
         /** 能不能成为新目标（默认：敌对，看得见）。视线最贵，只对排在前面的候选查。 */
         default boolean candidate(GdynNpc npc, LivingEntity e) {
+            // 只打敌对阵营（NPC、玩家、原版和模组生物一样判断，见 Sides）；原版生物、中立阵营、同阵营都不主动打
             return Fight.isEnemy(npc, e);
+        }
+
+        /** 被打了还不还手（默认：不是自己人、不是盟友就还手，原版怪物打过来也还手）。 */
+        default boolean retaliate(GdynNpc npc, LivingEntity attacker) {
+            var r = com.gaodynasty.gdynworld.api.script.Sides.relation(npc, attacker);
+            return attacker.isAlive() && r != Relation.SELF && r != Relation.ALLY
+                    && !(attacker instanceof net.minecraft.world.entity.player.Player p && (p.isCreative() || p.isSpectator()));
         }
 
         /** 视线条件（默认要看得见；走原版 {@code Sensing}，同一刻同一对只算一次）。单独拆开，只对排在最前面的几个候选查。 */
@@ -55,6 +65,14 @@ public final class Targeting {
             double keep = range(npc) * 2;
             return current.isAlive() && !current.isRemoved() && current.distanceToSqr(npc) <= keep * keep;
         }
+
+        /**
+         * 闲着等敌人时，没有通知也要隔多久再找一次（刻；默认 0 = 只在有事时找）。候选条件会自己变、又不方便在变的时候
+         * 调 {@link Targeting#wake} 的策略（比如按时间、按天气）返回一个间隔。
+         */
+        default int recheck(GdynNpc npc) {
+            return 0;
+        }
     }
 
     /** 默认策略：范围内最近的、看得见的敌人；锁定的在两倍范围内一直追。 */
@@ -64,16 +82,18 @@ public final class Targeting {
 
     private static final List<Entry> POLICIES = new ArrayList<>();
 
-    /** 登记一个策略（同 ID 替换）；优先级最高的生效。 */
+    /** 登记一个策略（同 ID 替换）；优先级最高的生效。在等敌人的 NPC 都会按新策略重新找一次。 */
     public static synchronized void use(String id, int priority, Policy policy) {
         POLICIES.removeIf(e -> e.id.equals(id));
         POLICIES.add(new Entry(id, priority, policy));
         POLICIES.sort(Comparator.comparingInt(Entry::priority).reversed());
+        TargetWatch.wakeAll();
     }
 
     /** 撤掉一个策略。 */
     public static synchronized void remove(String id) {
         POLICIES.removeIf(e -> e.id.equals(id));
+        TargetWatch.wakeAll();
     }
 
     /** 现在生效的策略（没人登记就是默认的）。 */
@@ -81,15 +101,55 @@ public final class Targeting {
         return POLICIES.isEmpty() ? DEFAULT : POLICIES.get(0).policy;
     }
 
-    /** 按现在生效的策略找一个新目标（没有就是 null）。 */
+    // ---- 等敌人（通知式） ----
+
+    /**
+     * 闲着的 NPC 看到敌人时做什么（同 ID 替换；优先级和 {@link Autonomy} 同一把尺子，只有比手上的事急、不在听令、没有玩家命令时才问）。
+     * 不轮询：NPC 登记在射程覆盖的区块上，有活体进来、阵营变了、策略换了、它自己闲下来或换了区块时才找一次（见 {@link #wake}）。
+     * 返回 null 表示这次不管（一秒后再看一次）。
+     */
+    public static void onSighted(String id, int priority, java.util.function.BiFunction<GdynNpc, LivingEntity, com.gaodynasty.gdynworld.internal.npc.ai.Node> react) {
+        TargetWatch.add(id, priority, react);
+    }
+
+    public static void removeSighted(String id) {
+        TargetWatch.remove(id);
+    }
+
+    /**
+     * 任何生物（NPC、原版和模组的 Mob）锁定的目标变了时通知（同 ID 替换）：{@code (生物, 原来的, 新的)}，新的是 null 表示放弃了。
+     * 不轮询，挂在原版 {@code setTarget} 的事件上。比如「谁盯上玩家了」：{@code to instanceof ServerPlayer}。在规则脚本的
+     * {@code onAttach} 里登记、{@code onDetach} 里 {@link #removeTargetChanged} 撤掉。
+     */
+    public static void onTargetChanged(String id, com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.Listener listener) {
+        com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.add(id, listener);
+    }
+
+    public static void removeTargetChanged(String id) {
+        com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.remove(id);
+    }
+
+    /** 叫这个 NPC 重新找一次（脚本的候选条件变了时用，比如它身边的烟散了）。没在等敌人的不用管。 */
+    public static void wake(GdynNpc npc) {
+        TargetWatch.wake(npc);
+    }
+
+    /** 叫射程覆盖这一片的等敌人的 NPC 都重新找一次（比如一团烟散了：{@code wakeAround(level, 烟的位置, 烟的半径)}）。 */
+    public static void wakeAround(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 pos, double radius) {
+        TargetWatch.wakeAround(level, pos, radius);
+    }
+
+    // ---- 找 ----
+
+    /** 按现在生效的策略找一个新目标（当场查视线；没有就是 null）。 */
     @Nullable
     public static LivingEntity find(GdynNpc npc) {
         return find(npc, policy());
     }
 
     /**
-     * 按这个策略找：区块普查（{@link ChunkCensus}，附近的 NPC 共用同一份）里范围内的实体 → 候选资格 → 按 score 排 →
-     * 从前往后查视线，第一个看得见的就是。视线只查到找到为止，不对所有候选查。
+     * 按这个策略找：区块普查里范围内的实体 → 候选资格 → 按 score 排 → 从前往后查视线，第一个看得见的就是。
+     * 默认按距离排时由近到远一圈圈找，近处找到看得见的就不再往外扩。
      */
     @Nullable
     public static LivingEntity find(GdynNpc npc, Policy policy) {
@@ -97,10 +157,20 @@ public final class Targeting {
         if (range <= 0 || !(npc.level() instanceof net.minecraft.server.level.ServerLevel level)) {
             return null;
         }
-        List<LivingEntity> found = ChunkCensus.around(level, npc.position(), range, e -> e != npc && policy.candidate(npc, e));
-        if (found.isEmpty()) {
+        if (defaultScore(policy)) {
+            Rings rings = new Rings(level, npc, policy, range);
+            List<LivingEntity> ready = new ArrayList<>();
+            while (rings.next(ready)) {
+                for (LivingEntity e : ready) {
+                    if (policy.visible(npc, e)) {
+                        return e;
+                    }
+                }
+                ready.clear();
+            }
             return null;
         }
+        List<LivingEntity> found = ChunkCensus.around(level, npc.position(), range, e -> e != npc && policy.candidate(npc, e));
         found.sort(Comparator.comparingDouble(e -> policy.score(npc, e)));
         for (LivingEntity e : found) {
             if (policy.visible(npc, e)) {
@@ -108,6 +178,211 @@ public final class Targeting {
             }
         }
         return null;
+    }
+
+    /** 后台查视线时最多查前几个候选。 */
+    private static final int ASYNC_CANDIDATES = 8;
+    private static final java.util.Map<Class<?>, Boolean> DEFAULT_VISIBLE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<Class<?>, Boolean> DEFAULT_SCORE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 按现在生效的策略找，视线在后台线程查（见 {@link #findAsync(GdynNpc, Policy, java.util.function.Consumer)}）。 */
+    public static void findAsync(GdynNpc npc, java.util.function.Consumer<LivingEntity> done) {
+        findAsync(npc, policy(), done);
+    }
+
+    /**
+     * 和 {@link #find} 一样找，但最贵的一步（视线射线）放到后台：主线程按策略选出排在最前面的 {@value #ASYNC_CANDIDATES} 个候选
+     * （默认按距离时由近到远一圈圈找，够了就停），后台（或 GPU 批处理）按顺序查谁看得见，下一刻在主线程回调
+     * （找到的那个按策略再复核一次，没有就是 null；NPC 没了不回调）。策略重写了 {@code visible} 时当场按 {@link #find} 找、马上回调。
+     */
+    public static void findAsync(GdynNpc npc, Policy policy, java.util.function.Consumer<LivingEntity> done) {
+        search(npc, policy, (e, pending) -> done.accept(e));
+    }
+
+    /**
+     * 内核用：同 {@link #findAsync}，回调多一个 {@code pending}——没找到，但附近有候选只是这次不成立（看不见、刚好在射程外一点），
+     * 等敌人的 NPC 据此决定要不要过一会儿再看。
+     */
+    public static void search(GdynNpc npc, Policy policy, java.util.function.BiConsumer<LivingEntity, Boolean> done) {
+        if (!(npc.level() instanceof net.minecraft.server.level.ServerLevel level)) {
+            done.accept(null, false);
+            return;
+        }
+        if (!defaultVisible(policy)) {
+            LivingEntity e = find(npc, policy);
+            done.accept(e, e == null && anyNear(level, npc, policy));
+            return;
+        }
+        double range = policy.range(npc);
+        if (range <= 0) {
+            done.accept(null, false);
+            return;
+        }
+        List<LivingEntity> found;
+        boolean band;
+        if (defaultScore(policy)) {
+            Rings rings = new Rings(level, npc, policy, range);
+            found = new ArrayList<>();
+            while (found.size() < ASYNC_CANDIDATES && rings.next(found)) {
+                // 一圈圈往外，凑够前几个就停
+            }
+            band = rings.band;
+        } else {
+            found = ChunkCensus.around(level, npc.position(), range, e -> e != npc && policy.candidate(npc, e));
+            found.sort(Comparator.comparingDouble(e -> policy.score(npc, e)));
+            band = false;
+        }
+        net.minecraft.world.phys.Vec3 from = npc.getEyePosition();
+        List<LivingEntity> picked = new ArrayList<>(ASYNC_CANDIDATES);
+        List<net.minecraft.world.phys.Vec3> eyes = new ArrayList<>(ASYNC_CANDIDATES);
+        double minX = from.x, minY = from.y, minZ = from.z, maxX = from.x, maxY = from.y, maxZ = from.z;
+        for (LivingEntity e : found) {
+            if (picked.size() >= ASYNC_CANDIDATES) {
+                break;
+            }
+            net.minecraft.world.phys.Vec3 to = e.getEyePosition();
+            if (to.distanceToSqr(from) > 128 * 128) {
+                continue;   // 原版视线：超过 128 格当看不见
+            }
+            picked.add(e);
+            eyes.add(to);
+            minX = Math.min(minX, to.x); minY = Math.min(minY, to.y); minZ = Math.min(minZ, to.z);
+            maxX = Math.max(maxX, to.x); maxY = Math.max(maxY, to.y); maxZ = Math.max(maxZ, to.z);
+        }
+        boolean nearMiss = band || !found.isEmpty();
+        if (picked.isEmpty()) {
+            done.accept(null, nearMiss);
+            return;
+        }
+        BlockSnapshot snap = Async.snapshot(level, new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                (int) Math.floor(minX) - 1, (int) Math.floor(minY) - 1, (int) Math.floor(minZ) - 1,
+                (int) Math.floor(maxX) + 1, (int) Math.floor(maxY) + 1, (int) Math.floor(maxZ) + 1));
+        java.util.function.IntConsumer back = i -> {
+            LivingEntity e = i >= 0 ? picked.get(i) : null;
+            LivingEntity ok = e != null && e.isAlive() && !e.isRemoved() && policy.candidate(npc, e) ? e : null;
+            done.accept(ok, ok == null);
+        };
+        if (com.gaodynasty.gdynworld.internal.gpu.Gpu.active()) {
+            com.gaodynasty.gdynworld.internal.gpu.GpuSight.request(level, npc, from, eyes, snap, back);   // 这一刻所有 NPC 的射线攒成一批交给显卡
+            return;
+        }
+        Async.run(npc, () -> {
+            for (int i = 0; i < eyes.size(); i++) {
+                if (snap.clear(from, eyes.get(i))) {
+                    return i;
+                }
+            }
+            return -1;
+        }, back::accept);
+    }
+
+    /** 自定义视线的策略没找到时：射程（加一圈）里有没有候选（有就过一会儿再看）。 */
+    private static boolean anyNear(net.minecraft.server.level.ServerLevel level, GdynNpc npc, Policy policy) {
+        double r = policy.range(npc) + TargetWatch.BAND;
+        return !ChunkCensus.around(level, npc.position(), r, e -> e != npc && policy.candidate(npc, e)).isEmpty();
+    }
+
+    /**
+     * 由近到远按区块环（切比雪夫距离）取候选。每处理完一环，距离已经确定比下一环所有实体都近的候选按距离排好交出去；
+     * 射程外一圈（{@link TargetWatch#BAND}）里的候选只记一个标记，不交出去。
+     */
+    private static final class Rings {
+        final net.minecraft.server.level.ServerLevel level;
+        final GdynNpc npc;
+        final Policy policy;
+        final double range2, band2;
+        final int cx, cz, last;
+        final double px, py, pz;
+        int ring;
+        boolean band;
+        final List<LivingEntity> held = new ArrayList<>();
+
+        Rings(net.minecraft.server.level.ServerLevel level, GdynNpc npc, Policy policy, double range) {
+            this.level = level;
+            this.npc = npc;
+            this.policy = policy;
+            this.range2 = range * range;
+            double b = range + TargetWatch.BAND;
+            this.band2 = b * b;
+            this.px = npc.getX();
+            this.py = npc.getY();
+            this.pz = npc.getZ();
+            this.cx = npc.getBlockX() >> 4;
+            this.cz = npc.getBlockZ() >> 4;
+            this.last = (int) Math.ceil(b / 16.0) + 1;
+        }
+
+        /** 处理下一环，把可以确定顺序的候选（按距离）加到 {@code out}。没有更多环了返回 false。 */
+        boolean next(List<LivingEntity> out) {
+            if (ring > last) {
+                if (held.isEmpty()) {
+                    return false;
+                }
+                held.sort(Comparator.comparingDouble(e -> e.distanceToSqr(px, py, pz)));
+                out.addAll(held);
+                held.clear();
+                return true;
+            }
+            int r = ring++;
+            for (int x = cx - r; x <= cx + r; x++) {
+                for (int z = cz - r; z <= cz + r; z++) {
+                    if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) != r) {
+                        continue;
+                    }
+                    long chunk = net.minecraft.world.level.ChunkPos.asLong(x, z);
+                    if (!ChunkCensus.any(level, chunk)) {
+                        continue;
+                    }
+                    for (LivingEntity e : ChunkCensus.in(level, chunk)) {
+                        if (e == npc || !e.isAlive() || e.isRemoved()) {
+                            continue;
+                        }
+                        double d2 = e.distanceToSqr(px, py, pz);
+                        if (d2 > band2 || !policy.candidate(npc, e)) {
+                            continue;
+                        }
+                        if (d2 <= range2) {
+                            held.add(e);
+                        } else {
+                            band = true;
+                        }
+                    }
+                }
+            }
+            // 下一环里的实体离得至少有 r * 16 格（水平）：比这近的已经全部见过了，可以按距离交出去
+            double sure = r * 16.0;
+            double sure2 = sure * sure;
+            held.sort(Comparator.comparingDouble(e -> e.distanceToSqr(px, py, pz)));
+            int n = 0;
+            while (n < held.size() && held.get(n).distanceToSqr(px, py, pz) <= sure2) {   // 没见过的至少 r*16 格远（三维距离不小于水平距离）
+                n++;
+            }
+            if (n > 0) {
+                out.addAll(held.subList(0, n));
+                held.subList(0, n).clear();
+            }
+            return true;
+        }
+    }
+
+    /** 策略的视线规则是不是默认的（默认的可以在后台按快照查）。 */
+    private static boolean defaultVisible(Policy policy) {
+        return isDefault(DEFAULT_VISIBLE, policy, "visible");
+    }
+
+    /** 策略的排序是不是默认的（按距离：可以由近到远一圈圈找、找够就停）。 */
+    private static boolean defaultScore(Policy policy) {
+        return isDefault(DEFAULT_SCORE, policy, "score");
+    }
+
+    private static boolean isDefault(java.util.Map<Class<?>, Boolean> cache, Policy policy, String method) {
+        return cache.computeIfAbsent(policy.getClass(), c -> {
+            try {
+                return c.getMethod(method, GdynNpc.class, LivingEntity.class).getDeclaringClass() == Policy.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        });
     }
 
     /** 现在生效的策略里，这个目标还追不追。 */

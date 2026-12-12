@@ -8,6 +8,8 @@ import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Select;
 import com.gaodynasty.gdynworld.api.script.SelectionSpec;
 import com.gaodynasty.gdynworld.api.script.Skill;
+import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Work;
 import com.gaodynasty.gdynworld.api.script.SkillTarget;
 import com.gaodynasty.gdynworld.api.script.TargetType;
 import com.gaodynasty.gdynworld.api.script.client.ClientInputs;
@@ -21,8 +23,8 @@ import com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy;
 import com.gaodynasty.gdynworld.internal.npc.task.BuildOrder;
 import com.gaodynasty.gdynworld.internal.npc.task.DigOrder;
 import com.gaodynasty.gdynworld.internal.npc.task.PatrolTask;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
+import com.gaodynasty.gdynworld.internal.exec.Group;
+import com.gaodynasty.gdynworld.internal.exec.Groups;
 import com.gaodynasty.gdynworld.internal.npc.task.WorkSite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -56,6 +58,11 @@ import java.util.WeakHashMap;
 public class BasicCommands extends NpcScript {
     public static final String CLEAR = "lordera:clear", ATTACK_MOVE = "lordera:attack_move", SWIM = "lordera:swim";
 
+    @Override
+    public void processes(GdynNpc npc, com.gaodynasty.gdynworld.api.script.Processes out) {
+        out.add("core:build").out(com.gaodynasty.gdynworld.api.script.Res.CONSTRUCTION, 1).work("lordera:build");
+    }
+
     // ---- 头顶的短时图标：捡到东西闪一下 ----
 
     @com.gaodynasty.gdynworld.api.script.Before("pickUpItem")
@@ -67,7 +74,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 移动 ----
 
-    @Effect(button = false, body = {})
+    @Effect(button = false, tags = SkillTags.MOBILITY)
     public static class Move extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {
@@ -86,21 +93,16 @@ public class BasicCommands extends NpcScript {
             if (casters.player() != null && at.distanceTo(casters.player().position()) > NpcCommands.COMMAND_RANGE) {
                 return;
             }
-            // 移动技能只传修饰、组织任务：清路（1）、游泳（2）这些怎么走由规则脚本在寻路事件里定（core:BasicPathRules）
-            java.util.Set<String> mods = new java.util.HashSet<>(casters.command().modifiers());
-            if (mods.remove(ATTACK_MOVE)) {
-                // 攻击移动（0）：每批一个；移动分支继续带着其余修饰，清路和游泳照样能组合
-                casters.join(casters.create(TaskManager.attackMove(at, mods)), casters.all());
-                return;
-            }
+            // 移动技能只传修饰、组织分组：攻击移动（0）、清路（1）、游泳（2）都是规则脚本按修饰改移动子树（core:BasicMoveRules）
+            java.util.Set<String> mods = java.util.Set.copyOf(casters.command().modifiers());
             // 去同一点（同样的修饰）就加入那个移动任务、往外排阵位；近的人先加入、站里面
             List<GdynNpc> byDistance = new ArrayList<>(casters.all());
             byDistance.sort(Comparator.comparingDouble(npc -> npc.distanceToSqr(at)));
             Object identity = List.of(BlockPos.containing(at), PathPolicy.BRIDGE, java.util.Set.copyOf(mods));
-            Task task = casters.tasks(Task.class, t -> t.key.kind().equals(TaskManager.MOVE) && t.key.identity().equals(identity))
+            Group task = casters.groups(Group.class, t -> t.key.kind().equals(Groups.MOVE) && t.key.identity().equals(identity))
                     .stream().findFirst().orElse(null);
             if (task == null) {
-                task = casters.create(TaskManager.move(at, PathPolicy.BRIDGE, mods));
+                task = casters.create(Groups.move(at, PathPolicy.BRIDGE, mods));
             }
             casters.join(task, byDistance);
         }
@@ -108,7 +110,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 攻击 ----
 
-    @Effect(button = false, body = {})
+    @Effect(button = false, work = Work.COMBAT, tags = SkillTags.ATTACK)
     public static class Attack extends Skill<GdynNpc> {
         private static final double CLICK_SEARCH_RANGE = 10.0;
 
@@ -117,6 +119,7 @@ public class BasicCommands extends NpcScript {
             return SelectionSpec.root()
                     .then(Select.units("target").alive().optional(), Select.point("at").optional());
         }
+
 
         @Override
         public void cast(SkillTarget target) {
@@ -127,7 +130,7 @@ public class BasicCommands extends NpcScript {
             LivingEntity picked = target.entity();
             Vec3 at = target.args().point("at");
             LivingEntity victim = picked;
-            Task task = null;
+            Group task = null;
             if (victim == null && at != null) {
                 double range = CLICK_SEARCH_RANGE;
                 double nearestDistance = Double.POSITIVE_INFINITY;
@@ -143,7 +146,7 @@ public class BasicCommands extends NpcScript {
                         nearestDistance = distance;
                         victim = enemy;
                     }
-                    Task existing = attackTask(casters, enemy);
+                    Group existing = attackTask(casters, enemy);
                     if (existing != null) {
                         battleDistance = distance;
                         battleTarget = enemy;
@@ -172,15 +175,15 @@ public class BasicCommands extends NpcScript {
                 task = attackTask(casters, enemy);
             }
             if (task == null) {
-                task = casters.create(TaskManager.attack(enemy));   // 普通攻击任务建好时自己登记目标
+                task = casters.create(Groups.attack(enemy));   // 普通攻击任务建好时自己登记目标
             }
             casters.join(task, attackers);
         }
 
         /** 以这个敌人为目标的普通攻击任务（目标索引查，只读这个敌人自己的桶）。 */
-        private static Task attackTask(Casters<GdynNpc> casters, LivingEntity enemy) {
-            for (Task t : com.gaodynasty.gdynworld.api.script.Targets.tasks(enemy)) {
-                if (t.key.kind().equals(TaskManager.ATTACK)) {
+        private static Group attackTask(Casters<GdynNpc> casters, LivingEntity enemy) {
+            for (Group t : com.gaodynasty.gdynworld.api.script.Targets.groups(enemy)) {
+                if (t.key.kind().equals(Groups.ATTACK)) {
                     return t;
                 }
             }
@@ -190,7 +193,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 巡逻：在自己现在（排队时是队尾那一站）和点之间来回 ----
 
-    @Effect(button = false, body = {})
+    @Effect(button = false, work = Work.PATROL)
     public static class Patrol extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {
@@ -208,17 +211,17 @@ public class BasicCommands extends NpcScript {
             Map<java.util.UUID, List<Vec3>> routes = new HashMap<>();
             for (GdynNpc npc : casters.all()) {
                 var planned = npc.plannedTasks();
-                BlockPos last = queued && !planned.isEmpty() ? planned.get(planned.size() - 1).displayTarget() : null;
+                BlockPos last = queued && !planned.isEmpty() ? planned.get(planned.size() - 1).where() : null;
                 routes.put(npc.getUUID(), List.of(last != null ? Vec3.atBottomCenterOf(last) : npc.position(), at));
             }
-            casters.join(casters.create(TaskManager.simple("lordera:patrol", new Object(),
+            casters.join(casters.create(Groups.simple("lordera:patrol", new Object(),
                     npc -> new PatrolTask(routes.getOrDefault(npc.getUUID(), List.of(npc.position(), at))))), casters.all());
         }
     }
 
     // ---- 挖掘：两个方块坐标（单击时两个相同） ----
 
-    @Effect(button = false, body = {})
+    @Effect(button = false, work = Work.MINE, tags = SkillTags.UTILITY)
     public static class Dig extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {
@@ -243,15 +246,15 @@ public class BasicCommands extends NpcScript {
                 return;
             }
             // 同一区域再提交一次：复用那个工地
-            DigOrder same = casters.tasks(DigOrder.class, d -> box.equals(d.box())).stream().findFirst().orElse(null);
+            DigOrder same = casters.groups(DigOrder.class, d -> box.equals(d.box())).stream().findFirst().orElse(null);
             if (same != null) {
                 casters.join(same, casters.all());
                 return;
             }
             // 普通挖掘和附属提供的挖掘类工地共用占用表。
-            List<Task> sites = casters.tasks(Task.class, t -> t instanceof WorkSite site && site.kind() == WorkSite.Kind.DIG);
-            Map<BlockPos, Task> claimed = new HashMap<>();
-            for (Task task : sites) {
+            List<Group> sites = casters.groups(Group.class, t -> t instanceof WorkSite site && site.kind() == WorkSite.Kind.DIG);
+            Map<BlockPos, Group> claimed = new HashMap<>();
+            for (Group task : sites) {
                 for (BlockPos pos : ((WorkSite) task).remaining()) {
                     if (box.isInside(pos)) claimed.putIfAbsent(pos, task);
                 }
@@ -262,12 +265,12 @@ public class BasicCommands extends NpcScript {
                 return;
             }
             List<BlockPos> blocks = new ArrayList<>();
-            Map<Task, Integer> overlap = new java.util.LinkedHashMap<>();
+            Map<Group, Integer> overlap = new java.util.LinkedHashMap<>();
             for (BlockPos pos : BlockPos.betweenClosed(from, to)) {
                 if (!level.isLoaded(pos) || !DigOrder.breakable(level, pos)) {
                     continue;
                 }
-                Task owner = claimed.get(pos);
+                Group owner = claimed.get(pos);
                 if (owner != null) {
                     overlap.merge(owner, 1, Integer::sum);
                 } else {
@@ -275,7 +278,7 @@ public class BasicCommands extends NpcScript {
                 }
             }
             if (blocks.isEmpty()) {
-                Task most = overlap.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
+                Group most = overlap.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
                 if (most != null) {
                     casters.join(most, casters.all());
                 } else {
@@ -289,7 +292,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 快速建造：形状 + 两个点 + 高度 + 材料（不填就用这批人背包里最多的方块） ----
 
-    @Effect(button = false, body = {})
+    @Effect(button = false, work = Work.BUILD, tags = SkillTags.UTILITY)
     public static class QuickBuild extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {

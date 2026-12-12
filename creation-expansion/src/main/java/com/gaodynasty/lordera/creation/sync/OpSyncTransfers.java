@@ -1,0 +1,198 @@
+package com.gaodynasty.lordera.creation.sync;
+
+import com.gaodynasty.lordera.creation.CreationExpansion;
+import com.gaodynasty.lordera.creation.sync.OpSyncFiles.Key;
+import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushChange;
+import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushFragment;
+import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushReq;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+@EventBusSubscriber(modid = CreationExpansion.MOD_ID)
+final class OpSyncTransfers {
+    static final int MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
+    static final int MAX_UPLOAD_FILES = 128;
+    static final int MAX_PACKET_BYTES = 900 * 1024;
+    private static final int MAX_PARTS = 256;
+    private static final int MAX_ACTIVE = 4;
+    private static final long TIMEOUT = TimeUnit.SECONDS.toNanos(30);
+    // Each player may own one in-flight transfer, identified by its transfer UUID.
+    private static final HashMap<UUID, Incoming> ACTIVE = new HashMap<>();
+
+    private OpSyncTransfers() {}
+
+    static List<PushReq> split(int requestId, boolean force, List<PushChange> changes) {
+        List<List<PushFragment>> parts = new ArrayList<>();
+        List<PushFragment> part = new ArrayList<>();
+        int available = MAX_PACKET_BYTES - 64; // Frame header and entry count.
+        int totalBytes = 0;
+        if (changes.isEmpty() || changes.size() > MAX_UPLOAD_FILES) throw new IllegalArgumentException("Invalid upload file count");
+        for (PushChange change : changes) {
+            byte[] content = change.content();
+            int length = content == null ? -1 : content.length;
+            totalBytes += Math.max(0, length);
+            if (length > OpSyncFiles.MAX_FILE || totalBytes > MAX_UPLOAD_BYTES) throw new IllegalArgumentException("Upload is too large");
+            int overhead = 128 + change.key().path().length() * 3; // UTF-8 path, expected hash, offsets and lengths.
+            int offset = 0;
+            do {
+                int remaining = Math.max(0, length) - offset;
+                if (part.size() == OpSyncNetwork.MAX_ENTRIES || available < overhead + (remaining > 0 ? 1 : 0)) {
+                    parts.add(part);
+                    part = new ArrayList<>();
+                    available = MAX_PACKET_BYTES - 64;
+                }
+                int size = Math.min(remaining, available - overhead);
+                byte[] bytes = size == 0 ? new byte[0] : Arrays.copyOfRange(content, offset, offset + size);
+                part.add(new PushFragment(change.key(), change.expectedServerHash(), length, offset, bytes));
+                available -= overhead + size;
+                offset += size;
+            } while (offset < length);
+        }
+        parts.add(part);
+        UUID transfer = UUID.randomUUID();
+        List<PushReq> requests = new ArrayList<>(parts.size());
+        for (int i = 0; i < parts.size(); i++) {
+            requests.add(new PushReq(requestId, force, transfer, i, parts.size(), parts.get(i)));
+        }
+        return requests;
+    }
+
+    /**
+     * Returns null until all parts arrive. Network handlers call this only on the server thread after checking OP.
+     */
+    @Nullable
+    static List<PushChange> accept(UUID player, PushReq req, long now) {
+        int count = req.partCount();
+        int part = req.partIndex();
+        if (count < 1 || count > MAX_PARTS || part < 0 || part >= count || req.fragments().isEmpty()) {
+            throw new IllegalArgumentException("Invalid upload part");
+        }
+        Incoming upload = ACTIVE.get(player);
+        if (upload != null && now - upload.started >= TIMEOUT) {
+            ACTIVE.remove(player);
+            upload = null;
+        }
+        if (upload == null) {
+            if (part != 0 || ACTIVE.size() >= MAX_ACTIVE) throw new IllegalArgumentException("No available upload slot");
+            upload = new Incoming(req, now);
+            ACTIVE.put(player, upload);
+        } else if (!upload.transfer.equals(req.transferId())) {
+            throw new IllegalArgumentException("Another upload is in progress");
+        }
+
+        try {
+            if (upload.next != part || upload.count != count || upload.id != req.id() || upload.force != req.force()) {
+                throw new IllegalArgumentException("Inconsistent upload part");
+            }
+            for (PushFragment fragment : req.fragments()) upload.append(fragment);
+            upload.next++;
+            if (upload.next < count) return null;
+            if (upload.file != null) throw new IllegalArgumentException("Incomplete upload file");
+            ACTIVE.remove(player);
+            return upload.entries;
+        } catch (IllegalArgumentException e) {
+            ACTIVE.remove(player);
+            throw e;
+        }
+    }
+
+    private static final class Incoming {
+        final UUID transfer;
+        final int id;
+        final boolean force;
+        final int count;
+        final long started;
+        final List<PushChange> entries = new ArrayList<>();
+        final HashSet<Key> seen = new HashSet<>();
+        int next;
+        int bytes;
+        @Nullable PendingFile file;
+
+        Incoming(PushReq req, long now) {
+            transfer = req.transferId();
+            id = req.id();
+            force = req.force();
+            count = req.partCount();
+            started = now;
+        }
+
+        void append(PushFragment fragment) {
+            int length = fragment.fileLength();
+            int offset = fragment.offset();
+            int size = fragment.content().length;
+            if (length < -1 || length > OpSyncFiles.MAX_FILE || offset < 0
+                    || offset > Math.max(0, length) || size > Math.max(0, length) - offset
+                    || (length > 0 && size == 0)) {
+                throw new IllegalArgumentException("Invalid upload file range: " + fragment.key());
+            }
+            if (file == null) {
+                if (offset != 0 || !seen.add(fragment.key()) || seen.size() > MAX_UPLOAD_FILES
+                        || bytes + Math.max(0, length) > MAX_UPLOAD_BYTES) {
+                    throw new IllegalArgumentException("Duplicate file or upload limit exceeded: " + fragment.key());
+                }
+                if (length == -1) {
+                    entries.add(new PushChange(fragment.key(), fragment.expectedServerHash(), null));
+                    return;
+                }
+                bytes += length;
+                file = new PendingFile(fragment.key(), fragment.expectedServerHash(), new byte[length]);
+            }
+            if (offset != file.offset || length != file.content.length || !file.key.equals(fragment.key())
+                    || !Objects.equals(file.expectedHash, fragment.expectedServerHash())) {
+                throw new IllegalArgumentException("Inconsistent upload file: " + fragment.key());
+            }
+            System.arraycopy(fragment.content(), 0, file.content, offset, size);
+            file.offset += size;
+            if (file.offset == length) {
+                entries.add(new PushChange(file.key, file.expectedHash, file.content));
+                file = null;
+            }
+        }
+    }
+
+    private static final class PendingFile {
+        final Key key;
+        @Nullable final String expectedHash;
+        final byte[] content;
+        int offset;
+
+        PendingFile(Key key, @Nullable String expectedHash, byte[] content) {
+            this.key = key;
+            this.expectedHash = expectedHash;
+            this.content = content;
+        }
+    }
+
+    static void expire(long now) {
+        ACTIVE.values().removeIf(upload -> now - upload.started >= TIMEOUT);
+    }
+
+    @SubscribeEvent
+    static void onTick(ServerTickEvent.Post event) {
+        if (!ACTIVE.isEmpty()) expire(System.nanoTime());
+    }
+
+    @SubscribeEvent
+    static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        ACTIVE.remove(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    static void onStop(ServerStoppedEvent event) {
+        ACTIVE.clear();
+        OpSyncNetwork.clearManifestCache();
+    }
+}

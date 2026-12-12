@@ -11,14 +11,13 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /** 走到建筑物，搬进 (NPC然后作为数据居住在那里，见 {@link Housing}). */
-public class EnterBuildingTask implements NpcTask {
-    private static final int REPATH_INTERVAL = 20;
+public class EnterBuildingTask implements com.gaodynasty.gdynworld.internal.npc.ai.Node {
     private static final int GIVE_UP_TICKS = 20 * 60;
 
     private final UUID buildingId;
     @Nullable
     private BlockPos door;
-    private int repathIn;
+    private final com.gaodynasty.gdynworld.internal.npc.ai.Moves.Walker walker = new com.gaodynasty.gdynworld.internal.npc.ai.Moves.Walker(0);
     private int age;
 
     /** 要入住的职位（null：到时候哪个有空位住哪个）。 */
@@ -48,7 +47,11 @@ public class EnterBuildingTask implements NpcTask {
     }
 
     @Override
-    public boolean tick(GdynNpc npc) {
+    public Status tick(GdynNpc npc) {
+        return step(npc) ? Status.SUCCESS : Status.RUNNING;
+    }
+
+    private boolean step(GdynNpc npc) {
         if (!(npc.level() instanceof ServerLevel level) || ++age > GIVE_UP_TICKS) {
             npc.fail("fail.gdynworld.enter_no_path");
             return true;
@@ -79,21 +82,22 @@ public class EnterBuildingTask implements NpcTask {
         // 通过门，如果路被封锁了很长一段时间，
         if (atEntrance || (age > 20 * 20 && Housing.atDoor(npc, building))) {
             npc.getLookControl().setLookAt(building.bounds().getCenter().getCenter());
+            walker.stop(npc);
             Housing.enter(level, building, npc, r);
             return true;
         }
-        if (--repathIn <= 0 || npc.getNavigation().isDone()) {
-            repathIn = REPATH_INTERVAL;
-            npc.getNavigation().moveTo(door.getX() + 0.5, door.getY(), door.getZ() + 0.5, 1.0);
-        }
+        walker.toward(npc, net.minecraft.world.phys.Vec3.atBottomCenterOf(door));
         return false;
     }
 
     @Override
     public void stop(GdynNpc npc) {
-        if (!npc.isRemoved()) {
-            npc.getNavigation().stop();
-        }
+        walker.stop(npc);
+    }
+
+    @Override
+    public void resumed(GdynNpc npc) {
+        walker.resumed(npc);
     }
 
     @Override

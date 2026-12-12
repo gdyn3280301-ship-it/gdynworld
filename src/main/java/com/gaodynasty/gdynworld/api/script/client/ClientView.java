@@ -131,6 +131,11 @@ public final class ClientView {
         return java.util.List.copyOf(ALERTS);
     }
 
+    /** 「建筑优先」开着没有（选建筑按射线和范围，而不是按点中的方块），工具栏指示用。 */
+    public static boolean buildingFirst() {
+        return com.gaodynasty.gdynworld.internal.client.control.ControlPick.buildingFirst();
+    }
+
     /** 世界坐标投到屏幕（GUI 坐标）；在镜头后面是 null。画头顶图标、告警箭头用。 */
     @Nullable
     public static double[] toScreen(net.minecraft.world.phys.Vec3 world) {

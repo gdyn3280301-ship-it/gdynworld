@@ -33,6 +33,9 @@ public abstract class Param<T> {
     /** 这个脚本类的槽位表（引擎解析脚本类时接上）。 */
     @Nullable
     Slots slots;
+    boolean definitionOwned;
+
+    public final boolean definitionOwned() { return definitionOwned; }
 
     Param(String id) {
         this.id = id;

@@ -6,9 +6,14 @@ run/
 /run/*
 !/run/gdynworld/
 /run/gdynworld/*
-!/run/gdynworld/scripts/
+!/run/gdynworld/server_scripts/
 !/run/gdynworld/client_scripts/
 !/run/gdynworld/shaders/
+!/run/gdynworld/assets/
+/run/gdynworld/assets/*
+!/run/gdynworld/assets/sounds/
+/run/gdynworld/assets/sounds/*
+!/run/gdynworld/assets/sounds/slot_demo_chime.ogg
 .idea/
 *.iml
 out/

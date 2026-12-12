@@ -37,6 +37,28 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
     /** 自定义资源的库存（Res.custom，比如研究点），存档。 */
     private final java.util.Map<String, Long> custom = new java.util.HashMap<>();
 
+    /** NPC 所有者（私宅这类；和阵营归属 {@link #owner} 分开）。改用 {@code api.script.Properties}，它维护反向索引。 */
+    @Nullable
+    UUID propertyOwner;
+    /** 所有者死了：东西原样留着，等附属处理（继承、充公、变无主）。 */
+    boolean estate;
+    /** 别的 NPC 寄放在这里、仍算他们自己的东西：NPC UUID → 资源 → 数量（{@code Holdings.store}）。 */
+    final java.util.Map<UUID, java.util.Map<String, Long>> deposits = new java.util.HashMap<>();
+
+    @Nullable
+    public UUID propertyOwner() {
+        return propertyOwner;
+    }
+
+    public boolean estate() {
+        return estate;
+    }
+
+    /** 只读：谁寄放了什么。 */
+    public java.util.Map<UUID, java.util.Map<String, Long>> deposits() {
+        return java.util.Collections.unmodifiableMap(deposits);
+    }
+
     /** 挂在这座建筑上的脚本（带持久 ID、参数、状态）。 */
     private final com.gaodynasty.gdynworld.internal.script.AttachmentList attachments = new com.gaodynasty.gdynworld.internal.script.AttachmentList();
 
@@ -92,6 +114,43 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
     /** 它所在的维度( 由其管理器设置); null 在此之前。 */
     @org.jetbrains.annotations.Nullable
     transient net.minecraft.server.level.ServerLevel level;
+
+    /** 建筑自己的执行器：只有脚本给它下了树才建（{@link #exec()}），普通建筑没有、不花时间。 */
+    @org.jetbrains.annotations.Nullable
+    private transient com.gaodynasty.gdynworld.internal.exec.Executor<BuildingInstance> exec;
+
+    /** 建筑的执行器（第一次要时建，由 {@code BuildingManager} 每刻推进，有活才推进）。 */
+    public com.gaodynasty.gdynworld.internal.exec.Executor<BuildingInstance> exec() {
+        if (exec == null) {
+            BuildingInstance self = this;
+            exec = new com.gaodynasty.gdynworld.internal.exec.Executor<>(new com.gaodynasty.gdynworld.internal.exec.Executor.Host<>() {
+                @Override
+                public BuildingInstance actor() {
+                    return self;
+                }
+
+                @Override
+                public long whole() {
+                    return -1L;   // 建筑的「部位」是脚本自己定的工位位：全部
+                }
+
+                @Override
+                public com.gaodynasty.gdynworld.internal.exec.SharedResources shared() {
+                    return self.level != null ? com.gaodynasty.gdynworld.internal.exec.SharedResources.get(self.level) : null;
+                }
+            });
+        }
+        if (level != null) {
+            BuildingManager.get(level).running(this);
+        }
+        return exec;
+    }
+
+    /** 有执行器（建过）就是它，没有是 null（不会新建）。 */
+    @org.jetbrains.annotations.Nullable
+    public com.gaodynasty.gdynworld.internal.exec.Executor<BuildingInstance> execIfAny() {
+        return exec;
+    }
 
     /** 它所在的维度（还没加入管理器时是 null）。 */
     @org.jetbrains.annotations.Nullable
@@ -234,12 +293,22 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
         this.bounds = bounds;
     }
 
-    /** 单独指定的阵营（OP 改阵营），null 表示跟随主人。 */
+    /** 单独指定的阵营（OP 改阵营），factionOverrideSet=false 表示跟随主人；true 且 null 表示显式无阵营。 */
+    private boolean factionOverrideSet;
     @org.jetbrains.annotations.Nullable
     private net.minecraft.world.item.DyeColor factionOverride;
 
+    public boolean hasFactionOverride() {
+        return factionOverrideSet;
+    }
+
     public void setFactionOverride(@org.jetbrains.annotations.Nullable net.minecraft.world.item.DyeColor color) {
-        this.factionOverride = color;
+        setFactionOverride(color != null, color);
+    }
+
+    public void setFactionOverride(boolean set, @org.jetbrains.annotations.Nullable net.minecraft.world.item.DyeColor color) {
+        this.factionOverrideSet = set;
+        this.factionOverride = set ? color : null;
     }
 
     @org.jetbrains.annotations.Nullable
@@ -250,22 +319,22 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
     /** 所属阵营：单独指定的，否则主人的；都没有就是 null。 */
     @org.jetbrains.annotations.Nullable
     public net.minecraft.world.item.DyeColor faction(com.gaodynasty.gdynworld.internal.faction.Factions factions) {
-        return factionOverride != null ? factionOverride : factions.of(owner);
+        return factionOverrideSet ? factionOverride : factions.of(owner);
     }
 
     /** 归属键（领地、仓库归属用）："f:颜色"，没阵营是 "p:主人"；无主且没指定阵营是 null。 */
     @org.jetbrains.annotations.Nullable
     public String ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions factions) {
-        if (factionOverride != null) {
-            return "f:" + factionOverride.getName();
+        if (factionOverrideSet) {
+            return factionOverride != null ? "f:" + factionOverride.getName() : (owner != null ? "p:" + owner : null);
         }
         return owner != null ? factions.ownerKey(owner) : null;
     }
 
     CompoundTag save(net.minecraft.core.HolderLookup.Provider registries) {
         CompoundTag tag = new CompoundTag();
-        if (factionOverride != null) {
-            tag.putString("Faction", factionOverride.getName());
+        if (factionOverrideSet) {
+            tag.putString("Faction", factionOverride != null ? factionOverride.getName() : "none");
         }
         tag.putUUID("Id", id);
         tag.putString("Type", typeId.toString());
@@ -294,6 +363,19 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
             tag.putString("PendingUpgrade", pendingUpgrade);
         }
         tag.put("Scripts", attachments.save());
+        if (propertyOwner != null) {
+            tag.putUUID("PropertyOwner", propertyOwner);
+            tag.putBoolean("Estate", estate);
+        }
+        if (!deposits.isEmpty()) {
+            CompoundTag dep = new CompoundTag();
+            deposits.forEach((who, m) -> {
+                CompoundTag t = new CompoundTag();
+                m.forEach(t::putLong);
+                dep.put(who.toString(), t);
+            });
+            tag.put("Deposits", dep);
+        }
         return tag;
     }
 
@@ -321,13 +403,28 @@ public final class BuildingInstance implements com.gaodynasty.gdynworld.internal
             building.residents.add(list.getCompound(i));
         }
         if (tag.contains("Faction")) {
-            building.factionOverride = net.minecraft.world.item.DyeColor.byName(tag.getString("Faction"), null);
+            String fn = tag.getString("Faction");
+            building.factionOverrideSet = true;
+            building.factionOverride = "none".equals(fn) ? null : net.minecraft.world.item.DyeColor.byName(fn, null);
         }
         CompoundTag customTag = tag.getCompound("Custom");
         for (String k : customTag.getAllKeys()) {
             building.custom.put(k, customTag.getLong(k));
         }
         building.attachments.load(tag.getCompound("Scripts"));
+        if (tag.hasUUID("PropertyOwner")) {
+            building.propertyOwner = tag.getUUID("PropertyOwner");
+            building.estate = tag.getBoolean("Estate");
+        }
+        CompoundTag dep = tag.getCompound("Deposits");
+        for (String k : dep.getAllKeys()) {
+            CompoundTag t = dep.getCompound(k);
+            java.util.Map<String, Long> m = new java.util.HashMap<>();
+            for (String r : t.getAllKeys()) {
+                m.put(r, t.getLong(r));
+            }
+            building.deposits.put(UUID.fromString(k), m);
+        }
         return building;
     }
 }

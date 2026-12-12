@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 脚本语言文件为 {@code scripts/lang/<locale>.json}，格式与资源包相同。服务端读取并发送给玩家。客户端优先查脚本语言文件，再回退到普通游戏语言。
+ * 脚本语言文件为 {@code gdynworld/server_scripts/lang/<locale>.json}，格式与资源包相同。服务端读取并发送给玩家。客户端优先查脚本语言文件，再回退到普通游戏语言。
  */
 public final class ScriptLang {
     private static final Logger LOGGER = LogUtils.getLogger();

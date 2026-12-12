@@ -1,14 +1,15 @@
 package core;
 
-import com.gaodynasty.gdynworld.api.script.AreaTask;
 import com.gaodynasty.gdynworld.api.script.ChunkArea;
+import com.gaodynasty.gdynworld.api.script.ChunkCensus;
 import com.gaodynasty.gdynworld.api.script.ChunkScript;
+import com.gaodynasty.gdynworld.api.script.Coordinator;
 import com.gaodynasty.gdynworld.api.script.Script;
+import com.gaodynasty.gdynworld.api.script.Targeting;
 import com.gaodynasty.gdynworld.api.script.Targets;
+import com.gaodynasty.gdynworld.internal.exec.Group;
+import com.gaodynasty.gdynworld.internal.exec.Groups;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.ai.Fight;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -27,22 +28,24 @@ import java.util.Set;
  * <ul>
  *   <li>区块被叫醒（NPC 受伤、锁定新目标）时看有没有交战。这个区块还没被战斗管着：附近（周围一圈区块）有战斗就并进去，
  *       挨着两场就合并；都没有就以这个区块为中心开一场（3×3 区块）。</li>
- *   <li>战斗（{@link Battle}，一个上层任务）每秒决策一次：区块跟着双方扩张；按血量从低到高集火，每个目标限制围攻人数；
- *       连续 3 秒没交战就结束（派出去的攻击任务一起收掉）。</li>
- *   <li>派的活是自主的（优先级 7：比空闲寻敌急，比被打还手、玩家命令都不急），听令的 NPC 不管。</li>
+ *   <li>战斗（{@link Battle}）是一个上层执行者（{@link Coordinator}），每秒决策一次：区块跟着双方扩张；按血量从低到高集火，
+ *       每个目标限制围攻人数；连续 3 秒没交战就结束（派出去的单子撤掉，授权交还给主调度器）。</li>
+ *   <li>谁是敌人按当前寻敌策略（{@link Targeting#policy()} 的 {@code candidate}）：寻敌脚本限制了目标（比如只打 NPC），战斗也照着办。</li>
+ *   <li>派的单子是自主的（优先级 7：比空闲寻敌急，比被打还手、玩家命令都不急），听令的 NPC 不派。派单前先拿授权：
+ *       在战斗里的人，主调度器不会派他去搬砖。</li>
  * </ul>
  * 关掉这个脚本就没有统一指挥，各打各的（空闲寻敌、被打还手照常）。战斗附属可以换成自己的指挥规则。
  */
 @Script(defaultOn = true)
 public class BasicBattle extends ChunkScript {
     public static final String KIND = "core:battle";
-    /** 派活的优先级（和 Autonomy 同一把尺子）。 */
+    /** 派单的优先级（和 Autonomy 同一把尺子）。 */
     static final int PRIORITY = 7;
 
     @Override
     public void onWake(ChunkArea chunk) {
         ServerLevel level = chunk.level();
-        if (AreaTask.covering(level, Battle.class, chunk.chunk()) != null || !engaged(chunk)) {
+        if (Coordinator.covering(level, Battle.class, chunk.chunk()) != null || !engaged(chunk)) {
             return;   // 已经有战斗管着，或者没打起来
         }
         // 附近有战斗：并进去（挨着两场就合并）
@@ -50,7 +53,7 @@ public class BasicBattle extends ChunkScript {
         ChunkPos p = chunk.pos();
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                Battle b = AreaTask.covering(level, Battle.class, ChunkPos.asLong(p.x + dx, p.z + dz));
+                Battle b = Coordinator.covering(level, Battle.class, ChunkPos.asLong(p.x + dx, p.z + dz));
                 if (b == null || b == joined) {
                     continue;
                 }
@@ -63,21 +66,21 @@ public class BasicBattle extends ChunkScript {
             }
         }
         if (joined == null) {
-            Set<Long> around = new LinkedHashSet<>();
+            Battle b = Coordinator.start(level, new Battle(level));
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    around.add(ChunkPos.asLong(p.x + dx, p.z + dz));
+                    b.addChunk(ChunkPos.asLong(p.x + dx, p.z + dz));
                 }
             }
-            TaskManager.get(level).create(l -> new Battle(l, around));
         }
     }
 
     /** 这个区块里有人在打：锁定了敌人，或者 3 秒内被打过。 */
     private static boolean engaged(ChunkArea chunk) {
+        Targeting.Policy policy = Targeting.policy();
         for (GdynNpc npc : chunk.npcs()) {
             Entity locked = Targets.lockedBy(npc);
-            if (locked instanceof LivingEntity e && Fight.isEnemy(npc, e)) {
+            if (locked instanceof LivingEntity e && policy.candidate(npc, e)) {
                 return true;
             }
             if (npc.getLastHurtByMob() != null && npc.tickCount - npc.getLastHurtByMobTimestamp() < 60) {
@@ -87,16 +90,17 @@ public class BasicBattle extends ChunkScript {
         return false;
     }
 
-    /** 一场战斗：管着一组区块。 */
-    public static class Battle extends AreaTask {
+    /** 一场战斗：管着一组区块的上层执行者。 */
+    public static class Battle extends Coordinator {
         private int quiet;
 
-        Battle(ServerLevel level, Set<Long> chunks) {
-            super(level, KIND, chunks);
+        Battle(ServerLevel level) {
+            super(level, KIND);
         }
 
         @Override
         protected void decide() {
+            Targeting.Policy policy = Targeting.policy();
             List<LivingEntity> living = living();
             List<GdynNpc> fighters = new ArrayList<>();
             for (LivingEntity e : living) {
@@ -104,16 +108,14 @@ public class BasicBattle extends ChunkScript {
                     fighters.add(npc);
                 }
             }
-            // 每个人的敌人（只看战斗区块里的）
+            // 每个人的敌人：自己寻敌范围（至少 24 格，换目标就在这么远里挑）里、按寻敌策略的候选规则。
+            // 按区块普查只看附近，不是每人对整场战斗的所有活体各问一遍（大混战里是人数的平方）；
+            // 范围外的敌人走近了就进来，跑出战斗区块的会被 follow 扩进来
             Map<GdynNpc, List<LivingEntity>> enemiesOf = new HashMap<>();
             boolean any = false;
             for (GdynNpc npc : fighters) {
-                List<LivingEntity> es = new ArrayList<>();
-                for (LivingEntity e : living) {
-                    if (e != npc && Fight.isEnemy(npc, e)) {
-                        es.add(e);
-                    }
-                }
+                List<LivingEntity> es = ChunkCensus.around(level(), npc.position(), Math.max(24, policy.range(npc)),
+                        e -> e != npc && policy.candidate(npc, e));
                 if (!es.isEmpty()) {
                     any = true;
                     enemiesOf.put(npc, es);
@@ -124,7 +126,7 @@ public class BasicBattle extends ChunkScript {
                 end();   // 连续 3 秒没交战：收兵
                 return;
             }
-            follow(fighters, enemiesOf);
+            follow(enemiesOf);
             // 按阵营分开算集火（同一方的人共享「每个目标打的人数」）
             Map<String, List<GdynNpc>> sides = new HashMap<>();
             for (GdynNpc npc : enemiesOf.keySet()) {
@@ -136,7 +138,7 @@ public class BasicBattle extends ChunkScript {
         }
 
         /** 战斗区块跟着双方走：有人跑到外面的区块，就把那个区块加进来（碰到别的战斗就合并）。 */
-        private void follow(List<GdynNpc> fighters, Map<GdynNpc, List<LivingEntity>> enemiesOf) {
+        private void follow(Map<GdynNpc, List<LivingEntity>> enemiesOf) {
             Set<Long> wanted = new LinkedHashSet<>();
             for (var e : enemiesOf.entrySet()) {
                 wanted.add(ChunkPos.asLong(e.getKey().blockPosition()));
@@ -146,7 +148,7 @@ public class BasicBattle extends ChunkScript {
             }
             for (long c : wanted) {
                 if (!covers(c)) {
-                    Battle other = AreaTask.covering(level(), Battle.class, c);
+                    Battle other = Coordinator.covering(level(), Battle.class, c);
                     if (other != null && other != this) {
                         absorb(other);
                     } else {
@@ -173,9 +175,10 @@ public class BasicBattle extends ChunkScript {
                 }
                 count.put(e, n);
             }
+            Groups groups = Groups.get(level());
             for (GdynNpc npc : team) {
                 if (npc.taskPriority() > PRIORITY) {
-                    continue;   // 正在执行优先级更高的任务
+                    continue;   // 正在做更急的事（玩家命令、被打还手）
                 }
                 // 现在打的还没超员就接着打
                 Entity locked = Targets.lockedBy(npc);
@@ -187,14 +190,13 @@ public class BasicBattle extends ChunkScript {
                     if (count.get(e) >= cap || e.distanceToSqr(npc) > 24 * 24) {
                         continue;
                     }
-                    Task task = childOf(TaskManager.ATTACK, e.getUUID());
-                    if (task == null) {
-                        task = Targets.tasks(e).stream().filter(t -> t.key.kind().equals(TaskManager.ATTACK)).findFirst().orElse(null);
-                        if (task == null) {   // 已经有人在打它（比如玩家下的命令）就直接加入，不收养：战斗结束时别把玩家的命令也收掉
-                            task = child(TaskManager.attack(e));
-                        }
+                    // 已经有人在打它（比如玩家下的命令）就加入那个分组；没有就新建。分组只是归类，战斗结束时撤的是自己派的单子，
+                    // 玩家的命令不受影响
+                    Group g = Targets.groups(e).stream().filter(t -> t.key.kind().equals(Groups.ATTACK)).findFirst().orElse(null);
+                    if (g == null) {
+                        g = groups.create(Groups.attack(e));
                     }
-                    if (assign(npc, task, PRIORITY)) {
+                    if (assign(npc, g, PRIORITY)) {
                         if (locked instanceof LivingEntity old && count.containsKey(old)) {
                             count.merge(old, -1, Integer::sum);
                         }
@@ -204,6 +206,5 @@ public class BasicBattle extends ChunkScript {
                 }
             }
         }
-
     }
 }

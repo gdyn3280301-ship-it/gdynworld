@@ -13,7 +13,7 @@ import java.util.UUID;
  * <p>
  * 同一个 ID 重复注册（比如脚本重载）返回原来那一列，数据不丢；类型不一样会报错。
  */
-public abstract sealed class Column permits Column.Floats, Column.Ints, Column.Bools, Column.Refs {
+public abstract sealed class Column permits Column.Floats, Column.Ints, Column.Bools, Column.Strings, Column.Refs {
     public final String id;
     public final ColumnSpec spec;
     /** 列的下标（引擎用，客户端同步时也用它）。 */
@@ -136,6 +136,28 @@ public abstract sealed class Column permits Column.Floats, Column.Ints, Column.B
         @Override public Tag save(int row) { return net.minecraft.nbt.ByteTag.valueOf(data[row]); }
         @Override public void load(int row, Tag tag) { if (tag instanceof net.minecraft.nbt.NumericTag n) data[row] = n.getAsByte() != 0; }
         @Override public float syncValue(int row) { return data[row] ? 1 : 0; }
+    }
+
+    /** 字符串列（ID 这类：职业、派系里的身份）。存档，不同步数值（客户端要看走视图数据）。 */
+    public static final class Strings extends Column {
+        private String[] data = new String[0];
+        private final String def;
+
+        public Strings(String id, ColumnSpec spec, String def) {
+            super(id, spec);
+            this.def = def;
+        }
+
+        public String get(int row) { return data[row]; }
+        public void set(int row, String v) { if (!data[row].equals(v)) { data[row] = v; changed(row); } }
+        public String get(GdynNpc npc) { return data[NpcTable.row(npc)]; }
+        public void set(GdynNpc npc, String v) { set(NpcTable.row(npc), v); }
+
+        @Override public void grow(int capacity) { String[] n = java.util.Arrays.copyOf(data, capacity); java.util.Arrays.fill(n, data.length, capacity, def); data = n; }
+        @Override public void reset(int row) { data[row] = def; }
+        @Override public Tag save(int row) { return net.minecraft.nbt.StringTag.valueOf(data[row]); }
+        @Override public void load(int row, Tag tag) { if (tag instanceof net.minecraft.nbt.StringTag s) data[row] = s.getAsString(); }
+        @Override public float syncValue(int row) { return 0; }
     }
 
     /** 对象列（不存档、不同步；比如缓存、运行时状态）。 */

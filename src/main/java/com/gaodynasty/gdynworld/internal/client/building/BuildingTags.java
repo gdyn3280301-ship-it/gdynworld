@@ -50,18 +50,18 @@ public final class BuildingTags {
     }
 
     /** 建筑阵营三角（尖朝下、带一圈描边），尖在 (x, y)。按浮点坐标平移，镜头动时每帧平滑跟着走。 */
+    /** 阵营三角：小一号（和 NPC 的阵营点同屏时差不多大），描边只是半透明的一圈细线，不抢建筑本身。 */
     private static void farTriangle(GuiGraphics g, float x, float y, int color) {
         g.pose().pushPose();
         g.pose().translate(x, y, 0.0F);
-        final int rows = 6;
-        for (int r = 0; r <= rows; r++) {   // 描边：比填色大一圈
-            int half = r + 1;
-            g.fill(-half, -r - 1, half + 1, -r, UiTheme.OUTLINE);
-        }
-        g.fill(-rows - 2, -rows - 2, rows + 3, -rows - 1, UiTheme.OUTLINE);
-        for (int r = 0; r < rows; r++) {   // 填色：第 r 行（从尖往上）半宽 r
+        final int rows = 4;
+        final int edge = 0x80000000 | (UiTheme.OUTLINE & 0xFFFFFF);
+        for (int r = 0; r < rows; r++) {   // 第 r 行（从尖往上）：两端各一格描边，中间填色
+            g.fill(-r - 1, -r - 1, -r, -r, edge);
+            g.fill(r + 1, -r - 1, r + 2, -r, edge);
             g.fill(-r, -r - 1, r + 1, -r, color);
         }
+        g.fill(-rows, -rows - 1, rows + 1, -rows, edge);   // 顶边
         g.pose().popPose();
     }
 

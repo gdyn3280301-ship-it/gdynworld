@@ -135,7 +135,7 @@ public final class NpcLibrary {
         CompoundTag all = new CompoundTag();
         npc.saveWithoutId(all);
         CompoundTag out = new CompoundTag();
-        for (String key : new String[] {"Backpack", "ArmorItems", "HandItems", "body_armor_item", "attributes"}) {
+        for (String key : new String[] {"Backpack", "ArmorItems", "HandItems", "body_armor_item", "attributes", "CustomName"}) {
             if (all.contains(key)) {
                 out.put(key, all.get(key).copy());
             }
@@ -154,24 +154,33 @@ public final class NpcLibrary {
         }
         scripts.put("List", kept);
         out.put("Scripts", scripts);
+        CompoundTag data = all.getCompound(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.SAVE_KEY);
+        if (data.contains(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.TAGS_KEY)) {   // 标签跟着复制
+            CompoundTag d = new CompoundTag();
+            d.put(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.TAGS_KEY, data.get(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.TAGS_KEY).copy());
+            out.put(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.SAVE_KEY, d);
+        }
         out.putInt("LibraryVersion", 1);
         return out;
     }
 
     /** 按记录放一个新 NPC：主人是这个 OP，生命值满。 */
     static GdynNpc spawn(ServerPlayer player, CompoundTag data, Vec3 at) {
-        ServerLevel level = player.serverLevel();
-        GdynNpc npc = GdynEntities.NPC.get().create(level);
-        if (npc == null) {
+        return com.gaodynasty.gdynworld.api.script.NpcSpawn.at(player.serverLevel(), at)
+                .reason(com.gaodynasty.gdynworld.api.script.SpawnReason.LIBRARY)
+                .record(data).owner(player.getUUID()).yaw(player.getYRot() + 180.0F).spawn();
+    }
+
+    /** 供脚本刷怪蛋按复制库记录生成，沿用复制库的名称处理和 NPC 生成入口。 */
+    @org.jetbrains.annotations.Nullable
+    public static GdynNpc spawnFromRecord(ServerPlayer player, String category, String name, Vec3 at) {
+        try {
+            CompoundTag data = NbtIo.readCompressed(file(player.server, category, name), NbtAccounter.create(2 * 1024 * 1024));
+            return spawn(player, data, at);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("Could not spawn NPC library record {}/{}", category, name, e);
             return null;
         }
-        npc.load(data.copy());
-        npc.setUUID(UUID.randomUUID());
-        npc.moveTo(at.x, at.y, at.z, player.getYRot() + 180.0F, 0.0F);
-        npc.setOwner(player.getUUID());
-        npc.setHealth(npc.getMaxHealth());
-        level.addFreshEntity(npc);
-        return npc;
     }
 
     // ---- 网络 ----

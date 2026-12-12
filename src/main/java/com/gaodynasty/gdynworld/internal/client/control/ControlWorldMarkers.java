@@ -116,7 +116,9 @@ public final class ControlWorldMarkers {
         VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
         Matrix4f m = poseStack.last().pose();
 
-        for (var p : ControlSelection.players()) {
+        var others = new java.util.ArrayList<net.minecraft.world.entity.LivingEntity>(ControlSelection.players());
+        others.addAll(ControlSelection.mobs());   // 玩家和原版生物：同样的方框
+        for (var p : others) {
             float x = (float) (Mth.lerp(partialTick, p.xo, p.getX()) - cam.x);
             float y = (float) (Mth.lerp(partialTick, p.yo, p.getY()) - cam.y) + LIFT;
             float z = (float) (Mth.lerp(partialTick, p.zo, p.getZ()) - cam.z);
@@ -186,6 +188,19 @@ public final class ControlWorldMarkers {
                 dashedLine(vc, m, cx + (float) Math.cos(a0) * r, cy, cz + (float) Math.sin(a0) * r,
                         cx + (float) Math.cos(a1) * r, cy, cz + (float) Math.sin(a1) * r, ringColor);
             }
+        }
+
+        // 技能落点（选择树的 ReleaseMarkers）：每帧按选好的参数算，跟着单位走
+        for (SelectionSession.Marker mk : SelectionSession.markers(partialTick)) {
+            float mx = (float) (mk.pos().x - cam.x), my = (float) (mk.pos().y - cam.y) + LIFT, mz = (float) (mk.pos().z - cam.z);
+            float r = mk.radius();
+            int segments = Mth.clamp((int) (r * 8), 16, 128);
+            for (int i = 0; i < segments; i++) {
+                double a0 = Math.PI * 2 * i / segments, a1 = Math.PI * 2 * (i + 1) / segments;
+                dashedLine(vc, m, mx + (float) Math.cos(a0) * r, my, mz + (float) Math.sin(a0) * r,
+                        mx + (float) Math.cos(a1) * r, my, mz + (float) Math.sin(a1) * r, mk.color());
+            }
+            mark(vc, m, mx, my, mz, 0.25F, mk.color(), com.gaodynasty.gdynworld.api.script.client.ClientInputs.MarkerShape.CIRCLE);
         }
 
         long now = Util.getMillis();

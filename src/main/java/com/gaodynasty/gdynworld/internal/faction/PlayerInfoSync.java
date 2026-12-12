@@ -48,8 +48,6 @@ public final class PlayerInfoSync {
         }
     }
 
-    private static List<Entry> lastSent = List.of();
-    private static List<String> lastRelations = List.of();
     /** 客户端收到的阵营关系（「a|b」→ 关系）。 */
     private static volatile Map<String, com.gaodynasty.gdynworld.api.script.Relation> clientRelations = Map.of();
     /** 客户端收到的。 */
@@ -57,15 +55,34 @@ public final class PlayerInfoSync {
 
     private PlayerInfoSync() {}
 
+    /** 要重发（有人进出、OP 权限变了）；阵营数据改了看 {@code Factions.version}。不每刻比对。 */
+    private static boolean dirty = true;
+    private static int seenFactions = Integer.MIN_VALUE;
+
     @SubscribeEvent
     static void onLogin(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) {
-        lastSent = List.of(); // 下一次检查时全部重发
+        dirty = true;
+    }
+
+    @SubscribeEvent
+    static void onLogout(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        dirty = true;
+    }
+
+    @SubscribeEvent
+    static void onPermissions(net.neoforged.neoforge.event.entity.player.PermissionsChangedEvent event) {
+        dirty = true;   // 事件在改之前发；下一刻发的时候已经改好了
     }
 
     @SubscribeEvent
     static void onServerTick(ServerTickEvent.Post event) {
+        int v = Factions.version();
+        if (!dirty && v == seenFactions) {
+            return;
+        }
+        dirty = false;
+        seenFactions = v;
         MinecraftServer server = event.getServer();
-        // 每刻都对一下（玩家不多，很便宜），有变化马上发：头顶的阵营、OP 显示实时跟着变。
         Factions factions = Factions.get(server);
         List<Entry> now = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
@@ -73,13 +90,9 @@ public final class PlayerInfoSync {
             now.add(new Entry(p.getUUID(), (byte) (c != null ? c.getId() : -1), p.hasPermissions(2)));
         }
         List<String> rel = new ArrayList<>();
-        factions.relations().forEach((k, v) -> rel.add(k + "=" + v.name()));
+        factions.relations().forEach((k, v2) -> rel.add(k + "=" + v2.name()));
         java.util.Collections.sort(rel);
-        if (!now.equals(lastSent) || !rel.equals(lastRelations) || server.getTickCount() % 400 == 0) { // 偶尔重发一次，照顾刚进来的玩家
-            lastSent = now;
-            lastRelations = rel;
-            PacketDistributor.sendToAllPlayers(new Payload(now, rel));
-        }
+        PacketDistributor.sendToAllPlayers(new Payload(now, rel));
     }
 
     public static void onClient(Payload payload, IPayloadContext context) {

@@ -149,7 +149,7 @@ final class CommandPanel implements ControlWindow {
                     return new SkillGroup(skill.key(), skill.passive() && !skill.manual(), group.totalCount(),
                             group.readyCount(), skill.usable(), skill.cooldownLeft(), skill.cooldownTotal(),
                             skill.reason(), skill.costs(), skill.targetType(), skill.range(), skill.color(),
-                            building, skill.modes(), skill.reticle(), skill.selection(), skill.timedCooldown());
+                            building, skill.modes(), skill.reticle(), skill.selection(), skill.timedCooldown(), skill.tags());
                 }).toList();
     }
 
@@ -261,6 +261,20 @@ final class CommandPanel implements ControlWindow {
     }
 
     /** NPC 图像位于线索下，或 -1. */
+    /** 指着左栏里的建筑格或住户头像：那座建筑（I 优先打开它）。 */
+    @org.jetbrains.annotations.Nullable
+    java.util.UUID hoveredBuilding(double mx, double my) {
+        if (!window.isOpen() || !inside(leftWell, mx, my)) {
+            return null;
+        }
+        for (BHit hit : buildingHits) {
+            if (hit.contains(mx, my)) {
+                return hit.building;
+            }
+        }
+        return null;
+    }
+
     int hoveredNpcId(double mx, double my) {
         if (!window.isOpen()) {
             return -1;
@@ -297,11 +311,11 @@ final class CommandPanel implements ControlWindow {
         if (inside(leftWell, mx, my) && params.mouseClicked(mx, my, button)) {
             return true;
         }
-        if (button == 0 && inside(leftWell, mx, my)) {
+        if ((button == 0 || button == 1) && inside(leftWell, mx, my)) {
             for (BHit hit : buildingHits) {
-                if (hit.contains(mx, my)) {
+                if (hit.contains(mx, my) && (button == 0 || hit.resident >= 0)) {
                     if (hit.resident >= 0) {
-                        ControlCommands.leave(hit.building, hit.resident);
+                        ControlCommands.leave(hit.building, hit.resident, button == 1);   // 右键：换职位
                     } else {
                         ControlSelection.selectBuilding(hit.building);
                     }
@@ -499,7 +513,7 @@ final class CommandPanel implements ControlWindow {
     private record SkillGroup(String key, boolean passive, int total, int usable, boolean canCast, int cooldownLeft, int cooldownTotal,
                               String reason, String costs, com.gaodynasty.gdynworld.api.script.TargetType target, double range,
                               int color, boolean byBuildings, List<String> modes, String reticle,
-                              net.minecraft.nbt.CompoundTag selection, boolean timedCooldown) {}
+                              net.minecraft.nbt.CompoundTag selection, boolean timedCooldown, List<String> tags) {}
 
     private record SkillTile(int x, int y, SkillGroup group) {
         boolean contains(double mx, double my) {
@@ -553,6 +567,16 @@ final class CommandPanel implements ControlWindow {
             }
             lines.add(Component.translatable(s.passive() ? "gui.gdynworld.skill.passive" : "gui.gdynworld.skill.active")
                     .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+            if (!s.tags().isEmpty()) {   // 语义标签：攻击 · 远程
+                net.minecraft.network.chat.MutableComponent tags = Component.empty();
+                for (int i = 0; i < s.tags().size(); i++) {
+                    if (i > 0) {
+                        tags.append(" · ");
+                    }
+                    tags.append(com.gaodynasty.gdynworld.api.script.SkillTags.name(s.tags().get(i)));
+                }
+                lines.add(tags.withStyle(net.minecraft.ChatFormatting.DARK_AQUA));
+            }
             for (String part : s.costs().isEmpty() ? new String[0] : s.costs().split(";")) {   // 消耗：列的显示名 + 数量
                 String[] kv = part.split("=");
                 var d = com.gaodynasty.gdynworld.internal.npc.data.NpcDataSync.def(kv[0]);

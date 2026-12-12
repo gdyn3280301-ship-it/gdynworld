@@ -14,7 +14,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.util.Arrays;
 
-/** {@code /gdyn faction} (展示), {@code /gdyn faction <colour>} (加入), {@code /gdyn faction leave}. */
+/** {@code /lordera faction} (展示), {@code /lordera faction <colour>} (加入), {@code /lordera faction leave}. */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class FactionCommands {
     private FactionCommands() {}
@@ -27,7 +27,7 @@ public final class FactionCommands {
 
     @SubscribeEvent
     static void onRegister(RegisterCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("gdyn").then(Commands.literal("faction")
+        event.getDispatcher().register(Commands.literal("lordera").then(Commands.literal("faction")
                 .executes(ctx -> {
                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                     DyeColor c = Factions.get(player.server).of(player.getUUID());
@@ -43,7 +43,7 @@ public final class FactionCommands {
                     player.sendSystemMessage(Component.translatable("message.gdynworld.faction_left"));
                     return 1;
                 }))
-                // 阵营之间的关系（OP）：/gdyn faction relation red blue ally|neutral|hostile
+                // 阵营之间的关系（OP）：/lordera faction relation red blue ally|neutral|hostile
                 .then(Commands.literal("relation").requires(s -> s.hasPermission(2))
                         .then(Commands.argument("a", StringArgumentType.word()).suggests(FactionCommands::colours)
                                 .then(Commands.argument("b", StringArgumentType.word()).suggests(FactionCommands::colours)

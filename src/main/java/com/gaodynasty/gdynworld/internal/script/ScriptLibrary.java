@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * 所有脚本的源码和编译产物。
  * <ul>
  *   <li>来源：本体内置（{@code core}）、附属模组内置（模组 ID）、服务器外置（{@code server}）。内置脚本以源码放在模组的
- *       {@code lordera_scripts/} 下，外置放在 {@code <游戏目录>/gdynworld/scripts}。</li>
+ *       {@code lordera_scripts/} 下，外置放在 {@code <游戏目录>/gdynworld/server_scripts}。</li>
  *   <li>脚本 ID：{@code 来源:相对路径}（不带 .java），比如 {@code core:Builder}、{@code server:custom/BackpackTnt}。</li>
  *   <li>增量：只重编哈希变了的、引用了它们的（按类名粗查，宁多勿漏）。没变的直接用上次的字节码。</li>
  *   <li>编译失败的脚本保留上一份能用的字节码，只报错。</li>
@@ -34,6 +34,7 @@ final class ScriptLibrary {
     private static final Logger LOGGER = LogUtils.getLogger();
     static final String CORE = "core";
     static final String SERVER = "server";
+    static final String REMOTE_CLIENT = "remote-client";
     private static final String RESOURCE_DIR = "lordera_scripts";
 
     /** 一个脚本源文件和它上次编译成功的结果。 */
@@ -94,7 +95,15 @@ final class ScriptLibrary {
 
     /** 重新扫描所有来源，增量编译，返回这次重编了哪些脚本。 */
     Set<String> reload(Path serverRoot, ClassLoader parent) {
+        return reload(serverRoot, parent, Map.of());
+    }
+
+    Set<String> reload(Path serverRoot, ClassLoader parent, Map<String, String> remote) {
         Map<String, Found> found = scan(serverRoot);
+        remote.forEach((file, text) -> {
+            String id = REMOTE_CLIENT + ":" + file.substring(0, file.length() - 5);
+            found.put(id, new Found(id, REMOTE_CLIENT, REMOTE_CLIENT + "/" + file, text));
+        });
         Set<String> dirty = new HashSet<>();
         // 删掉的：记下类名，引用了它们的脚本要重编（报出找不到类的错）
         Set<String> changedNames = new HashSet<>();

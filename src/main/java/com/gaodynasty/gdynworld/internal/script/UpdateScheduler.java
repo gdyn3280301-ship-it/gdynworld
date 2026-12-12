@@ -89,30 +89,45 @@ final class UpdateScheduler {
                         if (def.elem() == ScriptType.UpdateDef.Elem.DATA_ONLY) {
                             continue; // 只对住户的，实体不跑
                         }
+                        Vec3 pos = host.owner instanceof GdynNpc npc ? npc.position()
+                                : host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk ? chunk.center()
+                                : host.owner instanceof net.minecraft.world.entity.LivingEntity living ? living.position()
+                                : Vec3.atCenterOf(((BuildingInstance) host.owner).bounds().getCenter());
+                        boolean region = def.annotation().region() > 0;
+                        if (!dueAt(level, now, def, region ? def.id().hashCode() : ownerHash(host), pos)) {
+                            continue;   // 没到点：什么都不建（大军团每刻大多数在这里就走了）
+                        }
                         Object element = element(host, def);
                         if (element == null) {
                             continue;
                         }
-                        Vec3 pos = host.owner instanceof GdynNpc npc ? npc.position()
-                                : host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk ? chunk.center()
-                                : host.owner instanceof net.minecraft.server.level.ServerPlayer player ? player.position()
-                                : Vec3.atCenterOf(((BuildingInstance) host.owner).bounds().getCenter());
                         String broken = System.identityHashCode(a) + "/" + def.id();
                         if (BROKEN.contains(broken)) {
                             continue;
                         }
-                        if (def.annotation().region() > 0) {
-                            if (dueAt(level, now, def, def.id().hashCode(), pos)) {
-                                grouped.computeIfAbsent(def, d -> new LinkedHashMap<>())
-                                        .computeIfAbsent(region(pos, def.annotation().region()), r -> new ArrayList<>())
-                                        .add(new Member(a.script(), element, pos, broken));
-                            }
-                        } else if (dueAt(level, now, def, ownerHash(host), pos)) {
+                        if (region) {
+                            grouped.computeIfAbsent(def, d -> new LinkedHashMap<>())
+                                    .computeIfAbsent(region(pos, def.annotation().region()), r -> new ArrayList<>())
+                                    .add(new Member(a.script(), element, pos, broken));
+                        } else {
                             run(level, def, new Member(a.script(), element, pos, broken), null);
                         }
                     }
                 }
             }
+        }
+        if (now % 1200 == 0 && level.dimension() == net.minecraft.world.level.Level.OVERWORLD && !RESIDENT_SCRIPTS.isEmpty()) {
+            Set<String> alive = new HashSet<>();   // 每分钟清掉已经离屋、死掉的住户的脚本对象（表是全局的：看所有维度的建筑）
+            for (ServerLevel l : level.getServer().getAllLevels()) {
+                for (BuildingInstance b : BuildingManager.get(l).all()) {
+                    for (CompoundTag resident : b.residents()) {
+                        if (resident.hasUUID("UUID")) {
+                            alive.add(resident.getUUID("UUID").toString());
+                        }
+                    }
+                }
+            }
+            RESIDENT_SCRIPTS.keySet().removeIf(k -> !alive.contains(k.substring(0, k.indexOf('/'))));
         }
         // 住在建筑里的（数据状态）：只在这个脚本到点的那一刻扫一遍。
         for (ScriptType type : types.values()) {
@@ -161,9 +176,7 @@ final class UpdateScheduler {
         grouped.forEach((def, regions) -> regions.forEach((regionKey, members) -> {
             List<Object> elements = new ArrayList<>();
             for (Member m : members) {
-                if (passesWhen(def, m)) {
-                    elements.add(m.element());
-                }
+                elements.add(m.element());
             }
             if (!elements.isEmpty()) {
                 Member lead = members.get(0);   // 第一个就是这一片的负责人；deltaTime 按维度 + 区域 + 回调记，换负责人也接着算
@@ -230,19 +243,19 @@ final class UpdateScheduler {
         }
         int mult = lod == com.gaodynasty.gdynworld.api.script.Lod.MEDIUM ? com.gaodynasty.gdynworld.internal.config.GdynServerConfig.lodMediumMultiplier()
                 : com.gaodynasty.gdynworld.internal.config.GdynServerConfig.lodHighMultiplier();
-        long interval = (long) Math.max(1, def.annotation().interval()) * Math.max(1, mult);
+        long interval = (long) Math.max(1, def.interval()) * Math.max(1, mult);
         return Math.floorMod(now + phase, interval) == 0;
     }
 
     private static boolean due(long now, ScriptType.UpdateDef def, int phase) {
-        int interval = Math.max(1, def.annotation().interval());
+        int interval = Math.max(1, def.interval());
         return Math.floorMod(now + phase, interval) == 0;
     }
 
     private static int ownerHash(ScriptHost host) {
         return host.owner instanceof GdynNpc npc ? npc.getUUID().hashCode()
                 : host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk ? Long.hashCode(chunk.chunk())
-                : host.owner instanceof net.minecraft.server.level.ServerPlayer player ? player.getUUID().hashCode()
+                : host.owner instanceof net.minecraft.world.entity.LivingEntity living ? living.getUUID().hashCode()
                 : ((BuildingInstance) host.owner).id().hashCode();
     }
 
@@ -261,8 +274,8 @@ final class UpdateScheduler {
         if (host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk) {
             return chunk;
         }
-        if (host.owner instanceof net.minecraft.server.level.ServerPlayer player) {
-            return player;
+        if (host.owner instanceof net.minecraft.world.entity.LivingEntity living) {
+            return living;   // 玩家、原版和模组生物
         }
         BuildingInstance b = (BuildingInstance) host.owner;
         if (def.annotation().whileWorking() && (!b.functional() || b.demolishing())) {
@@ -271,23 +284,9 @@ final class UpdateScheduler {
         return b;
     }
 
-    private static boolean passesWhen(ScriptType.UpdateDef def, Member m) {
-        if (def.when() == null) {
-            return true;
-        }
-        try {
-            return (boolean) def.when().invoke(m.script(), m.element());
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     private static void run(ServerLevel level, ScriptType.UpdateDef def, Member m, @org.jetbrains.annotations.Nullable List<Object> group) {
         double near = def.annotation().nearPlayers();
         if (near > 0 && !level.hasNearbyAlivePlayer(m.pos().x, m.pos().y, m.pos().z, near)) {
-            return;
-        }
-        if (group == null && !passesWhen(def, m)) {
             return;
         }
         try {
@@ -296,7 +295,7 @@ final class UpdateScheduler {
                 // deltaTime 按对象或区域记录，两次执行之间的游戏刻。
                 long now = level.getGameTime();
                 Long last = LAST_RUN.put(m.clockKey(), now);
-                int delta = last != null ? (int) Math.min(Integer.MAX_VALUE, now - last) : Math.max(1, def.annotation().interval());
+                int delta = last != null ? (int) Math.min(Integer.MAX_VALUE, now - last) : Math.max(1, def.interval());
                 def.method().invoke(m.script(), arg, delta);
             } else {
                 def.method().invoke(m.script(), arg);

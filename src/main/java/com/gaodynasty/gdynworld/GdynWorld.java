@@ -18,11 +18,19 @@ public final class GdynWorld {
     public static final String MOD_ID = "gdynworld";
 
     public GdynWorld(IEventBus modBus, ModContainer container) {
+        com.gaodynasty.gdynworld.internal.script.VanillaHooks.init();   // 原版生物、玩家的回调编号先登记
+        com.gaodynasty.gdynworld.api.script.Professions.init();         // 职业列在读档前登记
         GdynAttributes.REGISTER.register(modBus);
-        com.gaodynasty.gdynworld.internal.registry.GdynBlocks.REGISTER.register(modBus);
-        com.gaodynasty.gdynworld.internal.registry.GdynBlockEntities.REGISTER.register(modBus);
+        com.gaodynasty.gdynworld.internal.slot.effect.EffectSlots.REGISTER.register(modBus);
+        com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.register(modBus);
+        com.gaodynasty.gdynworld.internal.script.DataEdits.LOOT_MODIFIERS.register(modBus);
+        com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.BLOCKS.register(modBus);
+        com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.registerSpecialItems();
+        com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.ITEMS.register(modBus);
+        com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.BLOCK_ENTITIES.register(modBus);
         GdynDataComponents.REGISTER.register(modBus);
         GdynEntities.REGISTER.register(modBus);
+        com.gaodynasty.gdynworld.internal.registry.GdynParticles.REGISTER.register(modBus);
         GdynItems.REGISTER.register(modBus);
         GdynMenus.REGISTER.register(modBus);
         GdynCreativeTabs.REGISTER.register(modBus);

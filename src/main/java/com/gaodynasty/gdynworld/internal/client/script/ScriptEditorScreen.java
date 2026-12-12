@@ -35,9 +35,9 @@ public class ScriptEditorScreen extends Screen {
     private final boolean building;
     /** NPC / 建筑的编辑器按「是不是建筑脚本」筛；世界脚本、区块脚本的列表服务端已经按种类筛好了。 */
     private final boolean byKind;
-    private final List<String> enabled;
+    private final List<ScriptNet.EditorRow> enabled;
     /** 打开时的启用列表（按顺序比，有差别才算有改动）。 */
-    private final List<String> initial;
+    private final List<ScriptNet.EditorRow> initial;
     private TextButton saveButton;
     /** 正在问「有未保存的更改，确定关闭吗？」。 */
     private boolean confirming;
@@ -304,7 +304,8 @@ public class ScriptEditorScreen extends Screen {
         g.enableScissor(rx + 1, top + 1, rx + cw - 1, bottom - 1);
         for (int i = 0; i < enabled.size() - rightScroll && i < visibleRows(); i++) {
             int index = i + rightScroll;
-            String name = enabled.get(index);
+            var entry = enabled.get(index);
+            String name = entry.name();
             int y = top + 2 + i * ROW;
             boolean hot = !dragging && mouseX >= rx && mouseX < rx + cw && mouseY >= y && mouseY < y + ROW;
             if (dragging && index == dragIndex) {
@@ -460,7 +461,7 @@ public class ScriptEditorScreen extends Screen {
                 List<ScriptNet.CatalogEntry> list = available();
                 int index = row + leftScroll;
                 if (row >= 0 && row < visibleRows() && index < list.size() && list.get(index).error().isEmpty()) {
-                    enabled.add(list.get(index).name());
+                    enabled.add(new ScriptNet.EditorRow(list.get(index).name()));
                     click();
                 }
                 return true;
@@ -495,7 +496,7 @@ public class ScriptEditorScreen extends Screen {
         if (dragIndex >= 0) {
             if (dragging) {
                 int to = dropIndex(my);
-                String moved = enabled.remove(dragIndex);
+                var moved = enabled.remove(dragIndex);
                 enabled.add(to > dragIndex ? to - 1 : to, moved);
             } else {
                 // 按一下右边，没有拖动：× 删除它。

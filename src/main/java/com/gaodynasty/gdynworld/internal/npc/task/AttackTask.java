@@ -3,7 +3,6 @@ package com.gaodynasty.gdynworld.internal.npc.task;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.ai.Fight;
 import com.gaodynasty.gdynworld.internal.npc.ai.Nodes;
-import com.gaodynasty.gdynworld.internal.npc.ai.TreeTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 import org.jetbrains.annotations.Nullable;
@@ -11,7 +10,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * 攻击一个目标，直到它死亡或逃脱：{@code until(target gone, fight(target))}. {@code automatic}标记与自己选择的 NPC战斗 (反射);指令立即取代这些。
  */
-public class AttackTask extends TreeTask {
+public class AttackTask extends com.gaodynasty.gdynworld.internal.npc.ai.Wrap {
     private static final double GIVE_UP_DISTANCE = 48.0;
 
     private final Fight.Target target;
@@ -49,19 +48,18 @@ public class AttackTask extends TreeTask {
         return t;
     }
 
-    @Override
     public boolean automatic() {
         return automatic;
     }
 
     @Override
-    public boolean tick(GdynNpc npc) {
+    public Status tick(GdynNpc npc) {
         LivingEntity t = target.get(npc);
         if (t != null) {
             shown = t.blockPosition();
         }
         if (npc.level() instanceof net.minecraft.server.level.ServerLevel level) {
-            if (TargetIndex.get(level).lock(npc.getUUID(), t) && t != null) {   // 实际锁定谁（没变不动）
+            if (TargetIndex.get(level).lock(npc, t) && t != null) {   // 实际锁定谁（没变不动）
                 com.gaodynasty.gdynworld.api.script.Chunks.wake(npc);   // 锁定了新目标：叫醒所在区块的区块脚本
             }
         }
@@ -71,7 +69,7 @@ public class AttackTask extends TreeTask {
     @Override
     public void stop(GdynNpc npc) {
         if (npc.level() instanceof net.minecraft.server.level.ServerLevel level) {
-            TargetIndex.get(level).unlock(npc.getUUID());
+            TargetIndex.get(level).unlock(npc);
         }
         super.stop(npc);
     }

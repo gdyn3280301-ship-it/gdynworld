@@ -26,6 +26,12 @@ public final class GdynClientSetup {
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(GdynEntities.NPC.get(), NpcRenderer::new);
         event.registerEntityRenderer(GdynEntities.SCRIPT_PROJECTILE.get(), ScriptProjectileRenderer::new);
+        event.registerEntityRenderer(GdynEntities.SCRIPT_ARROW.get(), ctx -> new net.minecraft.client.renderer.entity.ArrowRenderer<com.gaodynasty.gdynworld.internal.projectile.ScriptArrow>(ctx) {
+            @Override
+            public net.minecraft.resources.ResourceLocation getTextureLocation(com.gaodynasty.gdynworld.internal.projectile.ScriptArrow e) {
+                return net.minecraft.client.renderer.entity.TippableArrowRenderer.NORMAL_ARROW_LOCATION;
+            }
+        });
     }
 
     /** 在控制模式的屏幕内打开单元视图 (玩家物品栏+NPC). */

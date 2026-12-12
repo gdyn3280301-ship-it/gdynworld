@@ -20,7 +20,7 @@ import java.util.UUID;
  * 挖掘 工地：一组要破碎的方块，注册在 {@link WorkSites},这样其他NPC可以加入它，玩家可以 see/cancel它。每个工人一次要求一个块 (顶层先，
  * 然后最接近).当它被挖出来或最后一个工人离开时，该网站结束。
  */
-public final class DigOrder extends Task implements WorkSite {
+public final class DigOrder extends com.gaodynasty.gdynworld.internal.exec.Group implements WorkSite {
     public static final String KIND = "lordera:dig";
     private final Set<BlockPos> pending = new LinkedHashSet<>();
     private final Set<BlockPos> claimed = new HashSet<>();
@@ -83,7 +83,7 @@ public final class DigOrder extends Task implements WorkSite {
     }
 
     @Override
-    public NpcTask newTask() {
+    public com.gaodynasty.gdynworld.internal.npc.ai.Node newTask() {
         return new DigTask(this);
     }
 
@@ -100,7 +100,7 @@ public final class DigOrder extends Task implements WorkSite {
     }
 
     @Override
-    protected NpcTask behaviour(GdynNpc npc) {
+    protected com.gaodynasty.gdynworld.internal.npc.ai.Node member(GdynNpc npc) {
         return newTask();
     }
 

@@ -16,7 +16,7 @@ java {
 
 sourceSets {
     gameScripts {
-        java.srcDirs = ['run/gdynworld/scripts', 'src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
+        java.srcDirs = ['run/gdynworld/server_scripts', 'src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
         java.exclude('**/.*/**', '**/out/**', '**/build/**')
         compileClasspath += sourceSets.main.output
     }
@@ -82,7 +82,7 @@ tasks.named('processResources', ProcessResources) {
     }
 }
 
-// 游戏目录下的 gdynworld/scripts 使用 Java 运行时编译。游戏自带的 Java 通常没有 javac，
+// 游戏目录下的 gdynworld/server_scripts 使用 Java 运行时编译。游戏自带的 Java 通常没有 javac，
 // 因此将 ECJ 打进模组 JAR。ECJ 的 META-INF/services 条目含有注释，和签名文件一样
 // 会影响模块加载器，所以打包前移除它们。
 repositories {

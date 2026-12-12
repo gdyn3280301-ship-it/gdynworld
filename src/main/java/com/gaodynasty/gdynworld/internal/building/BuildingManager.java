@@ -21,7 +21,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 所有具有一个维度的建筑物(带有这个维度的保存 )。 建筑物在这里有它们自己的慢tick,独立于国家规划中心：完整性每秒重算几栋建筑，圆形robin; 存储符合类型大小。停止工作的建筑会让居民离开。
+ * 一个维度的所有建筑（跟着这个维度存档）。完整度<b>按通知</b>复核：建筑范围里的方块变了（{@code LevelChunkMixin}）、
+ * 区块加载、新建、蓝图重载时才算；按区块建索引，方块变化只查那个区块的建筑。其余慢维护（到期、拆除、损坏让住户出来）
+ * 每秒轮流看几座。脚本自定义了格位得分（{@code matches}，可能读方块以外的东西）的建筑照旧轮流复核。
  */
 public final class BuildingManager extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_buildings";
@@ -29,6 +31,135 @@ public final class BuildingManager extends SavedData {
     private static final int CHECKS_PER_INTERVAL = 4;
 
     private final Map<UUID, BuildingInstance> buildings = new LinkedHashMap<>();
+    /** 区块 → 范围碰到这个区块的建筑（范围建好后不变）。 */
+    private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<BuildingInstance>> byChunk = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+    private static final Map<ServerLevel, BuildingManager> LIVE = new java.util.WeakHashMap<>();
+
+    /** NPC → 它拥有的建筑 / 它寄放了东西的建筑（反向索引；正向记在建筑上、跟着存档）。 */
+    private final Map<UUID, java.util.Set<UUID>> ownedBy = new java.util.HashMap<>();
+    private final Map<UUID, java.util.Set<UUID>> depositsBy = new java.util.HashMap<>();
+
+    private static void link(Map<UUID, java.util.Set<UUID>> map, UUID npc, UUID building, boolean add) {
+        if (add) {
+            map.computeIfAbsent(npc, k -> new java.util.LinkedHashSet<>()).add(building);
+        } else {
+            java.util.Set<UUID> s = map.get(npc);
+            if (s != null && s.remove(building) && s.isEmpty()) {
+                map.remove(npc);
+            }
+        }
+    }
+
+    /** 这个 NPC 在这个维度拥有的建筑。 */
+    public java.util.Set<UUID> ownedBy(UUID npc) {
+        return java.util.Collections.unmodifiableSet(ownedBy.getOrDefault(npc, java.util.Set.of()));
+    }
+
+    /** 这个 NPC 在这个维度寄放了东西的建筑。 */
+    public java.util.Set<UUID> depositsBy(UUID npc) {
+        return java.util.Collections.unmodifiableSet(depositsBy.getOrDefault(npc, java.util.Set.of()));
+    }
+
+    /** 改 NPC 所有者（两边一起改）。 */
+    public void setPropertyOwner(BuildingInstance b, @Nullable UUID npc, boolean estate) {
+        if (b.propertyOwner != null) {
+            link(ownedBy, b.propertyOwner, b.id(), false);
+        }
+        b.propertyOwner = npc;
+        b.estate = npc != null && estate;
+        if (npc != null && buildings.get(b.id()) == b) {
+            link(ownedBy, npc, b.id(), true);
+        }
+        changed();
+        com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);
+    }
+
+    /** 记寄放量（{@code delta} 可负；到 0 撤掉）。 */
+    public void addDeposit(BuildingInstance b, UUID npc, String res, long delta) {
+        java.util.Map<String, Long> m = b.deposits.computeIfAbsent(npc, k -> new java.util.HashMap<>());
+        long v = m.getOrDefault(res, 0L) + delta;
+        if (v <= 0) {
+            m.remove(res);
+        } else {
+            m.put(res, v);
+        }
+        if (m.isEmpty()) {
+            b.deposits.remove(npc);
+            link(depositsBy, npc, b.id(), false);
+        } else if (buildings.get(b.id()) == b) {
+            link(depositsBy, npc, b.id(), true);
+        }
+        changed();
+    }
+
+    private void index(BuildingInstance b, boolean add) {
+        if (b.propertyOwner != null) {
+            link(ownedBy, b.propertyOwner, b.id(), add);
+        }
+        for (UUID who : b.deposits.keySet()) {
+            link(depositsBy, who, b.id(), add);
+        }
+        var box = b.bounds();
+        for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
+            for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
+                long k = net.minecraft.world.level.ChunkPos.asLong(cx, cz);
+                if (add) {
+                    byChunk.computeIfAbsent(k, x -> new ArrayList<>(1)).add(b);
+                } else {
+                    List<BuildingInstance> l = byChunk.get(k);
+                    if (l != null && l.remove(b) && l.isEmpty()) {
+                        byChunk.remove(k);
+                    }
+                }
+            }
+        }
+    }
+
+    /** 范围碰到 {@code center} 周围 {@code radius} 格（水平，按区块取）的建筑，每座一次。 */
+    public List<BuildingInstance> near(net.minecraft.world.phys.Vec3 center, double radius) {
+        List<BuildingInstance> out = new ArrayList<>();
+        java.util.Set<BuildingInstance> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        int x0 = (int) Math.floor((center.x - radius) / 16), x1 = (int) Math.floor((center.x + radius) / 16);
+        int z0 = (int) Math.floor((center.z - radius) / 16), z1 = (int) Math.floor((center.z + radius) / 16);
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                List<BuildingInstance> l = byChunk.get(net.minecraft.world.level.ChunkPos.asLong(x, z));
+                if (l != null) {
+                    for (BuildingInstance b : l) {
+                        if (seen.add(b)) {
+                            out.add(b);
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 方块变了（主线程，{@code LevelChunkMixin}）：范围包含它的建筑尽快复核完整度。 */
+    public static void blockChanged(ServerLevel level, net.minecraft.core.BlockPos pos) {
+        BuildingManager m = LIVE.get(level);
+        if (m == null) {
+            return;
+        }
+        List<BuildingInstance> l = m.byChunk.get(net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+        if (l != null) {
+            for (int i = 0; i < l.size(); i++) {
+                if (l.get(i).bounds().isInside(pos)) {
+                    m.urgent.add(l.get(i).id());
+                }
+            }
+        }
+    }
+
+    /** 区块加载：里面的建筑复核一次（关服期间外部改过存档也能对上）。 */
+    public static void chunkLoaded(ServerLevel level, long chunk) {
+        BuildingManager m = LIVE.get(level);
+        List<BuildingInstance> l = m == null ? null : m.byChunk.get(chunk);
+        if (l != null) {
+            l.forEach(b -> m.urgent.add(b.id()));
+        }
+    }
     @Nullable
     private ServerLevel level;
     private int cursor;
@@ -39,6 +170,8 @@ public final class BuildingManager extends SavedData {
                 new SavedData.Factory<>(BuildingManager::new, BuildingManager::load, null), NAME);
         if (manager.level != level) {
             manager.level = level;
+            LIVE.put(level, manager);
+            manager.buildings.values().forEach(b -> manager.urgent.add(b.id()));
             manager.buildings.values().forEach(b -> {
                 b.level = level;
                 var c = b.bounds().getCenter();
@@ -57,6 +190,7 @@ public final class BuildingManager extends SavedData {
             BuildingInstance b = BuildingInstance.load(list.getCompound(i), registries);
             manager.hook(b);
             manager.buildings.put(b.id(), b);
+            manager.index(b, true);
         }
         return manager;
     }
@@ -72,7 +206,10 @@ public final class BuildingManager extends SavedData {
     }
 
     private void hook(BuildingInstance b) {
-        b.onChange = this::changed;
+        b.onChange = () -> {
+            changed();
+            com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);   // 住户、归属、拆除：供需可能变了
+        };
     }
 
     /** 建筑数据变化 (存储，居民):保存和重新同步。 */
@@ -91,7 +228,12 @@ public final class BuildingManager extends SavedData {
     public void add(BuildingInstance building) {
         hook(building);
         building.level = level;
-        buildings.put(building.id(), building);
+        BuildingInstance old = buildings.put(building.id(), building);
+        if (old != null) {
+            index(old, false);
+        }
+        index(building, true);
+        urgent.add(building.id());
         changed();
     }
 
@@ -105,7 +247,11 @@ public final class BuildingManager extends SavedData {
     public BuildingInstance at(net.minecraft.core.BlockPos pos) {
         BuildingInstance best = null;
         long bestVolume = Long.MAX_VALUE;
-        for (BuildingInstance b : buildings.values()) {
+        List<BuildingInstance> here = byChunk.get(net.minecraft.world.level.ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
+        if (here == null) {
+            return null;
+        }
+        for (BuildingInstance b : here) {
             if (b.bounds().isInside(pos)) {
                 long volume = (long) b.bounds().getXSpan() * b.bounds().getYSpan() * b.bounds().getZSpan();
                 if (volume < bestVolume) {
@@ -124,9 +270,21 @@ public final class BuildingManager extends SavedData {
 
     /** 拆除建筑物：居民走出，存储的物品落在它站的地方。 */
     public void remove(UUID id) {
+        if (level != null) {
+            BuildingInstance gone = buildings.get(id);
+            if (gone != null) {
+                com.gaodynasty.gdynworld.internal.economy.Logistics.touch(gone);
+            }
+        }
         BuildingInstance b = buildings.remove(id);
         if (b == null) {
             return;
+        }
+        index(b, false);
+        urgent.remove(id);
+        running.remove(b);
+        if (b.execIfAny() != null) {
+            b.execIfAny().clear();   // 建筑没了：它的树全部撤掉，放资源和等待
         }
         if (level != null) {
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.buildingRemoved(level, b.id());
@@ -154,7 +312,69 @@ public final class BuildingManager extends SavedData {
         urgent.add(id);
     }
 
+    /** 正在后台复核的建筑（同一座不重复下单）。 */
+    private final java.util.Set<UUID> checking = new java.util.HashSet<>();
+    private final java.util.Set<UUID> again = new java.util.HashSet<>();
+
+    private void checkInBackground(ServerLevel level, BuildingInstance b, StructureTemplate template) {
+        if (!checking.add(b.id())) {
+            again.add(b.id());   // 正在算（用的是变之前的方块）：算完再来一次
+            return;
+        }
+        var snap = new com.gaodynasty.gdynworld.internal.npc.ai.path.SnapshotRegion(level, b.bounds());
+        net.minecraft.core.BlockPos origin = b.origin();
+        var rotation = b.rotation();
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.async(() -> Blueprints.completeness(snap, snap::loaded, template, origin, rotation, null))
+                .whenComplete((value, err) -> com.gaodynasty.gdynworld.internal.concurrent.Workers.onServer(() -> {
+                    checking.remove(b.id());
+                    if (again.remove(b.id())) {
+                        urgent.add(b.id());
+                    }
+                    if (err == null && buildings.get(b.id()) == b && b.origin().equals(origin) && b.rotation() == rotation) {
+                        applyCompleteness(level, b, value);
+                    }
+                }));
+    }
+
+    /** 记下复核出来的完整度（-1 = 有格位没加载，这次不算）。 */
+    private void applyCompleteness(ServerLevel level, BuildingInstance b, float value) {
+        float before = b.completeness();
+        if (value >= 0.0F && (b.lastProgress < 0 || value > before + 0.001F)) {
+            b.lastProgress = level.getGameTime();
+            setDirty();
+        }
+        if (value >= 0.0F && b.setCompleteness(value)) {
+            changed();
+            com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);
+        }
+    }
+
+    /** 有执行器、可能有活的建筑（下了树才进来；没活了退出，下次下树再进来）。 */
+    private final java.util.Set<BuildingInstance> running = new java.util.LinkedHashSet<>();
+
+    void running(BuildingInstance b) {
+        running.add(b);
+    }
+
+    private void tickExecutors() {
+        if (running.isEmpty() || com.gaodynasty.gdynworld.internal.npc.NpcClock.paused()) {
+            return;
+        }
+        for (BuildingInstance b : List.copyOf(running)) {
+            var e = b.execIfAny();
+            if (e == null || buildings.get(b.id()) != b) {
+                running.remove(b);
+                continue;
+            }
+            e.tick();
+            if (!e.hasWork()) {
+                running.remove(b);   // 没活了：不再每刻看，下次下树时 exec() 再放进来
+            }
+        }
+    }
+
     void tick(ServerLevel level) {
+        tickExecutors();
         if (level.getGameTime() % CHECK_INTERVAL != 0) {
             return;
         }
@@ -163,10 +383,12 @@ public final class BuildingManager extends SavedData {
             BuildingTypes types = BuildingTypes.get(level.getServer());
             for (int n = 0; n < Math.min(CHECKS_PER_INTERVAL, list.size()); n++) {
                 BuildingInstance pick = null;
-                while (pick == null && !urgent.isEmpty()) {   // 蓝图重载、施工要最新状态的先查
+                boolean changedBlocks = false;
+                while (pick == null && !urgent.isEmpty()) {   // 方块变了、蓝图重载、施工要最新状态的先查
                     UUID u = urgent.iterator().next();
                     urgent.remove(u);
                     pick = buildings.get(u);
+                    changedBlocks = pick != null;
                 }
                 if (pick == null) {
                     cursor = (cursor + 1) % list.size();
@@ -181,15 +403,13 @@ public final class BuildingManager extends SavedData {
                 dropAll(level, b, b.resizeStorage(0)); // 旧存储器：在建筑物内存储的物品出来
                 StructureTemplate template = Blueprints.get(level, type.structure());
                 if (template != null) {
-                    float before = b.completeness();
-                    float value = Blueprints.completeness(level, template, b.origin(), b.rotation(),
-                            com.gaodynasty.gdynworld.internal.script.ScriptRuntime.cellScore(level, b));   // 脚本的格位得分（没有就默认）
-                    if (value >= 0.0F && (b.lastProgress < 0 || value > before + 0.001F)) {
-                        b.lastProgress = level.getGameTime();
-                        setDirty();
-                    }
-                    if (value >= 0.0F && b.setCompleteness(value)) {
-                        changed();
+                    var scorer = com.gaodynasty.gdynworld.internal.script.ScriptRuntime.cellScore(level, b);   // 脚本的格位得分（没有就默认）
+                    if (scorer == null) {
+                        if (changedBlocks) {
+                            checkInBackground(level, b, template);   // 默认匹配只看方块：方块没变就不用算
+                        }   // 默认匹配是纯计算：后台读区块快照算，下一刻交回
+                    } else {
+                        applyCompleteness(level, b, Blueprints.completeness(level, template, b.origin(), b.rotation(), scorer));   // 脚本回调只在主线程
                     }
                 }
                 if (b.activated() && !b.functional()) {

@@ -5,10 +5,18 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "PlayerListMixin",
-    "PrimedTntMixin"
+    "PrimedTntMixin",
+    "LevelChunkMixin",
+    "PathTypeCacheMixin",
+    "LivingEntityMixin",
+    "MobMixin",
+    "EntityKilledMixin",
+    "RegistryManagerMixin",
+    "SharedSuggestionProviderMixin"
   ],
   "client": [
     "client.CameraMixin",
+    "client.ClientLevelMixin",
     "client.LevelRendererMixin",
     "client.MinecraftMixin",
     "client.SoundEngineMixin"

@@ -49,7 +49,7 @@ public final class ScriptText {
     }
 
     @Nullable
-    private static String lookup(String key) {
+    public static String lookup(String key) {
         Map<String, Map<String, String>> all = ScriptLang.received();
         Map<String, String> mine = all.get(Minecraft.getInstance().getLanguageManager().getSelected());
         String text = mine != null ? mine.get(key) : null;

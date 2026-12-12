@@ -20,7 +20,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,7 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 选择树的规则：服务端权威判断（客户端只是预先过滤声明式规则）。{@code where} 自定义规则调脚本方法。
+ * 选择树的规则：服务端权威判断（客户端只是预先过滤声明式规则）。{@code where} 自定义规则是节点上的函数。
  * <p>
  * 客户端提交的参数格式（NBT）：节点 ID → 列表，每项 {@code {t:"e",id}}（实体）/ {@code {t:"b",u}}（建筑）/
  * {@code {t:"p",x,y,z}}（地点）/ {@code {t:"m",v}}（模式）/ {@code {t:"k",u}}（已有任务）。
@@ -38,10 +37,10 @@ final class SelectionRules {
 
     /** 一个候选过不过这个节点：过了返回 null，不过返回原因（语言键）。 */
     @Nullable
-    static String check(Select node, Object candidate, ServerPlayer player, ScriptHost host, ScriptHost.SkillEntry e,
+    static String check(Select node, Object candidate, ServerPlayer player, Object owner, @Nullable ScriptHost.SkillEntry e,
                         List<Object> picked, Vec3 casterPos) {
         for (String rule : rules(node, e)) {
-            String why = checkRule(rule, candidate, player, host, e, picked, casterPos);
+            String why = checkRule(node, rule, candidate, player, owner, e, picked, casterPos);
             if (why != null) {
                 return why;
             }
@@ -50,7 +49,7 @@ final class SelectionRules {
     }
 
     @Nullable
-    private static String checkRule(String rule, Object c, ServerPlayer player, ScriptHost host, ScriptHost.SkillEntry e,
+    private static String checkRule(Select node, String rule, Object c, ServerPlayer player, Object owner, @Nullable ScriptHost.SkillEntry e,
                                     List<Object> picked, Vec3 casterPos) {
         LivingEntity le = c instanceof LivingEntity l ? l : null;
         if (rule.equals("alive")) {
@@ -82,7 +81,7 @@ final class SelectionRules {
             return position(c).distanceToSqr(casterPos) <= r * r ? null : "fail.gdynworld.out_of_range";
         }
         if (rule.startsWith("where:")) {
-            return where(rule.substring(6), host, e, c);
+            return where(node, rule.substring(6), owner, c);
         }
         return null;
     }
@@ -90,10 +89,13 @@ final class SelectionRules {
     /**
      * 节点的规则：写了的照用；空间节点（单位、点、建筑）没写 {@code within} 时，不走过去的技能默认按技能射程（属性 {@code lordera:range} 的有效值）筛。
      */
-    static List<String> rules(Select node, ScriptHost.SkillEntry e) {
+    static List<String> rules(Select node, @Nullable ScriptHost.SkillEntry e) {
+        if (e == null) {
+            return node.rules();   // 行为树的询问：没有技能射程
+        }
         boolean spatial = node.kind() == Select.Kind.UNITS || node.kind() == Select.Kind.POINT || node.kind() == Select.Kind.BUILDING;
-        double range = e.skill.range();
-        if (!spatial || e.skill.walksTo() || range <= 0 || node.rules().stream().anyMatch(r -> r.startsWith("within:"))) {
+        double range = e.skill.spec().range();
+        if (!spatial || e.skill.spec().walkTo() || range <= 0 || node.rules().stream().anyMatch(r -> r.startsWith("within:"))) {
             return node.rules();
         }
         List<String> out = new ArrayList<>(node.rules());
@@ -105,11 +107,11 @@ final class SelectionRules {
     private static boolean structural;
 
     /** 提交：按树复核结构，距离和自定义条件不按某一个发动者查（翻转选区顺序结果一样）。 */
-    static Resolved resolveStructure(SelectionSpec spec, CompoundTag args, ServerPlayer player, ScriptHost host, ScriptHost.SkillEntry e,
+    static Resolved resolveStructure(SelectionSpec spec, CompoundTag args, ServerPlayer player, Object owner, ScriptHost.SkillEntry e,
                                      Vec3 casterPos) {
         structural = true;
         try {
-            return resolve(spec, args, player, host, e, casterPos);
+            return resolve(spec, args, player, owner, e, casterPos);
         } finally {
             structural = false;
         }
@@ -141,7 +143,7 @@ final class SelectionRules {
             for (Object v : values) {
                 for (String rule : rules(node, e)) {
                     if (rule.startsWith("within:") || rule.startsWith("where:")) {
-                        String why = checkRule(rule, v, player, host, e, List.of(), actorPos);
+                        String why = checkRule(node, rule, v, player, host.owner, e, List.of(), actorPos);
                         if (why != null) {
                             return why;
                         }
@@ -152,22 +154,24 @@ final class SelectionRules {
         return null;
     }
 
-    /** 调脚本的自定义规则：{@code Usable 方法(所属者, 候选)}，在技能对象上找（方法形式的技能在脚本对象上找）。 */
+    /** 节点上的自定义规则：{@code (所属者, 候选) -> Usable}。 */
     @Nullable
-    private static String where(String name, ScriptHost host, ScriptHost.SkillEntry e, Object candidate) {
-        Object target = e.skill instanceof ScriptHost.MethodSkill ms ? ms.script() : e.skill;
-        for (Method m : target.getClass().getDeclaredMethods()) {
-            if (m.getName().equals(name) && m.getParameterCount() == 2 && m.getReturnType() == Usable.class) {
-                try {
-                    m.setAccessible(true);
-                    Usable u = (Usable) m.invoke(target, host.owner, candidate);
-                    return u == null || u.isReady() ? null : !u.reason().isEmpty() ? u.reason() : "gui.gdynworld.skill.bad_target";
-                } catch (ReflectiveOperationException | IllegalArgumentException ex) {
-                    return "gui.gdynworld.skill.bad_target";
-                }
-            }
+    private static String where(Select node, String index, Object owner, Object candidate) {
+        java.util.function.BiFunction<Object, Object, Usable> rule;
+        try {
+            rule = node.whereRule(Integer.parseInt(index));
+        } catch (NumberFormatException ex) {
+            rule = null;
         }
-        return "gui.gdynworld.skill.bad_target";
+        if (rule == null) {
+            return "gui.gdynworld.skill.bad_target";
+        }
+        try {
+            Usable u = rule.apply(owner, candidate);
+            return u == null || u.isReady() ? null : !u.reason().isEmpty() ? u.reason() : "gui.gdynworld.skill.bad_target";
+        } catch (RuntimeException ex) {
+            return "gui.gdynworld.skill.bad_target";
+        }
     }
 
     /**
@@ -184,17 +188,14 @@ final class SelectionRules {
         if (!kindMatches(node, candidate)) {
             return "gui.gdynworld.skill.bad_target";
         }
-        return check(node, candidate, player, host, e, List.of(), casterPos);
+        return check(node, candidate, player, host.owner, e, List.of(), casterPos);
     }
 
     private static Relation relation(ServerPlayer player, Object c) {
         Factions f = Factions.get(player.server);
         String mine = f.ownerKey(player.getUUID());
-        if (c instanceof GdynNpc npc) {
-            return f.relation(mine, npc.ownerKey());
-        }
-        if (c instanceof Player p) {
-            return f.relation(mine, f.ownerKey(p.getUUID()));
+        if (c instanceof net.minecraft.world.entity.Entity e) {   // NPC、玩家、原版和模组生物同一套
+            return com.gaodynasty.gdynworld.api.script.Sides.relation(mine, com.gaodynasty.gdynworld.api.script.Sides.key(e), player.server);
         }
         if (c instanceof BuildingInstance b) {
             return f.relation(mine, b.ownerKey(f));
@@ -238,7 +239,7 @@ final class SelectionRules {
      * 按树的顺序（模式节点按选的值走分支）解码并复核：数量在 min～max 之间、每个值过规则。
      * 通过就给出 SkillTarget（主位置 = 第一个选的东西，参数全在 args 里）。
      */
-    static Resolved resolve(SelectionSpec spec, CompoundTag args, ServerPlayer player, ScriptHost host, ScriptHost.SkillEntry e,
+    static Resolved resolve(SelectionSpec spec, CompoundTag args, ServerPlayer player, Object owner, @Nullable ScriptHost.SkillEntry e,
                             Vec3 casterPos) {
         ServerLevel level = player.serverLevel();
         Map<String, List<Object>> out = new LinkedHashMap<>();
@@ -259,7 +260,10 @@ final class SelectionRules {
                 if (!kindMatches(node, v)) {
                     return new Resolved(null, "gui.gdynworld.skill.bad_target");
                 }
-                String why = node.kind() == Select.Kind.MODE || node.kind() == Select.Kind.VALUE ? null : check(node, v, player, host, e, values, casterPos);
+                String why = node.kind() == Select.Kind.MODE || node.kind() == Select.Kind.VALUE ? null : check(node, v, player, owner, e, values, casterPos);
+                if (why == null && e == null && node.kind() == Select.Kind.OPTION) {
+                    why = optionAllowed(node, owner, (String) v);   // 询问：选项按服务端最新的列表复核
+                }
                 if (why != null) {
                     return new Resolved(null, why);
                 }
@@ -292,6 +296,19 @@ final class SelectionRules {
         return new Resolved(new SkillTarget(type, pos != null ? pos : casterPos, entity, building, null, mode, SelectedArgs.of(out)), null);
     }
 
+    @Nullable
+    static String optionAllowed(Select node, Object owner, String id) {
+        if (node.optionsFn() == null) {
+            return null;
+        }
+        for (Select.Option o : node.optionsFn().apply(owner)) {
+            if (o.id().equals(id)) {
+                return o.reason().isEmpty() ? null : o.reason();
+            }
+        }
+        return "gui.gdynworld.skill.bad_target";
+    }
+
     private static boolean kindMatches(Select node, Object v) {
         return switch (node.kind()) {
             case UNITS -> v instanceof LivingEntity;
@@ -310,7 +327,7 @@ final class SelectionRules {
             case "b" -> t.hasUUID("u") ? BuildingManager.get(level).get(t.getUUID("u")) : null;
             case "p" -> new Vec3(t.getDouble("x"), t.getDouble("y"), t.getDouble("z"));
             case "m" -> t.getString("v");
-            case "k" -> t.hasUUID("u") && com.gaodynasty.gdynworld.internal.npc.task.TaskManager.get(level).byId(t.getUUID("u")) != null
+            case "k" -> t.hasUUID("u") && com.gaodynasty.gdynworld.internal.exec.Groups.get(level).byId(t.getUUID("u")) != null
                     ? t.getUUID("u") : null;
             default -> null;
         };

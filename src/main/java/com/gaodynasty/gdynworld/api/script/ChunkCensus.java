@@ -1,26 +1,32 @@
 package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.event.entity.EntityEvent;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
 /**
- * 区块普查：每个区块里的活体（NPC、生物、玩家）列表，按需查、缓存 {@value #MAX_AGE} 刻。同一片地方几百个 NPC 找敌人、
- * 区域战斗做决策都读这一份，不再每人做一次范围查询。列表里的实体位置是实时的（存的是引用），只是「谁在这个区块」最多晚半秒。
- * 只普查已加载的区块；很久没人问的区块记录过一会儿清掉。
+ * 区块普查：每个区块里的活体（NPC、生物、玩家），<b>按事件维护</b>——实体进世界、跨区块、离开世界时改一下对应区块的列表，
+ * 查询时直接读，不做范围查询、不过期。同一片地方几百个 NPC 找敌人、区域战斗做决策都读这一份。
+ * 实体跨区块时顺便通知在那块等敌人的 NPC（{@link Targeting#onSighted}），所以闲着的 NPC 不用轮询。
+ * 列表里的实体位置是实时的（存的是引用）；读到的列表只读，不要改。
  * <pre>{@code
  * for (LivingEntity e : ChunkCensus.around(level, npc.position(), 24, e -> Fight.isEnemy(npc, e))) { ... }
  * List<LivingEntity> here = ChunkCensus.in(level, chunkLong);
@@ -28,43 +34,50 @@ import java.util.function.Predicate;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ChunkCensus {
-    public static final int MAX_AGE = 10;
-    private static final int FORGET_AFTER = 200;
+    private static final class Index {
+        final Long2ObjectOpenHashMap<List<LivingEntity>> byChunk = new Long2ObjectOpenHashMap<>();
+        final Reference2LongOpenHashMap<LivingEntity> chunkOf = new Reference2LongOpenHashMap<>();
+    }
 
-    private record Entry(long at, List<LivingEntity> living) {}
-
-    private static final Map<ServerLevel, Map<Long, Entry>> CACHE = new WeakHashMap<>();
+    private static final Map<ServerLevel, Index> INDEX = new WeakHashMap<>();
 
     private ChunkCensus() {}
 
-    /** 这个区块里的活体（没加载的区块是空的）。 */
+    private static Index index(ServerLevel level) {
+        return INDEX.computeIfAbsent(level, l -> new Index());
+    }
+
+    /** 这个区块里的活体（只读；没有就是空列表）。 */
     public static List<LivingEntity> in(ServerLevel level, long chunk) {
-        Map<Long, Entry> map = CACHE.computeIfAbsent(level, l -> new HashMap<>());
-        long now = level.getGameTime();
-        Entry e = map.get(chunk);
-        if (e != null && now - e.at() < MAX_AGE) {
-            return e.living();
-        }
-        int cx = ChunkPos.getX(chunk), cz = ChunkPos.getZ(chunk);
-        if (!level.hasChunk(cx, cz)) {
-            map.remove(chunk);
-            return List.of();
-        }
-        AABB box = new AABB(cx << 4, level.getMinBuildHeight(), cz << 4, (cx << 4) + 16, level.getMaxBuildHeight(), (cz << 4) + 16);
-        List<LivingEntity> living = level.getEntitiesOfClass(LivingEntity.class, box, LivingEntity::isAlive);
-        map.put(chunk, new Entry(now, living));
-        return living;
+        Index i = INDEX.get(level);
+        List<LivingEntity> list = i == null ? null : i.byChunk.get(chunk);
+        return list == null ? List.of() : Collections.unmodifiableList(list);
+    }
+
+    /** 这个区块里有没有活体（不分配对象，环形搜索跳空区块用）。 */
+    public static boolean any(ServerLevel level, long chunk) {
+        Index i = INDEX.get(level);
+        List<LivingEntity> list = i == null ? null : i.byChunk.get(chunk);
+        return list != null && !list.isEmpty();
     }
 
     /** 以 {@code center} 为中心、{@code range} 格内的活体（按区块取普查，再按实时位置筛距离和条件）。 */
     public static List<LivingEntity> around(ServerLevel level, Vec3 center, double range, Predicate<LivingEntity> filter) {
         List<LivingEntity> out = new ArrayList<>();
+        Index idx = INDEX.get(level);
+        if (idx == null) {
+            return out;
+        }
         double r2 = range * range;
         int x0 = (int) Math.floor((center.x - range) / 16), x1 = (int) Math.floor((center.x + range) / 16);
         int z0 = (int) Math.floor((center.z - range) / 16), z1 = (int) Math.floor((center.z + range) / 16);
         for (int x = x0; x <= x1; x++) {
             for (int z = z0; z <= z1; z++) {
-                for (LivingEntity e : in(level, ChunkPos.asLong(x, z))) {
+                List<LivingEntity> list = idx.byChunk.get(ChunkPos.asLong(x, z));
+                if (list == null) {
+                    continue;
+                }
+                for (LivingEntity e : list) {
                     if (e.isAlive() && !e.isRemoved() && e.distanceToSqr(center) <= r2 && filter.test(e)) {
                         out.add(e);
                     }
@@ -74,15 +87,62 @@ public final class ChunkCensus {
         return out;
     }
 
-    @SubscribeEvent
-    static void onTick(LevelTickEvent.Post event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || level.getGameTime() % FORGET_AFTER != 0) {
+    // ---- 按事件维护 ----
+
+    private static void put(Index i, LivingEntity e, long chunk) {
+        i.byChunk.computeIfAbsent(chunk, c -> new ArrayList<>(4)).add(e);
+        i.chunkOf.put(e, chunk);
+    }
+
+    private static void take(Index i, LivingEntity e) {
+        if (!i.chunkOf.containsKey(e)) {
             return;
         }
-        Map<Long, Entry> map = CACHE.get(level);
-        if (map != null) {
-            long now = level.getGameTime();
-            map.values().removeIf(e -> now - e.at() > FORGET_AFTER);
+        long chunk = i.chunkOf.removeLong(e);
+        List<LivingEntity> list = i.byChunk.get(chunk);
+        if (list != null) {
+            list.remove(e);
+            if (list.isEmpty()) {
+                i.byChunk.remove(chunk);
+            }
         }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    static void onJoin(EntityJoinLevelEvent event) {
+        if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity e)) {
+            return;
+        }
+        Index i = index(level);
+        take(i, e);
+        long chunk = ChunkPos.asLong(e.getBlockX() >> 4, e.getBlockZ() >> 4);
+        put(i, e, chunk);
+        TargetWatch.entered(level, e, chunk);
+    }
+
+    @SubscribeEvent
+    static void onLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel level && event.getEntity() instanceof LivingEntity e) {
+            Index i = INDEX.get(level);
+            if (i != null) {
+                take(i, e);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    static void onSection(EntityEvent.EnteringSection event) {
+        if (!event.didChunkChange() || !(event.getEntity() instanceof LivingEntity e) || !(e.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Index i = INDEX.get(level);
+        if (i == null || !i.chunkOf.containsKey(e)) {
+            return;   // 还没进世界（进世界时会登记）
+        }
+        var to = event.getNewPos();
+        long chunk = ChunkPos.asLong(to.x(), to.z());
+        take(i, e);
+        put(i, e, chunk);
+        TargetWatch.entered(level, e, chunk);
     }
 }

@@ -10,7 +10,7 @@ package com.gaodynasty.gdynworld.api.script;
  *   <li>{@link #NONE} 无阵营：至少一边根本不属于任何人——主要是<b>无主的建筑</b>（野外的、没人放的），以及无主 NPC。
  *       <b>无阵营不是中立阵营</b>；没加入阵营的玩家也不是无阵营，他自己算一方。</li>
  * </ul>
- * 阵营之间的关系用 {@code /gdyn faction relation <阵营> <阵营> ally|neutral|hostile} 改。
+ * 阵营之间的关系用 {@code /lordera faction relation <阵营> <阵营> ally|neutral|hostile} 改。
  */
 public enum Relation {
     SELF, ALLY, NEUTRAL, HOSTILE, NONE;

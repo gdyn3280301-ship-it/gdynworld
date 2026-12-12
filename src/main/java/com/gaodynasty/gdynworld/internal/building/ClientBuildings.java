@@ -114,6 +114,38 @@ public final class ClientBuildings {
         return best;
     }
 
+    /**
+     * 射线穿过的建筑范围里最近的一座（不看方块，建筑塌了、空了也能选中）：从 {@code from} 沿 {@code dir} 最多 {@code max} 格。
+     * 镜头在某座建筑范围里面时算它（几座都包着就取最小的）。
+     */
+    @Nullable
+    public static View alongRay(net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 dir, double max) {
+        net.minecraft.world.phys.Vec3 to = from.add(dir.normalize().scale(max));
+        View best = null;
+        double bestDist = Double.MAX_VALUE;
+        long bestVolume = Long.MAX_VALUE;
+        for (View v : buildings) {
+            var box = net.minecraft.world.phys.AABB.of(v.bounds()).inflate(0.05);
+            double d;
+            if (box.contains(from)) {
+                d = 0;
+            } else {
+                var hit = box.clip(from, to);
+                if (hit.isEmpty()) {
+                    continue;
+                }
+                d = hit.get().distanceToSqr(from);
+            }
+            long volume = (long) v.bounds().getXSpan() * v.bounds().getYSpan() * v.bounds().getZSpan();
+            if (d < bestDist || d == bestDist && volume < bestVolume) {
+                best = v;
+                bestDist = d;
+                bestVolume = volume;
+            }
+        }
+        return best;
+    }
+
     public static List<View> buildings() {
         return buildings;
     }

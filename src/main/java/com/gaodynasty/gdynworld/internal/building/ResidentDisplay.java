@@ -85,7 +85,7 @@ public final class ResidentDisplay {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             ServerLevel level = player.serverLevel();
             Map<UUID, List<Shown>> out = new HashMap<>();
-            for (BuildingInstance b : BuildingManager.get(level).all()) {
+            for (BuildingInstance b : BuildingManager.get(level).near(player.position(), RANGE + 16)) {   // 区块索引，不遍历所有建筑
                 if (b.residents().isEmpty() || Vec3.atCenterOf(b.bounds().getCenter()).distanceTo(player.position()) > RANGE + 16) {
                     continue;
                 }

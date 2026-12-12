@@ -1,0 +1,28 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:magic_circle",
+      "shape": "ground",
+      "size": "radius",
+      "loop": true,
+      "follow": true,
+      "color": "color",
+      "params": [
+        0.25
+      ]
+    },
+    {
+      "shader": "gdynworld:glow",
+      "shape": "billboard",
+      "size": "h*0.7",
+      "loop": true,
+      "follow": true,
+      "y": "h*0.5",
+      "color": "color",
+      "params": [
+        0,
+        0.4
+      ]
+    }
+  ]
+}

@@ -1,7 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
 import com.gaodynasty.gdynworld.GdynWorld;
-import com.gaodynasty.gdynworld.internal.client.npc.NpcPeek;
 import net.minecraft.client.Minecraft;
 import com.gaodynasty.gdynworld.internal.network.ControlListenerPayload;
 import net.minecraft.world.phys.Vec3;
@@ -34,7 +33,6 @@ public final class ControlModeClientEvents {
         Minecraft mc = Minecraft.getInstance();
         while (ControlModeKeys.TOGGLE.consumeClick()) {
             if (mc.screen == null && mc.player != null && mc.level != null) {
-                NpcPeek.stop();
                 mc.setScreen(ControlModeScreen.map(mc.player));
             }
         }
@@ -87,7 +85,7 @@ public final class ControlModeClientEvents {
     static void onRenderLevelStage(RenderLevelStageEvent event) {
         // 每次都采集这项轻量数据，控制模式和建筑法杖都需要投影世界坐标。
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            ViewProjector.capture(event.getProjectionMatrix(), event.getCamera());
+            ViewProjector.capture(event.getProjectionMatrix(), event.getModelViewMatrix(), event.getCamera());
         }
     }
 
@@ -113,9 +111,9 @@ public final class ControlModeClientEvents {
         ControlHover.clear();
     }
 
-    /** 正确，而视图不是玩家自己的眼睛( 控制模式或偷看 NPC)。 */
+    /** 视角不是玩家自己的眼睛（控制模式）。 */
     public static boolean isRemoteView() {
-        return ControlCamera.isActive() || NpcPeek.isActive();
+        return ControlCamera.isActive();
     }
 
     @SubscribeEvent

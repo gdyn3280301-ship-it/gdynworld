@@ -48,6 +48,23 @@ public record Res(Kind kind, String id) {
         return new Res(Kind.CUSTOM, id);
     }
 
+    private static final String STAFF = "lordera:staff/";
+
+    /** 服务：这个职位缺人（生产建筑写了 {@code role} 的转换没人在岗时，核心按空位发这个需求，调度派闲着的人去入职）。 */
+    public static Res staff(String role) {
+        return new Res(Kind.SERVICE, STAFF + role);
+    }
+
+    public boolean isStaff() {
+        return kind == Kind.SERVICE && id.startsWith(STAFF);
+    }
+
+    /** 缺人需求的职位 ID（不是缺人需求返回 null）。 */
+    @Nullable
+    public String staffRole() {
+        return isStaff() ? id.substring(STAFF.length()) : null;
+    }
+
     /** 能不能在库存之间转移（物品、液体、电、自定义）。 */
     public boolean isStock() {
         return kind == Kind.ITEM || kind == Kind.FLUID || kind == Kind.ENERGY || kind == Kind.CUSTOM;

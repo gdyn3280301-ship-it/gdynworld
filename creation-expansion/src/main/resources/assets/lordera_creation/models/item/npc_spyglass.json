@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "lordera_creation:item/npc_spyglass"
+  }
+}

@@ -297,7 +297,7 @@ public final class Gdyn {
 
     /** 让 NPC 头顶冒一句话（附近的玩家看得到，客户端设置开了的也进聊天栏）。{@code text} 用语言键：{@code Component.translatable(...)}。 */
     public static void say(GdynNpc npc, net.minecraft.network.chat.Component text) {
-        com.gaodynasty.gdynworld.internal.network.SayPayload.send(npc, text);
+        ScriptEvents.of(ScriptEvents.SAY).entity("npc", npc).text("text", text).tracking(npc);
     }
 
     /** 这个 NPC 做某事失败了：记下原因、头顶冒一句、告诉它的主人（光标旁红字）。{@code key} 是语言键。 */

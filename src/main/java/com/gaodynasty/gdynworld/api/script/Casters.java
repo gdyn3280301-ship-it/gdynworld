@@ -1,7 +1,7 @@
 package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,11 +15,11 @@ import java.util.function.Function;
  * <p>
  * 怎么派由技能决定：
  * <ul>
- *   <li>{@link #together()}：整批一个共享任务（默认就是这样）；</li>
- *   <li>{@link #together(List)} / {@link #together(List, SkillTarget)}：一组人一个任务，分几次调就分几组；</li>
- *   <li>{@link #findTask} + {@link #join}：加入已有的任务（比如已经在挖的工地）；{@link #newTask}：自己定义每人的行为。</li>
+ *   <li>{@link #together()}：整批一个分组（默认就是这样）；</li>
+ *   <li>{@link #together(List)} / {@link #together(List, SkillTarget)}：一组人一个分组，分几次调就分几组；</li>
+ *   <li>{@link #findGroup} + {@link #join}：加入已有的分组（比如已经在挖的工地）；{@link #newGroup}：自己定义每人跑的子树。</li>
  * </ul>
- * 列表是空的（根节点筛完没人）时什么都别做：不建任务、不扣消耗、不进冷却。
+ * 列表是空的（根节点筛完没人）时什么都别做：不建分组、不扣消耗、不进冷却。
  * 消耗和冷却在每个人真正放出来时从他自己那份技能扣；根节点放进来的、自己没有这个技能的人不扣。
  *
  * @param <O> 发动者类型，{@code GdynNpc} 或 {@code BuildingInstance}。
@@ -85,7 +85,7 @@ public abstract class Casters<O> {
     /** 发动者的位置。 */
     public abstract Vec3 position(O actor);
 
-    /** 整批一个共享任务（默认）。 */
+    /** 整批一个分组（默认）：每人的执行器里加一个分支，分支加入同一个分组。 */
     public final void together() {
         together(actors, target);
     }
@@ -94,36 +94,36 @@ public abstract class Casters<O> {
         together(group, target);
     }
 
-    /** 这一组人一个共享任务，每人走到施法距离内各自放；建筑发动的当场放。 */
+    /** 这一组人一个分组，每人走到施法距离内各自放；建筑发动的当场放。 */
     public abstract void together(List<O> group, SkillTarget target);
 
-    /** 查一个还有效的任务（种类 + 身份参数），没有返回 null。 */
+    /** 查一个还有效的分组（种类 + 身份参数），没有返回 null。 */
     @Nullable
-    public abstract UUID findTask(String kind, Object identity);
+    public abstract UUID findGroup(String kind, Object identity);
 
-    /** 新建一个任务：每个参与者的行为由 {@code behaviour} 给。返回任务 ID（还没有人，之后 {@link #join}）。 */
-    public abstract UUID newTask(String kind, Object identity, Function<GdynNpc, NpcTask> behaviour);
+    /** 新建一个分组：每个参与者跑的子树由 {@code member} 给。返回分组 ID（还没有人，之后 {@link #join}）。 */
+    public abstract UUID newGroup(String kind, Object identity, Function<GdynNpc, Node> member);
 
-    /** 让这组人按这次命令的入队方式加入一个任务（任务还有效、资格、容量轮到时再检查）。 */
-    public abstract void join(UUID taskId, List<O> group);
+    /** 让这组人按这次命令的入队方式加入一个分组（分组还有效、资格、容量在轮到时再查）。 */
+    public abstract void join(UUID groupId, List<O> group);
 
     /** 同上。 */
-    public final void join(com.gaodynasty.gdynworld.internal.npc.task.Task task, List<O> group) {
-        join(task.id, group);
+    public final void join(com.gaodynasty.gdynworld.internal.exec.Group g, List<O> group) {
+        join(g.id, group);
     }
 
-    /** 按 ID 取一个还有效的任务。 */
+    /** 按 ID 取一个还有效的分组。 */
     @Nullable
-    public abstract com.gaodynasty.gdynworld.internal.npc.task.Task task(UUID id);
+    public abstract com.gaodynasty.gdynworld.internal.exec.Group group(UUID id);
 
-    /** 查这一类、满足条件的还有效的任务（比如「包含这个方块的挖掘工地」）。 */
-    public abstract <T extends com.gaodynasty.gdynworld.internal.npc.task.Task> List<T> tasks(Class<T> type, java.util.function.Predicate<T> filter);
+    /** 查这一类、满足条件的还有效的分组（比如「包含这个方块的挖掘工地」）。 */
+    public abstract <T extends com.gaodynasty.gdynworld.internal.exec.Group> List<T> groups(Class<T> type, java.util.function.Predicate<T> filter);
 
-    /** 新建一个自定义的任务（继承 Task 的类，或 {@code TaskManager.move(...)} 这类常用的）。 */
-    public abstract <T extends com.gaodynasty.gdynworld.internal.npc.task.Task> T create(Function<net.minecraft.server.level.ServerLevel, T> factory);
+    /** 新建并登记一个分组（继承 Group 的类，或 {@code Groups.move(...)} 这类常用的）。 */
+    public abstract <T extends com.gaodynasty.gdynworld.internal.exec.Group> T create(Function<net.minecraft.server.level.ServerLevel, T> factory);
 
-    /** 登记一个自己 new 出来的任务（工地）。 */
-    public abstract <T extends com.gaodynasty.gdynworld.internal.npc.task.Task> T add(T task);
+    /** 登记一个自己 new 出来的分组（工地）。 */
+    public abstract <T extends com.gaodynasty.gdynworld.internal.exec.Group> T add(T group);
 
     /** 发动的维度。 */
     public abstract net.minecraft.server.level.ServerLevel level();

@@ -4,9 +4,7 @@ import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.ai.Moves;
 import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import com.gaodynasty.gdynworld.internal.npc.ai.Nodes;
-import com.gaodynasty.gdynworld.internal.npc.ai.TreeTask;
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceLocation;
@@ -79,22 +77,22 @@ public final class Interactions {
 
     @FunctionalInterface
     public interface StorageAction {
-        void apply(GdynNpc npc, IItemHandler storage);
+        void apply(GdynNpc npc, BuildingInstance building, IItemHandler storage);
     }
 
     /** 走到建筑的入口，然后对它的仓储做点什么（建筑在运作时才做）。 */
-    public static NpcTask visit(BuildingInstance b, String phase, StorageAction action) {
+    public static Node visit(BuildingInstance b, String phase, StorageAction action) {
         Vec3 door = b.level != null ? Vec3.atBottomCenterOf(Housing.exitSpot(b.level, b)) : Vec3.atCenterOf(b.bounds().getCenter());
         Node root = Nodes.sequence(
                 Moves.goTo(door),
                 Nodes.run(phase, npc -> {
                     if (b.functional() && !b.demolishing()) {
-                        action.apply(npc, b.inventory());
+                        action.apply(npc, b, b.inventory());
                     } else {
                         npc.fail("message.gdynworld.housing_not_working");
                     }
                 }));
-        return new TreeTask(root) {
+        return new com.gaodynasty.gdynworld.internal.npc.ai.Wrap(root) {
             @Override
             public void start(GdynNpc npc) {
                 npc.setPathPolicy(com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.BRIDGE);
@@ -114,7 +112,7 @@ public final class Interactions {
     }
 
     /** 除了食物 (它从自己的背包中吃) 除了食物之外，背包里的一切都会进入存储。 */
-    public static void deposit(GdynNpc npc, IItemHandler storage) {
+    public static void deposit(GdynNpc npc, BuildingInstance b, IItemHandler storage) {
         var backpack = npc.backpack();
         boolean had = false, full = false;
         for (int i = 0; i < backpack.getSlots(); i++) {
@@ -123,12 +121,20 @@ public final class Interactions {
                 continue;
             }
             had = true;
-            ItemStack taken = backpack.extractItem(i, stack.getCount(), false);
+            var t = com.gaodynasty.gdynworld.api.script.Holdings.ask(b.level, com.gaodynasty.gdynworld.api.script.Holdings.of(npc),
+                    com.gaodynasty.gdynworld.api.script.Holdings.of(b), com.gaodynasty.gdynworld.api.script.Holdings.res(stack),
+                    stack.getCount(), npc, false);
+            if (t == null) {
+                continue;
+            }
+            ItemStack taken = backpack.extractItem(i, (int) Math.min(t.amount(), stack.getCount()), false);
+            int n = taken.getCount();
             ItemStack rest = ItemHandlerHelper.insertItemStacked(storage, taken, false);
             if (!rest.isEmpty()) {
                 full = true;
                 backpack.insertItem(i, rest, false); // 仓储已满，剩下的物品继续留在背包。
             }
+            com.gaodynasty.gdynworld.api.script.Holdings.done(t, n - rest.getCount());
         }
         if (!had) {
             npc.fail("fail.gdynworld.deposit_nothing");
@@ -138,7 +144,7 @@ public final class Interactions {
     }
 
     /** 从存储器中取出与 {@code wanted}相匹配的物品，直到 {@code limit}物品，只要背包有空间。 */
-    public static int withdraw(GdynNpc npc, IItemHandler storage, java.util.function.Predicate<ItemStack> wanted, int limit) {
+    public static int withdraw(GdynNpc npc, BuildingInstance b, IItemHandler storage, java.util.function.Predicate<ItemStack> wanted, int limit) {
         int moved = 0;
         for (int i = 0; i < storage.getSlots() && moved < limit; i++) {
             ItemStack stack = storage.getStackInSlot(i);
@@ -151,9 +157,15 @@ public final class Interactions {
             if (fits <= 0) {
                 continue;
             }
-            ItemStack taken = storage.extractItem(i, fits, false);
+            var t = com.gaodynasty.gdynworld.api.script.Holdings.ask(b.level, com.gaodynasty.gdynworld.api.script.Holdings.of(b),
+                    com.gaodynasty.gdynworld.api.script.Holdings.of(npc), com.gaodynasty.gdynworld.api.script.Holdings.res(stack), fits, npc, false);
+            if (t == null) {
+                continue;
+            }
+            ItemStack taken = storage.extractItem(i, (int) Math.min(t.amount(), fits), false);
             ItemHandlerHelper.insertItemStacked(npc.backpack(), taken, false);
             moved += taken.getCount();
+            com.gaodynasty.gdynworld.api.script.Holdings.done(t, taken.getCount());
         }
         return moved;
     }

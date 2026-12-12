@@ -29,7 +29,7 @@ import java.util.UUID;
  * </ul>
  * 当前无法放置的格位只会暂时跳过，之后会再尝试。优先选择最低层，再选最近的格位。工地可与建筑关联，用于修复或建造。
  */
-public final class BuildOrder extends Task implements WorkSite {
+public final class BuildOrder extends com.gaodynasty.gdynworld.internal.exec.Group implements WorkSite {
     public static final String KIND = "lordera:build";
     @Nullable
     private final UUID building;
@@ -69,7 +69,7 @@ public final class BuildOrder extends Task implements WorkSite {
     }
 
     @Override
-    public NpcTask newTask() {
+    public com.gaodynasty.gdynworld.internal.npc.ai.Node newTask() {
         return new BuildTask(this);
     }
 
@@ -84,7 +84,7 @@ public final class BuildOrder extends Task implements WorkSite {
     }
 
     @Override
-    protected NpcTask behaviour(GdynNpc npc) {
+    protected com.gaodynasty.gdynworld.internal.npc.ai.Node member(GdynNpc npc) {
         return newTask();
     }
 
@@ -106,12 +106,14 @@ public final class BuildOrder extends Task implements WorkSite {
         }
         workers.add(npc.getId());
         WorkSites.get(level).markDirty();
+        com.gaodynasty.gdynworld.internal.economy.Logistics.touchSite(level, id(), building());
     }
 
     @Override
     public void leave(GdynNpc npc) {
         workers.remove(npc.getId());
         WorkSites.get(level).markDirty();
+        com.gaodynasty.gdynworld.internal.economy.Logistics.touchSite(level, id(), building());
     }
 
     @Override

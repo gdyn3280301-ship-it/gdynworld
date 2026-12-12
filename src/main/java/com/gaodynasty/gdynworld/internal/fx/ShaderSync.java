@@ -37,7 +37,7 @@ public final class ShaderSync {
     private static final Logger LOGGER = LogUtils.getLogger();
     public static final String NAMESPACE = "server";
     /** 一份源码最多多大（字符）。 */
-    private static final int MAX_SOURCE = 65536;
+    public static final int MAX_SOURCE = 65536;
     private static final int WATCH_INTERVAL = 20;
 
     /** 一个着色器的源码（空字符串 = 没有这个文件）。{@code removed} 表示删掉了。 */
@@ -47,6 +47,16 @@ public final class ShaderSync {
     private static Map<Path, Long> lastStamp = Map.of();
 
     private ShaderSync() {}
+
+    @org.jetbrains.annotations.Nullable
+    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
+
+    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch() {
+        if (watch == null) {
+            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("shaders", root());
+        }
+        return watch;
+    }
 
     public static Path root() {
         return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("shaders");
@@ -62,7 +72,7 @@ public final class ShaderSync {
         try (var walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
                 String s = p.getFileName().toString();
-                if (s.endsWith(".fsh") || s.endsWith(".vsh") || s.endsWith(".json")) {
+                if (s.endsWith(".fsh") || s.endsWith(".vsh") || s.endsWith(".json") || s.endsWith(".glsl")) {
                     out.put(p, Files.getLastModifiedTime(p).toMillis() * 31 + Files.size(p));
                 }
             }
@@ -89,6 +99,49 @@ public final class ShaderSync {
         }
     }
 
+    private static final java.util.regex.Pattern LOCAL_INCLUDE = java.util.regex.Pattern.compile(
+            "(?m)^\\h*#moj_import\\h+\"([a-z0-9_./-]+[.]glsl)\"\\h*$");
+
+    /** 展开相对于当前着色器的 .glsl；资源包中的其他 #moj_import 仍由客户端解析。 */
+    private static String withIncludes(Path root, Path file) {
+        return expand(root, file, new java.util.HashSet<>());
+    }
+
+    private static String expand(Path root, Path file, java.util.Set<Path> visited) {
+        if (!visited.add(file)) return ""; // 同一个 include 只展开一次，避免循环
+        String text = read(file);
+        var matches = LOCAL_INCLUDE.matcher(text);
+        var expanded = new StringBuilder();
+        while (matches.find()) {
+            Path include = file.getParent().resolve(matches.group(1)).normalize();
+            if (isLocalInclude(root, include)) {
+                if (visited.size() >= 64) {
+                    throw new IllegalArgumentException("Too many local shader includes: " + file);
+                }
+                matches.appendReplacement(expanded, java.util.regex.Matcher.quoteReplacement(expand(root, include, visited)));
+                if (expanded.length() > MAX_SOURCE) {
+                    throw new IllegalArgumentException("Expanded shader is too large: " + file);
+                }
+            }
+        }
+        matches.appendTail(expanded);
+        if (expanded.length() > MAX_SOURCE) {
+            throw new IllegalArgumentException("Expanded shader is too large: " + file);
+        }
+        return expanded.toString();
+    }
+
+    private static boolean isLocalInclude(Path root, Path include) {
+        if (!include.startsWith(root) || !Files.isRegularFile(include, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try {
+            return include.toRealPath().startsWith(root.toRealPath());
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** 重新读所有源码，返回变了的（包括删掉的）。 */
     private static Map<String, Source> rescan() {
         Path root = root();
@@ -107,7 +160,12 @@ public final class ShaderSync {
                         continue;
                     }
                     String base = p.toString().substring(0, p.toString().length() - 4);
-                    now.put(name, new Source(name, read(p), read(Path.of(base + ".vsh")), read(Path.of(base + ".json")), false));
+                    try {
+                        now.put(name, new Source(name, withIncludes(root, p), withIncludes(root, Path.of(base + ".vsh")),
+                                read(Path.of(base + ".json")), false));
+                    } catch (IllegalArgumentException e) {
+                        LOGGER.warn("Could not expand shader {}", name, e);
+                    }
                 }
             } catch (IOException e) {
                 LOGGER.warn("Could not scan script shaders", e);
@@ -146,13 +204,21 @@ public final class ShaderSync {
 
     @SubscribeEvent
     static void onTick(ServerTickEvent.Post event) {
-        if (event.getServer().getTickCount() % WATCH_INTERVAL != 7) {
-            return;
+        if (event.getServer().getTickCount() % WATCH_INTERVAL != 7 || !watch().changed()) {
+            return;   // 系统通知目录变了才看
         }
         Map<Path, Long> now = stamp();
         if (now.equals(lastStamp)) {
             return;
         }
+        publish(now);
+    }
+
+    public static void refresh() {
+        publish(stamp());
+    }
+
+    private static void publish(Map<Path, Long> now) {
         lastStamp = now;
         for (Source s : rescan().values()) {
             LOGGER.info("Script shader {}:{} {}", NAMESPACE, s.name(), s.removed() ? "removed" : "changed, sending to players");
@@ -173,12 +239,13 @@ public final class ShaderSync {
                         .then(net.minecraft.commands.Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
                                 .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(MODEL_FX, b))
                                 .executes(c -> modelFx(c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.StringArgumentType.getString(c, "name"))))));
-        // /lordera vfx <名字>：在自己身上试组合特效
+        // /lordera vfx <ID>：试组合特效（主体是自己，落点在面前 5 格，闪电从落点上空 25 格劈下）
         event.getDispatcher().register(net.minecraft.commands.Commands.literal("lordera")
                 .then(net.minecraft.commands.Commands.literal("vfx").requires(src -> src.hasPermission(2))
-                        .then(net.minecraft.commands.Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
-                                .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(VFX, b))
-                                .executes(c -> vfx(c.getSource().getPlayerOrException(), com.mojang.brigadier.arguments.StringArgumentType.getString(c, "name"))))));
+                        .then(net.minecraft.commands.Commands.argument("id", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(com.gaodynasty.gdynworld.api.script.Vfx.ids(), b))
+                                .executes(c -> vfx(c.getSource().getPlayerOrException(),
+                                        net.minecraft.commands.arguments.ResourceLocationArgument.getId(c, "id").toString())))));
         event.getDispatcher().register(net.minecraft.commands.Commands.literal("lordera")
                 .then(net.minecraft.commands.Commands.literal("shader").requires(src -> src.hasPermission(2))
                         .then(net.minecraft.commands.Commands.literal("list").executes(c -> {
@@ -199,9 +266,6 @@ public final class ShaderSync {
                                                                         com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "seconds"),
                                                                         com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shape"))))))))));
     }
-
-    private static final java.util.List<String> VFX = java.util.List.of("charge", "slam", "explosion", "lightning", "beam", "slash",
-            "teleport", "circle", "shield", "aura", "heat", "shake");
 
     private static final java.util.List<String> MODEL_FX = java.util.List.of("flash", "frozen", "dissolve", "outline", "stone", "ghost", "poison", "clear");
     private static final java.util.Map<java.util.UUID, java.util.List<Long>> TEST_FX = new java.util.HashMap<>();
@@ -236,28 +300,16 @@ public final class ShaderSync {
         return h >= 0 ? 1 : 0;
     }
 
-    private static int vfx(ServerPlayer p, String name) {
+    private static int vfx(ServerPlayer p, String id) {
         var level = p.serverLevel();
         var at = p.position().add(p.getLookAngle().multiply(1, 0, 1).normalize().scale(5));
-        switch (name) {
-            case "charge" -> com.gaodynasty.gdynworld.api.script.Vfx.charge(p, 2, 0x8E5BFF);
-            case "slam" -> com.gaodynasty.gdynworld.api.script.Vfx.slam(level, at, 6, 0xFF453A);
-            case "explosion" -> com.gaodynasty.gdynworld.api.script.Vfx.explosion(level, at, 3, 0xFF8A1A);
-            case "lightning" -> com.gaodynasty.gdynworld.api.script.Vfx.lightning(level, at.add(0, 25, 0), at, 0xB8E1FF);
-            case "beam" -> com.gaodynasty.gdynworld.api.script.Vfx.beam(level, p.getEyePosition(), at.add(0, 0.5, 0), 1.5, 0xFF2D55);
-            case "slash" -> com.gaodynasty.gdynworld.api.script.Vfx.slash(p, 4, 0xFFFFFF);
-            case "teleport" -> com.gaodynasty.gdynworld.api.script.Vfx.teleport(p, at, 0xB86BFF);
-            case "circle" -> com.gaodynasty.gdynworld.api.script.Vfx.magicCircle(level, at, 5, 4, 0xFFD60A);
-            case "shield" -> com.gaodynasty.gdynworld.api.script.Shaders.on(p, "gdynworld:shield",
-                    com.gaodynasty.gdynworld.api.script.Shaders.billboard(1.6).seconds(5).y(1).color(0x4DB8FF));
-            case "aura" -> com.gaodynasty.gdynworld.api.script.Shaders.on(p, "gdynworld:magic_circle",
-                    com.gaodynasty.gdynworld.api.script.Shaders.ground(2.5).seconds(5).color(0x34C759).param(0, 0.25));
-            case "heat" -> com.gaodynasty.gdynworld.api.script.Shaders.at(level, at.add(0, 1, 0), "gdynworld:heat_haze",
-                    com.gaodynasty.gdynworld.api.script.Shaders.billboard(2).seconds(5).param(0, 6));
-            case "shake" -> com.gaodynasty.gdynworld.api.script.Vfx.shake(level, p.position(), 10, 0.6, 14);
-            default -> {
-                return 0;
-            }
+        var near = level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(16), e -> e != p);
+        near.sort(java.util.Comparator.comparingDouble(e -> e.distanceToSqr(p)));
+        var args = com.gaodynasty.gdynworld.api.script.Vfx.args(p).at(at).from(at.add(0, 25, 0)).to(at)
+                .radius(4).seconds(3).color(0x8E5BFF).target(near.isEmpty() ? null : near.get(0));
+        var h = com.gaodynasty.gdynworld.api.script.Vfx.play(id, args);
+        if (h.parts().length > 0 || h.sounds().length > 0) {
+            com.gaodynasty.gdynworld.api.script.Gdyn.later(level, 100, h::stop);   // 一直挂着的，5 秒后撤掉
         }
         return 1;
     }

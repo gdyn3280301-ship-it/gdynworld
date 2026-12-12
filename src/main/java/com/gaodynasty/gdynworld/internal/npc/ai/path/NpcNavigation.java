@@ -26,6 +26,9 @@ import java.util.Set;
 public class NpcNavigation extends GroundPathNavigation {
     // 原版默认用 FOLLOW_RANGE 定寻路范围和搜索预算。NPC 的索敌距离单独调整。
     private static final int PATH_RANGE = 64;
+    static final int MAX_NODES = PATH_RANGE * 16;
+    /** 没找到路以后，同一个终点多久内不再找（刻）。 */
+    private static final int FAIL_BACKOFF = 10;
     private final GdynNpc npc;
     private NpcNodeEvaluator evaluator;
     private Map<Long, Clearing.Action> actions = new HashMap<>();
@@ -53,7 +56,7 @@ public class NpcNavigation extends GroundPathNavigation {
         evaluator = new NpcNodeEvaluator();
         evaluator.setCanPassDoors(true);
         nodeEvaluator = evaluator;
-        return new PathFinder(evaluator, PATH_RANGE * 16);
+        return new PathFinder(evaluator, MAX_NODES);
     }
 
     @Override
@@ -90,11 +93,133 @@ public class NpcNavigation extends GroundPathNavigation {
     @Override
     public void stop() {
         super.stop();
+        pending = null;
+        recomputeLater = false;
         resetAction();
+    }
+
+    // ---- 后台寻路 ----
+
+    /** 正在后台找的那一单（null = 没有）。 */
+    @Nullable
+    private PathJob pending;
+    private double pendingSpeed;
+    @Nullable
+    private BlockPos failedGoal;
+    private long failedUntil;
+
+    /**
+     * 找路并开始走，路在后台线程找（{@link PathJob}）：下单后马上返回，NPC 原地等（一般就一刻），找到了下一刻开始走。
+     * 等的时候 {@link #idle()} 是 false（移动树不会重复下单）；同一个终点再叫只改速度。没找到的终点 {@link #FAIL_BACKOFF} 刻内不重找。
+     * 服务端设置关了后台寻路时照原版同步找。
+     */
+    public boolean moveToAsync(double x, double y, double z, int accuracy, double speed) {
+        if (!(level instanceof ServerLevel server) || !com.gaodynasty.gdynworld.internal.config.GdynServerConfig.asyncPathfinding()) {
+            return moveTo(x, y, z, accuracy, speed);
+        }
+        BlockPos goal = BlockPos.containing(x, y, z);
+        if (pending != null && pending.goal.equals(goal) && pending.accuracy == accuracy) {
+            pendingSpeed = speed;
+            return true;
+        }
+        if (path != null && !path.isDone() && goal.equals(getTargetPos())) {
+            return super.moveTo(path, speed);   // 原版：同一个终点的路还在走就接着走
+        }
+        if (goal.equals(failedGoal) && level.getGameTime() < failedUntil) {
+            return false;
+        }
+        if (mob.getY() < level.getMinBuildHeight() || !canUpdatePath()) {
+            return false;
+        }
+        if (evaluator == null) {
+            return moveTo(x, y, z, accuracy, speed);
+        }
+        submit(server, goal, accuracy, speed);
+        return true;
+    }
+
+    private void submit(ServerLevel server, BlockPos goal, int accuracy, double speed) {
+        PathJob job = PathJob.create(npc, server, goal, accuracy, PATH_RANGE, MAX_NODES, evaluator);
+        pending = job;
+        pendingSpeed = speed;
+        PathStats.submitted(job.sections());
+        long start = System.nanoTime();
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.async(job::run).whenComplete((done, err) -> {
+            PathStats.finished(System.nanoTime() - start);
+            com.gaodynasty.gdynworld.internal.concurrent.Workers.onServer(() -> deliver(job));
+        });
+    }
+
+    /** 路上的方块变了，原版要求重算，但上次重算不到 20 刻：等到点再算（原版的做法）。 */
+    private boolean recomputeLater;
+
+    /**
+     * 原版的通知：路附近的方块变了（{@code ServerLevel.sendBlockUpdated} → {@code shouldRecomputePath}）就叫这里。
+     * 原版在主线程当场同步重找；这里改成后台找，旧路接着走到新路送来为止。和原版一样同一条路 20 刻内最多重算一次。
+     */
+    @Override
+    public void recomputePath() {
+        if (!(level instanceof ServerLevel server) || !com.gaodynasty.gdynworld.internal.config.GdynServerConfig.asyncPathfinding() || evaluator == null) {
+            super.recomputePath();
+            return;
+        }
+        BlockPos goal = targetPos;
+        if (goal == null) {
+            return;
+        }
+        if (pending != null || level.getGameTime() - timeLastRecompute <= 20L) {
+            recomputeLater = true;   // 正在找（用的是变之前的方块）或刚找过：到点再找一次
+            return;
+        }
+        recomputeLater = false;
+        timeLastRecompute = level.getGameTime();
+        submit(server, goal, reachRange, speedModifier);
+    }
+
+    @Override
+    public boolean shouldRecomputePath(BlockPos pos) {
+        return !recomputeLater && super.shouldRecomputePath(pos);
+    }
+
+    /** 主线程：后台找完了。已经撤了（停下、换了终点、NPC 没了、换了导航）就扔掉。 */
+    private void deliver(PathJob job) {
+        if (pending != job || npc.isRemoved() || npc.getNavigation() != this) {
+            PathStats.dropped();
+            return;
+        }
+        pending = null;
+        Path found = job.path;
+        if (found == null || found.getTarget() == null) {
+            failedGoal = job.goal;
+            failedUntil = level.getGameTime() + FAIL_BACKOFF;
+            return;
+        }
+        failedGoal = null;
+        targetPos = found.getTarget();
+        reachRange = job.accuracy;
+        resetStuckTimeout();
+        actions = new HashMap<>(job.actions);
+        super.moveTo(found, pendingSpeed);
+    }
+
+    /**
+     * 后台还在找路。原版的 {@code isDone()} 不改（原版导航每刻按它决定要不要沿路走，没有路时必须是 true），
+     * 移动方式问「这一段走完没有」时用 {@link #idle()}。
+     */
+    public boolean finding() {
+        return pending != null;
+    }
+
+    /** 这一段走完了、也没在后台找路。 */
+    public boolean idle() {
+        return pending == null && isDone();
     }
 
     @Override
     public void tick() {
+        if (recomputeLater && pending == null && level.getGameTime() - timeLastRecompute > 20L) {
+            recomputePath();
+        }
         if (level instanceof ServerLevel server && !isDone() && clearing(server)) {
             return; // 忙于清理道路。一旦完成，就继续走
         }
@@ -136,7 +261,7 @@ public class NpcNavigation extends GroundPathNavigation {
             if (Clearing.passable(server, p)) {
                 continue;
             }
-            if (!Clearing.diggable(server, server, p)) {
+            if (!Clearing.diggable(server, Clearing.buildings(server), p)) {
                 stop(); // 我们不需要挖掘的东西妨碍了我们：
                 return false;
             }
@@ -172,7 +297,7 @@ public class NpcNavigation extends GroundPathNavigation {
         }
         holdStill(below);
         BlockState block = Clearing.bridgeBlock(npc);
-        if (block == null || !Clearing.placeable(server, server, below) || !BuildTask.place(npc, server, below, block)) {
+        if (block == null || !Clearing.placeable(server, Clearing.buildings(server), below) || !BuildTask.place(npc, server, below, block)) {
             stop();
             return false;
         }
@@ -229,6 +354,7 @@ public class NpcNavigation extends GroundPathNavigation {
     /** 复制，以便在完成时删除操作。 */
     @Override
     public boolean moveTo(@Nullable Path path, double speed) {
+        pending = null;   // 别处直接给了路：撤掉后台那一单
         boolean ok = super.moveTo(path, speed);
         if (!(actions instanceof HashMap)) {
             actions = new HashMap<>(actions);

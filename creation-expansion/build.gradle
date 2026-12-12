@@ -1,0 +1,90 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = 'com.gaodynasty.lordera'
+version = '0.2.0'
+
+def coreJar = providers.gradleProperty('coreJar').orElse('../build/libs/gdynworld-0.2.0.jar')
+def ldlib = 'com.lowdragmc.ldlib2:ldlib2-neoforge-1.21.1:2.2.44:all'
+def photon = 'com.lowdragmc.photon:photon-neoforge-1.21.1:2.2.9:all'
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'FirstDark'
+        url = uri('https://maven.firstdark.dev/snapshots')
+        content {
+            includeGroup 'com.lowdragmc.ldlib2'
+            includeGroup 'com.lowdragmc.photon'
+        }
+    }
+}
+
+configurations {
+    clientMods {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+dependencies {
+    compileOnly files(coreJar.map { file(it) })
+    compileOnly(ldlib) { transitive = false }
+    compileOnly 'dev.vfyjxf:taffy:1.1.5'
+    compileOnly 'org.appliedenergistics.yoga:yoga:1.0.0'
+    compileOnly(photon) { transitive = false }
+    clientMods(ldlib)
+    clientMods(photon)
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('compileBuiltinRules', JavaCompile) {
+    source = fileTree('src/main/resources/lordera_scripts') { include '**/*.java' }
+    classpath = sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('classes/builtin-rules')
+    javaCompiler = tasks.named('compileJava', JavaCompile).flatMap { it.javaCompiler }
+}
+
+tasks.named('check') {
+    dependsOn(tasks.named('compileBuiltinRules'))
+}
+
+tasks.named('jar', Jar) {
+    manifest.attributes('Implementation-Version': project.version.toString())
+}
+
+neoForge {
+    version = '21.1.267'
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run/client')
+        }
+    }
+    mods {
+        lordera_creation {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+def stageClientMods = tasks.register('stageClientMods', Copy) {
+    from(configurations.clientMods)
+    from(coreJar.map { file(it) }) {
+        rename { 'gdynworld-dev.jar' }
+    }
+    into(layout.projectDirectory.dir('run/client/mods'))
+}
+
+tasks.named('prepareClientRun') {
+    dependsOn(stageClientMods)
+}

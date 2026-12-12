@@ -1,0 +1,31 @@
+{
+  "layers": [
+    {
+      "beam": "gdynworld:energy_beam",
+      "from": "self",
+      "to": "target",
+      "width": 0.35,
+      "seconds": "seconds",
+      "y": "h*0.6",
+      "color": "color"
+    },
+    {
+      "shader": "gdynworld:glow",
+      "at": "target",
+      "follow": true,
+      "shape": "billboard",
+      "size": 1,
+      "seconds": "seconds",
+      "y": "th*0.6",
+      "color": "color",
+      "params": [
+        4
+      ]
+    },
+    {
+      "sound": "minecraft:block.beacon.activate",
+      "volume": 1.0,
+      "pitch": 1.6
+    }
+  ]
+}

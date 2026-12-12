@@ -1,5 +1,7 @@
 package com.gaodynasty.gdynworld.internal.economy;
 
+import com.gaodynasty.gdynworld.api.script.Holdings;
+import com.gaodynasty.gdynworld.api.script.Res;
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.building.BuildingStorage;
@@ -8,7 +10,6 @@ import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.ai.Moves;
 import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import com.gaodynasty.gdynworld.internal.npc.ai.Nodes;
-import com.gaodynasty.gdynworld.internal.npc.ai.TreeTask;
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -23,8 +24,8 @@ import java.util.UUID;
  * 调度派的搬运活：走到供给方的入口，从它的仓储拿物品进背包；{@code to} 不为 null 时再走到需求方，放进它的仓储
  * （为 null 就是拿给自己用，比如工地上缺料的建造者）。是「自主」的活：玩家一下命令就让开。结束时释放预约。
  */
-final class HaulTask extends TreeTask {
-    /** 结束时（不管成没成）通知一下（工地取料信箱用）；JoinTask 加入的不需要。 */
+final class HaulTask extends com.gaodynasty.gdynworld.internal.npc.ai.Wrap {
+    /** 结束时（不管成没成）通知一下（工地取料信箱用）；加入分组的不需要。 */
     @Nullable
     private Runnable onEnd;
     private final ServerLevel level;
@@ -48,14 +49,9 @@ final class HaulTask extends TreeTask {
                 npc.fail("message.gdynworld.housing_not_working");
                 return Node.Status.FAILURE;
             }
-            ItemStack got = Stock.takeItems(BuildingStorage.of(level, from), item, amount, false);
-            if (got.isEmpty()) {
+            if (Holdings.transfer(Holdings.of(from), Holdings.of(npc), Res.item(item), amount, npc) <= 0) {
                 npc.fail("fail.gdynworld.storage_empty");
                 return Node.Status.FAILURE;
-            }
-            int left = (int) (got.getCount() - Stock.insertItems(npc.backpack(), item, got.getCount(), false));
-            if (left > 0) {
-                Stock.insertItems(BuildingStorage.of(level, from), item, left, false); // 背包放不下的放回去
             }
             return Node.Status.SUCCESS;
         });
@@ -65,17 +61,10 @@ final class HaulTask extends TreeTask {
                 if (!handTo.isAlive()) {
                     return Node.Status.FAILURE;
                 }
-                int have = (int) Stock.itemCount(npc.backpack(), item);
-                // 先按对方现在的背包复核能收多少，只交这么多（按实际送达算）
-                long fits = Stock.insertItems(handTo.backpack(), item, Math.min(have, amount), true);
-                if (fits <= 0) {
+                // 按对方现在的背包能收多少交（按实际送达算）
+                if (Holdings.transfer(Holdings.of(npc), Holdings.of(handTo), Res.item(item), amount, npc) <= 0) {
                     npc.fail("fail.gdynworld.receiver_full");
                     return Node.Status.FAILURE;
-                }
-                ItemStack taken = Stock.takeItems(npc.backpack(), item, (int) fits, false);
-                long put = Stock.insertItems(handTo.backpack(), item, taken.getCount(), false);
-                if (put < taken.getCount()) {
-                    Stock.insertItems(npc.backpack(), item, taken.getCount() - put, false); // 正好被别人塞满了：剩下的自己留着
                 }
                 return Node.Status.SUCCESS;
             });
@@ -91,11 +80,8 @@ final class HaulTask extends TreeTask {
             return Nodes.sequence(Moves.goTo(door(level, from)), pick);
         }
         Node drop = Nodes.action("hauling_drop", npc -> {
-            int have = (int) Stock.itemCount(npc.backpack(), item);
-            ItemStack taken = Stock.takeItems(npc.backpack(), item, Math.min(have, amount), false);
-            long put = Stock.insertItems(BuildingStorage.of(level, dest), item, taken.getCount(), false);
-            if (put < taken.getCount()) {
-                Stock.insertItems(npc.backpack(), item, taken.getCount() - put, false);
+            long have = Math.min(Stock.itemCount(npc.backpack(), item), amount);
+            if (Holdings.transfer(Holdings.of(npc), Holdings.of(dest), Res.item(item), have, npc) < have) {
                 npc.fail("fail.gdynworld.storage_full");
             }
             return Node.Status.SUCCESS;
@@ -123,10 +109,6 @@ final class HaulTask extends TreeTask {
         return NpcActivity.MOVING;
     }
 
-    @Override
-    public boolean automatic() {
-        return true; // 调度派的活：玩家的命令随时顶替它
-    }
 
     @Override
     @Nullable

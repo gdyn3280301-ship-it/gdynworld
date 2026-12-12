@@ -1,0 +1,30 @@
+modLoader = "javafml"
+loaderVersion = "[2,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "lordera_creation"
+version = "${file.jarVersion}"
+displayName = "领主纪元-创造"
+description = "领主纪元的脚本开发、调试与效果预览工具。"
+
+[[dependencies.lordera_creation]]
+modId = "gdynworld"
+type = "required"
+versionRange = "[0.1.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.lordera_creation]]
+modId = "ldlib2"
+type = "required"
+versionRange = "[2.2.44,2.3)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.lordera_creation]]
+modId = "photon"
+type = "required"
+versionRange = "[2.2.9,2.3)"
+ordering = "AFTER"
+side = "CLIENT"

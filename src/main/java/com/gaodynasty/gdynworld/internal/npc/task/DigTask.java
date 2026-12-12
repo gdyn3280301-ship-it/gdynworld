@@ -29,10 +29,9 @@ import java.util.Set;
  * <li>该工具通过物品本身的{@code mineBlock}回调来获取耐久性。</li>
  * </ul>
  */
-public class DigTask implements NpcTask {
+public class DigTask implements com.gaodynasty.gdynworld.internal.npc.ai.Node {
 
     private static final int STUCK_LIMIT = 100;
-    private static final int REPATH_INTERVAL = 20;
 
     private final DigOrder order;
     /** 屏蔽此 NPC 无法到达。留给他人。 */
@@ -43,8 +42,9 @@ public class DigTask implements NpcTask {
     private float progress;
     private int lastStage = -1;
     private int stuckTicks;
-    private int repathIn;
     private double bestDistance = Double.MAX_VALUE;
+    /** 走到方块旁边（普通移动子树，带清路）。 */
+    private final com.gaodynasty.gdynworld.internal.npc.ai.Moves.Walker walker = new com.gaodynasty.gdynworld.internal.npc.ai.Moves.Walker(1.5);
 
     public DigTask(DigOrder order) {
         this.order = order;
@@ -54,7 +54,6 @@ public class DigTask implements NpcTask {
         return order;
     }
 
-    @Override
     public WorkSite workSite() {
         return order;
     }
@@ -66,7 +65,11 @@ public class DigTask implements NpcTask {
     }
 
     @Override
-    public boolean tick(GdynNpc npc) {
+    public Status tick(GdynNpc npc) {
+        return step(npc) ? Status.SUCCESS : Status.RUNNING;
+    }
+
+    private boolean step(GdynNpc npc) {
         if (current == null || !order.wants(current)) {
             clearCurrent(npc, false);
             current = order.claim(npc.position(), unreachable);
@@ -85,7 +88,7 @@ public class DigTask implements NpcTask {
             return false;
         }
 
-        npc.getNavigation().stop();
+        walker.stop(npc);
         npc.getLookControl().setLookAt(center);
         ServerLevel level = order.level();
         BlockState state = level.getBlockState(current);
@@ -116,10 +119,7 @@ public class DigTask implements NpcTask {
             clearCurrent(npc, true);
             return;
         }
-        if (--repathIn <= 0 || npc.getNavigation().isDone()) {
-            repathIn = REPATH_INTERVAL;
-            npc.getNavigation().moveTo(npc.getNavigation().createPath(current, 1), 1.0);
-        }
+        walker.toward(npc, Vec3.atCenterOf(current));
     }
 
     private void clearCurrent(GdynNpc npc, boolean release) {
@@ -134,42 +134,57 @@ public class DigTask implements NpcTask {
         lastStage = -1;
         stuckTicks = 0;
         bestDistance = Double.MAX_VALUE;
-        repathIn = 0;
     }
 
     /** 对于 NPC,与 {@code Player.getDigSpeed} / {@code getDestroyProgress}相同的公式。 */
     public static float progressPerTick(GdynNpc npc, ServerLevel level, BlockPos pos, BlockState state) {
-        float hardness = state.getDestroySpeed(level, pos);
-        if (hardness < 0.0F) {
-            return 0.0F;
+        return DigSpeed.of(npc, false).perTick(level, pos, state);
+    }
+
+    /**
+     * 挖掘速度里和方块无关的部分（工具、效率、急迫 / 挖掘疲劳、破坏速度、水下、离地），拍一次可以对很多方块算。
+     * {@code copyTool} = 拷一份工具（给后台寻路用：拍完 NPC 换工具也不影响）。
+     */
+    public record DigSpeed(ItemStack tool, float efficiency, float multiplier) {
+        public static DigSpeed of(GdynNpc npc, boolean copyTool) {
+            ItemStack tool = copyTool ? npc.getMainHandItem().copy() : npc.getMainHandItem();
+            float m = 1.0F;
+            if (MobEffectUtil.hasDigSpeed(npc)) {
+                m *= 1.0F + (MobEffectUtil.getDigSpeedAmplification(npc) + 1) * 0.2F;
+            }
+            if (npc.hasEffect(MobEffects.DIG_SLOWDOWN)) {
+                m *= switch (npc.getEffect(MobEffects.DIG_SLOWDOWN).getAmplifier()) {
+                    case 0 -> 0.3F;
+                    case 1 -> 0.09F;
+                    case 2 -> 0.0027F;
+                    default -> 8.1E-4F;
+                };
+            }
+            m *= (float) npc.getAttributeValue(Attributes.BLOCK_BREAK_SPEED);
+            if (npc.isEyeInFluid(FluidTags.WATER)) {
+                m *= (float) npc.getAttributeValue(Attributes.SUBMERGED_MINING_SPEED);
+            }
+            if (!npc.onGround()) {
+                m /= 5.0F;
+            }
+            return new DigSpeed(tool, (float) npc.getAttributeValue(Attributes.MINING_EFFICIENCY), m);
         }
-        if (hardness == 0.0F) {
-            return 1.0F;
+
+        public float perTick(net.minecraft.world.level.BlockGetter level, BlockPos pos, BlockState state) {
+            float hardness = state.getDestroySpeed(level, pos);
+            if (hardness < 0.0F) {
+                return 0.0F;
+            }
+            if (hardness == 0.0F) {
+                return 1.0F;
+            }
+            float speed = tool.getDestroySpeed(state);
+            if (speed > 1.0F) {
+                speed += efficiency;
+            }
+            speed *= multiplier;
+            return speed / hardness / (canHarvest(tool, state) ? 30.0F : 100.0F);
         }
-        ItemStack tool = npc.getMainHandItem();
-        float speed = tool.getDestroySpeed(state);
-        if (speed > 1.0F) {
-            speed += (float) npc.getAttributeValue(Attributes.MINING_EFFICIENCY);
-        }
-        if (MobEffectUtil.hasDigSpeed(npc)) {
-            speed *= 1.0F + (MobEffectUtil.getDigSpeedAmplification(npc) + 1) * 0.2F;
-        }
-        if (npc.hasEffect(MobEffects.DIG_SLOWDOWN)) {
-            speed *= switch (npc.getEffect(MobEffects.DIG_SLOWDOWN).getAmplifier()) {
-                case 0 -> 0.3F;
-                case 1 -> 0.09F;
-                case 2 -> 0.0027F;
-                default -> 8.1E-4F;
-            };
-        }
-        speed *= (float) npc.getAttributeValue(Attributes.BLOCK_BREAK_SPEED);
-        if (npc.isEyeInFluid(FluidTags.WATER)) {
-            speed *= (float) npc.getAttributeValue(Attributes.SUBMERGED_MINING_SPEED);
-        }
-        if (!npc.onGround()) {
-            speed /= 5.0F;
-        }
-        return speed / hardness / (canHarvest(tool, state) ? 30.0F : 100.0F);
     }
 
     private static boolean canHarvest(ItemStack tool, BlockState state) {
@@ -221,8 +236,13 @@ public class DigTask implements NpcTask {
     @Override
     public void stop(GdynNpc npc) {
         clearCurrent(npc, true);
-        npc.getNavigation().stop();
+        walker.stop(npc);
         order.leave(npc);
+    }
+
+    @Override
+    public void resumed(GdynNpc npc) {
+        walker.resumed(npc);
     }
 
     @Override

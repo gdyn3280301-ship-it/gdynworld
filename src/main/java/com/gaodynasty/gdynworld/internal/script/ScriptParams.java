@@ -2,6 +2,8 @@ package com.gaodynasty.gdynworld.internal.script;
 
 import com.gaodynasty.gdynworld.api.script.Button;
 import com.gaodynasty.gdynworld.api.script.Param;
+import com.gaodynasty.gdynworld.api.script.ServerSettings;
+import net.minecraft.network.chat.Component;
 import com.gaodynasty.gdynworld.api.script.Usable;
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
@@ -24,7 +26,7 @@ import java.util.List;
 public final class ScriptParams {
     /** 一个参数或按钮。{@code kind}：0 数值，1 开关，2 选项（枚举），3 按钮。 */
     record Def(String name, int kind, @Nullable Param<?> param, @Nullable Method button, String label, double min, double max,
-               double step, @Nullable Method when, int order) {}
+               double step, int order) {}
 
     private ScriptParams() {}
 
@@ -42,11 +44,11 @@ public final class ScriptParams {
             }
             f.setAccessible(true);
             Param<?> p = (Param<?>) f.get(null);
-            if (p == null) {
+            if (p == null || p.definitionOwned()) {
                 continue;
             }
             handles.add(p);
-            out.add(new Def(p.id(), p.kind(), p, null, label(p.label(), script, p.id()), p.min(), p.max(), p.stepSize(), null, p.sortOrder()));
+            out.add(new Def(p.id(), p.kind(), p, null, label(p.label(), script, p.id()), p.min(), p.max(), p.stepSize(), p.sortOrder()));
         }
         if (!handles.isEmpty() && handles.get(0).slotTable() == null) {   // 同一个类再解析一次时沿用原来的表
             new Param.Slots(handles.toArray(new Param<?>[0]));   // 这个脚本类的槽位表（句柄接上它）
@@ -60,27 +62,22 @@ public final class ScriptParams {
                 throw new IllegalArgumentException("@Button method " + m.getName() + " must take one " + owner.getSimpleName());
             }
             m.setAccessible(true);
-            out.add(new Def(m.getName(), 3, null, m, label(b.label(), script, m.getName()), 0, 0, 1, when(cls, b.when(), owner), b.order()));
+            out.add(new Def(m.getName(), 3, null, m, label(b.label(), script, m.getName()), 0, 0, 1, b.order()));
         }
         out.sort(Comparator.comparingInt(Def::order).thenComparing(Def::name));
         return List.copyOf(out);
     }
 
-    private static String label(String given, String script, String name) {
-        return given.isEmpty() ? "param." + script + "." + name : given;
+    static List<Def> defined(String id, List<Param<?>> params) {
+        if (params.isEmpty()) return List.of();
+        if (params.getFirst().slotTable() == null) new Param.Slots(params.toArray(Param<?>[]::new));
+        return params.stream().map(p -> new Def(p.id(), p.kind(), p, null, label(p.label(), id, p.id()),
+                p.min(), p.max(), p.stepSize(), p.sortOrder()))
+                .sorted(Comparator.comparingInt(Def::order).thenComparing(Def::name)).toList();
     }
 
-    @Nullable
-    private static Method when(Class<?> cls, String name, Class<?> owner) throws NoSuchMethodException {
-        if (name.isEmpty()) {
-            return null;
-        }
-        Method m = cls.getDeclaredMethod(name, owner);
-        if (m.getReturnType() != Usable.class) {
-            throw new IllegalArgumentException("when-method " + name + " must return Usable");
-        }
-        m.setAccessible(true);
-        return m;
+    private static String label(String given, String script, String name) {
+        return given.isEmpty() ? "param." + script + "." + name : given;
     }
 
     // ---- 存档：值存在挂载实例的 params 里（参数 ID → 数），跟着挂载走 ----
@@ -101,10 +98,12 @@ public final class ScriptParams {
     }
 
     /** 挂上时：给这份脚本分一个槽位，填默认值，再用存档里的值覆盖。 */
-    static void restore(ScriptHost.Attached a) {
+    static void restore(ScriptHost.Attached a, Object owner) {
         Param.Slots slots = slots(a);
         if (slots != null) {
-            slots.attach(a.script(), a.rec().params, null);
+            Runnable dirty = owner instanceof net.minecraft.server.MinecraftServer server
+                    ? ScriptState.get(server)::setDirty : null;
+            slots.attach(a.script(), a.rec().params, dirty);
         }
     }
 
@@ -113,6 +112,48 @@ public final class ScriptParams {
         Param.Slots slots = slots(a);
         if (slots != null) {
             slots.release(a.script());
+        }
+    }
+
+    /** 外置全局脚本使用其挂载的 SoA 参数和既有的世界存档。 */
+    static void collectServerSettings(ServerSettings.PageBuilder page, ScriptHost host, @Nullable String dimension) {
+        for (ScriptHost.Attached attached : host.attached) {
+            var type = attached.type();
+            if (!ScriptLibrary.SERVER.equals(type.origin)) continue;
+            var name = Component.translatableWithFallback("script." + type.name, type.name);
+            Component section = dimension == null ? name : Component.translatable("config.gdynworld.server.backend.script_dimension", name, dimension);
+            if (type.multi) {
+                section = Component.translatable("config.gdynworld.server.backend.script_instance", section, attached.rec().id);
+            }
+            for (Def definition : type.params) {
+                if (definition.param() == null) continue;
+                try {
+                    expose(page, attached, section, definition);
+                } catch (RuntimeException e) {
+                    ScriptRuntime.LOGGER.warn("Could not expose script parameter {}:{}", type.id, definition.name(), e);
+                }
+            }
+        }
+    }
+
+    private static void expose(ServerSettings.PageBuilder page, ScriptHost.Attached attached, Component section, Def def) {
+        var script = attached.script();
+        String key = "gdynworld:script/" + attached.rec().id + "/" + def.name();
+        Component label = Component.translatableWithFallback(def.label(), def.name());
+        switch (def.param()) {
+            case Param.Bool param -> page.boolField(key, section, label, null, false,
+                    server -> param.get(script), (server, value) -> param.set(script, value));
+            case Param.Int param -> page.intField(key, section, label, null, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
+                    Math.max(1, (int) def.step()), false, server -> param.get(script), (server, value) -> param.set(script, value));
+            case Param.Dbl param -> page.doubleField(key, section, label, null, def.min(), def.max(), def.step(), false,
+                    server -> param.get(script), (server, value) -> param.set(script, value));
+            case Param.Choice<?> param -> {
+                var values = param.get(script).getDeclaringClass().getEnumConstants();
+                var options = java.util.Arrays.stream(values).map(Enum::name).toList();
+                page.enumField(key, section, label, null, options, false, server -> param.text(script),
+                        (server, value) -> param.setNumber(script, options.indexOf(value)));
+            }
+            case null, default -> { }
         }
     }
 
@@ -143,8 +184,7 @@ public final class ScriptParams {
         for (ScriptHost.Attached a : host.attached) {
             for (Def d : a.type().params) {
                 try {
-                    Usable u = d.param() != null ? d.param().usable(a.script(), host.owner)
-                            : d.when() != null ? (Usable) d.when().invoke(a.script(), host.owner) : Usable.READY;
+                    Usable u = d.param() != null ? d.param().usable(a.script(), host.owner) : Usable.READY;
                     if (u == null || u.isHidden()) {
                         continue;
                     }
@@ -201,7 +241,7 @@ public final class ScriptParams {
             if (d.param() != null) {
                 return d.param().usable(a.script(), owner).isReady();
             }
-            return d.when() == null || ((Usable) d.when().invoke(a.script(), owner)).isReady();
+            return true;   // 按钮：点了由方法自己判断
         } catch (Throwable t) {
             return false;
         }

@@ -15,10 +15,10 @@ public class ChoiceScreen extends Screen {
 
     @Nullable
     private final Screen parent;
-    private final Choices.OpenPayload data;
+    private final Choices.Request data;
     private boolean answered;
 
-    public ChoiceScreen(@Nullable Screen parent, Choices.OpenPayload data) {
+    public ChoiceScreen(@Nullable Screen parent, Choices.Request data) {
         super(data.title());
         this.parent = parent;
         this.data = data;
@@ -96,7 +96,7 @@ public class ChoiceScreen extends Screen {
     private void answer(int index) {
         if (!answered) {
             answered = true;
-            Choices.reply(data.id(), index);
+            com.gaodynasty.gdynworld.api.script.client.ClientChoices.reply(data.id(), index);
         }
     }
 
@@ -116,8 +116,14 @@ public class ChoiceScreen extends Screen {
         return false;
     }
 
+    /** 请求被撤回：不回答，直接关。 */
+    public void closeSilently() {
+        answered = true;
+        minecraft.setScreen(parent);
+    }
+
     /** 给替换界面用的数据。 */
-    public Choices.OpenPayload data() {
+    public Choices.Request data() {
         return data;
     }
 }

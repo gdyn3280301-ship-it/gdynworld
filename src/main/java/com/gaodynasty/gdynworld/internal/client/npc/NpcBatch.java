@@ -84,7 +84,7 @@ public final class NpcBatch extends MultiBufferSource.BufferSource {
     @SubscribeEvent
     static void onStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
-            active = true;   // 接下来画实体
+            active = com.gaodynasty.gdynworld.internal.client.RenderMode.custom();   // 接下来画实体（关了或开着光影时照原版画）
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             active = false;
             INSTANCE.endBatch();   // 每种贴图提交一次

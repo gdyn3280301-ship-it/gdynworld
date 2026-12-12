@@ -8,7 +8,7 @@ package com.gaodynasty.gdynworld.api.script;
  *       只写了这个的脚本，区块第一次被叫醒时才挂上，平时不占东西；</li>
  *   <li>{@code @Update(interval = …)} 的方法参数是 {@link ChunkArea}，按逻辑 LOD 降频。</li>
  * </ul>
- * 区块脚本和上层任务（{@link AreaTask}）没有绑定关系：想在区块有动静时开一场跨区块的战斗，就在 {@link #onWake} 里开（见内置 {@code core:BasicBattle}）。
+ * 区块脚本和上层调度者（{@link Coordinator}）没有绑定关系：想在区块有动静时开一场跨区块的战斗，就在 {@link #onWake} 里开（见内置 {@code core:BasicBattle}）。
  */
 public abstract class ChunkScript extends ScriptBase {
     public void onLoad(ChunkArea chunk) {}

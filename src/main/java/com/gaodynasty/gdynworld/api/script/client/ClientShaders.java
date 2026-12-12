@@ -52,6 +52,20 @@ public final class ClientShaders {
         return h;
     }
 
+    /** 自定义网格（{@link Mesh}，坐标相对 {@code pos}），一直放到 {@code stop} 或到时长。 */
+    public static long mesh(Vec3 pos, Mesh mesh, String shader, Shaders.Look look) {
+        long h = NEXT.getAndIncrement();
+        ShaderFx.playMesh(h, ResourceLocation.parse(shader), look, mesh, pos, -1);
+        return h;
+    }
+
+    /** 自定义网格跟着实体（坐标相对实体脚下 + {@code y}）。 */
+    public static long mesh(Entity entity, Mesh mesh, String shader, Shaders.Look look) {
+        long h = NEXT.getAndIncrement();
+        ShaderFx.playMesh(h, ResourceLocation.parse(shader), look, mesh, entity.position(), entity.getId());
+        return h;
+    }
+
     public static void stop(long handle) {
         ShaderFx.stop(handle);
     }

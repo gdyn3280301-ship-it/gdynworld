@@ -18,7 +18,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
  */
 public final class Housing {
     /** 住户进屋前收起来的室外命令（UUID → 任务），出屋时放回。只在内存里（重启服务器就没了）。 */
-    private static final java.util.Map<java.util.UUID, java.util.List<com.gaodynasty.gdynworld.internal.npc.task.NpcTask>> STASHED = new java.util.HashMap<>();
+    private static final java.util.Map<java.util.UUID, java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<com.gaodynasty.gdynworld.internal.npc.GdynNpc>>> STASHED = new java.util.HashMap<>();
 
     private Housing() {}
 
@@ -109,7 +109,9 @@ public final class Housing {
     public static boolean mayLive(ServerLevel level, BuildingInstance building, GdynNpc npc) {
         var factions = com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer());
         var rel = factions.relation(npc.ownerKey(), building.ownerKey(factions));
-        return com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentUse(level, building).allows(rel);
+        return com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentUse(level, building).allows(rel)
+                && com.gaodynasty.gdynworld.api.script.Properties.allows(building, npc,
+                        com.gaodynasty.gdynworld.api.script.Properties.Access.Kind.ENTER);   // 私宅默认只有房主
     }
 
     /** 让 NPC 入住第一个有空位的职位。 */
@@ -136,6 +138,16 @@ public final class Housing {
         com.gaodynasty.gdynworld.internal.npc.data.NpcTable.setHome(npc.getUUID(), building.id());   // 行留着，记下住哪
         com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentEntered(level, building, tag);
         return true;
+    }
+
+    /** 直接放进一份住户数据（没有实体，{@code NpcSpawn.into} 用）：登记职位、数据表建行、调入住回调。 */
+    public static void addResident(ServerLevel level, BuildingInstance building, CompoundTag tag, String role) {
+        tag.putString(ROLE_TAG, role);
+        building.residents().add(tag);
+        building.onChange.run();
+        var c = building.bounds().getCenter();
+        com.gaodynasty.gdynworld.internal.npc.data.NpcTable.ensureResident(tag, building.id(), level.dimension(), c.getX() + 0.5, c.getY(), c.getZ() + 0.5);
+        com.gaodynasty.gdynworld.internal.script.ScriptRuntime.residentEntered(level, building, tag);
     }
 
     /** 让索引为 {@code index} 的住户离开，并在建筑附近恢复其实例。 */

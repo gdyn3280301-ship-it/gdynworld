@@ -84,14 +84,34 @@ public final class ModelFxClient {
         BY_ENTITY.clear();
     }
 
-    /** 这个实体有没有能画出来的替换类效果（有的话不画原来的皮肤，也不画盔甲、手持物品）。 */
+    /** 这个实体有没有能画出来的替换类效果（有的话不画原来的皮肤；盔甲、手持物品看 {@link #hidesGear}）。 */
     static boolean replaced(GdynNpc npc) {
+        if (!com.gaodynasty.gdynworld.internal.client.RenderMode.custom()) {
+            return false;   // 不用自己的渲染：照原版画皮肤
+        }
         List<Active> list = BY_ENTITY.get(npc.getId());
         if (list == null) {
             return false;
         }
         for (Active a : list) {
             if (a.fx().mode() == ModelFx.Mode.REPLACE && ShaderFx.modelShader(a.fx().shader()) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 有没有要求隐藏装备的效果（死亡溶解这种）。和替换皮肤分开。 */
+    static boolean hidesGear(GdynNpc npc) {
+        if (!com.gaodynasty.gdynworld.internal.client.RenderMode.custom()) {
+            return false;
+        }
+        List<Active> list = BY_ENTITY.get(npc.getId());
+        if (list == null) {
+            return false;
+        }
+        for (Active a : list) {
+            if (a.fx().hideGear()) {
                 return true;
             }
         }
@@ -129,8 +149,8 @@ public final class ModelFxClient {
         public void render(PoseStack pose, MultiBufferSource buffers, int light, GdynNpc npc, float limbSwing, float limbSwingAmount,
                            float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
             List<Active> list = BY_ENTITY.get(npc.getId());
-            if (list == null || list.isEmpty()) {
-                return;
+            if (list == null || list.isEmpty() || NpcRenderer.ghostPass || !com.gaodynasty.gdynworld.internal.client.RenderMode.custom()) {
+                return;   // 关了或开着光影：不画模型效果（光影认不出这些着色器）
             }
             Minecraft mc = Minecraft.getInstance();
             double now = (mc.level != null ? mc.level.getGameTime() : 0) + partialTick;

@@ -42,6 +42,10 @@ public final class NpcData {
         return NpcTable.register(new Column.Bools(id, spec, def));
     }
 
+    public static Column.Strings stringColumn(String id, String def, ColumnSpec spec) {
+        return NpcTable.register(new Column.Strings(id, spec, def));
+    }
+
     /** 对象列：不存档、不同步（运行时缓存之类）。 */
     public static Column.Refs refColumn(String id) {
         return NpcTable.register(new Column.Refs(id, ColumnSpec.of()));
@@ -115,6 +119,69 @@ public final class NpcData {
         int r = row();
         var map = r >= 0 ? NpcTable.attributes(r) : null;
         return map != null && map.hasAttribute(attribute) ? map.getValue(attribute) : 0;
+    }
+
+    /**
+     * 放进世界：只有数据的（{@link NpcSpawn#virtual}）放到 {@code at}（null = 记下的位置）；住在建筑里的从门口出来（{@code at} 忽略）；
+     * 已经在场的直接返回实体。失败返回 null。
+     */
+    @Nullable
+    public GdynNpc materialize(@Nullable ServerLevel into, @Nullable Vec3 at) {
+        GdynNpc e = entity();
+        if (e != null) {
+            return e;
+        }
+        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (server == null) {
+            return null;
+        }
+        if (NpcSpawn.isVirtual(uuid())) {
+            return NpcSpawn.materialize(server, uuid(), into, at);
+        }
+        int r = row();
+        java.util.UUID home = r >= 0 ? NpcTable.home(r) : null;
+        var dim = r >= 0 ? NpcTable.dimension(r) : null;
+        ServerLevel level = dim != null ? server.getLevel(dim) : null;
+        if (home == null || level == null) {
+            return null;
+        }
+        BuildingInstance b = BuildingManager.get(level).get(home);
+        if (b == null) {
+            return null;
+        }
+        var list = b.residents();
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).hasUUID("UUID") && list.get(i).getUUID("UUID").equals(uuid())) {
+                return com.gaodynasty.gdynworld.internal.building.Housing.evict(level, b, i) instanceof GdynNpc out ? out : null;
+            }
+        }
+        return null;
+    }
+
+    /** 名字（原版自定义名；没起名是 null）。室内、未加载也能读。 */
+    @Nullable
+    public net.minecraft.network.chat.Component name() {
+        int r = row();
+        return r >= 0 ? NpcTable.name(r) : null;
+    }
+
+    /** 改名：在场走原版命名（头顶马上变），不在场改数据表，出来时带上。 */
+    public void setName(@Nullable net.minecraft.network.chat.Component value) {
+        int r = row();
+        if (r >= 0) {
+            NpcTable.setName(r, value);
+        }
+    }
+
+    /** 标签，见 {@link NpcTags}。 */
+    public boolean hasTag(String tag) {
+        int r = row();
+        return r >= 0 && NpcTable.hasTag(r, tag);
+    }
+
+    public java.util.List<String> tags() {
+        int r = row();
+        return r >= 0 ? NpcTable.tags(r) : java.util.List.of();
     }
 
     /** 在场时的原版存档数据（getPersistentData）；不在场时是一份临时的空数据。持久的东西请用数据列。 */

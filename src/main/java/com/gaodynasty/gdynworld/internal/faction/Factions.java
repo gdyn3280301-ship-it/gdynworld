@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 阵营使用原版的 16 种染料颜色，各有对应的语言键 {@code faction.gdynworld.<colour>}。用 {@code /gdyn faction <colour>} 加入阵营后，
+ * 阵营使用原版的 16 种染料颜色，各有对应的语言键 {@code faction.gdynworld.<colour>}。用 {@code /lordera faction <colour>} 加入阵营后，
  * 玩家的建筑为阵营主张领地，建筑中可变色的方块也会使用阵营颜色。阵营信息随世界保存。
  */
 public final class Factions extends SavedData {
@@ -150,6 +150,19 @@ public final class Factions extends SavedData {
     }
 
     @Nullable
+    /** 阵营数据每改一次加一（NPC 每刻只比这个数，变了才重新查自己的阵营色）。 */
+    private static volatile int version;
+
+    public static int version() {
+        return version;
+    }
+
+    @Override
+    public void setDirty() {
+        super.setDirty();
+        version++;
+    }
+
     public DyeColor of(@Nullable UUID player) {
         return player != null ? members.get(player) : null;
     }

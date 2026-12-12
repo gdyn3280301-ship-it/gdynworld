@@ -1,0 +1,424 @@
+package com.gaodynasty.lordera.creation.sync;
+
+import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
+import com.gaodynasty.lordera.creation.CreationExpansion;
+import com.gaodynasty.lordera.creation.sync.OpSyncFiles.FileMeta;
+import com.gaodynasty.lordera.creation.sync.OpSyncFiles.Key;
+import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.*;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
+
+@EventBusSubscriber(modid = CreationExpansion.MOD_ID, value = Dist.CLIENT)
+final class OpSyncClient {
+    private static final String LANG = "message.lordera_creation.sync.";
+    private static final int PULL_PAGE = 12;
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static int nextId;
+    private static Operation pending;
+
+    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK }
+
+    private static final class Operation {
+        final int id = ++nextId;
+        final String server;
+        final Action action;
+        final boolean force;
+        final boolean delete;
+        final String prefix;
+        final Map<Key, FileMeta> remote = new LinkedHashMap<>();
+        List<FileMeta> wanted = List.of();
+        List<PushChange> pushed = List.of();
+        final Map<Key, byte[]> received = new LinkedHashMap<>();
+        final Map<Key, Integer> offsets = new LinkedHashMap<>();
+        int rev = -1;
+        int pageEnd;
+        long lastPacket = System.nanoTime();
+
+        Operation(String server, Action action, boolean force, boolean delete, String prefix) {
+            this.server = server;
+            this.action = action;
+            this.force = force;
+            this.delete = delete;
+            this.prefix = prefix;
+        }
+
+        boolean includes(Key key) {
+            if (prefix.isEmpty()) return true;
+            // LANG is nested under server_scripts in the mirror.
+            String path = OpSyncFiles.directory(Path.of(""), key.root()).resolve(key.path()).toString().replace('\\', '/');
+            return path.equals(prefix) || path.startsWith(prefix.endsWith("/") ? prefix : prefix + "/");
+        }
+    }
+
+    private OpSyncClient() {}
+
+    static int init() {
+        var mirror = OpSyncState.mirror();
+        try {
+            OpSyncFiles.init(mirror);
+            String path = mirror.toString();
+            var clickable = Component.literal(path).withStyle(style -> style.withUnderlined(true)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, path))
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable(LANG + "copy"))));
+            say(ChatFormatting.GREEN, "init", clickable);
+            return 1;
+        } catch (IOException | RuntimeException e) {
+            fail(e);
+            return 0;
+        }
+    }
+
+    static int start(Action action, boolean force, boolean delete, String input, int targetRev) {
+        var minecraft = Minecraft.getInstance();
+        String key = OpSyncState.serverKey(minecraft);
+        if (key == null || minecraft.getConnection() == null) {
+            say(ChatFormatting.RED, "offline");
+            return 0;
+        }
+        if (pending != null && System.nanoTime() - pending.lastPacket < java.util.concurrent.TimeUnit.SECONDS.toNanos(30)) {
+            say(ChatFormatting.YELLOW, "busy");
+            return 0;
+        }
+        String prefix = input.replace('\\', '/');
+        if (!validPrefix(prefix)) {
+            say(ChatFormatting.RED, "bad_prefix", input);
+            return 0;
+        }
+        var op = new Operation(key, action, force, delete, prefix);
+        pending = op;
+        try {
+            switch (action) {
+                case LOG -> PacketDistributor.sendToServer(new LogReq(op.id));
+                case ROLLBACK -> PacketDistributor.sendToServer(new RollbackReq(op.id, targetRev));
+                default -> PacketDistributor.sendToServer(new ManifestReq(op.id));
+            }
+            return 1;
+        } catch (RuntimeException e) {
+            pending = null;
+            fail(e);
+            return 0;
+        }
+    }
+
+    private static boolean validPrefix(String prefix) {
+        if (prefix.isEmpty()) return true;
+        if (prefix.length() > OpSyncFiles.MAX_PATH || prefix.contains(":") || prefix.contains("//")) return false;
+        if (Arrays.stream(prefix.split("/")).anyMatch(part -> part.isEmpty() || part.startsWith("."))) return false;
+        return Arrays.stream(Root.values()).map(root -> OpSyncFiles.directory(Path.of(""), root).toString().replace('\\', '/'))
+                .anyMatch(root -> prefix.equals(root) || prefix.startsWith(root + "/"));
+    }
+
+    @SubscribeEvent
+    static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
+        pending = null;
+    }
+
+    static void receive(Message packet) {
+        Operation op = pending;
+        if (op == null || packet.id() != op.id || !op.server.equals(OpSyncState.serverKey(Minecraft.getInstance()))) return;
+        op.lastPacket = System.nanoTime();
+        try {
+            switch (packet) {
+                case ManifestResp response -> manifest(op, response);
+                case PullResp response -> download(op, response);
+                case PushResp response -> pushed(op, response);
+                case LogResp response -> {
+                    pending = null;
+                    say(ChatFormatting.AQUA, "log", response.rev());
+                    response.history().forEach(version -> say(ChatFormatting.GRAY, "log_entry", version.rev(),
+                            DATE.format(Instant.ofEpochMilli(version.timestampMs()).atZone(ZoneId.systemDefault())),
+                            version.authorName(), version.summaryCount(),
+                            Component.translatable(LANG + ("rollback".equals(version.action()) ? "action_rollback" : "action_push"))));
+                }
+                default -> throw new IOException("Unexpected sync message");
+            }
+        } catch (IOException | RuntimeException e) {
+            pending = null;
+            fail(e);
+        }
+    }
+
+    private static void manifest(Operation op, ManifestResp response) throws IOException {
+        if (op.rev < 0) op.rev = response.rev();
+        if (response.rev() != op.rev || op.remote.size() + response.files().size() > OpSyncFiles.MAX_FILES) {
+            throw new IOException("Inconsistent sync manifest");
+        }
+        for (var file : response.files()) {
+            if (op.remote.putIfAbsent(file.key(), file) != null) throw new IOException("Duplicate manifest file: " + file.key());
+        }
+        if (!response.done()) return;
+
+        var baseline = OpSyncState.load(op.server);
+        var local = OpSyncFiles.scan(OpSyncState.mirror(), op::includes);
+        switch (op.action) {
+            case STATUS -> status(op, baseline, local);
+            case PULL -> {
+                op.wanted = op.remote.values().stream().filter(m -> op.includes(m.key()) && !m.sha256().equals(hash(local, m.key()))).toList();
+                if (op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum() > OpSyncFiles.MAX_TREE_BYTES) {
+                    pending = null;
+                    say(ChatFormatting.RED, "pull_large");
+                } else if (op.wanted.isEmpty()) {
+                    finishPull(op, baseline, local);
+                } else {
+                    requestPage(op, 0);
+                }
+            }
+            case PUSH -> preparePush(op, baseline, local);
+            default -> throw new IOException("Unexpected sync manifest");
+        }
+    }
+
+    private static void status(Operation op, OpSyncState.Baseline baseline, Map<Key, FileMeta> local) {
+        pending = null;
+        say(op.rev > baseline.baseRev() ? ChatFormatting.YELLOW : ChatFormatting.AQUA,
+                op.rev > baseline.baseRev() ? "behind" : "revisions", op.rev, baseline.baseRev());
+        int count = 0;
+        for (Key key : tracked(local, baseline)) {
+            String saved = baseline.hash(key);
+            String here = hash(local, key);
+            String there = hash(op.remote, key);
+            if (Objects.equals(here, saved) && Objects.equals(here, there)) continue;
+            if (Objects.equals(here, there)) {
+                say(ChatFormatting.GRAY, "same", key);
+            } else if (!Objects.equals(here, saved) && !Objects.equals(there, saved)) {
+                say(ChatFormatting.RED, "conflict", key);
+            } else if (!Objects.equals(there, saved)) {
+                say(ChatFormatting.YELLOW, "remote_update", key);
+            } else if (here == null) {
+                say(ChatFormatting.YELLOW, "missing", key);
+            } else {
+                say(ChatFormatting.GREEN, saved == null ? "local_added" : "local_modified", key);
+            }
+            count++;
+        }
+        say(ChatFormatting.GRAY, "status_total", count);
+    }
+
+    private static void requestPage(Operation op, int start) {
+        op.pageEnd = Math.min(start + PULL_PAGE, op.wanted.size());
+        List<FileMeta> page = op.wanted.subList(start, op.pageEnd);
+        op.offsets.clear();
+        page.forEach(file -> op.offsets.put(file.key(), 0));
+        PacketDistributor.sendToServer(new PullReq(op.id, op.rev, page));
+    }
+
+    private static void download(Operation op, PullResp response) throws IOException {
+        if (op.action != Action.PULL || op.rev != response.rev()) {
+            pending = null;
+            say(ChatFormatting.YELLOW, "remote_changed");
+            return;
+        }
+        for (var slice : response.slices()) {
+            var meta = op.remote.get(slice.key());
+            Integer offset = op.offsets.get(slice.key());
+            if (meta == null || offset == null || offset != slice.offset()
+                    || slice.content().length > meta.sizeBytes() - offset) {
+                throw new IOException("Unexpected file slice: " + slice.key());
+            }
+            byte[] bytes = op.received.computeIfAbsent(slice.key(), key -> new byte[meta.sizeBytes()]);
+            System.arraycopy(slice.content(), 0, bytes, offset, slice.content().length);
+            int end = offset + slice.content().length;
+            if (end == bytes.length) {
+                if (!OpSyncFiles.hash(bytes).equals(meta.sha256())) throw new IOException("Downloaded hash differs: " + slice.key());
+                op.offsets.remove(slice.key());
+            } else {
+                op.offsets.put(slice.key(), end);
+            }
+        }
+        if (!response.done()) return;
+        if (!op.offsets.isEmpty()) throw new IOException("Incomplete pull response");
+        if (op.pageEnd < op.wanted.size()) {
+            requestPage(op, op.pageEnd);
+        } else {
+            finishPull(op, OpSyncState.load(op.server), OpSyncFiles.scan(OpSyncState.mirror(), op::includes));
+        }
+    }
+
+    private record PullEdit(Key key, FileMeta local, byte[] data, boolean conflict) {}
+
+    private static void finishPull(Operation op, OpSyncState.Baseline baseline, Map<Key, FileMeta> local) throws IOException {
+        var mirror = OpSyncState.mirror();
+        var hashes = new LinkedHashMap<>(baseline.hashes());
+        var scope = tracked(op.remote, baseline);
+        var edits = new ArrayList<PullEdit>();
+        var resolved = new ArrayList<Path>();
+        for (Key key : scope) {
+            if (!op.includes(key)) continue;
+            String here = hash(local, key);
+            String there = hash(op.remote, key);
+            if (Objects.equals(here, there)) {
+                if (there != null) {
+                    Path path = OpSyncFiles.file(mirror, key);
+                    resolved.add(path.resolveSibling(path.getFileName() + ".remote"));
+                }
+                setHash(hashes, key, there);
+                continue;
+            }
+            byte[] data = op.received.get(key);
+            if (there != null && data == null) throw new IOException("Local file changed during pull: " + key);
+            edits.add(new PullEdit(key, local.get(key), data, here != null && !here.equals(baseline.hash(key))));
+        }
+
+        var destinations = new java.util.HashSet<Path>();
+        for (PullEdit edit : edits) {
+            Path path = OpSyncFiles.file(mirror, edit.key());
+            if (!destinations.add(path)) throw new IOException("Duplicate pull destination: " + edit.key());
+            OpSyncFiles.check(path, false);
+            OpSyncFiles.check(path.resolveSibling(path.getFileName() + ".remote"), false);
+        }
+
+        for (Path compare : resolved) OpSyncFiles.check(compare, false);
+
+        Path backup = null;
+        if (op.force) {
+            for (PullEdit edit : edits) {
+                if (edit.conflict()) {
+                    if (backup == null) backup = OpSyncState.backupFolder();
+                    OpSyncFiles.write(OpSyncFiles.file(backup, edit.key()), OpSyncFiles.readMatching(mirror, edit.local()));
+                }
+            }
+        }
+        int conflicts = 0;
+        int changed = 0;
+        for (PullEdit edit : edits) {
+            Path path = OpSyncFiles.file(mirror, edit.key());
+            Path compare = path.resolveSibling(path.getFileName() + ".remote");
+            if (edit.conflict() && !op.force) {
+                byte[] data = edit.data() != null ? edit.data()
+                        : (Component.translatable(LANG + "remote_deleted").getString() + "\n").getBytes(StandardCharsets.UTF_8);
+                OpSyncFiles.write(compare, data);
+                say(ChatFormatting.RED, "kept", edit.key(), compare.getFileName());
+                conflicts++;
+            } else {
+                OpSyncFiles.write(path, edit.data());
+                OpSyncFiles.write(compare, null);
+                setHash(hashes, edit.key(), hash(op.remote, edit.key()));
+                changed++;
+            }
+        }
+        for (Path compare : resolved) OpSyncFiles.write(compare, null);
+        OpSyncState.save(op.server, conflicts == 0 ? op.rev : baseline.baseRev(), hashes);
+        pending = null;
+        if (backup != null) say(ChatFormatting.YELLOW, "backup", backup);
+        say(conflicts == 0 ? ChatFormatting.GREEN : ChatFormatting.YELLOW, "pull_done", changed, conflicts);
+    }
+
+    private static void preparePush(Operation op, OpSyncState.Baseline baseline, Map<Key, FileMeta> local) throws IOException {
+        var changes = new ArrayList<PushChange>();
+        boolean conflict = false;
+        int total = 0;
+        for (Key key : tracked(local, baseline)) {
+            if (!op.includes(key)) continue;
+            String saved = baseline.hash(key);
+            String here = hash(local, key);
+            String there = hash(op.remote, key);
+            if (Objects.equals(here, there)) continue;
+            if (here == null && !op.delete) {
+                say(ChatFormatting.YELLOW, "delete_skipped", key);
+                continue;
+            }
+            if (here != null && here.equals(saved)) {
+                say(ChatFormatting.YELLOW, "remote_update", key);
+                continue;
+            }
+            if (!op.force && !Objects.equals(there, saved)) {
+                say(ChatFormatting.RED, "conflict", key);
+                conflict = true;
+                continue;
+            }
+            FileMeta meta = local.get(key);
+            total += meta == null ? 0 : meta.sizeBytes();
+            if (changes.size() >= OpSyncTransfers.MAX_UPLOAD_FILES || total > OpSyncTransfers.MAX_UPLOAD_BYTES) {
+                pending = null;
+                say(ChatFormatting.RED, "push_large");
+                return;
+            }
+            byte[] data = meta == null ? null : OpSyncFiles.readMatching(OpSyncState.mirror(), meta);
+            changes.add(new PushChange(key, saved, data));
+        }
+        if (conflict) {
+            pending = null;
+            say(ChatFormatting.RED, "push_conflict");
+        } else if (changes.isEmpty()) {
+            pending = null;
+            say(ChatFormatting.GRAY, "push_empty");
+        } else {
+            var packets = OpSyncTransfers.split(op.id, op.force, changes);
+            op.pushed = changes;
+            for (var packet : packets) PacketDistributor.sendToServer(packet);
+        }
+    }
+
+    private static void pushed(Operation op, PushResp response) throws IOException {
+        pending = null;
+        if (!response.ok()) {
+            say(ChatFormatting.RED, "failed");
+            switch (response.code()) {
+                case "conflict", "denied", "missing_revision", "rollback_large", "upload_invalid" ->
+                        say(ChatFormatting.RED, "response_" + response.code(), response.rev());
+                case "remote_changed" -> say(ChatFormatting.YELLOW, "remote_changed");
+                default -> { }
+            }
+            response.errors().forEach(error -> say(ChatFormatting.GRAY, "detail", error));
+            if (response.moreErrors() > 0) say(ChatFormatting.GRAY, "more_errors", response.moreErrors());
+            return;
+        }
+        if (op.action == Action.ROLLBACK) {
+            say(ChatFormatting.GREEN, "rollback_done", response.rev());
+            return;
+        }
+        var hashes = new LinkedHashMap<>(OpSyncState.load(op.server).hashes());
+        for (PushChange edit : op.pushed) {
+            setHash(hashes, edit.key(), edit.content() == null ? null : OpSyncFiles.hash(edit.content()));
+        }
+        OpSyncState.save(op.server, response.rev(), hashes);
+        say(ChatFormatting.GREEN, "push_done", op.pushed.size(), response.rev());
+    }
+
+    private static TreeSet<Key> tracked(Map<Key, FileMeta> files, OpSyncState.Baseline baseline) {
+        var keys = new TreeSet<>(files.keySet());
+        baseline.hashes().keySet().forEach(key -> keys.add(Key.parse(key)));
+        return keys;
+    }
+
+    private static String hash(Map<Key, FileMeta> files, Key key) {
+        FileMeta file = files.get(key);
+        return file == null ? null : file.sha256();
+    }
+
+    private static void setHash(Map<String, String> hashes, Key key, String hash) {
+        if (hash == null) hashes.remove(key.toString());
+        else hashes.put(key.toString(), hash);
+    }
+
+    private static void fail(Exception e) {
+        say(ChatFormatting.RED, "error", String.valueOf(e.getMessage()));
+    }
+
+    private static void say(ChatFormatting color, String key, Object... args) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.displayClientMessage(Component.translatable(LANG + key, args).withStyle(color), false);
+    }
+}

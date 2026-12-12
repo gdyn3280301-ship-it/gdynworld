@@ -73,21 +73,15 @@ public final class Graves extends SavedData {
         if (level == null) {
             return Optional.empty();
         }
-        CompoundTag tag = g.data().copy();
-        tag.putString("id", EntityType.getKey(com.gaodynasty.gdynworld.internal.registry.GdynEntities.NPC.get()).toString());
-        var made = EntityType.create(tag, level).orElse(null);
-        if (!(made instanceof GdynNpc npc)) {
-            return Optional.empty();
-        }
         Vec3 p = at != null ? at : g.pos();
-        npc.moveTo(p.x, p.y, p.z, npc.getYRot(), npc.getXRot());
-        npc.setHealth(npc.getMaxHealth());
-        npc.deathTime = 0;
-        if (!level.addFreshEntity(npc)) {
+        GdynNpc npc = NpcSpawn.at(level, p).reason(SpawnReason.REVIVE).record(g.data()).keepUuid()
+                .yaw(g.data().getList("Rotation", 5).getFloat(0)).spawn();
+        if (npc == null) {
             return Optional.empty();
         }
         graves.remove(id);
         setDirty();
+        Properties.ownerBack(server, id);
         return Optional.of(npc);
     }
 

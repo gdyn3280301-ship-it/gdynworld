@@ -15,7 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * 脚本目录为 {@code <game dir>/gdynworld/scripts}。首次使用会生成示例、语言文件和 README。启动时会重新生成 IntelliJ 项目配置，并引用当前游戏的 JAR，
+ * 脚本目录为 {@code <game dir>/gdynworld/server_scripts}。首次使用会生成语言文件和 README（示例脚本暂存在源码仓库的 test/script-staging/）。启动时会重新生成 IntelliJ 项目配置，并引用当前游戏的 JAR，
  * 以便在 IntelliJ 中打开目录后使用代码补全。
  */
 final class ScriptFiles {
@@ -23,16 +23,6 @@ final class ScriptFiles {
     /** 内置起步文件仅在缺失时复制，保留用户已有的文件。 */
     private static final String[] STARTER = {
             "README.md",
-            "examples/Regeneration.java",
-            "examples/EnergyOutput.java",
-            "examples/Courier.java",
-            "examples/Medic.java",
-            "examples/TrainingCamp.java",
-            "examples/Empty.java",
-            "custom/CanteenMeals.java",
-            "custom/BlacksmithForge.java",
-            "custom/WatchtowerMorale.java",
-            "custom/HospitalCare.java",
             "lang/zh_cn.json",
             "lang/en_us.json"
     };
@@ -40,7 +30,11 @@ final class ScriptFiles {
     private ScriptFiles() {}
 
     static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("scripts");
+        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("server_scripts");
+    }
+
+    static Path langRoot() {
+        return root().resolve("lang");
     }
 
     /** 跳过隐藏目录和工具输出目录。 */
@@ -54,8 +48,12 @@ final class ScriptFiles {
     }
 
     static void ensure(Path root) throws IOException {
+        boolean newRoot = Files.notExists(root);
         Files.createDirectories(root);
         for (String name : STARTER) {
+            if (!newRoot && name.startsWith("lang/")) {
+                continue; // 已初始化的目录允许用户删除语言文件
+            }
             Path target = root.resolve(name);
             if (Files.exists(target)) {
                 continue;

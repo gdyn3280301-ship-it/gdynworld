@@ -1,7 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc;
 
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
 import com.gaodynasty.gdynworld.internal.registry.GdynAttributes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -48,7 +47,7 @@ import java.util.Optional;
  * <p>
  * 行为通过一个执行当前任务的定制目标 ({@link NpcBrainGoal}).
  */
-public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld.internal.api.InventoryHolder {
+public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld.internal.api.InventoryHolder, com.gaodynasty.gdynworld.internal.exec.Arbiter.Obeys {
     /** Lang 步骤的密钥，当前的任务正在展开。 */
     private static final EntityDataAccessor<String> DATA_PHASE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
     /** 在排队的订单引领 ({@code "p"}:包装方块位置),用于路径点链。 */
@@ -63,22 +62,31 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     private static final EntityDataAccessor<String> DATA_FAIL = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Boolean> DATA_OBEYING = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> DATA_TASK_COLOR = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
+    /** 外观模型 ID（空 = 默认人形）。客户端按 ID 找模型适配器（见 {@code ClientModels}）。 */
+    private static final EntityDataAccessor<String> DATA_MODEL = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
+    /** 碰撞箱宽、高（0 = 默认人形大小）。服务端和客户端同一份，原版按它算碰撞、寻路、选取。 */
+    /** 皮肤贴图 ID（空 = 默认）：内置资源 ID 或外置 {@code server:skins/名字}。 */
+    private static final EntityDataAccessor<String> DATA_SKIN = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
+    /** 披风贴图 ID（空 = 没有）。 */
+    private static final EntityDataAccessor<String> DATA_CAPE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
+    /** 多体节：{kind, params, base}（base = 预留的第一个部件网络 ID），空 = 没有。 */
+    private static final EntityDataAccessor<CompoundTag> DATA_BODY = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.COMPOUND_TAG);
+    /** 标签（逗号分隔），给客户端看（比如小弟图标）。权威在数据表。 */
+    private static final EntityDataAccessor<String> DATA_TAGS = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Float> DATA_WIDTH = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Float> DATA_HEIGHT = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.FLOAT);
 
     /** 主人：生成它的玩家。null 表示无主（旧存档里的 NPC），谁都能指挥，不和任何人敌对。 */
     @Nullable
     private java.util.UUID owner;
-    /** 单独指定的阵营（OP 改阵营）。null 表示跟随主人的阵营。 */
+    /** 单独指定的阵营（OP 改阵营）。factionOverrideSet=false 表示跟随主人的阵营；true 且 null 表示显式无阵营。 */
+    private boolean factionOverrideSet;
     @Nullable
     private net.minecraft.world.item.DyeColor factionOverride;
 
     private final NpcBackpack backpack = new NpcBackpack(9, this::onBackpackChanged);
-    /** 目前任务 (仅服务器),指令和任务都在这里结束。 */
-    @Nullable
-    private NpcTask task;
     /** 在世界中可能发生什么变化才能到达某个地方 (由当前任务设置。在每个任务变化上重新设置). */
     private com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy pathPolicy = com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.NONE;
-    /** 订单等待轮到 (转班排队，如 RTS). */
-    private final java.util.ArrayDeque<NpcTask> queue = new java.util.ArrayDeque<>();
     /** 附在本 NPC的脚本名称 (保存。相同名称可能会出现多次). */
     /** 挂在这个 NPC 上的脚本（带持久 ID、参数、状态）。 */
     private final com.gaodynasty.gdynworld.internal.script.AttachmentList attachments = new com.gaodynasty.gdynworld.internal.script.AttachmentList();
@@ -91,6 +99,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     public int renderLod;
     /** 客户端：动画状态是不是在走路（带滞回，见 NpcModel）。 */
     public boolean animWalking;
+    /** 战斗选招刚用过的招（招的键 → 用的游戏刻），效用选择器按它减分防连放。不存档。 */
+    public final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<Object> recentPicks = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>(4);
     /** 钩子表（按 Hooks 的回调编号）。没有任何钩子时是 null，回调里只判一次空。服务端由脚本运行时设。 */
     @Nullable
     public Object[] hookChains;
@@ -118,7 +128,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
                 .add(Attributes.BLOCK_BREAK_SPEED)
                 .add(Attributes.SUBMERGED_MINING_SPEED)
                 .add(GdynAttributes.BACKPACK_SLOTS)
-                .add(GdynAttributes.WEAR_MULTIPLIER);
+                .add(GdynAttributes.WEAR_MULTIPLIER)
+                .add(Attributes.FLYING_SPEED, 0.4);   // 飞行移动方式用（原版 FlyingMoveControl 读它）
     }
 
     @Override
@@ -134,12 +145,20 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         builder.define(DATA_FAIL, "");
         builder.define(DATA_OBEYING, false);
         builder.define(DATA_TASK_COLOR, 0);
+        builder.define(DATA_MODEL, "");
+        builder.define(DATA_SKIN, "");
+        builder.define(DATA_CAPE, "");
+        builder.define(DATA_BODY, new CompoundTag());
+        builder.define(DATA_TAGS, "");
+        builder.define(DATA_WIDTH, 0.0F);
+        builder.define(DATA_HEIGHT, 0.0F);
     }
 
     @Override
     protected void registerGoals() {
         goalSelector.addGoal(0, new FloatGoal(this));
         goalSelector.addGoal(1, new NpcBrainGoal(this));
+        goalSelector.addGoal(1, new NpcBrainGoal.Busy(this));
         goalSelector.addGoal(2, new com.gaodynasty.gdynworld.internal.npc.ai.NpcOpenDoorGoal(this));   // 沿路开门（有权用的建筑的门）
         goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 8.0F));
         goalSelector.addGoal(9, new RandomLookAroundGoal(this));
@@ -197,7 +216,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     @Override
     boolean hooked(int id) {
-        return hookChains != null && hookChains[id] != null;
+        // 脚本钩子只在主线程跑：后台线程（寻路等）上读 NPC 一律走原版
+        return hookChains != null && hookChains[id] != null && !com.gaodynasty.gdynworld.internal.concurrent.Workers.onWorker();
     }
 
     @Override
@@ -452,8 +472,115 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!level().isClientSide && NpcClock.paused()) {   // OP 暂停了 NPC 时间：整个实体刻都不走
             return;
         }
-        if (!hooked(H_TICK)) { tickCore(); return; }
-        hook(H_TICK, new Object[0], a -> { tickCore(); return null; });
+        if (!hooked(H_TICK)) {
+            tickCore();
+        } else {
+            hook(H_TICK, new Object[0], a -> { tickCore(); return null; });
+        }
+        if (body != null && !isRemoved()) {
+            body.tick(this);   // 两端各排一次节
+        }
+        if (!level().isClientSide && isAlive() && !isRemoved()) {
+            tickEquippedScriptItems();
+        }
+    }
+
+    /** 驱动 NPC 主手、副手及护甲槽中脚本物品的 {@code onTick} 回调。 */
+    private void tickEquippedScriptItems() {
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            ItemStack st = getItemBySlot(slot);
+            if (!st.isEmpty() && st.getItem() instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotItem) {
+                st.inventoryTick(level(), this, slot.ordinal(), slot == EquipmentSlot.MAINHAND);
+            }
+        }
+    }
+
+    // ---- 多体节（NeoForge PartEntity，和末影龙一样）----
+
+    @org.jetbrains.annotations.Nullable
+    private com.gaodynasty.gdynworld.internal.npc.body.NpcBodyState body;
+
+    @org.jetbrains.annotations.Nullable
+    public com.gaodynasty.gdynworld.internal.npc.body.NpcBodyState body() {
+        return body;
+    }
+
+    /** 设体节（服务端；空种类 = 去掉）：按节数从全局实体计数器预留一段连号 ID，同步给客户端。 */
+    public void setBody(String kind, CompoundTag params) {
+        if (level().isClientSide) {
+            return;
+        }
+        CompoundTag t = new CompoundTag();
+        if (!kind.isEmpty()) {
+            int n = Math.min(64, com.gaodynasty.gdynworld.api.script.NpcBody.create(kind, params).segments().size());
+            if (n > 0) {
+                t.putString("kind", kind);
+                t.put("params", params);
+                t.putInt("base", ENTITY_COUNTER.getAndAdd(n) + 1);
+            }
+        }
+        entityData.set(DATA_BODY, t);
+    }
+
+    private void rebuildBody() {
+        if (body != null) {
+            for (var p : body.parts()) {
+                unregisterPart(p);
+            }
+            body = null;
+        }
+        CompoundTag t = entityData.get(DATA_BODY);
+        if (t.isEmpty()) {
+            return;
+        }
+        body = new com.gaodynasty.gdynworld.internal.npc.body.NpcBodyState(this,
+                com.gaodynasty.gdynworld.api.script.NpcBody.create(t.getString("kind"), t.getCompound("params")), t.getInt("base"));
+        if (isAddedToLevel()) {   // 还没进世界的，进世界时 NeoForge 按 getParts() 登记
+            for (var p : body.parts()) {
+                registerPart(p);
+            }
+        }
+    }
+
+    private void registerPart(com.gaodynasty.gdynworld.internal.npc.body.NpcPart p) {
+        if (level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            sl.dragonParts.put(p.getId(), p);
+        } else {
+            com.gaodynasty.gdynworld.internal.client.npc.ClientBodyParts.put(p);
+        }
+    }
+
+    private void unregisterPart(com.gaodynasty.gdynworld.internal.npc.body.NpcPart p) {
+        if (level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            sl.dragonParts.remove(p.getId());
+        } else {
+            com.gaodynasty.gdynworld.internal.client.npc.ClientBodyParts.remove(p);
+        }
+    }
+
+    @Override
+    public boolean isMultipartEntity() {
+        return body != null;
+    }
+
+    @Override
+    public net.neoforged.neoforge.entity.PartEntity<?>[] getParts() {
+        return body != null ? body.parts() : new net.neoforged.neoforge.entity.PartEntity<?>[0];
+    }
+
+    @Override
+    public net.minecraft.world.phys.AABB getBoundingBoxForCulling() {
+        return body != null ? body.bounds(super.getBoundingBoxForCulling()) : super.getBoundingBoxForCulling();
+    }
+
+    /** 某一节挨打（伤害已乘过这节的倍率）：先过修改点 {@code tree:lordera:body/hurt}，再按原版流程转给本体。 */
+    public boolean hurtPart(com.gaodynasty.gdynworld.internal.npc.body.NpcPart part, DamageSource source, float amount) {
+        if (level().isClientSide) {
+            return false;
+        }
+        var hit = new com.gaodynasty.gdynworld.api.script.PartHit(this, part.name, part.index, source, amount);
+        com.gaodynasty.gdynworld.internal.script.ScriptRuntime.bodyHurt(hit);
+        return !hit.cancelled() && hit.amount() > 0 && hurt(source, hit.amount());
     }
 
     @Override
@@ -477,9 +604,11 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     /** 原版死亡；确认死了以后问规则脚本要不要留死亡记录（以后能用同一个 UUID 复活）。 */
     private void dieCore(DamageSource source) {
         super.die(source);
-        if (!level().isClientSide && isDeadOrDying()
-                && com.gaodynasty.gdynworld.internal.script.ScriptRuntime.keepRecord(this, source)) {
-            com.gaodynasty.gdynworld.api.script.Graves.get(getServer()).record(this);
+        if (!level().isClientSide && isDeadOrDying()) {
+            if (com.gaodynasty.gdynworld.internal.script.ScriptRuntime.keepRecord(this, source)) {
+                com.gaodynasty.gdynworld.api.script.Graves.get(getServer()).record(this);
+            }
+            com.gaodynasty.gdynworld.api.script.Properties.ownerDied(getServer(), getUUID());   // 房子留着，标遗产
         }
     }
 
@@ -491,8 +620,22 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-        if (!hooked(H_INTERACT)) return super.mobInteract(player, hand);
-        return hook(H_INTERACT, new Object[]{player, hand}, a -> super.mobInteract((Player) a[0], (InteractionHand) a[1]));
+        if (!hooked(H_INTERACT)) return mobInteractCore(player, hand);
+        return hook(H_INTERACT, new Object[]{player, hand}, a -> mobInteractCore((Player) a[0], (InteractionHand) a[1]));
+    }
+
+    /** 空白命名牌：打开改名框（写了名字的照原版直接用）。其余照原版。 */
+    private InteractionResult mobInteractCore(Player player, InteractionHand hand) {
+        if (NpcRename.blankTag(player.getItemInHand(hand))) {
+            if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+                if (!NpcRename.allowed(sp, this)) {
+                    return InteractionResult.PASS;
+                }
+                NpcRename.request(sp, this, hand);
+            }
+            return InteractionResult.sidedSuccess(level().isClientSide);
+        }
+        return super.mobInteract(player, hand);
     }
 
     @Override
@@ -547,6 +690,11 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     @Override
+    boolean pushHooked() {
+        return super.pushHooked() || hooked(H_PUSH);
+    }
+
+    @Override
     public boolean isPushable() {
         if (!hooked(H_PUSHABLE)) return super.isPushable();
         return this.<Boolean>hook(H_PUSHABLE, new Object[0], a -> super.isPushable());
@@ -568,10 +716,62 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         super.tick();
         if (!level().isClientSide) {
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.tickNpc(this);
-            refreshFaction(); // 每刻都对一下：主人换阵营、OP 改阵营，头顶标记马上跟着变
+            NpcChunkLoader.update(this, (net.minecraft.server.level.ServerLevel) level());   // 有活干的时候区块一直加载
+            com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.tick(this, (net.minecraft.server.level.ServerLevel) level());   // 闲着等敌人（通知式）
+            int fv = com.gaodynasty.gdynworld.internal.faction.Factions.version();
+            if (fv != seenFactions) {   // 阵营数据改过（主人换阵营、OP 改阵营）才重查，头顶标记马上跟着变
+                seenFactions = fv;
+                refreshFaction();
+            }
             if (tickCount % 20 == 0) {
                 serverSecond();
             }
+        }
+    }
+
+    /** {@code NpcSpawn} 自己调原版初始化时设上，免得原版途径的修改点再跑一遍。 */
+    public transient boolean spawningViaApi;
+    /** 原版途径生成时修改点要写的标签、召唤关系：进世界有了数据行再写。 */
+    @Nullable
+    public transient java.util.function.IntConsumer pendingSpawn;
+
+    @Override
+    public net.minecraft.world.entity.SpawnGroupData finalizeSpawn(net.minecraft.world.level.ServerLevelAccessor accessor,
+            net.minecraft.world.DifficultyInstance difficulty, MobSpawnType type, @Nullable net.minecraft.world.entity.SpawnGroupData data) {
+        var out = super.finalizeSpawn(accessor, difficulty, type, data);
+        if (!spawningViaApi && accessor.getLevel() instanceof net.minecraft.server.level.ServerLevel sl
+                && !com.gaodynasty.gdynworld.api.script.NpcSpawn.vanillaSpawn(this, sl, type)) {
+            discard();   // 修改点取消：加不进世界
+        }
+        return out;
+    }
+
+    /** 数据表调：同步标签给客户端。 */
+    public void syncTags(String joined) {
+        if (!entityData.get(DATA_TAGS).equals(joined)) {
+            entityData.set(DATA_TAGS, joined);
+        }
+    }
+
+    /** 客户端也能读：有没有这个标签。 */
+    public boolean hasTagSynced(String tag) {
+        String all = entityData.get(DATA_TAGS);
+        if (all.isEmpty()) {
+            return false;
+        }
+        for (String t : all.split(",")) {
+            if (t.equals(tag)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void setCustomName(@Nullable net.minecraft.network.chat.Component name) {
+        super.setCustomName(name);
+        if (!level().isClientSide) {
+            com.gaodynasty.gdynworld.internal.npc.data.NpcTable.nameChanged(this);
         }
     }
 
@@ -580,6 +780,11 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         super.onAddedToLevel();
         if (!level().isClientSide) {
             com.gaodynasty.gdynworld.internal.npc.data.NpcTable.entityAdded(this, savedData);   // 数据表：建行或接回原来那行
+            if (pendingSpawn != null) {
+                pendingSpawn.accept(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.row(this));
+                pendingSpawn = null;
+            }
+            NpcPush.add((net.minecraft.server.level.ServerLevel) level(), this);
             savedData = null;
         }
     }
@@ -592,33 +797,80 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     public void onRemovedFromLevel() {
         super.onRemovedFromLevel();
         if (!level().isClientSide) {
-            clearConcurrent();
+            clearTasks();
+            NpcPush.remove((net.minecraft.server.level.ServerLevel) level(), this);
+            NpcChunkLoader.release(this, (net.minecraft.server.level.ServerLevel) level());
+            com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.unregister(this);
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.detachNpc(this);
             com.gaodynasty.gdynworld.internal.npc.data.NpcTable.entityRemoved(this,
                     getRemovalReason() != null ? getRemovalReason() : RemovalReason.DISCARDED);   // 死了删行，其他情况行留着
         }
     }
 
-    // ---- 自主决策（AI 自己要做的事）和「听令」 ----
+    // ---- 执行器：命令区（玩家命令、上层派单、自主的事）和常驻区（需求子树、反射） ----
 
-    /** 当前任务的优先级（{@link com.gaodynasty.gdynworld.api.script.Autonomy}）：闲着 -1，玩家命令 {@code ORDER}，自主的是它自己的。 */
-    private int taskPriority = -1;
+    /** 这个 NPC 的执行器（服务端）。根下第一层分支就是任务栏里的「任务」。 */
+    private final com.gaodynasty.gdynworld.internal.exec.Executor<GdynNpc> exec = new com.gaodynasty.gdynworld.internal.exec.Executor<>(new NpcHost());
 
+    private final class NpcHost implements com.gaodynasty.gdynworld.internal.exec.Executor.Host<GdynNpc> {
+        @Override
+        public GdynNpc actor() {
+            return GdynNpc.this;
+        }
+
+        @Override
+        public long whole() {
+            return com.gaodynasty.gdynworld.api.script.BodyParts.whole();
+        }
+
+        @Override
+        public boolean obeying() {
+            return GdynNpc.this.obeying();
+        }
+
+        @Override
+        public com.gaodynasty.gdynworld.internal.exec.SharedResources shared() {
+            return level() instanceof net.minecraft.server.level.ServerLevel sl ? com.gaodynasty.gdynworld.internal.exec.SharedResources.get(sl) : null;
+        }
+
+        @Override
+        public void released(long mask) {
+            if ((mask & com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit()) != 0) {
+                getNavigation().stop();   // 交出腿：停下导航（恢复时节点重算路径）
+            }
+        }
+
+        @Override
+        public void failed(com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc> branch, String reason) {
+            fail(reason);
+        }
+
+        @Override
+        public void changed() {
+            syncQueue();
+            refreshTaskTarget();
+        }
+
+        @Override
+        public void starting(com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc> branch) {
+            pathPolicy = com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.NONE;   // 走法由节点自己设
+        }
+    }
+
+    public com.gaodynasty.gdynworld.internal.exec.Executor<GdynNpc> exec() {
+        return exec;
+    }
+
+    /** 手上正在做的最高优先级（{@link com.gaodynasty.gdynworld.api.script.Autonomy}）：闲着 -1，玩家命令 {@code ORDER}。 */
     public int taskPriority() {
-        return task == null ? -1 : taskPriority;
+        return exec.busyPriority();
     }
 
-    /** 手上是空的或者只是自主的事（不是玩家的命令）。和听令无关：玩家排队的命令看这个。 */
-    private boolean onlyAutonomous() {
-        return task == null || taskPriority < com.gaodynasty.gdynworld.api.script.Autonomy.ORDER;
-    }
-
-    /** 能不能自己决定做点什么：不在听令，并且手上没有玩家的命令。 */
+    /** 能不能自己决定做点什么：不在听令，并且命令区里没有玩家的命令。 */
     public boolean freeToReact() {
-        return !obeying() && onlyAutonomous();
+        return !obeying() && !exec.hasOrders();
     }
 
-    /** 听令（按 H）：只做玩家的命令，不领调度的活、不自动打人、被动技能不自动放（再生这种天赋除外）。同步。 */
     /** 临时不听令（混乱、魅惑这类临时修饰）：玩家下不了命令，队列保留。服务端。 */
     private boolean disobeying;
 
@@ -630,6 +882,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         this.disobeying = on;
     }
 
+    /** 听令（按 H）：只做玩家的命令。自主的、上层派的分支撤掉，常驻区（需求、反射）暂停，关掉后接着跑。同步。 */
+    @Override
     public boolean obeying() {
         return entityData.get(DATA_OBEYING);
     }
@@ -639,46 +893,24 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             return;
         }
         entityData.set(DATA_OBEYING, on);
-        if (on && task != null && taskPriority < com.gaodynasty.gdynworld.api.script.Autonomy.ORDER) {
-            switchTo(queue.poll(), com.gaodynasty.gdynworld.api.script.Autonomy.ORDER); // 自己在干的事停下
-        }
+        exec.obeyChanged(on);
     }
 
     /**
-     * 自主地做一件事（调度的活、条件反射、自动技能、脚本提出的）。按 {@link com.gaodynasty.gdynworld.api.script.Autonomy#beats} 判断
-     * 能不能换掉手上的：听令时什么都不做；只有十万火急的能打断玩家命令，被打断的命令放回队首，做完接着做。返回做没做。
+     * 自主地做一件事（条件反射、自动技能、脚本提出的）：比手上部位冲突的都急才接（{@link com.gaodynasty.gdynworld.api.script.Autonomy#beats}），
+     * 听令时不接；部位不冲突的和手上的同时做。十万火急的能顶到玩家命令前面（命令暂停，做完接着做）。返回接没接。
      */
-    public boolean runAutonomous(NpcTask next, int priority) {
-        if (obeying() || !com.gaodynasty.gdynworld.api.script.Autonomy.beats(priority, taskPriority())) {
-            return false;
-        }
-        if (task != null && taskPriority >= com.gaodynasty.gdynworld.api.script.Autonomy.ORDER) {
-            NpcTask interrupted = task;
-            Slot was = main;
-            task = null; // 先摘下来：停下、交出导航，放回队首
-            main = null;
-            endSlot(was, interrupted);
-            queue.addFirst(interrupted); // 玩家的命令：做完这件急事接着做
-        }
-        switchTo(next, priority);
-        return true;
+    public boolean runAutonomous(com.gaodynasty.gdynworld.internal.npc.ai.Node next, int priority) {
+        return runAutonomous(next, priority, null);
     }
 
-    /** 提交自主任务，按调用方选择的方式进入主任务或并发队列。 */
-    public boolean runAutonomous(NpcTask next, int priority, com.gaodynasty.gdynworld.api.script.Autonomy.Dispatch dispatch) {
-        return switch (dispatch) {
-            case CONCURRENT -> runConcurrent(next, priority);
-            case PRIMARY -> runAutonomous(next, priority);
-            case AUTO -> {
-                long body = next.plannedBody(this);
-                yield body == 0 || task != null && (body & task.body()) == 0
-                        ? runConcurrent(next, priority)
-                        : runAutonomous(next, priority);
-            }
-        };
+    /** 同上，带任务类型（{@code api.script.Work}，任务结束事件按它发）。 */
+    public boolean runAutonomous(com.gaodynasty.gdynworld.internal.npc.ai.Node next, int priority, @Nullable String work) {
+        return exec.submit(com.gaodynasty.gdynworld.internal.exec.Branch.<GdynNpc>of(next)
+                .origin(com.gaodynasty.gdynworld.api.script.Command.autonomy()).priority(priority).work(work));
     }
 
-    /** 被击中是一种反射事件(e.g。 */
+    /** 被击中是一种反射事件。 */
     private void actuallyHurtCore(DamageSource source, float amount) {
         super.actuallyHurt(source, amount);
         if (!level().isClientSide) {
@@ -690,7 +922,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     private void serverSecond() {
-        if (task == null) {
+        if (exec.idle()) {
             com.gaodynasty.gdynworld.internal.npc.ai.Reflexes.fire(this, com.gaodynasty.gdynworld.internal.npc.ai.Reflexes.Event.IDLE_SECOND, null);
         }
         syncBackpackSize();
@@ -707,534 +939,130 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     private void onBackpackChanged() {
-        if (!level().isClientSide) {
+        if (level() instanceof net.minecraft.server.level.ServerLevel sl) {
             entityData.set(DATA_BACKPACK_USED, backpack.usedSlots());
             entityData.set(DATA_BACKPACK_SIZE, backpack.getSlots());
+            for (var g : com.gaodynasty.gdynworld.internal.exec.Groups.get(sl).groupsOf(getUUID())) {
+                if (g instanceof com.gaodynasty.gdynworld.internal.npc.task.BuildOrder) {
+                    com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(sl).markDirty();   // 施工队背包变了：材料清单要更新
+                    break;
+                }
+            }
         }
     }
 
-    // ---- 任务 ----
+    // ---- 任务（命令区的第一层分支） ----
 
+    /** 正在做的分支（命令区第一个在跑的），没有就是 null。 */
     @Nullable
-    public NpcTask currentTask() {
-        return task;
+    public com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc> currentBranch() {
+        return exec.current();
     }
 
-    /** 取代当前任务并将排队的任务 (一个新的顺序。null = 变得无效). 服务端。 */
-    public void setTask(@Nullable NpcTask next) {
-        queue.forEach(t -> t.dropped(this));   // 排着没轮到的：撤掉待加入
-        queue.clear();
-        switchTo(next);
+    /** 正在做的分支的子树（判断「是不是在施工」这类用），没有就是 null。 */
+    @Nullable
+    public com.gaodynasty.gdynworld.internal.exec.Behavior<GdynNpc> currentNode() {
+        var b = exec.current();
+        return b != null ? b.node() : null;
     }
 
-    /** 换任务：玩家的命令是 ORDER 优先级；自己标了 automatic 的老式自主任务算最低。 */
-    private void switchTo(@Nullable NpcTask next) {
-        switchTo(next, next != null && next.automatic() ? 0 : com.gaodynasty.gdynworld.api.script.Autonomy.ORDER);
+    /** 撤掉命令区（停止命令）。 */
+    public void stopAll() {
+        exec.stop(com.gaodynasty.gdynworld.api.script.Command.script(com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE));
     }
 
-    /**
-     * Shift-queue:在已经下达的指令之后进行(如果闲置，或者只做它自己选择的事情)。
-     */
-    public void queueTask(NpcTask next) {
-        queueTask(next, null);
-    }
-
-    /**
-     * 排队。{@code where} 是这一步在地图上画在哪（下命令的地方，比如挖掘框的第一块）：队列自己记，任务不用为排队做任何事；
-     * 不给就用任务自己的 {@link NpcTask#displayTarget}。
-     */
-    public void queueTask(NpcTask next, @Nullable BlockPos where) {
-        // 排在末尾的如果是永远不结束的任务（待命、巡逻），新命令顶替它，否则会永远轮不到。
-        while (!queue.isEmpty() && queue.peekLast().endless()) {
-            NpcTask gone = queue.pollLast();
-            gone.dropped(this);
-            queueWhere.remove(gone);
-        }
-        if (onlyAutonomous() || (queue.isEmpty() && task != null && task.endless())) {
-            switchTo(next);
-        } else {
-            queue.add(next);
-            if (where != null) {
-                queueWhere.put(next, where);
-            }
-            syncQueue();
-        }
-    }
-
-    /**
-     * Shift 排队：按身体部位排。新命令要的部位和正在做的、排在前面的都不冲突（比如走路时吃东西：腿和手），就作为并发项马上开始；
-     * 冲突或者不知道要什么（掩码是 INHERIT）就照常排到队尾。
-     */
-    public void queueByBody(NpcTask next, @Nullable BlockPos where) {
-        long want = next.plannedBody(this);
-        if (want != com.gaodynasty.gdynworld.internal.npc.ai.Node.INHERIT && (task != null || !queue.isEmpty())) {
-            long busy = task != null ? task.body() : 0;   // 待命这种不结束的也算占着（冲突时照常由排队顶替它）
-            for (NpcTask q : queue) {
-                long b = q.plannedBody(this);
-                busy |= b == com.gaodynasty.gdynworld.internal.npc.ai.Node.INHERIT ? com.gaodynasty.gdynworld.api.script.BodyParts.whole() : b;
-            }
-            if ((want & busy) == 0 && runConcurrent(next, com.gaodynasty.gdynworld.api.script.Autonomy.ORDER)) {
-                return;
-            }
-        }
-        queueTask(next, where);
-    }
-
-    /** 排队的每一步画在哪（队列自己记的，按任务对象）。 */
-    private final java.util.Map<NpcTask, BlockPos> queueWhere = new java.util.IdentityHashMap<>();
-
-    /** 插到队首：当前的做完（或当前是永远不结束的）马上做它。 */
-    public void queueFront(NpcTask next) {
-        if (onlyAutonomous() || task != null && task.endless()) {
-            NpcTask current = task;
-            switchTo(next);
-            if (current != null && !current.automatic() && !current.endless()) {
-                queue.addFirst(current); // 理论上不会走到这里，保险
-            }
-        } else {
-            queue.addFirst(next);
-            syncQueue();
-        }
-    }
-
-    /** 跳过当前这一步：手上的停下，接着做队列里的下一步（没有下一步就闲着）。 */
+    /** 跳过当前这一步：手上的撤掉，排着的接着做。 */
     public void skipCurrent() {
-        switchTo(queue.poll());
-    }
-
-    /** 删掉队列最后一步（没有排队的就停下当前的）。 */
-    public void removeLastQueued() {
-        if (!queue.isEmpty()) {
-            queue.pollLast().dropped(this);
-            syncQueue();
-        } else {
-            setTask(null);
+        var b = exec.current();
+        if (b != null) {
+            exec.remove(b, com.gaodynasty.gdynworld.api.script.Command.script(com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE));
         }
     }
 
-    /** 当前任务加上排队的，按顺序（巡逻把它们做成循环用）。 */
+    /** 撤掉命令区最后一步。 */
+    public void removeLastQueued() {
+        var all = exec.commands();
+        if (!all.isEmpty()) {
+            exec.remove(all.get(all.size() - 1), com.gaodynasty.gdynworld.api.script.Command.script(com.gaodynasty.gdynworld.api.script.Command.Enqueue.REPLACE));
+        }
+    }
+
     /**
-     * 进屋时把室外的事收起来：排着的队列按顺序拿出来（手上那个就是进屋这件事，做完了不留），NPC 手上清空。
-     * 出屋后用 {@link #resumeOrders} 放回去。
+     * 进屋时把室外的事收起来：还没开始的玩家命令按顺序拿出来，其余（进屋这件事、自主的）撤掉。出屋后用 {@link #resumeOrders} 放回去。
      */
-    public java.util.List<NpcTask> stashOrders() {
-        java.util.List<NpcTask> out = new java.util.ArrayList<>(queue);
-        queue.clear();   // 收起来的不算被丢掉：不撤待加入
-        switchTo(null);
+    public java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> stashOrders() {
+        var out = exec.stash();
+        exec.clear();
         return out;
     }
 
     /** 出屋后接着做收起来的事（按原来的顺序排上）。 */
-    public void resumeOrders(java.util.List<NpcTask> orders) {
-        for (NpcTask t : orders) {
-            queueTask(t);
-        }
+    public void resumeOrders(java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> orders) {
+        exec.unstash(orders);
     }
 
-    public java.util.List<NpcTask> plannedTasks() {
-        java.util.List<NpcTask> out = new java.util.ArrayList<>();
-        if (task != null && taskPriority >= com.gaodynasty.gdynworld.api.script.Autonomy.ORDER) {
-            out.add(task);
+    /** 命令区里玩家这一档的分支，按顺序（巡逻把它们做成循环用、Shift 巡逻接在队尾那一站）。 */
+    public java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> plannedTasks() {
+        java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> out = new java.util.ArrayList<>();
+        for (var b : exec.commands()) {
+            if (b.isOrder()) {
+                out.add(b);
+            }
         }
-        out.addAll(queue);
         return out;
     }
 
-    private void switchTo(@Nullable NpcTask next, int priority) {
-        NpcTask old = task;
-        Slot oldSlot = main;
-        task = null;
-        main = null;
-        if (old != null) {
-            endSlot(oldSlot, old);   // 开始过的停下、交出导航；没开始的撤掉待加入
-        }
-        taskPriority = next != null ? priority : -1;
-        pathPolicy = com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy.NONE;
-        task = next;
-        main = next != null ? new Slot(next, priority, ++slotSeq) : null;
-        if (next != null && !arbitrating) {
-            grant(main);   // 身体部位空着（或者能抢到）就马上开始；拿不到就等仲裁，拿到才 start
-        }
-        entityData.set(DATA_ACTIVITY, (byte) (next != null ? next.activity() : NpcActivity.IDLE).ordinal());
-        entityData.set(DATA_TARGET, Optional.ofNullable(next != null ? next.displayTarget() : null));
-        entityData.set(DATA_PHASE, next != null ? next.phase() : "");
-        entityData.set(DATA_TASK_COLOR, next != null ? next.color() : 0);
-        syncQueue();
-    }
-
-    // ---- 并发执行项和身体资源 ----
-    //
-    // 主任务和并发项都是一个「执行项」（Slot）：一次拿全要的身体部位才 start / 继续，拿不到就一个都不占、挂在这里等。
-    // 每刻的仲裁：① 先记下所有运行中的占用（阶段变了的先放掉旧的）；② 再按优先级（等久了慢慢加，防饿死）、先来后到处理等着的，
-    // 能抢的（比占着的人急，或者同是玩家命令、更新的）把占着的暂停；③ 推进拿到部位的并发项。
-    // 回调里提交 / 取消的并发项在安全点（仲裁前后）接收。结束、失败、取消、出错、卸载都走同一个清理入口。
-
-    private static final org.slf4j.Logger TASK_LOG = com.mojang.logging.LogUtils.getLogger();
-    /** 等这么多刻，排序优先级 +1（最多 +{@value #AGING_CAP}，自主的永远到不了玩家命令那一档）。 */
-    private static final int AGING_TICKS = 100;
-    private static final int AGING_CAP = 4;
-
-    /** 一个执行项：主任务或并发项。 */
-    private static final class Slot {
-        final NpcTask task;
-        final int priority;
-        final long seq;
-        boolean started;
-        boolean holding;
-        long granted;
-        /** 被更急的抢走了部位（拿回来时告诉任务恢复）。 */
-        boolean preempted;
-        boolean cancelled;
-        int waited;
-        /** 换阶段前占的（重新申请失败时用来交出导航）。 */
-        long lastGranted;
-
-        Slot(NpcTask task, int priority, long seq) {
-            this.task = task;
-            this.priority = priority;
-            this.seq = seq;
-        }
-
-        int effective() {
-            int bonus = Math.min(waited / AGING_TICKS, AGING_CAP);
-            int p = priority + bonus;
-            int order = com.gaodynasty.gdynworld.api.script.Autonomy.ORDER;
-            return priority < order ? Math.min(p, order - 1) : p;
-        }
-    }
-
-    @Nullable
-    private Slot main;
-    private final java.util.List<Slot> concurrent = new java.util.ArrayList<>();
-    /** 仲裁途中（回调里）提交的并发项：安全点再收。 */
-    private final java.util.List<Slot> incoming = new java.util.ArrayList<>();
-    private long slotSeq;
-    private boolean arbitrating;
-
-    /**
-     * 并发地做一件事，不打断主任务（主任务结束才推进队列，这不影响队列）。要的身体部位被占着时：比占着的急（或同是玩家命令、更新的）
-     * 就把占着的暂停，否则等它让出。听令时只接受玩家命令的（{@code ORDER} 及以上）。
-     */
-    public boolean runConcurrent(NpcTask t, int priority) {
-        if (obeying() && priority < com.gaodynasty.gdynworld.api.script.Autonomy.ORDER) {
-            return false;
-        }
-        Slot s = new Slot(t, priority, ++slotSeq);
-        if (arbitrating) {
-            incoming.add(s);
-        } else {
-            concurrent.add(s);
-            grant(s);
-        }
-        return true;
-    }
-
-    /** 取消一个并发项（回调里调也安全：安全点再清）。 */
-    public void cancelConcurrent(NpcTask t) {
-        for (Slot s : concurrent) {
-            if (s.task == t) {
-                s.cancelled = true;
-            }
-        }
-        incoming.removeIf(s -> {
-            if (s.task == t) {
-                s.task.dropped(this);
-                return true;
-            }
-            return false;
-        });
-        if (!arbitrating) {
-            safePoint();
-        }
-    }
-
-    public boolean hasConcurrent() {
-        return !concurrent.isEmpty() || !incoming.isEmpty();
-    }
-
-    /** 大脑每刻调：仲裁、推进并发项，再推进主任务（主任务出错也在这里统一清理）。 */
+    /** 每刻推进执行器（{@link NpcBrainGoal}）。 */
     void tickTasks() {
-        boolean mainMayRun = tickConcurrent();
-        NpcTask t = task;
-        if (t == null || !mainMayRun) {
-            return;
-        }
-        boolean done;
-        try {
-            done = t.tick(this);
-        } catch (RuntimeException e) {
-            TASK_LOG.error("NPC task {} failed while running", t.getClass().getName(), e);
-            mainFailed(t);
-            return;
-        }
-        if (done) {
-            finishTask(t);
-        }
+        exec.tick();
     }
 
-    /** 仲裁并推进并发项。返回主任务这一刻能不能推进（拿到了它要的部位）。 */
-    boolean tickConcurrent() {
-        arbitrating = true;
-        try {
-            safePoint();
-            // ① 运行中的占用：要的没变就继续占；阶段变了先放掉旧的，下面统一重新申请
-            java.util.List<Slot> phaseChanged = new java.util.ArrayList<>();
-            for (Slot s : slots()) {
-                if (s.holding && s.task.plannedBody(this) != s.granted) {
-                    phaseChanged.add(s);
-                    s.lastGranted = s.granted;
-                    s.holding = false;   // 先放掉旧阶段的（导航先不停：多半马上又拿到）
-                    s.granted = 0;
-                }
-            }
-            // ② 等着的：优先级（含等待加成）高的先，同级先来后到
-            java.util.List<Slot> waiting = new java.util.ArrayList<>();
-            for (Slot s : slots()) {
-                if (!s.holding) {
-                    waiting.add(s);
-                }
-            }
-            waiting.sort(java.util.Comparator.comparingInt(Slot::effective).reversed().thenComparingLong(s -> s.seq));
-            for (Slot s : waiting) {
-                if (!s.cancelled && (s == main || concurrent.contains(s)) && !grant(s)) {
-                    s.waited++;
-                }
-            }
-            for (Slot s : phaseChanged) {
-                if (!s.holding) {   // 新阶段的部位没拿到：这才真的暂停，占过腿的交出导航
-                    if ((s.lastGranted & com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit()) != 0) {
-                        getNavigation().stop();
-                    }
-                    s.preempted = true;
-                }
-            }
-            // ③ 推进拿到部位的并发项
-            for (Slot s : java.util.List.copyOf(concurrent)) {
-                if (!s.holding || s.cancelled) {
-                    continue;
-                }
-                boolean done;
-                try {
-                    done = s.task.tick(this);
-                } catch (RuntimeException e) {
-                    TASK_LOG.error("NPC concurrent task {} failed while running", s.task.getClass().getName(), e);
-                    s.cancelled = true;
-                    fail("fail.gdynworld.task_error");
-                    continue;
-                }
-                if (done) {
-                    if (!s.task.succeeded() && s.task.failReason() != null) {
-                        fail(s.task.failReason());
-                    }
-                    s.cancelled = true;   // 安全点统一停下、放掉部位
-                }
-            }
-            safePoint();
-        } finally {
-            arbitrating = false;
-        }
-        if (main != null && !main.holding) {
-            grant(main);   // 回调里换了主任务：安全点之后马上试一次
-        }
-        return main != null && main.holding;
-    }
-
-    private java.util.List<Slot> slots() {
-        java.util.List<Slot> all = new java.util.ArrayList<>(concurrent.size() + 1);
-        if (main != null) {
-            all.add(main);
-        }
-        all.addAll(concurrent);
-        return all;
-    }
-
-    /** 安全点：收下回调里提交的，清掉结束 / 取消的。 */
-    private void safePoint() {
-        if (!incoming.isEmpty()) {
-            concurrent.addAll(incoming);
-            incoming.clear();
-        }
-        for (var it = concurrent.iterator(); it.hasNext(); ) {
-            Slot s = it.next();
-            if (s.cancelled) {
-                it.remove();
-                endSlot(s, s.task);
-            }
-        }
-    }
-
-    /** {@code w} 比占着的 {@code h} 急吗：优先级（含等待加成）赢，或者同是玩家命令、更新的。 */
-    private static boolean wins(Slot w, Slot h) {
-        if (com.gaodynasty.gdynworld.api.script.Autonomy.beats(w.effective(), h.priority)) {
-            return true;
-        }
-        return w.priority >= com.gaodynasty.gdynworld.api.script.Autonomy.ORDER && w.priority >= h.priority && w.seq > h.seq;
-    }
-
-    /**
-     * 一次拿全 {@code w} 要的部位：被占着的部位全都能抢才抢（把占着的暂停、交出导航），否则一个都不拿。拿到了第一次就 start（出错统一清理），
-     * 被抢过的告诉它恢复。返回拿没拿到。
-     */
-    private boolean grant(@Nullable Slot w) {
-        if (w == null || w.holding) {
-            return w != null;
-        }
-        long need = w.task.plannedBody(this);   // 还没开始的（加入任务前）按预计的部位申请，不默认全身
-        java.util.List<Slot> conflicting = new java.util.ArrayList<>();
-        for (Slot h : slots()) {
-            if (h != w && h.holding && (h.granted & need) != 0) {
-                conflicting.add(h);
-            }
-        }
-        for (Slot h : conflicting) {
-            if (!wins(w, h)) {
-                return false;
-            }
-        }
-        for (Slot h : conflicting) {
-            release(h);
-            h.preempted = true;
-        }
-        w.holding = true;
-        w.granted = need;
-        w.waited = 0;
-        if (!w.started) {
-            w.started = true;
-            try {
-                w.task.start(this);
-            } catch (RuntimeException e) {
-                TASK_LOG.error("NPC task {} failed to start", w.task.getClass().getName(), e);
-                if (w == main) {
-                    mainFailed(w.task);
-                } else {
-                    w.cancelled = true;
-                    fail("fail.gdynworld.task_error");
-                    if (!arbitrating) {
-                        safePoint();
-                    }
-                }
-                return false;
-            }
-        } else if (w.preempted) {
-            w.preempted = false;
-            try {
-                w.task.resumed(this);   // 恢复原动作或重算路径
-            } catch (RuntimeException e) {
-                TASK_LOG.error("NPC task {} failed to resume", w.task.getClass().getName(), e);
-            }
-        }
-        return true;
-    }
-
-    /** 放掉一个执行项占的部位（占着腿的交出导航）。 */
-    private void release(Slot s) {
-        if (s.holding && (s.granted & com.gaodynasty.gdynworld.api.script.BodyParts.LEGS.bit()) != 0) {
-            getNavigation().stop();
-        }
-        s.holding = false;
-        s.granted = 0;
-    }
-
-    /** 统一的结束清理：开始过的 stop（出错也不影响清理），没开始的撤掉待加入；放掉部位。 */
-    private void endSlot(@Nullable Slot s, NpcTask t) {
-        if (s != null) {
-            release(s);
-        }
-        if (s == null || s.started) {
-            try {
-                t.stop(this);
-            } catch (RuntimeException e) {
-                TASK_LOG.error("NPC task {} failed to stop", t.getClass().getName(), e);
-            }
-        } else {
-            t.dropped(this);
-        }
-    }
-
-    /** 主任务出错：清理，告诉玩家，接着做队列里的下一步。 */
-    private void mainFailed(NpcTask t) {
-        if (task != t) {
-            return;
-        }
-        fail("fail.gdynworld.task_error");
-        switchTo(queue.poll());
-    }
-
-    /** 清掉并发项（实体卸载、死亡时）。 */
-    void clearConcurrent() {
-        incoming.forEach(s -> s.task.dropped(this));
-        incoming.clear();
-        java.util.List<Slot> all = java.util.List.copyOf(concurrent);
-        concurrent.clear();
-        for (Slot s : all) {
-            endSlot(s, s.task);
-        }
-    }
-
-    /** 在完成任务时，大脑调用：下一个排队开始。 */
-    void finishTask(NpcTask finished) {
-        if (task == finished) {
-            if (!finished.succeeded() && finished.failReason() != null) {
-                fail(finished.failReason());
-            }
-            switchTo(queue.poll());
-        }
-    }
-
-    /** 排队的一步画在哪：下命令时记下的位置，没有就问任务自己。 */
-    @Nullable
-    private BlockPos queuedPos(NpcTask t) {
-        BlockPos at = t.displayTarget();
-        return at != null ? at : queueWhere.get(t);
+    /** 实体没了（卸载、死了、进屋）：全部撤掉。 */
+    void clearTasks() {
+        exec.clear();
     }
 
     /** 没有位置的一步（原地的技能、进食）。 */
     private static final long NO_POS = Long.MIN_VALUE;
 
+    /** 任务栏和路线：命令区第一层分支（当前的 + 后面排着的）。常驻区不显示。 */
     private void syncQueue() {
-        queueWhere.keySet().removeIf(t -> queue.stream().noneMatch(q -> q == t)); // 不在队列里的不记了
-        taskMarks.keySet().removeIf(t -> t != task && queue.stream().noneMatch(q -> q == t));
+        var current = exec.current();
+        java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> rest = new java.util.ArrayList<>();
+        for (var b : exec.commands()) {
+            if (b != current) {
+                rest.add(b);
+            }
+        }
         net.minecraft.nbt.ListTag marks = new net.minecraft.nbt.ListTag();
-        // 每一步都发（原地的也发，位置记成 NO_POS），客户端画编号时把原地的几步叠在上一站。
-        long[] packed = new long[queue.size()];
-        int[] colors = new int[queue.size()];
+        long[] packed = new long[rest.size()];
+        int[] colors = new int[rest.size()];
         net.minecraft.nbt.ListTag labels = new net.minecraft.nbt.ListTag();
         int i = 0;
-        for (NpcTask t : queue) {
-            BlockPos p = queuedPos(t);
+        for (var b : rest) {
+            BlockPos p = b.where();
             packed[i] = p != null ? p.asLong() : NO_POS;
-            colors[i] = t.color() != 0 ? t.color() : t.activity().ordinal(); // 自定义颜色（ARGB），或活动类型的序号（小于 256）
-            labels.add(net.minecraft.nbt.StringTag.valueOf(t.label()));
-            marks.add(net.minecraft.nbt.StringTag.valueOf(taskMarks.getOrDefault(t, "")));
+            colors[i] = b.color() != 0 ? b.color() : b.activity().ordinal();
+            labels.add(net.minecraft.nbt.StringTag.valueOf(b.label()));
+            marks.add(net.minecraft.nbt.StringTag.valueOf(String.join(",", b.marks())));
             i++;
         }
         CompoundTag tag = new CompoundTag();
         tag.putLongArray("p", packed);
         tag.putIntArray("c", colors);
         tag.put("l", labels);
-        tag.putString("cl", task != null ? task.label() : "");
+        tag.putString("cl", current != null ? current.label() : "");
         tag.put("m", marks);
-        tag.putString("cm", task != null ? taskMarks.getOrDefault(task, "") : "");
-        tag.putBoolean("busy", task != null);
+        tag.putString("cm", current != null ? String.join(",", current.marks()) : "");
+        tag.putBoolean("busy", current != null);
         if (!tag.equals(entityData.get(DATA_QUEUE))) {
             entityData.set(DATA_QUEUE, tag);
         }
+        entityData.set(DATA_TASK_COLOR, current != null ? current.color() : 0);
     }
 
     /** 排队的一步（客户端看的）：位置（原地的是 null）、颜色（ARGB，或活动序号）、名字的语言键。 */
     public record QueueStep(@Nullable BlockPos pos, int color, String label, java.util.Set<String> marks) {}
-
-    /** 下命令时带的修饰（只给客户端画目标点样式用；任务出了队列就忘掉）。 */
-    private final java.util.Map<NpcTask, String> taskMarks = new java.util.IdentityHashMap<>();
-
-    /** 引擎用：记下这个命令带的修饰。 */
-    public void markTask(NpcTask t, java.util.Set<String> modifiers) {
-        if (modifiers.isEmpty()) {
-            taskMarks.remove(t);
-        } else {
-            taskMarks.put(t, String.join(",", modifiers));
-        }
-    }
 
     private static java.util.Set<String> splitMarks(String s) {
         return s.isEmpty() ? java.util.Set.of() : java.util.Set.of(s.split(","));
@@ -1275,6 +1103,83 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         return new com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation(this, level);
     }
 
+    // ---- 外观 ----
+
+    /** 外观模型 ID（空 = 默认人形）。 */
+    public String modelId() {
+        return entityData.get(DATA_MODEL);
+    }
+
+    public void setModelId(String id) {
+        entityData.set(DATA_MODEL, id == null ? "" : id);
+    }
+
+    /** 皮肤贴图 ID（空 = 默认）。 */
+    public String skinId() {
+        return entityData.get(DATA_SKIN);
+    }
+
+    public void setSkinId(String id) {
+        entityData.set(DATA_SKIN, id == null ? "" : id);
+    }
+
+    /** 披风贴图 ID（空 = 没有）。 */
+    public String capeId() {
+        return entityData.get(DATA_CAPE);
+    }
+
+    public void setCapeId(String id) {
+        entityData.set(DATA_CAPE, id == null ? "" : id);
+    }
+
+    /** 自定义碰撞箱（宽、高）；{@code width <= 0} 恢复默认。原版的碰撞、寻路宽度、选取都按它。 */
+    public void setSize(float width, float height) {
+        entityData.set(DATA_WIDTH, Math.max(0, width));
+        entityData.set(DATA_HEIGHT, Math.max(0, height));
+        refreshDimensions();
+    }
+
+    @Override
+    public net.minecraft.world.entity.EntityDimensions getDefaultDimensions(net.minecraft.world.entity.Pose pose) {
+        float w = entityData.get(DATA_WIDTH), h = entityData.get(DATA_HEIGHT);
+        return w > 0 && h > 0 ? net.minecraft.world.entity.EntityDimensions.scalable(w, h) : super.getDefaultDimensions(pose);
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (DATA_WIDTH.equals(key) || DATA_HEIGHT.equals(key)) {
+            refreshDimensions();
+        }
+        if (DATA_BODY.equals(key)) {
+            rebuildBody();
+        }
+    }
+
+    /** 移动方式（适配器）：移动子树怎么找路、怎么动起来。默认地面；飞行等见 {@link com.gaodynasty.gdynworld.api.script.MoveModes}。 */
+    private com.gaodynasty.gdynworld.api.script.MoveMode moveMode = com.gaodynasty.gdynworld.api.script.MoveModes.ground();
+
+    public com.gaodynasty.gdynworld.api.script.MoveMode moveMode() {
+        return moveMode;
+    }
+
+    /** 换移动方式：旧的 exit、新的 enter，正在走的路清掉（移动子树下一刻重新找路）。 */
+    public void setMoveMode(com.gaodynasty.gdynworld.api.script.MoveMode mode) {
+        if (mode == moveMode) {
+            return;
+        }
+        getNavigation().stop();
+        moveMode.exit(this);
+        moveMode = mode;
+        mode.enter(this);
+    }
+
+    /** 移动方式装上自己的导航和移动控制（原版的 {@code navigation} / {@code moveControl}）。 */
+    public void useMotion(net.minecraft.world.entity.ai.navigation.PathNavigation navigation, net.minecraft.world.entity.ai.control.MoveControl control) {
+        this.navigation = navigation;
+        this.moveControl = control;
+    }
+
     public com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy pathPolicy() {
         return pathPolicy;
     }
@@ -1296,19 +1201,20 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     /** 保持同步的路径点与任务相匹配 (e.g.挖掘从一个方块到一个方块). */
     void refreshTaskTarget() {
-        Optional<BlockPos> target = Optional.ofNullable(task != null ? task.displayTarget() : null);
+        var current = exec.current();
+        Optional<BlockPos> target = Optional.ofNullable(current != null ? current.where() : null);
         if (!entityData.get(DATA_TARGET).equals(target)) {
             entityData.set(DATA_TARGET, target);
         }
         // 清路动作如挖掘、搭桥或跳跃，优先于当前任务步骤显示。
         var clearing = getNavigation() instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation nav ? nav.currentAction() : null;
-        String phase = clearing != null ? clearing.phase : task != null ? task.phase() : "";
+        String phase = clearing != null ? clearing.phase : current != null ? current.node().phase() : "";
         if (!entityData.get(DATA_PHASE).equals(phase)) {
             entityData.set(DATA_PHASE, phase);
         }
-        byte activity = (byte) (task != null ? task.activity() : NpcActivity.IDLE).ordinal();
+        byte activity = (byte) (current != null ? current.activity() : NpcActivity.IDLE).ordinal();
         if (entityData.get(DATA_ACTIVITY) != activity) {
-            entityData.set(DATA_ACTIVITY, activity); // 任务可以在行走和工作之间切换e.g
+            entityData.set(DATA_ACTIVITY, activity);
         }
     }
 
@@ -1404,6 +1310,9 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
+        if (keepLoaded) {
+            tag.putBoolean("KeepLoaded", true);
+        }
         tag.put("Backpack", backpack.serializeNBT(registryAccess()));
         if (!level().isClientSide && com.gaodynasty.gdynworld.internal.npc.data.NpcTable.exists(getUUID())) {
             // 数据表里的列（饱食度这类附属注册的）跟着实体存
@@ -1411,20 +1320,69 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
                     com.gaodynasty.gdynworld.internal.npc.data.NpcTable.saveColumns(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.row(this)));
         }
         tag.put("Scripts", attachments.save());
+        if (!modelId().isEmpty()) {
+            tag.putString("Model", modelId());
+        }
+        if (!skinId().isEmpty()) {
+            tag.putString("Skin", skinId());
+        }
+        if (!capeId().isEmpty()) {
+            tag.putString("Cape", capeId());
+        }
+        CompoundTag bodyTag = entityData.get(DATA_BODY);
+        if (!bodyTag.isEmpty()) {
+            CompoundTag b = new CompoundTag();
+            b.putString("kind", bodyTag.getString("kind"));
+            b.put("params", bodyTag.getCompound("params"));
+            tag.put("Body", b);   // 部件 ID 是运行时的，读档时重新预留
+        }
+        if (entityData.get(DATA_WIDTH) > 0) {
+            tag.putFloat("Width", entityData.get(DATA_WIDTH));
+            tag.putFloat("Height", entityData.get(DATA_HEIGHT));
+        }
+        if (moveMode != com.gaodynasty.gdynworld.api.script.MoveModes.ground()) {
+            tag.putString("MoveMode", moveMode.id());
+        }
         if (owner != null) {
             tag.putUUID("Owner", owner);
         }
-        if (factionOverride != null) {
-            tag.putString("Faction", factionOverride.getName());
+        if (factionOverrideSet) {
+            tag.putString("Faction", factionOverride != null ? factionOverride.getName() : "none");
         }
         tag.putBoolean("Obeying", obeying());
     }
 
     // ---- 阵营 ----
 
+    /** 区块加载票（{@link NpcChunkLoader}），没拿着是 null。 */
+    @Nullable
+    NpcChunkLoader.Held chunkTickets;
+    /** 脚本要求一直加载（闲着也不卸载），存档。 */
+    private boolean keepLoaded;
+
+    public boolean keepLoaded() {
+        return keepLoaded;
+    }
+
+    public void setKeepLoaded(boolean on) {
+        keepLoaded = on;
+    }
+
+    /** 现在拿着几块区块加载票。 */
+    public int heldChunks() {
+        return chunkTickets == null ? 0 : chunkTickets.chunks.length;
+    }
+
     @Nullable
     public java.util.UUID owner() {
         return owner;
+    }
+
+    /** 在线的主人（服务端；不在线、无主是 null）。 */
+    @Nullable
+    public net.minecraft.server.level.ServerPlayer ownerPlayer() {
+        return owner != null && level() instanceof net.minecraft.server.level.ServerLevel sl
+                ? sl.getServer().getPlayerList().getPlayer(owner) : null;
     }
 
     public void setOwner(@Nullable java.util.UUID owner) {
@@ -1447,15 +1405,26 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         refreshFaction();
     }
 
-    /** 单独指定的阵营（没有就是 null，跟随主人）。 */
+    /** 是否单独指定了阵营（false 表示跟随主人；true 且 factionOverrideValue()==null 表示显式无阵营）。 */
+    public boolean hasFactionOverride() {
+        return factionOverrideSet;
+    }
+
+    /** 单独指定的阵营（没有就是 null）。 */
     @Nullable
     public net.minecraft.world.item.DyeColor factionOverrideValue() {
         return factionOverride;
     }
 
-    /** 单独指定阵营；null 表示改回跟随主人。 */
+    /** 单独指定阵营；null 表示改回跟随主人。要显式设为无阵营请用 {@link #setFactionOverride(boolean, net.minecraft.world.item.DyeColor)}。 */
     public void setFactionOverride(@Nullable net.minecraft.world.item.DyeColor color) {
-        this.factionOverride = color;
+        setFactionOverride(color != null, color);
+    }
+
+    /** 单独指定阵营：{@code set=false} 改回跟随主人；{@code set=true, color=null} 显式设为无阵营。 */
+    public void setFactionOverride(boolean set, @Nullable net.minecraft.world.item.DyeColor color) {
+        this.factionOverrideSet = set;
+        this.factionOverride = set ? color : null;
         refreshFaction();
     }
 
@@ -1473,8 +1442,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (temporaryFactionSet) {   // 临时阵营：敌友按它（主人不变）
             return temporaryFaction != null ? "f:" + temporaryFaction.getName() : "";
         }
-        if (factionOverride != null) {
-            return "f:" + factionOverride.getName();
+        if (factionOverrideSet) {
+            return factionOverride != null ? "f:" + factionOverride.getName() : (owner != null ? "p:" + owner : "");
         }
         if (owner == null || getServer() == null) {
             return "";
@@ -1483,15 +1452,27 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     /** 重新算一遍所属阵营并同步给客户端（主人换阵营后，跟随主人的 NPC 一秒内跟着变）。 */
+    private int seenFactions = Integer.MIN_VALUE;
+
+    private final com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.Watch targetWatch = new com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.Watch();
+
+    public com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.Watch targetWatch() {
+        return targetWatch;
+    }
+
     public void refreshFaction() {
         if (getServer() == null) {
             return;
         }
-        net.minecraft.world.item.DyeColor c = temporaryFactionSet ? temporaryFaction : factionOverride != null ? factionOverride
+        net.minecraft.world.item.DyeColor c = temporaryFactionSet ? temporaryFaction
+                : factionOverrideSet ? factionOverride
                 : com.gaodynasty.gdynworld.internal.faction.Factions.get(getServer()).of(owner);
         byte id = (byte) (c != null ? c.getId() : -1);
         if (entityData.get(DATA_FACTION) != id) {
             entityData.set(DATA_FACTION, id);
+            if (level() instanceof net.minecraft.server.level.ServerLevel sl) {   // 换了阵营：射程覆盖这里的 NPC 重新看一眼
+                com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.entered(sl, this, net.minecraft.world.level.ChunkPos.asLong(getBlockX() >> 4, getBlockZ() >> 4));
+            }
         }
     }
 
@@ -1524,13 +1505,34 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        keepLoaded = tag.getBoolean("KeepLoaded");
         if (tag.contains("Backpack")) {
             backpack.deserializeNBT(registryAccess(), tag.getCompound("Backpack"));
         }
         savedData = tag.getCompound(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.SAVE_KEY);   // 加入世界时交给数据表
         attachments.load(tag.getCompound("Scripts"));
+        setModelId(tag.getString("Model"));
+        setSkinId(tag.getString("Skin"));
+        setCapeId(tag.getString("Cape"));
+        if (tag.contains("Body")) {
+            setBody(tag.getCompound("Body").getString("kind"), tag.getCompound("Body").getCompound("params"));
+        }
+        if (tag.contains("Width")) {
+            setSize(tag.getFloat("Width"), tag.getFloat("Height"));
+        }
+        var mode = com.gaodynasty.gdynworld.api.script.MoveModes.get(tag.getString("MoveMode"));
+        if (mode != null) {
+            setMoveMode(mode);
+        }
         owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : null;
-        factionOverride = tag.contains("Faction") ? net.minecraft.world.item.DyeColor.byName(tag.getString("Faction"), null) : null;
+        if (tag.contains("Faction")) {
+            String fn = tag.getString("Faction");
+            factionOverrideSet = true;
+            factionOverride = "none".equals(fn) ? null : net.minecraft.world.item.DyeColor.byName(fn, null);
+        } else {
+            factionOverrideSet = false;
+            factionOverride = null;
+        }
         entityData.set(DATA_OBEYING, tag.getBoolean("Obeying"));
     }
 

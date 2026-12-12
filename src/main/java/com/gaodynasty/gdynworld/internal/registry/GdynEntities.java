@@ -23,10 +23,20 @@ public final class GdynEntities {
             () -> EntityType.Builder.<ScriptProjectile>of(ScriptProjectile::new, MobCategory.MISC)
                     .sized(0.25F, 0.25F)
                     .clientTrackingRange(4)
-                    .updateInterval(10)
+                    .updateInterval(2)   // 脚本运动（追踪、环绕）客户端算不出来：勤同步
                     .noSave()
                     .noSummon()
                     .build("script_projectile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<com.gaodynasty.gdynworld.internal.projectile.ScriptArrow>> SCRIPT_ARROW = REGISTER.register("script_arrow",
+            () -> EntityType.Builder.<com.gaodynasty.gdynworld.internal.projectile.ScriptArrow>of(com.gaodynasty.gdynworld.internal.projectile.ScriptArrow::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .eyeHeight(0.13F)
+                    .clientTrackingRange(4)
+                    .updateInterval(2)
+                    .noSave()
+                    .noSummon()
+                    .build("script_arrow"));
 
     private GdynEntities() {}
 }

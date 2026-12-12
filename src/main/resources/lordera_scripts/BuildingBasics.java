@@ -2,6 +2,7 @@ package core;
 
 import com.gaodynasty.gdynworld.api.script.BuildingScript;
 import com.gaodynasty.gdynworld.api.script.Effect;
+import com.gaodynasty.gdynworld.api.script.Properties;
 import com.gaodynasty.gdynworld.api.script.Role;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Select;
@@ -21,7 +22,7 @@ import com.gaodynasty.gdynworld.internal.building.Housing;
 import com.gaodynasty.gdynworld.internal.building.Interactions;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.task.EnterBuildingTask;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -77,32 +78,56 @@ public class BuildingBasics extends BuildingScript {
         }
 
         @Override
-        public NpcTask task(SkillTarget target) {
+        public Node task(SkillTarget target) {
             return new EnterBuildingTask(target.building().id(), target.args().string("role"));
         }
     }
 
-    @Effect(interact = true, when = "hasStorage", order = -5)
-    public NpcTask deposit(SkillTarget target) {
-        return Interactions.visit(target.building(), "depositing", Interactions::deposit);
+    /** 存放背包物品：建筑有自己的普通容器时才出现。 */
+    @Effect(interact = true, order = -5)
+    public static class Deposit extends Skill<BuildingInstance> {
+        @Override
+        public SelectionSpec selection() {
+            return SelectionSpec.root().ownerCheck(BuildingBasics::hasStorage);
+        }
+
+        @Override
+        public Node task(SkillTarget target) {
+            if (!Properties.allows(target.building(), target.actor(GdynNpc.class), Properties.Access.Kind.DEPOSIT)) {
+                return Properties.refused();
+            }
+            return Interactions.visit(target.building(), "depositing", Interactions::deposit);
+        }
     }
 
-    @Effect(interact = true, when = "hasStorage", order = -4)
-    public NpcTask withdraw(SkillTarget target) {
-        return Interactions.visit(target.building(), "withdrawing", (n, storage) -> {
-            boolean any = false;
-            for (int i = 0; i < storage.getSlots() && !any; i++) {
-                any = !storage.getStackInSlot(i).isEmpty();
+    /** 取出物品：建筑有自己的普通容器时才出现。 */
+    @Effect(interact = true, order = -4)
+    public static class Withdraw extends Skill<BuildingInstance> {
+        @Override
+        public SelectionSpec selection() {
+            return SelectionSpec.root().ownerCheck(BuildingBasics::hasStorage);
+        }
+
+        @Override
+        public Node task(SkillTarget target) {
+            if (!Properties.allows(target.building(), target.actor(GdynNpc.class), Properties.Access.Kind.WITHDRAW)) {
+                return Properties.refused();
             }
-            if (!any) {
-                n.fail("fail.gdynworld.storage_empty");
-            } else if (Interactions.withdraw(n, storage, s -> true, Integer.MAX_VALUE) == 0) {
-                n.fail("fail.gdynworld.backpack_full");
-            }
-        });
+            return Interactions.visit(target.building(), "withdrawing", (n, b, storage) -> {
+                boolean any = false;
+                for (int i = 0; i < storage.getSlots() && !any; i++) {
+                    any = !storage.getStackInSlot(i).isEmpty();
+                }
+                if (!any) {
+                    n.fail("fail.gdynworld.storage_empty");
+                } else if (Interactions.withdraw(n, b, storage, s -> true, Integer.MAX_VALUE) == 0) {
+                    n.fail("fail.gdynworld.backpack_full");
+                }
+            });
+        }
     }
 
-    Usable hasStorage(BuildingInstance b) {
+    static Usable hasStorage(BuildingInstance b) {
         return b.level() != null && BuildingStorage.hasContainers(b.level(), b) && !Interactions.hasCustomStorage(b.typeId())
                 ? Usable.ready() : Usable.hidden();
     }
@@ -110,12 +135,13 @@ public class BuildingBasics extends BuildingScript {
     /**
      * 住户离屋（单人）：可改写的技能。不填 {@code resident} 就是全部出来（O 键、「全部出来」都调它）。
      * 出来的人马上选中；进屋前排着的命令会接着做（核心在出屋时放回）。
+     * 换职位（右键住户头像）：填 {@code swap}，出来以后把「回这座建筑、换到下一个有空位的职位」插到队首。
      */
     @Effect(button = false)
     public static class Leave extends Skill<BuildingInstance> {
         @Override
         public SelectionSpec selection() {
-            return SelectionSpec.root().then(Select.value("resident").optional());
+            return SelectionSpec.root().then(Select.value("resident").optional()).then(Select.value("swap").optional());
         }
 
         @Override
@@ -130,9 +156,19 @@ public class BuildingBasics extends BuildingScript {
                     } catch (NumberFormatException e) {
                         continue;
                     }
+                    if (index < 0 || index >= b.residents().size()) {
+                        continue;
+                    }
+                    String was = Housing.roleOf(b.residents().get(index));
                     var e = Housing.evict(casters.level(), b, index);
                     if (e != null) {
                         out.add(e.getId());
+                        if (target.args().has("swap") && e instanceof GdynNpc npc) {
+                            String next = nextRole(casters.level(), b, was);
+                            if (next != null) {
+                                com.gaodynasty.gdynworld.api.script.Tasks.front(npc, new EnterBuildingTask(b.id(), next));   // 回同一座、换职位
+                            }
+                        }
                     }
                 } else {
                     Housing.evictAll(casters.level(), b).forEach(e -> out.add(e.getId()));
@@ -142,6 +178,24 @@ public class BuildingBasics extends BuildingScript {
                 SelectUnitsPayload.send(casters.player(), out);   // 请出来的人马上选中
             }
         }
+    }
+
+    /** 换职位：职位列表里排在 {@code was} 后面、有空位的第一个（转一圈；只有一个职位就是原来那个）。 */
+    static String nextRole(net.minecraft.server.level.ServerLevel level, BuildingInstance b, String was) {
+        List<Role> roles = com.gaodynasty.gdynworld.internal.script.ScriptRuntime.roles(level, b);
+        int at = 0;
+        for (int i = 0; i < roles.size(); i++) {
+            if (roles.get(i).id().equals(was)) {
+                at = i;
+            }
+        }
+        for (int k = 1; k <= roles.size(); k++) {
+            Role r = roles.get((at + k) % roles.size());
+            if (Housing.occupants(b, r.id()) < r.capacity()) {
+                return r.id();
+            }
+        }
+        return null;
     }
 
     // ---- 客户端：建筑的虚影（正在摆放的新建筑；没建完 / 损坏的建筑缺的格位） ----

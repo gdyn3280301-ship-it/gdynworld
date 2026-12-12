@@ -76,13 +76,14 @@ public abstract class BuildingScript extends ScriptBase {
     /** 住户离开时调用，此时它已恢复为实体。 */
     public void onResidentLeave(ServerLevel level, BuildingInstance building, Entity resident) {}
 
-    // ---- 需求 / 供给（调度每 2 秒问一次） ----
+    // ---- 转换（需求和供给合在一起；状态变了才重算） ----
 
-    /** 这座建筑现在需要什么（比如食堂缺小麦）。只说要什么，谁去拿、从哪拿由调度决定。 */
-    public void needs(BuildingInstance building, Needs out) {}
-
-    /** 这座建筑能提供什么（比如食堂提供饱食度：NPC 上门吃饭）。 */
-    public void provides(BuildingInstance building, Offers out) {}
+    /**
+     * 这座建筑的转换：吃什么出什么、想做几次、怎么来怎么走（见 {@link Process}）。只有输入就是纯需求，没有输入就是纯供给，
+     * 写了 {@code ticks} 的是在这里做的生产。谁去拿、从哪拿由调度决定。依赖库存、住户这些会通知的状态时不用管刷新，
+     * 依赖别的（时间、天气）时自己调 {@code SupplyDemand.touch}。
+     */
+    public void processes(BuildingInstance building, Processes out) {}
 
     /**
      * 这座建筑仓储里的物品要不要给别人拿（默认要：仓库、能源站的产出都可以被搬走）。

@@ -12,6 +12,8 @@ import com.gaodynasty.gdynworld.internal.npc.data.NpcTable;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.List;
+
 /**
  * 核心内置脚本 core:BasicViews：界面视图的数据和排版。
  * <ul>
@@ -50,6 +52,47 @@ public class BasicViews extends RuleScript {
         }
         if (viewId.equals("lordera:npc_detail")) {
             out.put("task", npc.taskLabel()).put("queue", npc.queueSteps().size()).put("obeying", npc.obeying());
+            String prof = com.gaodynasty.gdynworld.api.script.Professions.get(npc);
+            out.put("profession", com.gaodynasty.gdynworld.api.script.Professions.langKey(prof))
+                    .put("professionLocked", com.gaodynasty.gdynworld.api.script.Professions.locked(npc))
+                    .put("canLock", com.gaodynasty.gdynworld.internal.npc.NpcCommands.canCommand(player, npc));
+            property(player, npc, out);
+        }
+    }
+
+    /** 财产：它拥有的建筑和寄放在别处的东西（按引用，不复制物品）。 */
+    private static void property(ServerPlayer player, GdynNpc npc, ViewData out) {
+        var types = com.gaodynasty.gdynworld.internal.building.BuildingTypes.get(player.server);
+        for (var b : com.gaodynasty.gdynworld.api.script.Properties.of(npc)) {
+            var t = types.get(b.typeId());
+            out.add("owned").put("type", b.typeId().toString()).put("name", t != null ? t.name() : b.typeId().toString())
+                    .put("estate", b.estate());
+        }
+        for (var d : com.gaodynasty.gdynworld.api.script.Holdings.deposits(npc)) {
+            var t = types.get(d.building().typeId());
+            out.add("deposits").put("res", resKey(d.res())).put("present", (int) Math.min(d.present(), Integer.MAX_VALUE))
+                    .put("recorded", (int) Math.min(d.recorded(), Integer.MAX_VALUE))
+                    .put("type", d.building().typeId().toString()).put("name", t != null ? t.name() : d.building().typeId().toString());
+        }
+    }
+
+    private static String resKey(com.gaodynasty.gdynworld.api.script.Res res) {
+        return switch (res.kind()) {
+            case ITEM -> res.asItem().getDescriptionId();
+            case FLUID -> res.asFluid().getFluidType().getDescriptionId();
+            default -> res.toString();
+        };
+    }
+
+    /** I 详情里点「锁定职业」：能指挥这个 NPC 的人才行。 */
+    @Override
+    public void viewAction(String viewId, ServerPlayer player, ViewTarget target, String action) {
+        if (!viewId.equals("lordera:npc_detail") || !action.equals("lordera:toggle_profession_lock")) {
+            return;
+        }
+        GdynNpc npc = target.npc(player.serverLevel());
+        if (npc != null && com.gaodynasty.gdynworld.internal.npc.NpcCommands.canCommand(player, npc)) {
+            com.gaodynasty.gdynworld.api.script.Professions.lock(npc, !com.gaodynasty.gdynworld.api.script.Professions.locked(npc));
         }
     }
 
@@ -81,6 +124,17 @@ public class BasicViews extends RuleScript {
 
         @Override
         public void init() {
+            // NPC 的询问（行为树 Tasks.ask）：标题前加上是谁问的，然后按默认流程选（带选择树的进控制模式瞄准，选项列表弹窗）。
+            // 别的脚本可以按种类换成头顶气泡、HUD 提示：读 r.tree() 的节点，自己选完用 ClientChoices.answer 交
+            com.gaodynasty.gdynworld.api.script.client.ClientChoices.renderer(com.gaodynasty.gdynworld.api.script.Choices.NPC, r -> {
+                var src = com.gaodynasty.gdynworld.api.script.client.ClientChoices.source(r);
+                var titled = src == null ? r : r.withTitle(net.minecraft.network.chat.Component.translatable("gui.gdynworld.choice.from", src.getDisplayName(), r.title()));
+                if (titled.selecting()) {
+                    com.gaodynasty.gdynworld.api.script.client.ClientChoices.select(titled);
+                } else {
+                    com.gaodynasty.gdynworld.api.script.client.ClientChoices.popup(titled);
+                }
+            });
             ClientUi.panel("lordera:unit_stats", true, (data, out) -> stats(data, out, 5));
             ClientUi.panel("lordera:npc_detail", true, (data, out) -> {
                 stats(data, out, 6);
@@ -96,6 +150,30 @@ public class BasicViews extends RuleScript {
                 }
                 if (data.flag("obeying")) {
                     out.text(Component.translatable("view.gdynworld.obeying"), 0xFFFFD60A);
+                }
+                if (data.has("profession")) {   // 职业：附属按经验自动转，锁定后不自动转
+                    boolean locked = data.flag("professionLocked");
+                    out.row(Component.translatable("view.gdynworld.profession"), Component.translatable(data.text("profession")), 0xFF8E8E93,
+                            locked ? 0xFFFFD60A : 0);
+                    if (data.flag("canLock")) {
+                        out.button(Component.translatable(locked ? "view.gdynworld.profession_unlock" : "view.gdynworld.profession_lock"),
+                                () -> com.gaodynasty.gdynworld.api.script.client.ClientViews.act("lordera:npc_detail", "lordera:toggle_profession_lock"));
+                    }
+                }
+                List<ViewData> owned = data.list("owned"), deposits = data.list("deposits");
+                if (!owned.isEmpty() || !deposits.isEmpty()) {   // 财产（按引用）
+                    out.space(2);
+                    out.section(Component.translatable("view.gdynworld.property"), 0xFFFFD60A);
+                    for (ViewData b : owned) {
+                        out.row(buildingName(b), Component.translatable(b.flag("estate") ? "view.gdynworld.property_estate"
+                                : "view.gdynworld.property_owned"), 0, b.flag("estate") ? 0xFFFF6A5F : 0xFF8E8E93);
+                    }
+                    for (ViewData d : deposits) {
+                        int present = d.integer("present"), recorded = d.integer("recorded");
+                        out.row(Component.translatable("view.gdynworld.property_deposit", Component.translatable(d.text("res")), buildingName(d)),
+                                Component.literal(present < recorded ? present + "/" + recorded : String.valueOf(present)),
+                                0, present < recorded ? 0xFFFF6A5F : 0xFF8E8E93);
+                    }
                 }
             });
             ClientUi.panel("lordera:manual", false, (data, out) -> manual(out));
@@ -116,6 +194,11 @@ public class BasicViews extends RuleScript {
                 out.row(Component.translatable("gui.gdynworld.building.state." + state), right, color, 0);
                 out.bar("", (float) data.number("completeness") * 100, 100, color);
             });
+        }
+
+        private static Component buildingName(ViewData d) {
+            var id = net.minecraft.resources.ResourceLocation.parse(d.text("type"));
+            return Component.translatableWithFallback("building." + id.getNamespace() + "." + id.getPath(), d.text("name"));
         }
 
         /** 生命值 + 脚本注册的数值列（最多 {@code maxRows} 行）。 */
@@ -209,9 +292,10 @@ public class BasicViews extends RuleScript {
                     com.gaodynasty.gdynworld.internal.client.control.ControlModeKeys.MODE_NEXT);
 
             section(out, "player_skills");   // 不在控制模式时：玩家自己的技能（玩家脚本）
-            for (var pk : com.gaodynasty.gdynworld.internal.client.PlayerSkillBar.KEYS) {
+            for (var pk : com.gaodynasty.gdynworld.internal.client.player.PlayerSkillInput.KEYS) {
                 out.row(k(pk), Component.translatable("manual.gdynworld.player_skill"), 0, 0);
             }
+            out.row(k(com.gaodynasty.gdynworld.internal.client.player.PlayerSkillInput.PAGE), Component.translatable("key.gdynworld.player_skill_page"), 0, 0);
 
             section(out, "groups");
             combo(out, "group_assign", "group_assign");

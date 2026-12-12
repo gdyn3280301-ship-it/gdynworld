@@ -928,6 +928,7 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     protected void doPush(Entity entity) {
+        pushedThisRound++;
         if (!hooked(HOOK_DO_PUSH)) {
             super.doPush(entity);
             return;
@@ -1072,6 +1073,10 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     public float maxUpStep() {
+        var job = com.gaodynasty.gdynworld.internal.npc.ai.path.PathJob.forThread((GdynNpc) (Object) this);
+        if (job != null) {
+            return job.maxUpStep();   // 后台寻路：用下单时拍的
+        }
         if (!hooked(HOOK_MAX_UP_STEP)) {
             return super.maxUpStep();
         }
@@ -1100,14 +1105,78 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     protected void pushEntities() {
+        if (batchPush()) {
+            return;   // NPC 之间的推挤在 NpcPush 里每刻批量算；和别的实体之间由对方的原版推挤处理
+        }
+        if (!pushDue()) {
+            return;   // 这一刻不推（降频）；脚本钩子跟着原逻辑一起降频
+        }
         if (!hooked(HOOK_PUSH_ENTITIES)) {
-            super.pushEntities();
+            pushRound();
             return;
         }
         hook(HOOK_PUSH_ENTITIES, new Object[0], args -> {
-            super.pushEntities();
+            pushRound();
             return null;
         });
+    }
+
+    // ---- 推挤降频（原版每刻按碰撞箱查一次周围实体再互相推，人一多、离玩家远时没必要每刻做） ----
+
+    /** 上一轮碰着几个（判断挤不挤）。 */
+    private int lastPushed, pushedThisRound;
+    /** 离玩家多远的档位，每秒重算。 */
+    private com.gaodynasty.gdynworld.api.script.Lod pushLod = com.gaodynasty.gdynworld.api.script.Lod.OFF;
+
+    /** 在维度的 NPC 列表（{@link NpcPush}）里的位置。 */
+    int pushSlot = -1;
+
+    /** 推挤相关的脚本钩子有没有挂（挂了就照原版每个实体自己推，让钩子按原来的方式生效）。 */
+    boolean pushHooked() {
+        return hooked(HOOK_PUSH_ENTITIES) || hooked(HOOK_DO_PUSH);
+    }
+
+    /** 进不进批量推挤（服务端）。 */
+    public boolean batchPush() {
+        return !level().isClientSide && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pushBatch() && isAlive() && !noPhysics
+                && !isPassenger() && !isVehicle() && getTeam() == null && !canBeCollidedWith() && !pushHooked();
+    }
+
+    /** 批量推挤算出来这一轮碰着几个。 */
+    void pushedCount(int n) {
+        lastPushed = n;
+    }
+
+    private void pushRound() {
+        pushedThisRound = 0;
+        super.pushEntities();
+        lastPushed = pushedThisRound;
+    }
+
+    /**
+     * 这一刻推不推：只在服务端降频，刚性的（别的实体会被它挡住、能站上去，走的是移动碰撞不是推挤）不降。
+     * 近处每刻；中距离每 2 刻、远处每 4 刻；碰着的实体多（挤成一团）时再翻倍，最多每 8 刻。按实体 ID 错开，不会同一刻一起推。
+     * 降频后每一轮推的力度不变，所以远处、人堆里散开得慢一点（看不见或者本来就挤），近处一个人走路照常。
+     */
+    boolean pushDue() {
+        if (level().isClientSide || canBeCollidedWith() || !com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pushLod()) {
+            return true;
+        }
+        if ((tickCount + getId()) % 20 == 0 && level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            pushLod = com.gaodynasty.gdynworld.api.script.Lod.at(sl, position());
+        }
+        int every = switch (pushLod) {
+            case OFF -> 1;
+            case MEDIUM -> 2;
+            case HIGH -> 4;
+        };
+        int crowd = com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pushCrowd();
+        if (lastPushed >= crowd * 2) {
+            every *= 4;
+        } else if (lastPushed >= crowd) {
+            every *= 2;
+        }
+        return (tickCount + getId()) % Math.min(8, every) == 0;
     }
 
     @Override
@@ -1180,6 +1249,10 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     public int getMaxFallDistance() {
+        var job = com.gaodynasty.gdynworld.internal.npc.ai.path.PathJob.forThread((GdynNpc) (Object) this);
+        if (job != null) {
+            return job.maxFall();
+        }
         if (!hooked(HOOK_GET_MAX_FALL_DISTANCE)) {
             return super.getMaxFallDistance();
         }
@@ -1671,6 +1744,10 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     public float getPathfindingMalus(PathType pathType) {
+        var job = com.gaodynasty.gdynworld.internal.npc.ai.path.PathJob.forThread((GdynNpc) (Object) this);
+        if (job != null) {
+            return job.malus(pathType);
+        }
         if (!hooked(HOOK_GET_PATHFINDING_MALUS)) {
             return super.getPathfindingMalus(pathType);
         }

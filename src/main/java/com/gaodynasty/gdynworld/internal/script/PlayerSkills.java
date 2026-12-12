@@ -9,9 +9,9 @@ import com.gaodynasty.gdynworld.api.script.Usable;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.network.FailPayload;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
-import com.gaodynasty.gdynworld.internal.npc.task.TaskManager;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
+import com.gaodynasty.gdynworld.internal.exec.Group;
+import com.gaodynasty.gdynworld.internal.exec.Groups;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -58,23 +58,31 @@ public final class PlayerSkills {
             return;
         }
         for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
-            List<Entry> now = new ArrayList<>();
-            ScriptHost host = ScriptRuntime.playerHost(p);
-            if (host != null) {
-                for (ScriptHost.SkillEntry e : ScriptRuntime.playerSkills(p)) {
-                    Usable u = ScriptRuntime.admission(host, e, false);
-                    if (u.isHidden()) {
-                        continue;
-                    }
-                    now.add(new Entry(e.key, "effect." + e.key, e.skill.color(), e.skill.cooldownLeft(), e.skill.cooldownTotal(),
-                            e.skill.timedCooldown(), u.isReady() ? "" : u.reason().isEmpty() ? "gui.gdynworld.skill.unavailable" : u.reason()));
+            sync(p);
+        }
+    }
+
+    /** 技能栏状态变了就发给这个玩家（没变不发）。 */
+    static void sync(ServerPlayer p) {
+        List<Entry> now = new ArrayList<>();
+        ScriptHost host = ScriptRuntime.playerHost(p);
+        if (host != null) {
+            for (ScriptHost.SkillEntry e : ScriptRuntime.playerSkills(p)) {
+                Usable u = ScriptRuntime.admission(host, e, false);
+                if (u.isReady() && e.inFlight > 0) {
+                    u = Usable.disabled("gui.gdynworld.skill.in_progress");
                 }
+                if (u.isHidden()) {
+                    continue;
+                }
+                now.add(new Entry(e.key, "effect." + e.key, e.skill.spec().color(), e.skill.cooldownLeft(), e.skill.cooldownTotal(),
+                        e.skill.timedCooldown(), u.isReady() ? "" : u.reason().isEmpty() ? "gui.gdynworld.skill.unavailable" : u.reason()));
             }
-            List<Entry> last = LAST.get(p.getUUID());
-            if (!now.equals(last) && !(last == null && now.isEmpty())) {
-                LAST.put(p.getUUID(), now);
-                PacketDistributor.sendToPlayer(p, new SkillsPayload(now));
-            }
+        }
+        List<Entry> last = LAST.get(p.getUUID());
+        if (!now.equals(last) && !(last == null && now.isEmpty())) {
+            LAST.put(p.getUUID(), now);
+            PacketDistributor.sendToPlayer(p, new SkillsPayload(now));
         }
     }
 
@@ -92,7 +100,7 @@ public final class PlayerSkills {
             return;
         }
         ScriptHost.SkillEntry entry = skills.get(p.index());
-        Usable u = ScriptRuntime.admission(host, entry, false);
+        Usable u = entry.inFlight > 0 ? Usable.disabled("gui.gdynworld.skill.in_progress") : ScriptRuntime.admission(host, entry, false);
         if (!u.isReady()) {
             FailPayload.toPlayer(player, u.reason().isEmpty() ? "gui.gdynworld.skill.unavailable" : u.reason());
             return;
@@ -103,7 +111,7 @@ public final class PlayerSkills {
         if (hit.distanceToSqr(player.position()) > 128 * 128) {
             return;
         }
-        TargetType type = entry.skill.targetType();
+        TargetType type = entry.skill.spec().target();
         SkillTarget target = switch (type) {
             case NONE -> SkillTarget.none(player.position());
             case UNIT -> entity != null ? new SkillTarget(TargetType.UNIT, entity.position(), entity, null, null) : null;
@@ -122,7 +130,7 @@ public final class PlayerSkills {
             FailPayload.toPlayer(player, "fail.gdynworld.player_skill.need_target");
             return;
         }
-        double range = entry.skill.range();
+        double range = entry.skill.spec().range();
         if (type != TargetType.NONE && range > 0 && target.currentPos().distanceTo(player.position()) > range) {
             FailPayload.toPlayer(player, "fail.gdynworld.out_of_range");
             return;
@@ -136,7 +144,26 @@ public final class PlayerSkills {
         }
     }
 
-    /** 玩家技能的参与者：就是这个玩家自己，马上执行（不走路、不排队）。 */
+    /**
+     * 放一个玩家技能：调 {@code task}，马上生效的（返回 null）当场扣消耗、进冷却；返回了行为树的交给玩家自己的执行器，
+     * 成功结束才扣（和 NPC 一样）。
+     */
+    static void begin(ServerPlayer player, ScriptHost host, ScriptHost.SkillEntry entry, SkillTarget target, Command.Enqueue enqueue) {
+        @SuppressWarnings("unchecked")
+        var tree = (com.gaodynasty.gdynworld.internal.exec.Behavior<ServerPlayer>) ScriptRuntime.beginAny(host, entry, player, target, true);
+        if (tree != null) {
+            var branch = com.gaodynasty.gdynworld.internal.exec.Branch.of(tree).origin(Command.player(player.getUUID(), enqueue, java.util.Set.of(), 0));
+            if (tree instanceof Committing<?> c) {
+                branch.onEnd(c::release);   // 还没开始就被顶掉、撤掉也释放（stop 只在开始过的分支上调）
+            }
+            if (!com.gaodynasty.gdynworld.internal.player.PlayerExec.of(player).submit(branch) && tree instanceof Committing<?> c) {
+                c.release();
+            }
+        }
+        sync(player);   // 在途、冷却马上告诉客户端（不等下一次半秒的同步）
+    }
+
+    /** 玩家技能的参与者：就是这个玩家自己，放出来的行为树交给玩家自己的执行器。 */
     static final class PlayerCasters extends Casters<ServerPlayer> {
         private final ServerPlayer player;
         private final ScriptHost host;
@@ -164,49 +191,45 @@ public final class PlayerSkills {
             if (!group.contains(player)) {
                 return;
             }
-            NpcTask task = ScriptRuntime.begin(host, entry, player, t.withParticipants(null), true);
-            if (task != null) {
-                // 玩家不能执行要做一会儿的任务（那是给 NPC 的）
-                FailPayload.toPlayer(player, "fail.gdynworld.player_skill.task");
-            }
+            begin(player, host, entry, t.withParticipants(null), Command.Enqueue.APPEND);
         }
 
         @Override
         @Nullable
-        public UUID findTask(String kind, Object identity) {
-            Task t = TaskManager.get(player.serverLevel()).find(kind, identity);
+        public UUID findGroup(String kind, Object identity) {
+            Group t = Groups.get(player.serverLevel()).find(kind, identity);
             return t != null ? t.id : null;
         }
 
         @Override
-        public UUID newTask(String kind, Object identity, Function<GdynNpc, NpcTask> behaviour) {
-            return TaskManager.get(player.serverLevel()).create(TaskManager.simple(kind, identity, behaviour)).id;
+        public UUID newGroup(String kind, Object identity, Function<GdynNpc, Node> behaviour) {
+            return Groups.get(player.serverLevel()).create(Groups.simple(kind, identity, behaviour)).id;
         }
 
         @Override
-        public void join(UUID taskId, List<ServerPlayer> group) {
-            FailPayload.toPlayer(player, "fail.gdynworld.player_skill.task");   // 玩家不加入 NPC 的任务
+        public void join(UUID groupId, List<ServerPlayer> group) {
+            FailPayload.toPlayer(player, "fail.gdynworld.player_skill.task");   // 分组的行为是 NPC 节点，玩家不加入
         }
 
         @Override
         @Nullable
-        public Task task(UUID id) {
-            return TaskManager.get(player.serverLevel()).byId(id);
+        public Group group(UUID id) {
+            return Groups.get(player.serverLevel()).byId(id);
         }
 
         @Override
-        public <T extends Task> List<T> tasks(Class<T> type, java.util.function.Predicate<T> filter) {
-            return TaskManager.get(player.serverLevel()).query(type, filter);
+        public <T extends Group> List<T> groups(Class<T> type, java.util.function.Predicate<T> filter) {
+            return Groups.get(player.serverLevel()).query(type, filter);
         }
 
         @Override
-        public <T extends Task> T create(Function<ServerLevel, T> factory) {
-            return TaskManager.get(player.serverLevel()).create(factory);
+        public <T extends Group> T create(Function<ServerLevel, T> factory) {
+            return Groups.get(player.serverLevel()).create(factory);
         }
 
         @Override
-        public <T extends Task> T add(T task) {
-            return TaskManager.get(player.serverLevel()).add(task);
+        public <T extends Group> T add(T task) {
+            return Groups.get(player.serverLevel()).add(task);
         }
 
         @Override
@@ -253,7 +276,7 @@ public final class PlayerSkills {
         }
 
         public static void handle(SkillsPayload p, IPayloadContext context) {
-            context.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.PlayerSkillBar.receive(p.skills()));
+            context.enqueueWork(() -> com.gaodynasty.gdynworld.api.script.client.ClientPlayerSkills.receive(p.skills()));
         }
     }
 

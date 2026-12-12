@@ -1,0 +1,31 @@
+{
+  "layers": [
+    {
+      "shader": "gdynworld:slash",
+      "shape": "ground",
+      "size": "radius",
+      "seconds": 0.25,
+      "forward": "radius*0.4",
+      "y": "h*0.5",
+      "color": "color"
+    },
+    {
+      "particle": "minecraft:sweep_attack",
+      "count": 3,
+      "spread": [
+        "radius*0.3",
+        0.1,
+        "radius*0.3"
+      ],
+      "speed": 0,
+      "forward": "radius*0.4",
+      "y": "h*0.5"
+    },
+    {
+      "sound": "minecraft:entity.player.attack.sweep",
+      "forward": "radius*0.4",
+      "volume": 1.0,
+      "pitch": 0.8
+    }
+  ]
+}

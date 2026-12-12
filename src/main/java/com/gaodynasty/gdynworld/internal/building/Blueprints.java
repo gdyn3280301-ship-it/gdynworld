@@ -27,7 +27,15 @@ public final class Blueprints {
         StructureTemplate template = manager.getOrCreate(id);
         template.fillFromWorld(level, min, size, false, Blocks.STRUCTURE_VOID);
         template.setAuthor(author);
-        manager.save(id);
+        if (ExternalBlueprints.external(id)) {   // 外置：写到 gdynworld/blueprints/，所有存档通用
+            try {
+                ExternalBlueprints.write(id, template);
+            } catch (java.io.IOException e) {
+                org.slf4j.LoggerFactory.getLogger("lordera/blueprints").error("Could not write blueprint {}", id, e);
+            }
+        } else {
+            manager.save(id);
+        }
         reload(level.getServer(), id);   // 法杖保存：马上生效（预览、材料、完整度）
     }
 
@@ -37,6 +45,13 @@ public final class Blueprints {
      */
     public static boolean reload(net.minecraft.server.MinecraftServer server, ResourceLocation id) {
         var manager = server.getStructureManager();
+        if (ExternalBlueprints.external(id)) {   // 外置：从文件读，校验过才换，失败保留上一份
+            if (!ExternalBlueprints.load(server, id)) {
+                return false;
+            }
+            afterReload(server, id);
+            return true;
+        }
         StructureTemplate old = manager.get(id).orElse(null);
         net.minecraft.nbt.CompoundTag backup = old != null ? old.save(new net.minecraft.nbt.CompoundTag()) : null;
         manager.remove(id);
@@ -48,6 +63,11 @@ public final class Blueprints {
             }
             return false;
         }
+        afterReload(server, id);
+        return true;
+    }
+
+    private static void afterReload(net.minecraft.server.MinecraftServer server, ResourceLocation id) {
         BuildingSync.sendTypes(server);
         for (ServerLevel level : server.getAllLevels()) {
             var types = BuildingTypes.get(server);
@@ -58,7 +78,6 @@ public final class Blueprints {
                 }
             }
         }
-        return true;
     }
 
     @Nullable
@@ -115,6 +134,12 @@ public final class Blueprints {
      * 满分按预期状态当现在状态算，加权的格位满分跟着变。有没加载的格位返回 -1（这次不算）。
      */
     public static float completeness(ServerLevel level, StructureTemplate template, BlockPos origin, Rotation rotation, @Nullable CellScore scorer) {
+        return completeness(level, level::isLoaded, template, origin, rotation, scorer);
+    }
+
+    /** 同上，读任意方块来源（后台复核读区块快照，{@code loaded} 看拍的时候区块在不在）。没有格位得分回调时是纯计算，可以在后台线程跑。 */
+    public static float completeness(net.minecraft.world.level.BlockGetter level, java.util.function.Predicate<BlockPos> loaded,
+                                     StructureTemplate template, BlockPos origin, Rotation rotation, @Nullable CellScore scorer) {
         if (template.palettes.isEmpty()) {
             return 1.0F;
         }
@@ -128,7 +153,7 @@ public final class Blueprints {
             }
             BlockPos rel = StructureTemplate.calculateRelativePosition(settings, info.pos());
             cursor.setWithOffset(origin, rel);
-            if (!level.isLoaded(cursor)) {
+            if (!loaded.test(cursor)) {
                 return -1.0F;
             }
             if (scorer == null) {

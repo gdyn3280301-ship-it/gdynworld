@@ -11,8 +11,8 @@ import com.gaodynasty.gdynworld.api.script.client.ClientScript;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.task.DigTask;
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
-import com.gaodynasty.gdynworld.internal.npc.task.NpcTask;
-import com.gaodynasty.gdynworld.internal.npc.task.Task;
+import com.gaodynasty.gdynworld.internal.npc.ai.Node;
+import com.gaodynasty.gdynworld.internal.exec.Group;
 import com.gaodynasty.gdynworld.internal.npc.task.WorkSite;
 import com.gaodynasty.gdynworld.internal.npc.task.WorkSites;
 import net.minecraft.core.BlockPos;
@@ -44,7 +44,7 @@ public class CombatForestry extends NpcScript {
     private static final int VERTICAL_LIMIT = 32;
     private static final Comparator<BlockPos> BY_HEIGHT = Comparator.comparingInt(BlockPos::getY);
 
-    @Effect(button = false, tags = "gather", color = 0xFF80BE57, castFx = "", body = {})
+    @Effect(button = false, tags = "gather", color = 0xFF80BE57, castFx = "")
     public static class FellTree extends Skill<GdynNpc> {
         @Override
         public void cast(SkillTarget target) {
@@ -54,7 +54,7 @@ public class CombatForestry extends NpcScript {
             ServerLevel level = casters.level();
             BlockPos center = casters.first().blockPosition();
             UUID issuer = player == null ? null : player.getUUID();
-            List<ForestOrder> orders = casters.tasks(ForestOrder.class, order -> true);
+            List<ForestOrder> orders = casters.groups(ForestOrder.class, order -> true);
             for (ForestOrder order : orders) {
                 if (order.center.distSqr(center) > 16 || !java.util.Objects.equals(order.issuer, issuer)) continue;
                 casters.join(order, casters.all());
@@ -62,7 +62,7 @@ public class CombatForestry extends NpcScript {
             }
             Set<BlockPos> reserved = new HashSet<>();
             for (ForestOrder order : orders) order.collectReserved(center, reserved);
-            for (Task task : casters.tasks(Task.class,
+            for (Group task : casters.groups(Group.class,
                     t -> !(t instanceof ForestOrder) && t instanceof WorkSite site && site.kind() == WorkSite.Kind.DIG)) {
                 for (BlockPos pos : ((WorkSite) task).remaining()) {
                     int span = AREA_RADIUS + HORIZONTAL_LIMIT;
@@ -185,7 +185,7 @@ public class CombatForestry extends NpcScript {
         }
     }
 
-    private static final class ForestOrder extends Task implements WorkSite {
+    private static final class ForestOrder extends Group implements WorkSite {
         private final BlockPos center;
         private final List<Tree> trees;
         private final UUID issuer;
@@ -222,11 +222,11 @@ public class CombatForestry extends NpcScript {
         }
 
         @Override public boolean finished() { return trees.stream().allMatch(tree -> tree.logs.isEmpty()); }
-        @Override protected NpcTask behaviour(GdynNpc npc) { return newTask(); }
+        @Override protected Node member(GdynNpc npc) { return newTask(); }
         @Override public UUID id() { return id; }
         @Override public Kind kind() { return Kind.DIG; }
         @Override public boolean isFinished() { return ended(); }
-        @Override public NpcTask newTask() { return new Chop(this, level); }
+        @Override public Node newTask() { return new Chop(this, level); }
         @Override public Set<Integer> workerIds() { return Set.copyOf(workers); }
         @Override public void join(GdynNpc npc) { workers.add(npc.getId()); }
         @Override public void leave(GdynNpc npc) { workers.remove(npc.getId()); }
@@ -244,7 +244,7 @@ public class CombatForestry extends NpcScript {
         }
     }
 
-    private static final class Chop implements NpcTask {
+    private static final class Chop implements Node {
         private final ForestOrder order;
         private final ServerLevel level;
         private final Set<Tree> skipped = new HashSet<>();
@@ -263,7 +263,6 @@ public class CombatForestry extends NpcScript {
             this.level = level;
         }
 
-        @Override public WorkSite workSite() { return order; }
         @Override public void start(GdynNpc npc) { order.join(npc); }
 
         private void findStand(GdynNpc npc) {
@@ -283,7 +282,11 @@ public class CombatForestry extends NpcScript {
         }
 
         @Override
-        public boolean tick(GdynNpc npc) {
+        public Status tick(GdynNpc npc) {
+            return step(npc) ? (order.finished() ? Status.SUCCESS : Status.FAILURE) : Status.RUNNING;
+        }
+
+        private boolean step(GdynNpc npc) {
             if (order.ended() || npc.level() != level) return true;
             if (tree == null) {
                 tree = order.claim(npc, skipped);
@@ -366,7 +369,6 @@ public class CombatForestry extends NpcScript {
             release(npc);
             order.leave(npc);
         }
-        @Override public boolean succeeded() { return order.finished(); }
         @Override public NpcActivity activity() {
             return log != null ? NpcActivity.DIGGING : tree != null ? NpcActivity.MOVING : NpcActivity.IDLE;
         }

@@ -1,6 +1,10 @@
 package com.gaodynasty.gdynworld.internal.client;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.api.script.client.ClientSettings;
+import com.gaodynasty.gdynworld.internal.client.script.ClientScriptParams;
+import com.gaodynasty.gdynworld.internal.client.script.ClientScriptsScreen;
+import com.gaodynasty.gdynworld.internal.client.script.ScriptText;
 import com.gaodynasty.gdynworld.internal.client.ui.TextButton;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
@@ -9,36 +13,92 @@ import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.sounds.SoundEvents;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.function.DoubleConsumer;
+import java.util.function.DoubleSupplier;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Supplier;
+import java.util.Map;
 
 /**
- * GdynWorld 设置 (LDLib2-style window),来自暂停菜单或mod列表。每设定一行：左侧的标签，右侧的按钮(循环值)或文本字段。盘旋的行描述显示在底部。LLM 部分有一个“测试连接”按钮。
+ * 领主纪元统一设置中心（LDLib2 风格窗口）：
+ * <ul>
+ *   <li>顶部作用域栏：在「客户端」与「服务端 (OP)」之间一键切换；</li>
+ *   <li>左侧固定分类栏：保持统一的「核心设置 / 外置脚本 / 各附属设置」导航不动；</li>
+ *   <li>右侧可滚动内容区：客户端即时生效；服务端支持草稿编辑、单字段冲突高亮、重置与统一应用。</li>
+ * </ul>
  */
 public class GdynSettingsScreen extends Screen {
-    private static final int W = 320;
+    public enum Scope { CLIENT, SERVER }
+
+    public static final String CORE_PAGE = "gdynworld:core";
+    public static final String EXTERNAL_SCRIPTS_PAGE = "gdynworld:external_scripts";
+
+    private static final int W = 448;
+    private static final int H = 278;
+    private static final int TOP_BAR_H = 24;
+    private static final int SIDEBAR_W = 112;
+    private static final int SIDEBAR_ROW = 20;
     private static final int ROW = 20;
+    private static final int SECTION_H = 16;
+    private static final int FOOTER_H = 40;
     private static final String P = "config.gdynworld.";
 
-    /** 设置行：其语言键及其控制。 */
-    private record Row(String key, AbstractWidget widget, @Nullable Component header, @Nullable Component label, @Nullable Component hint) {
-        Row(String key, AbstractWidget widget, @Nullable Component header) {
-            this(key, widget, header, null, null);
-        }
-    }
+    private static final int SERVER_ACCENT = 0xFFC27D1A;
+    private static final int SERVER_ACCENT_LIGHT = 0xFFFFC95C;
+    private static final int CONFLICT_FILL = 0x38FF3B4E;
+    private static final int CONFLICT_TEXT = 0xFFFF6B78;
+    private static final int SUCCESS_TEXT = 0xFF66E698;
+
+    private record SidebarTab(String id, Component title, int order) {}
+
+    private record ItemRow(
+            @Nullable String serverKey,
+            @Nullable Component section,
+            @Nullable Component label,
+            @Nullable Component hint,
+            boolean requiresRestart,
+            @Nullable AbstractWidget widget) {}
 
     @Nullable
     private final Screen parent;
-    private final List<Row> rows = new ArrayList<>();
+    private final List<SidebarTab> sidebarTabs = new ArrayList<>();
+    private final Map<String, ClientSettings.PageDef> clientPages = new LinkedHashMap<>();
+    private final Map<String, ServerSettingsBridge.Page> serverPages = new LinkedHashMap<>();
+    private final List<ItemRow> activeRows = new ArrayList<>();
+
+    // 服务端编辑草稿与冲突状态（按 field.key 索引）
+    private record Draft(ServerSettingsBridge.FieldKind kind, ServerSettingsBridge.Change change) {}
+    private final Map<String, Draft> serverDrafts = new LinkedHashMap<>();
+    private final Map<String, ServerSettingsBridge.Conflict> serverConflicts = new LinkedHashMap<>();
+    @Nullable
+    private Component serverStatusMsg;
+    private boolean serverStatusOk;
+    private boolean submitting;
+
+    private Scope scope = Scope.CLIENT;
+    private String selectedPageId = CORE_PAGE;
+    private int scrollY;
+    private int contentTotalH;
     private UiWindow window;
     private TextButton doneButton;
+    @Nullable
+    private TextButton refreshButton;
+    @Nullable
+    private TextButton resetButton;
+    @Nullable
+    private TextButton applyButton;
 
     public GdynSettingsScreen(@Nullable Screen parent) {
         super(Component.translatable("gui." + GdynWorld.MOD_ID + ".settings.title"));
@@ -47,47 +107,482 @@ public class GdynSettingsScreen extends Screen {
 
     @Override
     protected void init() {
-        rows.clear();
-        cycle("basic_buttons", null, () -> Component.translatable(P + "basic_buttons." + lower(GdynClientConfig.basicButtons().name())),
+        rebuildTabIndex();
+        int winH = Math.min(H, Math.max(180, height - 28));
+        int winW = Math.min(W, Math.max(320, width - 20));
+        if (window == null) {
+            window = new UiWindow("gdyn_settings", title, (width - winW) / 2,
+                    Math.max(6, (height - winH) / 2 - UiWindow.TITLE_HEIGHT / 2),
+                    winW, winH, false, false, true, true);
+            window.setVisible(true);
+        }
+        window.clampTo(width, height);
+        if (ServerSettingsBridge.inWorld() && ServerSettingsBridge.hasBackend()) {
+            ServerSettingsBridge.requestSnapshot();
+        }
+        rebuildActivePageWidgets();
+    }
+
+    /** 后端收到服务端快照或应用回包时由 {@link ServerSettingsBridge} 回调刷新。 */
+    void onServerUpdate(boolean snapshotUpdated) {
+        if (snapshotUpdated) {
+            rebuildTabIndex();
+            // 清理已经与最新服务端值一致的草稿
+            Map<String, ServerSettingsBridge.Field> latest = allServerFields();
+            serverDrafts.entrySet().removeIf(e -> {
+                var f = latest.get(e.getKey());
+                return f == null || f.kind() != e.getValue().kind() || !ServerSettingsBridge.canEdit()
+                        || f.value().equals(e.getValue().change().newValue());
+            });
+            serverConflicts.keySet().retainAll(serverDrafts.keySet());
+        } else {
+            submitting = false;
+            var res = ServerSettingsBridge.lastResult();
+            if (res != null) {
+                serverConflicts.clear();
+                if (res.ok()) {
+                    serverDrafts.clear();
+                    serverStatusOk = true;
+                    serverStatusMsg = res.message() != null ? res.message()
+                            : Component.translatable(P + "server.apply_ok");
+                    ServerSettingsBridge.requestSnapshot();
+                } else {
+                    for (var c : res.conflicts()) {
+                        serverConflicts.put(c.key(), c);
+                    }
+                    serverStatusOk = false;
+                    serverStatusMsg = res.message() != null ? res.message()
+                            : (!res.conflicts().isEmpty()
+                                    ? Component.translatable(P + "server.conflict_summary", res.conflicts().size())
+                                    : Component.translatable(P + "server.apply_failed"));
+                }
+            }
+        }
+        if (window != null) {
+            rebuildActivePageWidgets();
+        }
+    }
+
+    private void rebuildTabIndex() {
+        clientPages.clear();
+        serverPages.clear();
+
+        clientPages.put(CORE_PAGE, new ClientSettings.PageDef(CORE_PAGE,
+                Component.translatable(P + "page.core"), 0, this::buildCoreClientPage));
+        clientPages.put(EXTERNAL_SCRIPTS_PAGE, new ClientSettings.PageDef(EXTERNAL_SCRIPTS_PAGE,
+                Component.translatable(P + "page.external_scripts"), 5, this::buildExternalClientPage));
+        for (var p : ClientSettings.pages()) {
+            clientPages.put(p.id(), p);
+        }
+
+        for (var sp : ServerSettingsBridge.pages()) {
+            serverPages.put(sp.id(), sp);
+        }
+
+        // 合并两侧分类：左侧栏永远保持统一结构（核心设置 → 外置脚本 → 各附属）
+        Map<String, SidebarTab> merged = new LinkedHashMap<>();
+        for (var p : clientPages.values()) {
+            merged.put(p.id(), new SidebarTab(p.id(), p.title(), p.order()));
+        }
+        for (var sp : serverPages.values()) {
+            merged.putIfAbsent(sp.id(), new SidebarTab(sp.id(), sp.title(), sp.order()));
+        }
+        sidebarTabs.clear();
+        sidebarTabs.addAll(merged.values());
+        sidebarTabs.sort(Comparator.comparingInt(SidebarTab::order).thenComparing(SidebarTab::id));
+        if (sidebarTabs.stream().noneMatch(t -> t.id().equals(selectedPageId))) {
+            selectedPageId = CORE_PAGE;
+        }
+    }
+
+    private void buildCoreClientPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.general"));
+        page.cycle("basic_buttons",
+                Component.translatable(P + "basic_buttons"),
+                Component.translatable(P + "basic_buttons.desc"),
+                () -> Component.translatable(P + "basic_buttons." + lower(GdynClientConfig.basicButtons().name())),
                 () -> GdynClientConfig.setBasicButtons(GdynClientConfig.basicButtons().next()));
-        cycle("show_fps", null, () -> onOff(GdynClientConfig.showFps()), () -> GdynClientConfig.setShowFps(!GdynClientConfig.showFps()));
-        Component barks = Component.translatable(P + "section.barks");
-        cycle("bark_bubbles", barks, () -> onOff(GdynClientConfig.barkBubbles()),
-                () -> GdynClientConfig.setBarkBubbles(!GdynClientConfig.barkBubbles()));
-        cycle("bark_chat", null, () -> onOff(GdynClientConfig.barkChat()), () -> GdynClientConfig.setBarkChat(!GdynClientConfig.barkChat()));
-        // 客户端脚本管理（开关、参数）：打开管理界面
-        cycle("client_scripts", null, () -> Component.translatable(P + "client_scripts.open"),
-                () -> minecraft.setScreen(new com.gaodynasty.gdynworld.internal.client.script.ClientScriptsScreen(this)));
-        // 客户端脚本的参数：按脚本分组（脚本 ID），名字走脚本语言表，值存在本机
+        page.toggle("custom_rendering",
+                Component.translatable(P + "custom_rendering"),
+                Component.translatable(P + "custom_rendering.desc"),
+                GdynClientConfig::customRendering,
+                GdynClientConfig::setCustomRendering);
+        page.toggle("show_fps",
+                Component.translatable(P + "show_fps"),
+                Component.translatable(P + "show_fps.desc"),
+                GdynClientConfig::showFps,
+                GdynClientConfig::setShowFps);
+        page.toggle("select_mobs",
+                Component.translatable(P + "select_mobs"),
+                Component.translatable(P + "select_mobs.desc"),
+                GdynClientConfig::selectMobs,
+                GdynClientConfig::setSelectMobs);
+        page.toggle("show_pause_button",
+                Component.translatable(P + "show_pause_button"),
+                Component.translatable(P + "show_pause_button.desc"),
+                GdynClientConfig::showPauseButton,
+                GdynClientConfig::setShowPauseButton);
+    }
+
+    private void buildExternalClientPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.manage_scripts"));
+        page.action("client_scripts",
+                Component.translatable(P + "client_scripts"),
+                Component.translatable(P + "client_scripts.desc"),
+                Component.translatable(P + "client_scripts.open"),
+                screen -> minecraft.setScreen(new ClientScriptsScreen(screen)));
+
         String lastScript = null;
-        for (var d : com.gaodynasty.gdynworld.internal.client.script.ClientScriptParams.all()) {
-            Component header = null;
+        for (var d : ClientScriptParams.all()) {
             if (!d.scriptId().equals(lastScript)) {
                 lastScript = d.scriptId();
                 String simple = d.scriptId().substring(d.scriptId().lastIndexOf('/') + 1);
-                String script = d.scriptId().contains(":") ? d.scriptId().substring(d.scriptId().indexOf(':') + 1, d.scriptId().indexOf('/')) : simple;
-                header = Component.translatable(P + "section.client_scripts", com.gaodynasty.gdynworld.internal.client.script.ScriptText.scriptName(script));
+                String script = d.scriptId().contains(":")
+                        ? d.scriptId().substring(d.scriptId().indexOf(':') + 1, d.scriptId().indexOf('/')) : simple;
+                page.section(Component.translatable(P + "section.client_scripts", ScriptText.scriptName(script)));
             }
-            String label = d.param().label().isEmpty() ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id() : d.param().label();
-            TextButton b = new TextButton(0, 0, 120, 16, () -> d.isBoolean() ? onOff(d.get() > 0) : Component.literal(number(d.get())),
-                    () -> com.gaodynasty.gdynworld.internal.client.script.ClientScriptParams.step(d), () -> false);
-            rows.add(new Row(d.id(), addRenderableWidget(b), header,
-                    com.gaodynasty.gdynworld.internal.client.script.ScriptText.get(label, d.id()),
-                    d.isBoolean() ? null : Component.translatable(P + "client_param.range", number(d.param().min()), number(d.param().max()), number(d.param().stepSize()))));
+            String labelKey = d.param().label().isEmpty()
+                    ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id()
+                    : d.param().label();
+            Component label = ScriptText.get(labelKey, d.id());
+            if (d.isBoolean()) {
+                page.toggle(d.id(), label, null,
+                        () -> d.get() > 0,
+                        v -> ClientScriptParams.set(d, v ? 1 : 0));
+            } else {
+                Component rangeHint = Component.translatable(P + "client_param.range",
+                        number(d.param().min()), number(d.param().max()), number(d.param().stepSize()));
+                page.number(d.id(), label, rangeHint,
+                        d.param().min(), d.param().max(), d.param().stepSize(),
+                        d::get,
+                        v -> ClientScriptParams.set(d, v));
+            }
         }
-
-        int headers = (int) rows.stream().filter(r -> r.header() != null).count();
-        int contentH = rows.size() * ROW + headers * 14 + 64;
-        window = new UiWindow("gdyn_settings", title, (width - W) / 2, Math.max(4, (height - contentH) / 2 - UiWindow.TITLE_HEIGHT),
-                W, contentH, false, false, true, true);
-        window.setVisible(true);
-        window.clampTo(width, height);
-        doneButton = addRenderableWidget(new TextButton(0, 0, 60, 16, Component.translatable("gui.done"), this::onClose));
     }
 
-    private void cycle(String key, @Nullable Component header, Supplier<Component> value, Runnable onClick) {
-        TextButton b = new TextButton(0, 0, 120, 16, value, onClick, () -> false);
-        rows.add(new Row(key, addRenderableWidget(b), header));
+    private void rebuildActivePageWidgets() {
+        clearWidgets();
+        activeRows.clear();
+        refreshButton = null;
+        resetButton = null;
+        applyButton = null;
+
+        int totalH = 6;
+        if (scope == Scope.CLIENT) {
+            var def = clientPages.get(selectedPageId);
+            if (def != null) {
+                ClientSettings.Page builder = new ClientSettings.Page();
+                def.builder().accept(builder);
+                totalH += buildClientRows(builder.build());
+            }
+        } else if (ServerSettingsBridge.inWorld() && ServerSettingsBridge.hasBackend()) {
+            var sp = serverPages.get(selectedPageId);
+            if (sp != null) {
+                totalH += buildServerRows(sp.fields());
+            }
+            refreshButton = addRenderableWidget(new TextButton(0, 0, 42, 14,
+                    Component.translatable(P + "server.refresh"),
+                    () -> {
+                        serverStatusMsg = null;
+                        ServerSettingsBridge.requestSnapshot();
+                    }));
+            if (ServerSettingsBridge.canEdit()) {
+                resetButton = addRenderableWidget(new TextButton(0, 0, 52, 16,
+                        () -> Component.translatable(serverConflicts.isEmpty() ? P + "server.reset" : P + "server.use_server"),
+                        () -> {
+                            serverDrafts.clear();
+                            serverConflicts.clear();
+                            serverStatusMsg = null;
+                            ServerSettingsBridge.requestSnapshot();
+                            rebuildActivePageWidgets();
+                        }, () -> false));
+                applyButton = addRenderableWidget(new TextButton(0, 0, 82, 16,
+                        this::applyButtonLabel,
+                        this::onClickApply,
+                        () -> !serverConflicts.isEmpty()));
+            }
+        }
+
+        contentTotalH = totalH + 6;
+        scrollY = Math.clamp(scrollY, 0, maxScroll());
+        doneButton = addRenderableWidget(new TextButton(0, 0, 56, 16, Component.translatable("gui.done"), this::onClose));
+    }
+
+    private int buildClientRows(List<ClientSettings.Entry> entries) {
+        int h = 0;
+        for (ClientSettings.Entry entry : entries) {
+            if (entry instanceof ClientSettings.Section s) {
+                activeRows.add(new ItemRow(null, s.title(), null, null, false, null));
+                h += SECTION_H;
+            } else if (entry instanceof ClientSettings.Toggle t) {
+                TextButton b = new TextButton(0, 0, 116, 16,
+                        () -> onOff(t.get().getAsBoolean()),
+                        () -> t.set().accept(!t.get().getAsBoolean()),
+                        () -> false);
+                activeRows.add(new ItemRow(null, null, t.label(), t.hint(), false, addRenderableWidget(b)));
+                h += ROW;
+            } else if (entry instanceof ClientSettings.Cycle c) {
+                TextButton b = new TextButton(0, 0, 116, 16, c.value(), c.next(), () -> false);
+                activeRows.add(new ItemRow(null, null, c.label(), c.hint(), false, addRenderableWidget(b)));
+                h += ROW;
+            } else if (entry instanceof ClientSettings.NumberOpt n) {
+                boolean isInt = n.step() == Math.rint(n.step()) && n.min() == Math.rint(n.min()) && n.max() == Math.rint(n.max());
+                NumberSlider slider = new NumberSlider(0, 0, 116, 16, n.min(), n.max(), n.step(), isInt,
+                        UiTheme.ACCENT, n.get(), n.set());
+                Component hint = n.hint() != null ? n.hint()
+                        : Component.translatable(P + "client_param.range", number(n.min()), number(n.max()), number(n.step()));
+                activeRows.add(new ItemRow(null, null, n.label(), hint, false, addRenderableWidget(slider)));
+                h += ROW;
+            } else if (entry instanceof ClientSettings.TextOpt tx) {
+                EditBox box = new EditBox(font, 0, 0, 114, 14, tx.label());
+                box.setMaxLength(tx.maxLength());
+                String initial = tx.get().get();
+                box.setValue(initial != null ? initial : "");
+                box.setResponder(tx.set());
+                box.setBordered(false);
+                activeRows.add(new ItemRow(null, null, tx.label(), tx.hint(), false, addRenderableWidget(box)));
+                h += ROW;
+            } else if (entry instanceof ClientSettings.Action a) {
+                TextButton b = new TextButton(0, 0, 116, 16, a::buttonText, () -> a.onClick().accept(this), () -> false);
+                activeRows.add(new ItemRow(null, null, a.label(), a.hint(), false, addRenderableWidget(b)));
+                h += ROW;
+            }
+        }
+        return h;
+    }
+
+    private int buildServerRows(List<ServerSettingsBridge.Field> fields) {
+        int h = 0;
+        boolean editable = ServerSettingsBridge.canEdit() && !submitting;
+        String lastSec = null;
+        for (var f : fields) {
+            if (f.section() != null) {
+                String secStr = f.section().getString();
+                if (!secStr.equals(lastSec)) {
+                    lastSec = secStr;
+                    activeRows.add(new ItemRow(null, f.section(), null, null, false, null));
+                    h += SECTION_H;
+                }
+            }
+            AbstractWidget widget = createServerWidget(f, editable);
+            activeRows.add(new ItemRow(f.key(), null, f.label(), f.hint(), f.requiresRestart(), addRenderableWidget(widget)));
+            h += ROW;
+        }
+        return h;
+    }
+
+    private AbstractWidget createServerWidget(ServerSettingsBridge.Field f, boolean editable) {
+        switch (f.kind()) {
+            case BOOL -> {
+                TextButton b = new TextButton(0, 0, 116, 16,
+                        () -> onOff(Boolean.parseBoolean(draftOrServer(f))),
+                        () -> {
+                            if (!editable) return;
+                            boolean cur = Boolean.parseBoolean(draftOrServer(f));
+                            setDraft(f, Boolean.toString(!cur));
+                        }, () -> false);
+                b.active = editable;
+                return b;
+            }
+            case ENUM -> {
+                TextButton b = new TextButton(0, 0, 116, 16,
+                        () -> Component.literal(draftOrServer(f)),
+                        () -> {
+                            if (!editable || f.options().isEmpty()) return;
+                            String cur = draftOrServer(f);
+                            int idx = f.options().indexOf(cur);
+                            String next = f.options().get((idx + 1) % f.options().size());
+                            setDraft(f, next);
+                        }, () -> false);
+                b.active = editable;
+                return b;
+            }
+            case INT, DOUBLE -> {
+                boolean isInt = f.kind() == ServerSettingsBridge.FieldKind.INT;
+                NumberSlider slider = new NumberSlider(0, 0, 116, 16, f.min(), f.max(), Math.max(1e-6, f.step()), isInt,
+                        SERVER_ACCENT,
+                        () -> parseDouble(draftOrServer(f), f.min()),
+                        v -> {
+                            if (!editable) return;
+                            String formatted = isInt ? Long.toString(Math.round(v)) : number(v);
+                            setDraft(f, formatted);
+                        });
+                slider.active = editable;
+                return slider;
+            }
+            case SECRET -> {
+                boolean configured = !f.value().isEmpty();
+                if (!editable) {
+                    EditBox state = new EditBox(font, 0, 0, 114, 14, f.label());
+                    state.setBordered(false);
+                    state.setValue(Component.translatable(P + (configured ? "server.secret.set" : "server.secret.unset")).getString());
+                    state.setTextColorUneditable(0xFF999999);
+                    state.setEditable(false);
+                    state.active = false;
+                    return state;
+                }
+                return new SecretBox(f);
+            }
+            case STRING -> {
+                EditBox box = new EditBox(font, 0, 0, 114, 14, f.label());
+                box.setMaxLength(Math.max(1, f.maxLength()));
+                box.setValue(draftOrServer(f));
+                box.setEditable(editable);
+                box.active = editable;
+                box.setBordered(false);
+                box.setResponder(v -> {
+                    if (editable) setDraft(f, v);
+                });
+                return box;
+            }
+        }
+        throw new IllegalStateException();
+    }
+
+    /** 已保存的密钥和掩码都不放进编辑框。空框按 Delete 明确清除，单纯聚焦不会创建草稿。 */
+    private final class SecretBox extends EditBox {
+        private final ServerSettingsBridge.Field field;
+        private String lastInput;
+
+        SecretBox(ServerSettingsBridge.Field field) {
+            super(GdynSettingsScreen.this.font, 0, 0, 114, 14, field.label());
+            this.field = field;
+            setMaxLength(field.maxLength());
+            setBordered(false);
+            Draft draft = serverDrafts.get(field.key());
+            lastInput = draft == null ? "" : draft.change().newValue();
+            setValue(lastInput);
+            setFormatter((part, offset) -> Component.literal("*".repeat(part.length())).getVisualOrderText());
+            updateHint();
+            setResponder(value -> {
+                if (lastInput.equals(value)) return;
+                lastInput = value;
+                setDraft(field, value);
+                updateHint();
+            });
+        }
+
+        private void updateHint() {
+            String key = field.value().isEmpty() ? "enter" : serverDrafts.containsKey(field.key()) && getValue().isEmpty()
+                    ? "clearing" : "replace";
+            setHint(Component.translatable(P + "server.secret." + key).withStyle(net.minecraft.ChatFormatting.GRAY));
+        }
+
+        @Override protected net.minecraft.network.chat.MutableComponent createNarrationMessage() {
+            return getMessage().copy();
+        }
+
+        @Override public boolean keyPressed(int key, int scan, int modifiers) {
+            if (isFocused() && key == GLFW.GLFW_KEY_DELETE && getValue().isEmpty() && !field.value().isEmpty()) {
+                setDraft(field, "");
+                updateHint();
+                return true;
+            }
+            return super.keyPressed(key, scan, modifiers);
+        }
+    }
+
+    private String draftOrServer(ServerSettingsBridge.Field f) {
+        Draft draft = serverDrafts.get(f.key());
+        return draft == null ? f.value() : draft.change().newValue();
+    }
+
+    private void setDraft(ServerSettingsBridge.Field f, String newVal) {
+        if (submitting || !ServerSettingsBridge.canEdit()) return;
+        serverConflicts.remove(f.key());
+        serverStatusMsg = null;
+        if (newVal.equals(f.value())) {
+            serverDrafts.remove(f.key());
+        } else {
+            // 收到广播后控件会重建，继续输入时仍使用第一次编辑的基线。
+            Draft previous = serverDrafts.get(f.key());
+            String expected = previous == null ? f.value() : previous.change().expectedValue();
+            long rev = previous == null ? f.rev() : previous.change().expectedRev();
+            serverDrafts.put(f.key(), new Draft(f.kind(), new ServerSettingsBridge.Change(f.key(), expected, rev, newVal)));
+        }
+    }
+
+    private Component applyButtonLabel() {
+        if (submitting) return Component.translatable(P + "server.applying");
+        if (!serverConflicts.isEmpty()) return Component.translatable(P + "server.force_apply");
+        int n = serverDrafts.size();
+        return n > 0
+                ? Component.translatable(P + "server.apply_count", n)
+                : Component.translatable(P + "server.apply");
+    }
+
+    private void onClickApply() {
+        if (submitting || serverDrafts.isEmpty() || !ServerSettingsBridge.canEdit()) return;
+        Map<String, ServerSettingsBridge.Field> fields = allServerFields();
+        List<ServerSettingsBridge.Change> changes = new ArrayList<>();
+        for (var e : serverDrafts.entrySet()) {
+            var f = fields.get(e.getKey());
+            if (f == null || f.kind() != e.getValue().kind()) continue;
+            var change = e.getValue().change();
+            var conflict = serverConflicts.get(e.getKey());
+            if (conflict != null) {
+                // 仅覆盖用户看到的冲突版本。此后再有广播仍需重新确认。
+                change = new ServerSettingsBridge.Change(f.key(), conflict.serverValue(), conflict.serverRev(), change.newValue());
+            }
+            changes.add(change);
+        }
+        if (changes.isEmpty()) return;
+        submitting = true;
+        serverStatusMsg = null;
+        rebuildActivePageWidgets();
+        ServerSettingsBridge.submitChanges(changes, false);
+    }
+
+    private Map<String, ServerSettingsBridge.Field> allServerFields() {
+        Map<String, ServerSettingsBridge.Field> map = new LinkedHashMap<>();
+        for (var p : serverPages.values()) {
+            for (var f : p.fields()) {
+                map.put(f.key(), f);
+            }
+        }
+        return map;
+    }
+
+    private boolean pageHasDraft(String pageId) {
+        var sp = serverPages.get(pageId);
+        if (sp == null) return false;
+        for (var f : sp.fields()) {
+            if (serverDrafts.containsKey(f.key())) return true;
+        }
+        return false;
+    }
+
+    private boolean pageHasConflict(String pageId) {
+        var sp = serverPages.get(pageId);
+        if (sp == null) return false;
+        for (var f : sp.fields()) {
+            if (serverConflicts.containsKey(f.key())) return true;
+        }
+        return false;
+    }
+
+    private int bodyTop() {
+        return window.contentY() + TOP_BAR_H;
+    }
+
+    private int viewBottom() {
+        return window.contentY() + window.contentHeight() - FOOTER_H;
+    }
+
+    private int viewHeight() {
+        return Math.max(20, viewBottom() - bodyTop());
+    }
+
+    private int maxScroll() {
+        return Math.max(0, contentTotalH - viewHeight());
+    }
+
+    private static double parseDouble(String s, double fallback) {
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static String number(double v) {
@@ -110,45 +605,351 @@ public class GdynSettingsScreen extends Screen {
             onClose();
             return;
         }
-        int x = window.contentX() + 8, right = window.contentX() + window.contentWidth() - 8;
-        int y = window.contentY() + 6;
+
+        int cx = window.contentX();
+        int cy = window.contentY();
+        int cw = window.contentWidth();
+        int ch = window.contentHeight();
+        int bodyY = cy + TOP_BAR_H;
+        int sideW = Math.min(SIDEBAR_W, cw / 3);
+        int contentLeft = cx + sideW;
+        int contentRight = cx + cw;
+        int footerTop = cy + ch - FOOTER_H;
+
+        // 1. 顶部作用域切换栏（客户端 / 服务端）
+        renderTopScopeBar(g, cx, cy, cw, mouseX, mouseY, partialTick);
+
+        // 2. 左侧固定分类导航栏（切客户端/服务端时保持不变）
+        g.fill(cx, bodyY, contentLeft, cy + ch, UiTheme.TITLE);
+        g.fill(contentLeft - 1, bodyY, contentLeft, cy + ch, UiTheme.BEVEL_DARK);
+
+        int sy = bodyY + 6;
+        for (SidebarTab tab : sidebarTabs) {
+            if (sy + SIDEBAR_ROW > cy + ch - 4) break;
+            boolean active = tab.id().equals(selectedPageId);
+            boolean hover = mouseX >= cx && mouseX < contentLeft - 1 && mouseY >= sy && mouseY < sy + SIDEBAR_ROW;
+            int accentBar = scope == Scope.SERVER ? SERVER_ACCENT_LIGHT : UiTheme.ACCENT_HOVER;
+            if (active) {
+                g.fill(cx + 2, sy, contentLeft - 2, sy + SIDEBAR_ROW - 1, UiTheme.SELECTION_FILL);
+                g.fill(cx + 2, sy, cx + 4, sy + SIDEBAR_ROW - 1, accentBar);
+            } else if (hover) {
+                g.fill(cx + 2, sy, contentLeft - 2, sy + SIDEBAR_ROW - 1, UiTheme.BUTTON_HOVER);
+            }
+            int textColor = active ? UiTheme.TEXT_ON_ACCENT : (hover ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE);
+            String label = font.plainSubstrByWidth(tab.title().getString(), sideW - 18);
+            g.drawString(font, label, cx + 8, sy + 6, textColor, false);
+
+            // 服务端作用域下，若该分类有草稿/冲突，在侧边栏右侧亮小点
+            if (scope == Scope.SERVER) {
+                if (pageHasConflict(tab.id())) {
+                    g.drawString(font, "!", contentLeft - 10, sy + 6, CONFLICT_TEXT, false);
+                } else if (pageHasDraft(tab.id())) {
+                    g.drawString(font, "●", contentLeft - 11, sy + 6, SERVER_ACCENT_LIGHT, false);
+                }
+            }
+            sy += SIDEBAR_ROW;
+        }
+
+        // 3. 右侧可滚动内容区
+        scrollY = Math.clamp(scrollY, 0, maxScroll());
+        int padX = contentLeft + 10;
+        int rightEdge = contentRight - 12;
         Component hint = null;
-        for (Row r : rows) {
-            if (r.header() != null) {
-                y += 4;
-                g.drawString(font, r.header(), x, y, UiTheme.ACCENT_HOVER, false);
-                g.fill(x, y + 10, right, y + 11, UiTheme.BEVEL_DARK);
-                y += 10;
+
+        if (activeRows.isEmpty()) {
+            Component emptyText = emptyMessage();
+            g.drawCenteredString(font, emptyText, (contentLeft + contentRight) / 2, (bodyY + footerTop) / 2 - 4, UiTheme.TEXT_SUBTLE);
+        } else {
+            int y = bodyY + 6 - scrollY;
+            g.enableScissor(contentLeft, bodyY, contentRight, footerTop);
+            for (ItemRow r : activeRows) {
+                if (r.section() != null) {
+                    if (y + SECTION_H > bodyY && y < footerTop) {
+                        int secColor = scope == Scope.SERVER ? SERVER_ACCENT_LIGHT : UiTheme.ACCENT_HOVER;
+                        g.drawString(font, r.section(), padX, y + 2, secColor, false);
+                        g.fill(padX, y + 12, rightEdge, y + 13, UiTheme.BEVEL_DARK);
+                    }
+                    y += SECTION_H;
+                    continue;
+                }
+                boolean visible = y >= bodyY - 2 && y + ROW <= footerTop + 2;
+                AbstractWidget w = r.widget();
+                if (w != null) w.visible = visible;
+                if (visible) {
+                    ServerSettingsBridge.Conflict conflict = r.serverKey() != null ? serverConflicts.get(r.serverKey()) : null;
+                    boolean dirty = r.serverKey() != null && serverDrafts.containsKey(r.serverKey());
+                    if (conflict != null) {
+                        g.fill(contentLeft + 2, y - 1, contentRight - 6, y + ROW - 2, CONFLICT_FILL);
+                        g.drawString(font, "!", padX - 7, y + 4, CONFLICT_TEXT, false);
+                    } else if (dirty) {
+                        g.drawString(font, "●", padX - 8, y + 4, SERVER_ACCENT_LIGHT, false);
+                    }
+
+                    if (r.label() != null) {
+                        Component displayLabel = r.requiresRestart()
+                                ? r.label().copy().append(Component.literal(" *").withStyle(s -> s.withColor(SERVER_ACCENT_LIGHT)))
+                                : r.label();
+                        int labelColor = conflict != null ? CONFLICT_TEXT : UiTheme.TEXT;
+                        g.drawString(font, displayLabel, padX, y + 4, labelColor, false);
+                    }
+                    if (w instanceof EditBox box) {
+                        UiDraw.sunken(g, rightEdge - box.getWidth() - 2, y + 1, box.getWidth() + 2, 16, UiTheme.WELL_DARK, 1.0F);
+                        box.setPosition(rightEdge - box.getWidth() + 1, y + 5);
+                        box.render(g, mouseX, mouseY, partialTick);
+                    } else if (w != null) {
+                        w.setPosition(rightEdge - w.getWidth(), y);
+                        w.render(g, mouseX, mouseY, partialTick);
+                    }
+
+                    if (mouseX >= contentLeft && mouseX < contentRight
+                            && mouseY >= Math.max(bodyY, y) && mouseY < Math.min(footerTop, y + ROW)) {
+                        if (conflict != null) {
+                            String who = conflict.modifiedBy() != null ? conflict.modifiedBy() : "OP";
+                            hint = Component.translatable(P + "server.conflict_row",
+                                    conflict.yourValue(), conflict.serverValue(), who);
+                        } else {
+                            hint = r.hint();
+                        }
+                    }
+                }
+                y += ROW;
             }
-            g.drawString(font, r.label() != null ? r.label() : Component.translatable(P + r.key()), x, y + 4, UiTheme.TEXT, false);
-            AbstractWidget w = r.widget();
-            if (w instanceof EditBox box) {
-                UiDraw.sunken(g, right - box.getWidth() - 2, y + 1, box.getWidth() + 2, 16, UiTheme.WELL_DARK, 1.0F);
-                box.setPosition(right - box.getWidth() + 2, y + 5);
-                box.setBordered(false);
-            } else {
-                w.setPosition(right - w.getWidth(), y);
+            g.disableScissor();
+
+            int maxS = maxScroll();
+            if (maxS > 0) {
+                int trackH = Math.max(16, footerTop - bodyY - 8);
+                int thumbH = Math.max(18, (int) ((double) viewHeight() / contentTotalH * trackH));
+                int thumbY = bodyY + 4 + (int) ((double) scrollY / maxS * (trackH - thumbH));
+                g.fill(contentRight - 5, bodyY + 4, contentRight - 2, footerTop - 4, UiTheme.WELL_DARK);
+                g.fill(contentRight - 5, thumbY, contentRight - 2, thumbY + thumbH, UiTheme.BEVEL_LIGHT);
             }
-            if (mouseY >= y && mouseY < y + ROW && mouseX >= window.contentX() && mouseX < window.contentX() + window.contentWidth()) {
-                hint = r.label() != null ? r.hint() : Component.translatable(P + r.key() + ".desc");
-            }
-            y += ROW;
         }
-        doneButton.setPosition(right - 60, window.contentY() + window.contentHeight() - 20);
-        if (hint != null) {
-            g.drawWordWrap(font, hint, x, y + 22, right - x - 66, UiTheme.TEXT_SUBTLE);
+
+        // 4. 底部说明栏与操作按钮
+        g.fill(contentLeft, footerTop, contentRight, footerTop + 1, UiTheme.BEVEL_DARK);
+        int btnY = cy + ch - 24;
+        int btnRight = contentRight - 8;
+        doneButton.setPosition(btnRight - doneButton.getWidth(), btnY);
+        doneButton.render(g, mouseX, mouseY, partialTick);
+        btnRight -= doneButton.getWidth() + 6;
+
+        if (scope == Scope.SERVER && applyButton != null && resetButton != null) {
+            boolean hasChanges = !serverDrafts.isEmpty() || !serverConflicts.isEmpty();
+            applyButton.visible = true;
+            applyButton.active = hasChanges && !submitting;
+            applyButton.setPosition(btnRight - applyButton.getWidth(), btnY);
+            applyButton.render(g, mouseX, mouseY, partialTick);
+            btnRight -= applyButton.getWidth() + 6;
+
+            resetButton.visible = hasChanges;
+            resetButton.setPosition(btnRight - resetButton.getWidth(), btnY);
+            if (resetButton.visible) {
+                resetButton.render(g, mouseX, mouseY, partialTick);
+                btnRight -= resetButton.getWidth() + 6;
+            }
         }
-        super.render(g, mouseX, mouseY, partialTick);
+
+        Component footerText = hint != null ? hint : (scope == Scope.SERVER ? serverStatusMsg : null);
+        if (footerText != null) {
+            int color = hint != null ? (hint.getString().contains("冲突") || hint.getString().contains("Conflict") ? CONFLICT_TEXT : UiTheme.TEXT_SUBTLE)
+                    : (serverStatusOk ? SUCCESS_TEXT : CONFLICT_TEXT);
+            g.drawWordWrap(font, footerText, padX, footerTop + 6, Math.max(40, btnRight - padX - 4), color);
+        }
+    }
+
+    private void renderTopScopeBar(GuiGraphics g, int cx, int cy, int cw, int mouseX, int mouseY, float partialTick) {
+        g.fill(cx, cy, cx + cw, cy + TOP_BAR_H, UiTheme.TITLE);
+        g.fill(cx, cy + TOP_BAR_H - 1, cx + cw, cy + TOP_BAR_H, UiTheme.BEVEL_DARK);
+
+        int tabW = 68;
+        int tabH = 16;
+        int tabY = cy + 4;
+        int clientX = cx + 8;
+        int serverX = clientX + tabW + 4;
+
+        drawScopePill(g, clientX, tabY, tabW, tabH, Component.translatable(P + "scope.client"),
+                scope == Scope.CLIENT, UiTheme.ACCENT, UiTheme.ACCENT_HOVER, mouseX, mouseY);
+        drawScopePill(g, serverX, tabY, tabW, tabH, Component.translatable(P + "scope.server"),
+                scope == Scope.SERVER, SERVER_ACCENT, SERVER_ACCENT_LIGHT, mouseX, mouseY);
+
+        int rightX = cx + cw - 8;
+        if (scope == Scope.SERVER && refreshButton != null) {
+            refreshButton.setPosition(rightX - refreshButton.getWidth(), cy + 5);
+            refreshButton.render(g, mouseX, mouseY, partialTick);
+            rightX -= refreshButton.getWidth() + 8;
+        }
+
+        Component badge;
+        int badgeColor;
+        if (scope == Scope.CLIENT) {
+            badge = Component.translatable(P + "scope.client_badge");
+            badgeColor = UiTheme.TEXT_SUBTLE;
+        } else if (!ServerSettingsBridge.inWorld()) {
+            badge = Component.translatable(P + "scope.not_in_world");
+            badgeColor = UiTheme.TEXT_SUBTLE;
+        } else if (!ServerSettingsBridge.hasBackend()) {
+            badge = Component.translatable(P + "scope.no_backend");
+            badgeColor = UiTheme.TEXT_SUBTLE;
+        } else if (!ServerSettingsBridge.canEdit()) {
+            badge = Component.translatable(P + "scope.readonly");
+            badgeColor = SERVER_ACCENT_LIGHT;
+        } else {
+            badge = Component.translatable(P + "scope.server_badge");
+            badgeColor = SERVER_ACCENT_LIGHT;
+        }
+        int bw = font.width(badge);
+        g.drawString(font, badge, rightX - bw, cy + 8, badgeColor, false);
+    }
+
+    private void drawScopePill(GuiGraphics g, int x, int y, int w, int h, Component text,
+                               boolean active, int activeFill, int activeTop, int mouseX, int mouseY) {
+        boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+        int bg = active ? activeFill : (hover ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON);
+        g.fill(x, y, x + w, y + h, bg);
+        g.fill(x, y, x + w, y + 1, active ? activeTop : UiTheme.BUTTON_LIGHT);
+        g.fill(x, y + h - 1, x + w, y + h, UiTheme.BUTTON_DARK);
+        int textColor = active ? UiTheme.TEXT_ON_ACCENT : (hover ? UiTheme.TEXT : UiTheme.TEXT_SUBTLE);
+        g.drawCenteredString(font, text, x + w / 2, y + 4, textColor);
+    }
+
+    private Component emptyMessage() {
+        if (scope == Scope.CLIENT) {
+            return Component.translatable(P + "empty.client");
+        }
+        if (!ServerSettingsBridge.inWorld()) {
+            return Component.translatable(P + "empty.not_in_world");
+        }
+        if (!ServerSettingsBridge.hasBackend()) {
+            return Component.translatable(P + "empty.no_backend");
+        }
+        return Component.translatable(P + "empty.server");
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // 引自render()
+        // 由 render() 统一绘制
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        // 文本框或滑条直接输入模式下不抢方向键，避免干扰输入与光标移动
+        if (getFocused() instanceof EditBox box && box.isFocused()) {
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+        if (getFocused() instanceof NumberSlider slider && slider.isEditing()) {
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+        if (keyCode == GLFW.GLFW_KEY_LEFT) {
+            if (scope != Scope.CLIENT) {
+                switchScope(Scope.CLIENT);
+            }
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_RIGHT) {
+            if (scope != Scope.SERVER) {
+                switchScope(Scope.SERVER);
+            }
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_UP && !sidebarTabs.isEmpty()) {
+            stepSidebar(-1);
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_DOWN && !sidebarTabs.isEmpty()) {
+            stepSidebar(1);
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private void switchScope(Scope next) {
+        scope = next;
+        scrollY = 0;
+        if (next == Scope.SERVER) {
+            serverStatusMsg = null;
+            if (ServerSettingsBridge.inWorld() && ServerSettingsBridge.hasBackend()) {
+                ServerSettingsBridge.requestSnapshot();
+            }
+        }
+        playClick();
+        rebuildActivePageWidgets();
+    }
+
+    private void stepSidebar(int delta) {
+        int size = sidebarTabs.size();
+        if (size <= 1) return;
+        int cur = 0;
+        for (int i = 0; i < size; i++) {
+            if (sidebarTabs.get(i).id().equals(selectedPageId)) {
+                cur = i;
+                break;
+            }
+        }
+        int next = (cur + delta + size) % size;
+        selectedPageId = sidebarTabs.get(next).id();
+        scrollY = 0;
+        playClick();
+        rebuildActivePageWidgets();
+    }
+
+    private void playClick() {
+        if (minecraft != null) {
+            minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        }
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
+        if (button == 0 && window != null && window.isVisible()) {
+            int cx = window.contentX();
+            int cy = window.contentY();
+            // 顶部作用域切换点击检测
+            int tabW = 68, tabH = 16, tabY = cy + 4;
+            int clientX = cx + 8;
+            int serverX = clientX + tabW + 4;
+            if (my >= tabY && my < tabY + tabH) {
+                if (mx >= clientX && mx < clientX + tabW && scope != Scope.CLIENT) {
+                    switchScope(Scope.CLIENT);
+                    return true;
+                }
+                if (mx >= serverX && mx < serverX + tabW && scope != Scope.SERVER) {
+                    switchScope(Scope.SERVER);
+                    return true;
+                }
+            }
+
+            // 左侧边栏点击检测
+            int bodyY = cy + TOP_BAR_H;
+            int sideW = Math.min(SIDEBAR_W, window.contentWidth() / 3);
+            if (mx >= cx && mx < cx + sideW - 1 && my >= bodyY + 6 && my < cy + window.contentHeight() - 4) {
+                int idx = (int) ((my - (bodyY + 6)) / SIDEBAR_ROW);
+                if (idx >= 0 && idx < sidebarTabs.size()) {
+                    String nextId = sidebarTabs.get(idx).id();
+                    if (!nextId.equals(selectedPageId)) {
+                        selectedPageId = nextId;
+                        scrollY = 0;
+                        playClick();
+                        rebuildActivePageWidgets();
+                    }
+                    return true;
+                }
+            }
+        }
         return super.mouseClicked(mx, my, button) || window.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double scrollX, double scrollYDelta) {
+        if (window != null && window.isVisible() && maxScroll() > 0) {
+            int contentLeft = window.contentX() + Math.min(SIDEBAR_W, window.contentWidth() / 3);
+            if (mx >= contentLeft && mx < window.contentX() + window.contentWidth()
+                    && my >= bodyTop() && my < viewBottom()) {
+                scrollY = Math.clamp(scrollY - (int) (scrollYDelta * 16), 0, maxScroll());
+                return true;
+            }
+        }
+        return super.mouseScrolled(mx, my, scrollX, scrollYDelta);
     }
 
     @Override
@@ -165,5 +966,184 @@ public class GdynSettingsScreen extends Screen {
     @Override
     public void onClose() {
         minecraft.setScreen(parent);
+    }
+
+    /**
+     * LDLib2 风格数值滑条（兼支持右键/双击直接键盘输入精确数值，回车确认、Esc 取消）。
+     */
+    private final class NumberSlider extends AbstractWidget {
+        private final double min, max, step;
+        private final boolean integer;
+        private final int fillColor;
+        private final DoubleSupplier getter;
+        private final DoubleConsumer setter;
+        private boolean dragging;
+        private boolean editing;
+        private String editBuf = "";
+        private long lastClickMs;
+
+        NumberSlider(int x, int y, int w, int h, double min, double max, double step, boolean integer,
+                     int fillColor, DoubleSupplier getter, DoubleConsumer setter) {
+            super(x, y, w, h, Component.empty());
+            this.min = min;
+            this.max = Math.max(min, max);
+            this.step = Math.max(1e-6, step);
+            this.integer = integer;
+            this.fillColor = fillColor;
+            this.getter = getter;
+            this.setter = setter;
+        }
+
+        boolean isEditing() {
+            return editing;
+        }
+
+        private double snap(double raw) {
+            double clamped = Math.clamp(raw, min, max);
+            double snapped = min + Math.round((clamped - min) / step) * step;
+            snapped = Math.clamp(snapped, min, max);
+            return integer ? Math.round(snapped) : Math.round(snapped * 10000.0) / 10000.0;
+        }
+
+        private void applyFromMouse(double mx) {
+            if (!active || max <= min) return;
+            double ratio = Math.clamp((mx - (getX() + 3)) / Math.max(1.0, getWidth() - 6.0), 0.0, 1.0);
+            setter.accept(snap(min + ratio * (max - min)));
+        }
+
+        private void beginEdit() {
+            if (!active) return;
+            editing = true;
+            double cur = getter.getAsDouble();
+            editBuf = integer ? Long.toString(Math.round(cur)) : number(cur);
+            setFocused(true);
+        }
+
+        private void commitEdit() {
+            if (!editing) return;
+            editing = false;
+            try {
+                double parsed = Double.parseDouble(editBuf.trim());
+                if (Double.isFinite(parsed)) {
+                    setter.accept(Math.clamp(integer ? Math.round(parsed) : parsed, min, max));
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            int x = getX(), y = getY(), w = getWidth(), h = getHeight();
+            UiDraw.sunken(g, x, y, w, h, UiTheme.WELL_DARK, 1.0F);
+
+            if (editing) {
+                g.fill(x + 1, y + 1, x + w - 1, y + 2, UiTheme.ACCENT_HOVER);
+                g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, UiTheme.ACCENT_HOVER);
+                String cursor = (System.currentTimeMillis() / 450L) % 2 == 0 ? "_" : "";
+                String shown = font.plainSubstrByWidth(editBuf + cursor, w - 10);
+                g.drawString(font, shown, x + 5, y + 4, UiTheme.TEXT_ON_ACCENT, false);
+                return;
+            }
+
+            double cur = Math.clamp(getter.getAsDouble(), min, max);
+            double ratio = max > min ? (cur - min) / (max - min) : 0.0;
+            int innerW = w - 2;
+            int fillW = (int) Math.round(ratio * innerW);
+            int barCol = !active ? UiTheme.SLOT : fillColor;
+            if (fillW > 0) {
+                g.fill(x + 1, y + 1, x + 1 + fillW, y + h - 1, barCol);
+            }
+            // 滑块手柄
+            int thumbX = x + 1 + Math.clamp(fillW - 2, 0, Math.max(0, innerW - 4));
+            int thumbCol = !active ? UiTheme.BEVEL_DARK : (dragging || isHoveredOrFocused() ? UiTheme.TEXT_ON_ACCENT : UiTheme.BEVEL_LIGHT);
+            g.fill(thumbX, y + 1, thumbX + 4, y + h - 1, thumbCol);
+
+            String text = integer ? Long.toString(Math.round(cur)) : number(cur);
+            int textCol = active ? UiTheme.TEXT_ON_ACCENT : UiTheme.TEXT_SUBTLE;
+            g.drawCenteredString(font, text, x + w / 2, y + 4, textCol);
+        }
+
+        @Override
+        public boolean mouseClicked(double mx, double my, int button) {
+            if (!visible || !active) return false;
+            if (isMouseOver(mx, my)) {
+                if (button == 1) {
+                    beginEdit();
+                    return true;
+                }
+                if (button == 0) {
+                    long now = System.currentTimeMillis();
+                    if (!editing && now - lastClickMs < 280L) {
+                        beginEdit();
+                        lastClickMs = 0L;
+                        return true;
+                    }
+                    lastClickMs = now;
+                    if (editing) {
+                        commitEdit();
+                    }
+                    dragging = true;
+                    applyFromMouse(mx);
+                    playClick();
+                    return true;
+                }
+            } else if (editing) {
+                commitEdit();
+            }
+            return false;
+        }
+
+        @Override
+        public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+            if (dragging && button == 0 && active) {
+                applyFromMouse(mx);
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean mouseReleased(double mx, double my, int button) {
+            if (dragging && button == 0) {
+                dragging = false;
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean charTyped(char ch, int modifiers) {
+            if (!editing) return false;
+            if ((ch >= '0' && ch <= '9') || (ch == '-' && editBuf.isEmpty()) || (!integer && ch == '.' && !editBuf.contains("."))) {
+                if (editBuf.length() < 14) {
+                    editBuf += ch;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (!editing) return false;
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                commitEdit();
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                editing = false;
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_BACKSPACE && !editBuf.isEmpty()) {
+                editBuf = editBuf.substring(0, editBuf.length() - 1);
+                return true;
+            }
+            return true;
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput narration) {
+            defaultButtonNarrationText(narration);
+        }
     }
 }
