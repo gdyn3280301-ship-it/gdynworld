@@ -27,6 +27,7 @@ import java.util.function.BiFunction;
  * </ul>
  * 附近一个候选都没有的闲着的 NPC 完全不花时间。同一个 NPC 两次搜索至少隔 5 刻（一群人同时进来只找一次）。
  */
+@net.neoforged.fml.common.EventBusSubscriber(modid = com.gaodynasty.gdynworld.GdynWorld.MOD_ID)
 public final class TargetWatch {
     private TargetWatch() {}
 
@@ -145,6 +146,19 @@ public final class TargetWatch {
         if (w.registered && w.level != null) {
             long now = w.level.getGameTime();
             w.wakeAt = Math.min(w.wakeAt, Math.max(now, w.lastSearch + MIN_GAP));
+        }
+    }
+
+    /** 玩家切游戏模式（如创造切生存）：下一刻模式已更新，叫醒射程覆盖当前区块的 NPC 重新扫描。 */
+    @net.neoforged.bus.api.SubscribeEvent
+    static void onGameModeChange(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangeGameModeEvent event) {
+        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp
+                && !event.getNewGameMode().isCreative() && event.getNewGameMode() != net.minecraft.world.level.GameType.SPECTATOR) {
+            sp.server.execute(() -> {
+                if (sp.isAlive() && !sp.isRemoved()) {
+                    entered(sp.serverLevel(), sp, ChunkPos.asLong(sp.getBlockX() >> 4, sp.getBlockZ() >> 4));
+                }
+            });
         }
     }
 

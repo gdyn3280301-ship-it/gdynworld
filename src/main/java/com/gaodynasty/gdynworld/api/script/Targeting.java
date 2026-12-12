@@ -39,8 +39,9 @@ public final class Targeting {
 
         /** 能不能成为新目标（默认：敌对，看得见）。视线最贵，只对排在前面的候选查。 */
         default boolean candidate(GdynNpc npc, LivingEntity e) {
-            // 只打敌对阵营（NPC、玩家、原版和模组生物一样判断，见 Sides）；原版生物、中立阵营、同阵营都不主动打
-            return Fight.isEnemy(npc, e);
+            // 只打敌对阵营（NPC、玩家、原版和模组生物一样判断，见 Sides）；创造/旁观玩家不主动打
+            return Fight.isEnemy(npc, e)
+                    && !(e instanceof net.minecraft.world.entity.player.Player p && (p.isCreative() || p.isSpectator()));
         }
 
         /** 被打了还不还手（默认：不是自己人、不是盟友就还手，原版怪物打过来也还手）。 */
@@ -60,10 +61,19 @@ public final class Targeting {
             return e.distanceToSqr(npc);
         }
 
-        /** 已经锁定的目标还追不追（默认：活着、在两倍范围内）。 */
+        /** 已经锁定的目标还追不追（默认：活着、非创造/旁观、仍为敌对且在两倍范围内）。 */
         default boolean keep(GdynNpc npc, LivingEntity current) {
             double keep = range(npc) * 2;
-            return current.isAlive() && !current.isRemoved() && current.distanceToSqr(npc) <= keep * keep;
+            var rel = Sides.relation(npc, current);
+            if (rel == Relation.SELF || rel == Relation.ALLY) {
+                return false;
+            }
+            if (!Fight.isEnemy(npc, current) && npc.getLastHurtByMob() != current) {
+                return false;
+            }
+            return current.isAlive() && !current.isRemoved()
+                    && !(current instanceof net.minecraft.world.entity.player.Player p && (p.isCreative() || p.isSpectator()))
+                    && current.distanceToSqr(npc) <= keep * keep;
         }
 
         /**

@@ -24,7 +24,11 @@ public class AttackTask extends com.gaodynasty.gdynworld.internal.npc.ai.Wrap {
     private AttackTask(Fight.Target target, boolean automatic, BlockPos at) {
         super(Nodes.until(npc -> {
             LivingEntity t = target.get(npc);
-            if (t == null) {
+            if (t == null || (t instanceof net.minecraft.world.entity.player.Player p && (p.isCreative() || p.isSpectator()))) {
+                return true;
+            }
+            var rel = com.gaodynasty.gdynworld.api.script.Sides.relation(npc, t);
+            if (rel == com.gaodynasty.gdynworld.api.script.Relation.SELF || rel == com.gaodynasty.gdynworld.api.script.Relation.ALLY) {
                 return true;
             }
             if (automatic) {

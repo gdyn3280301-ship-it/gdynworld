@@ -1470,7 +1470,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         byte id = (byte) (c != null ? c.getId() : -1);
         if (entityData.get(DATA_FACTION) != id) {
             entityData.set(DATA_FACTION, id);
-            if (level() instanceof net.minecraft.server.level.ServerLevel sl) {   // 换了阵营：射程覆盖这里的 NPC 重新看一眼
+            if (level() instanceof net.minecraft.server.level.ServerLevel sl) {   // 换了阵营：叫醒自己和射程覆盖这里的 NPC 立即重算
+                com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.wake(this);
                 com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.entered(sl, this, net.minecraft.world.level.ChunkPos.asLong(getBlockX() >> 4, getBlockZ() >> 4));
             }
         }
