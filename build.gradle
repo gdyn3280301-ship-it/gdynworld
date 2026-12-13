@@ -24,7 +24,20 @@ sourceSets {
         java.srcDirs = ['test/crystal-mod/src/main/java']
         resources.srcDirs = ['test/crystal-mod/src/main/resources']
     }
+    clientSyncTest {
+        java.srcDirs = ['test/client-sync']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
 }
+
+tasks.register('clientSyncCheck', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.ClientSyncCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn 'clientSyncCheck' }
 
 neoForge {
     version = project.neo_version
@@ -39,6 +52,7 @@ neoForge {
     runs {
         client {
             client()
+            systemProperty 'lordera.devTrustAllClientScripts', 'true'
         }
 
         server {

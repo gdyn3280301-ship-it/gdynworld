@@ -34,7 +34,6 @@ final class ScriptLibrary {
     private static final Logger LOGGER = LogUtils.getLogger();
     static final String CORE = "core";
     static final String SERVER = "server";
-    static final String REMOTE_CLIENT = "remote-client";
     private static final String RESOURCE_DIR = "lordera_scripts";
 
     /** 一个脚本源文件和它上次编译成功的结果。 */
@@ -81,6 +80,22 @@ final class ScriptLibrary {
         this.server = server;
     }
 
+    /** 候选编译只改副本。类字节数组只读，复用未变化的编译结果。 */
+    ScriptLibrary fork() {
+        var copy = new ScriptLibrary(server);
+        entries.forEach((id, e) -> {
+            var next = new Entry(id, e.origin, e.fileName);
+            next.text = e.text;
+            next.hash = e.hash;
+            next.classes = e.classes;
+            next.errors = e.errors;
+            next.notes = e.notes;
+            next.anchors = e.anchors;
+            copy.entries.put(id, next);
+        });
+        return copy;
+    }
+
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     /** 语言文件所在的目录（每个来源一个）。 */
     private final List<Path> langDirs = new ArrayList<>();
@@ -101,8 +116,9 @@ final class ScriptLibrary {
     Set<String> reload(Path serverRoot, ClassLoader parent, Map<String, String> remote) {
         Map<String, Found> found = scan(serverRoot);
         remote.forEach((file, text) -> {
-            String id = REMOTE_CLIENT + ":" + file.substring(0, file.length() - 5);
-            found.put(id, new Found(id, REMOTE_CLIENT, REMOTE_CLIENT + "/" + file, text));
+            // 远端清单单独构建，使用与本机相同的逻辑 ID。
+            String id = SERVER + ":" + file.substring(0, file.length() - 5);
+            found.put(id, new Found(id, SERVER, SERVER + "/" + file, text));
         });
         Set<String> dirty = new HashSet<>();
         // 删掉的：记下类名，引用了它们的脚本要重编（报出找不到类的错）
@@ -122,7 +138,7 @@ final class ScriptLibrary {
             if (e == null) {
                 e = new Entry(f.id, f.origin, f.fileName);
                 entries.put(f.id, e);
-            } else if (e.hash == hash) {
+            } else if (e.hash == hash && text.equals(e.text)) {
                 continue;
             }
             e.text = text;
@@ -216,7 +232,7 @@ final class ScriptLibrary {
             }
         }
         // 服务器外置
-        if (Files.isDirectory(serverRoot)) {
+        if (serverRoot != null && Files.isDirectory(serverRoot)) {
             collect(serverRoot, SERVER, out);
         }
         return out;

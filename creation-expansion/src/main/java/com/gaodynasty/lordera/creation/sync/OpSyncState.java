@@ -19,6 +19,33 @@ final class OpSyncState {
 
     private OpSyncState() {}
 
+    // Only logical paths and hashes are persisted; no script source or credentials.
+    record Ticket(java.util.UUID id, String digest, Map<String, String> edits, boolean pending) {}
+
+    private static Path ticketFile(String server) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) throw new IllegalStateException("No connected player");
+        return stateFile(server).resolveSibling(server + "-" + player.getUUID() + ".transaction");
+    }
+
+    static Ticket ticket(String server) throws IOException {
+        byte[] bytes = OpSyncFiles.read(ticketFile(server), 512 * 1024);
+        if (bytes == null) return null;
+        var ticket = JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), Ticket.class);
+        if (ticket == null || ticket.id == null || !OpSyncFiles.isHash(ticket.digest) || ticket.edits == null)
+            throw new IOException("Invalid OP sync receipt");
+        for (var entry : ticket.edits.entrySet()) {
+            Key.parse(entry.getKey());
+            if (!"-".equals(entry.getValue()) && !OpSyncFiles.isHash(entry.getValue()))
+                throw new IOException("Invalid receipt hash");
+        }
+        return ticket;
+    }
+
+    static void saveTicket(String server, Ticket ticket) throws IOException {
+        OpSyncFiles.write(ticketFile(server), JSON.toJson(ticket).getBytes(StandardCharsets.UTF_8));
+    }
+
     record Baseline(int baseRev, Map<String, String> hashes) {
         String hash(Key key) { return hashes.get(key.toString()); }
     }

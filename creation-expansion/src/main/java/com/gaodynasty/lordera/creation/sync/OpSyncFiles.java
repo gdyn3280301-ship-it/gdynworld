@@ -256,7 +256,11 @@ final class OpSyncFiles {
         Files.createDirectories(path.getParent());
         Path staged = Files.createTempFile(path.getParent(), ".sync-", ".tmp");
         try {
-            Files.write(staged, data);
+            try (var channel = java.nio.channels.FileChannel.open(staged, java.nio.file.StandardOpenOption.WRITE)) {
+                var buf = java.nio.ByteBuffer.wrap(data);
+                while (buf.hasRemaining()) channel.write(buf);
+                channel.force(true);
+            }
             Files.move(staged, path, ATOMIC_MOVE, REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(staged);

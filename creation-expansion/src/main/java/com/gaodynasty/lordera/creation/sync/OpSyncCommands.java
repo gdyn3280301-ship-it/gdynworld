@@ -20,6 +20,7 @@ final class OpSyncCommands {
     static void register(RegisterClientCommandsEvent event) {
         event.getDispatcher().register(Commands.literal(CreationExpansion.MOD_ID).then(Commands.literal("sync")
                 .then(Commands.literal("init").executes(c -> OpSyncClient.init()))
+                .then(Commands.literal("result").executes(c -> OpSyncClient.start(Action.RESULT, false, false, "", 0)))
                 .then(Commands.literal("status").executes(c -> OpSyncClient.start(Action.STATUS, false, false, "", 0)))
                 .then(filter("pull", Action.PULL, false, false).then(filter("force", Action.PULL, true, false)))
                 .then(filter("push", Action.PUSH, false, false)

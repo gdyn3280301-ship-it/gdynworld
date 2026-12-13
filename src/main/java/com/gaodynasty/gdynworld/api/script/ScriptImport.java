@@ -24,4 +24,12 @@ public final class ScriptImport {
     public static Result apply(MinecraftServer server, List<Entry> entries) {
         return ScriptImports.apply(server, entries);
     }
+
+    /** 文件和试编通过后、分发前持久化提交点。抛出异常会触发回滚。 */
+    @FunctionalInterface
+    public interface Commit { void persist() throws java.io.IOException; }
+
+    public static Result apply(MinecraftServer server, List<Entry> entries, Commit commit) {
+        return ScriptImports.apply(server, entries, java.util.Objects.requireNonNull(commit));
+    }
 }

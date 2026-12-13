@@ -129,6 +129,7 @@ public final class SlotClient {
 
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        CreativeSlotFilter.boundEnchantments = java.util.Set.of();
         if (!Minecraft.getInstance().isLocalServer()) {
             ContentSlots.clientLoggedOut();   // 下一个服务器会重发；资源包等收到新绑定再算
         }
@@ -136,6 +137,8 @@ public final class SlotClient {
 
     /** 附魔、伤害类型空位的显示名指到脚本语言表。 */
     private static void dataNames(com.gaodynasty.gdynworld.internal.slot.data.DataSlots.Names n) {
+        CreativeSlotFilter.boundEnchantments = n.enchantIds().keySet().stream()
+                .map(i -> "enchant_slot_" + i).collect(java.util.stream.Collectors.toUnmodifiableSet());
         String ns = GdynWorld.MOD_ID;
         for (int i = 0; i < n.enchants(); i++) {
             String id = n.enchantIds().get(i);
@@ -150,6 +153,7 @@ public final class SlotClient {
             ScriptLanguage.alias(base + ".player", id != null ? to + ".player" : "death.attack.generic.player", "%1$s died because of %2$s");
             ScriptLanguage.alias(base + ".item", id != null ? to + ".player" : "death.attack.generic.player", "%1$s died because of %2$s");
         }
+        CreativeSlotFilter.refresh(false);
     }
 
     private static String path(String id) {

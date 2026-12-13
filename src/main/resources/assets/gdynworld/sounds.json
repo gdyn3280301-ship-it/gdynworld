@@ -1,0 +1,146 @@
+{
+  "weapon.sniper_fire": {
+    "subtitle": "subtitles.gdynworld.weapon.sniper_fire",
+    "sounds": [
+      "gdynworld:weapon/sniper_fire"
+    ]
+  },
+  "weapon.sniper_bolt": {
+    "subtitle": "subtitles.gdynworld.weapon.sniper_bolt",
+    "sounds": [
+      "gdynworld:weapon/sniper_bolt"
+    ]
+  },
+  "weapon.rifle_fire": {
+    "subtitle": "subtitles.gdynworld.weapon.rifle_fire",
+    "sounds": [
+      "gdynworld:weapon/rifle_fire"
+    ]
+  },
+  "weapon.deagle_fire": {
+    "subtitle": "subtitles.gdynworld.weapon.deagle_fire",
+    "sounds": [
+      "gdynworld:weapon/deagle_fire"
+    ]
+  },
+  "weapon.smg_suppressed": {
+    "subtitle": "subtitles.gdynworld.weapon.smg_suppressed",
+    "sounds": [
+      "gdynworld:weapon/smg_suppressed"
+    ]
+  },
+  "weapon.reload_mag_out": {
+    "subtitle": "subtitles.gdynworld.weapon.reload_mag_out",
+    "sounds": [
+      "gdynworld:weapon/reload_mag_out"
+    ]
+  },
+  "weapon.reload_mag_in": {
+    "subtitle": "subtitles.gdynworld.weapon.reload_mag_in",
+    "sounds": [
+      "gdynworld:weapon/reload_mag_in"
+    ]
+  },
+  "weapon.empty_click": {
+    "subtitle": "subtitles.gdynworld.weapon.empty_click",
+    "sounds": [
+      "gdynworld:weapon/empty_click"
+    ]
+  },
+  "scifi.hyper_cannon": {
+    "subtitle": "subtitles.gdynworld.scifi.hyper_cannon",
+    "sounds": [
+      "gdynworld:scifi/hyper_cannon"
+    ]
+  },
+  "scifi.laser_beam": {
+    "subtitle": "subtitles.gdynworld.scifi.laser_beam",
+    "sounds": [
+      "gdynworld:scifi/laser_beam"
+    ]
+  },
+  "scifi.blue_flame": {
+    "subtitle": "subtitles.gdynworld.scifi.blue_flame",
+    "sounds": [
+      "gdynworld:scifi/blue_flame"
+    ]
+  },
+  "scifi.plasma_impact": {
+    "subtitle": "subtitles.gdynworld.scifi.plasma_impact",
+    "sounds": [
+      "gdynworld:scifi/plasma_impact"
+    ]
+  },
+  "scifi.shield_hit": {
+    "subtitle": "subtitles.gdynworld.scifi.shield_hit",
+    "sounds": [
+      "gdynworld:scifi/shield_hit"
+    ]
+  },
+  "combat.headshot_ping": {
+    "subtitle": "subtitles.gdynworld.combat.headshot_ping",
+    "sounds": [
+      "gdynworld:combat/headshot_ping"
+    ]
+  },
+  "combat.hit_marker": {
+    "subtitle": "subtitles.gdynworld.combat.hit_marker",
+    "sounds": [
+      "gdynworld:combat/hit_marker"
+    ]
+  },
+  "combat.sword_slash": {
+    "subtitle": "subtitles.gdynworld.combat.sword_slash",
+    "sounds": [
+      "gdynworld:combat/sword_slash"
+    ]
+  },
+  "combat.heavy_impact": {
+    "subtitle": "subtitles.gdynworld.combat.heavy_impact",
+    "sounds": [
+      "gdynworld:combat/heavy_impact"
+    ]
+  },
+  "combat.shell_drop": {
+    "subtitle": "subtitles.gdynworld.combat.shell_drop",
+    "sounds": [
+      "gdynworld:combat/shell_drop"
+    ]
+  },
+  "magic.cast_chime": {
+    "subtitle": "subtitles.gdynworld.magic.cast_chime",
+    "sounds": [
+      "gdynworld:magic/cast_chime"
+    ]
+  },
+  "magic.teleport": {
+    "subtitle": "subtitles.gdynworld.magic.teleport",
+    "sounds": [
+      "gdynworld:magic/teleport"
+    ]
+  },
+  "magic.arcane_boom": {
+    "subtitle": "subtitles.gdynworld.magic.arcane_boom",
+    "sounds": [
+      "gdynworld:magic/arcane_boom"
+    ]
+  },
+  "ui.scope_zoom": {
+    "subtitle": "subtitles.gdynworld.ui.scope_zoom",
+    "sounds": [
+      "gdynworld:ui/scope_zoom"
+    ]
+  },
+  "ui.confirm": {
+    "subtitle": "subtitles.gdynworld.ui.confirm",
+    "sounds": [
+      "gdynworld:ui/confirm"
+    ]
+  },
+  "ui.alert": {
+    "subtitle": "subtitles.gdynworld.ui.alert",
+    "sounds": [
+      "gdynworld:ui/alert"
+    ]
+  }
+}

@@ -61,6 +61,10 @@
 
 | 请求 | 说明 |
 |---|---|
+| 同机位第二视图 · 独立世界视口的首轮验收 | Claude 优先核对[同机位第二视图方案](docs/same-camera-view.md)。仅同维度中心窄投影，先验证地形和状态恢复，再接实体与 NPC。无需先建通用原版钩子或实现跨维度传送门。 |
+| P0 · ScriptLibrary 增量漏编（Codex 2026-12-13 实测，待 Claude 核心修复） | 运行版 ScriptLibrary.reload 先编译含 String tag = "Aa" 的脚本，再仅将值改为 "BB"，dirty 为空且 Entry.text 仍为旧值。等长、String.hashCode 相同。建议 hash 相同仍核对 text.equals(e.text)，补碰撞回归。 |
+| P1 · 缩小脚本重载范围（待 Claude 核心评估） | 缓存源文件解析与符号反向依赖，保留增删改的传递依赖，区分钩子目标字符串与类型引用。实测只在注释提到 Widget 也会重编。已有同点第二个 @Before 只重编新脚本，保留此行为。语言变化独立同步。ScriptRuntime、ClientScripts 按受影响的类加载器依赖组替换，保留无关挂载与监听，避免跨代类混用，失败整组回滚。 |
+| 创造脚本 · 独立世界视口（Codex 提交，2026-12-13，待 Claude 核心评估） | 供 `PrismClient` 将当前世界以单独 FOV、宽高比和分辨率渲染到镜片纹理。需要由核心管理渲染阶段、相机和深度状态恢复、禁止递归渲染手部与 HUD、切世界与重载释放。验收为镜外 FOV 不变、镜内有独立远景细节、关闭后无额外渲染。当前保留中空 3D 模型与 1× 视野。 |
 | I 详情统一方形布局、按需同步需求和预约进度 | P1 |
 | 法阵这类地图共享设施按实例 ID 预约 | P0 剩余 |
 | 边走边射：射击动作的导航控制和朝向写入拆开 | P0 剩余 |
@@ -306,6 +310,20 @@
 16. **存档级脚本与素材层（`world:` 来源）**：
    - 在现有「模组内置 → 全局 `gdynworld/`」之上增加第三层「当前存档 `<存档目录>/gdynworld/`（`server_scripts/`、`client_scripts/`、`shaders/`、`assets/`）」，类似原版 `datapacks/` 三层优先级叠加；切换存档时增量库自动移除旧存档 `world:` 条目、只编译新存档专属脚本，实现地图专属玩法与素材随存档打包带走。
    - 顺手完善 `ScriptLibrary.reload`：当仅有独立脚本被删除且无其他引用者时，也让客户端增量重载能同步移除该脚本实例。
+17. **客户端脚本能力边界补齐（实测 FPS 狙击镜暴露出的 5 处缺口）**：
+   - **持久视野缩放 `ClientCamera.fovScale(double multiplier)`**：目前只有衰减脉冲 `fovPulse`，无法实现平滑无抽搐的持续开镜/疾跑低 FOV。
+   - **原生滚轮拦截 `ClientInputs.onScroll(DoublePredicate)`**：支持开镜调倍/切技能模式等滚轮交互并自动拦截快捷栏切换，且随客户端脚本重载自动清理（无需手挂 NeoForge `MouseScrollingEvent`）。
+   - **双向通用事件 `ScriptEvents` C2S（客户端 → 服务端）**：目前 `ScriptEvents` 仅支持 S2C，客户端按键/滚轮状态无法直接通知服务端更新逻辑或着色器 `Params`。
+   - **原版 HUD 要素隐藏入口（如 `HudDraw.hideCrosshair()` / 隐藏第一人称手模）**：避免每个客户端脚本手写 `RenderGuiLayerEvent.Pre` 拦截 `VanillaGuiLayers.CROSSHAIR`。
+   - **外置 `client_scripts/` 热重载命令**：~~目前 `/lordera reload` 仅重载服务端脚本~~ → 已在 `ScriptRuntime.reload` 补上 `ClientScriptSync.broadcast(server)`，`/lordera scripts reload` 现可同步触发客户端增量热重载。
+   - **双端同步强制姿态（如趴下 `Pose.SWIMMING`）**：提供服务端一键设置并同步到该玩家客户端的 `setForcedPose(ServerPlayer, @Nullable Pose)`，配合 `ClientKeys` + C2S 事件即可原生实现按热键趴下、战术翻滚等动作。
+18. **物品语义与 AI 描述接口（供 Claude 后续实现，不急）**：
+   - 让 `ScriptItem`（以及原版物品扩展注册表）支持声明语义文本（例如 `ScriptItem.describe(...)` / `AiContext.describeItem(ItemStack)`），描述物品的外貌、材质、来历、强度特征与用途；
+   - `AiContext` 自动收集 NPC 手持/穿戴或玩家展示的物品语义喂给 AI，让 AI 能自然识别并评价、赞美或吐槽具体装备与神兵。
+   - 后续官网示范脚本池计划收录 `ShadowSniperItem` + `SniperScopeClient` + `sniper_scope.fsh` 作为高阶 FPS 脚本范例。
+19. **通用枪械组合模块规划（纯脚本层架构，暂缓施工，按组合优于继承）**：
+   - 将枪械拆分为 `GunSpec`（配置数据）+ `AmmoModule`（`ItemStack` `CUSTOM_DATA` 存弹匣余弹、按实际缺弹量扣背包对应口径子弹、空仓自动换弹与三段换弹音效）+ `BallisticsModule`（射线/爆头/火光/抛壳）+ 统一 `GunCore`（单 `@Update` 驱动全部注册枪械）+ `GunClientCore` + 可插拔 `OpticView`（光学镜/全息镜/3D 机瞄）；
+   - 后续重构时同步将四把基础枪械伤害拉回原版合理区间，并为各口径补充独立子弹物品与主动换弹热键（避开 E/R，待 `ScriptEvents` C2S 补齐后直接绑定）。
 
 
 
@@ -1231,6 +1249,12 @@ public static class Enter extends Skill<BuildingInstance> {
 
 ## 改动记录
 
+**Codex · 创造附属闪光弹与烟雾**　新增 `lordera:flashbang`、FlashbangClient 和独立模型，共用投掷动画。服务端只向可见范围内的玩家发送闪光事件，白屏随距离、视角和屏幕效果设置衰减。烟雾改为统一投影、动态边缘，8 条原创音效经 JOrbis 解码通过。15 个外置脚本通过 javac、ECJ，游戏日志确认脚本和烟雾着色器热加载。待实机验证多人白屏、遮挡、烟雾动态和混音。
+
+**Codex · 创造附属投掷物**　手持模型缩小并下移，HUD 移到另一侧下角。保留普通手雷 ID，修正原版爆炸排除投掷者的问题。新增 `lordera:smoke_grenade`、独立模型、SmokeCloudClient 与 smoke_cloud.fsh。14 个外置脚本通过 javac / ECJ。修复 GLSL 内置 noise3 命名冲突，游戏日志已确认第 3 版编译成功。待实机复核烟内外遮挡、多人同步、手持位置及自伤。
+
+**Codex · 创造附属外置脚本**　修复 ClientScripts 登出后未重新初始化、连续重载漏装新实例的问题。五组 HUD 监听器按实例注销，对应服务端脚本定期清理离线玩家状态。新增 `items/EnderGrenadeItem.java` 和 `hud/EnderGrenadeClient.java`，沿用 ClientViews、CustomProj 和原版持续使用。13 个外置脚本通过 javac 和 ECJ 检查。待实机验证重进世界、连续重载、滚轮调节、投出和取消。脚本在创造附属本地 run 目录，Git 默认忽略。
+
 **Codex · ScriptDef 匿名挂载**　五层静态定义接入 ScriptType、Hooks.Chain、Param.Slots 和 AttachmentList，移除临时 Mounts.hook / Hooks.ANON。编辑器按挂载实例 ID 保存多开参数，网络包变更需客户端与服务端同步更新。示例见 `demo/ShieldDefinitions.java`。复用本地游戏构建产物离线重编 compileJava、compileGameScriptsJava 通过，两份 README 比对一致。离线验证覆盖五层扫描、四种钩子、独立参数、NBT 恢复及删除首份保留第二份。待实机验证 NPC 双护盾调参、挨打消耗、热重载与重进世界、规则设置和定时更新。
 
 **Codex · 九类独立内容脚本。** 新增 FluidScript、ArmorMaterialScript、AttributeScript、PotionScript、EnchantScript、DamageTypeScript、TabScript、SoundScript、StatScript。统一归为 CONTENT，列入 scripts list，排除宿主挂载。StandaloneContent 复用 AdditionalSlots 和 DataSlots，同类同 ID 先收集者生效，流体和附魔只桥接实际重写的回调。两份 README 已逐字节核对。复用本地 NeoForge 产物强制重编本体和游戏脚本成功，离线验证九类收集、去重、回调、内置注册表反查及重载清理。待实机验证存档绑定、附魔与伤害类型动态键、流体回调和命令列表显示。
@@ -1367,3 +1391,15 @@ Codex 新增粘液球蛋糕、手绘贴图和测试工坊蓝图。蛋糕资源�
 Codex 更新食堂、铁匠铺、医院、瞭望塔、军火铺及测试粘液球工坊的蓝图配色。保持蓝图尺寸、方块坐标和功能方块，校验新材料及蓝图可读性。
 
 Codex 给粘液球工坊增加一个烘焙工位。工坊有住户才烘焙，单位栏用现有 `Bar` 显示三种原料和成品的彩色库存，工坊脚本省略独立工位条和重复缺料提示。
+
+**2026-12-13 · Codex · 创造外置输入与棱镜。** 在 creation-expansion/run/client/gdynworld 下新增 HeldItemControls、PrismClient、PrismRepeater、prism_repeater.json 与中英语文本。五份旧物品及客户端脚本改为显式攻击与按住瞄准，G 可改绑。运行版 ScriptLibrary 离线测试 45 份服务端和 11 份客户端外置源码，增量恢复与全编字节码一致。独立视口需求见上表。待实机检查按住和松开、连续反向、换弹切槽、左右手模型及热重载。
+
+**2026-12-13 · Codex · 棱镜输入更新。** HeldItemControls 统一六件物品的短按切换、长按松手退镜（220 ms）。PrismClient 与 PrismRepeater 增加烟雾、视角上移，换弹时间独立于瞄准。输入状态测试通过，45 份服务端和 11 份客户端外置脚本离线增量恢复字节码与全编一致。待实机检查开镜换弹中退镜、粒子位置及多人同步。
+
+**2026-12-13 · Codex · 棱镜过渡方案。** 按用户最新选择，PrismClient 用原版世界 FOV 平滑放大 4×，镜外同步放大。PrismLens 使用手部变换绘制镜片、径向变形和刻度。独立视图可用后移除世界 FOV 调整，将镜片输入切为副视图纹理。单改 PrismLens 实测只重编 PrismLens 和 PrismClient。待游戏内验收手部遮挡、镜面深度和切换物品。
+
+**Codex · 客户端脚本信任与重载（测试阶段）**  核心和创造的 Gradle runClient 默认启用 lordera.devTrustAllClientScripts，仅用于受控测试环境。普通启动默认关闭，在「客户端 → 外置脚本」可按当前服务器地址覆盖，下一次同步或重连生效。授权会让服务器提供的 Java 代码以本机游戏进程权限运行。每次收到同步都检查本机目录，受信任的同路径远端源码在当前连接优先，断开后丢弃编译缓存。新增 ClientScriptSync.Receipt，服务端按玩家和批次接收一次加载数量、错误数和仅本地状态，回执仅作诊断。双端需同时升级核心。核心、游戏脚本、创造附属构建和离线覆盖、重连、增量、回执编解码测试通过。待实机验证双客户端推送、取消信任和连续重载。
+
+**Codex · 客户端脚本分发第一阶段**  详见 [发布与恢复设计及分阶段验收](docs/client-script-delivery.md)。协议 3 需要两端同步更新本体和创造附属。可信联机的外置 Java 脚本以远端完整清单为准，覆盖上一条记录的同路径叠加策略。SHA-256 内容版本、已确认基线差量下发、过期回执过滤、超时有限重试、候选库隔离和 OP 历史摘要已接入。根工程 compileJava、compileGameScriptsJava、clientSyncCheck、jar 和附属 compileJava、processResources、jar 通过。服务器分发目录 12 份外置客户端源码离线验证 78b590af7b，重复检查重编 0 份。尚未实测双客户端断网和初始化恢复。下一阶段优先持久化提交 ID、断线结果查询、写入日志、崩溃恢复和历史落盘后再对外发布。
+
+**Codex · OP 事务与创造栏过滤**  创造同步协议 4，核心分发协议 3，双方都要更新。增加 sync result、按玩家与 UUID 持久化结果、修改前副本和 pending.json，索引提交后分发，附属构造期先恢复。核心 compileGameScriptsJava、clientSyncCheck 与附属 syncTransactionCheck、两端 jar 通过。五个独立 JVM 中断测试通过，真实断电、丢回执重连和磁盘写满仍需实机验证。见 [发布恢复文档](docs/client-script-delivery.md)。CreativeSlotFilter 对原版创造栏及搜索页过滤空药水、药箭和空附魔书，保留已绑定条目。待验证进服、热重载、切服和搜索刷新。

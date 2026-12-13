@@ -20,10 +20,19 @@ import java.util.TreeMap;
 public final class ClientScriptLoader {
     private static final Logger LOGGER = LogUtils.getLogger();
     /** 复用同一套增量库：保留源码哈希与改写锚点集合（@Before/@After 注入点未变时不重编目标文件）。 */
-    private static final ScriptLibrary LIBRARY = new ScriptLibrary(false);
-    private static boolean initialized;
+    private final ScriptLibrary library;
+    private boolean initialized;
 
-    private ClientScriptLoader() {}
+    public ClientScriptLoader() { this(new ScriptLibrary(false)); }
+
+    private ClientScriptLoader(ScriptLibrary library) { this.library = library; }
+
+    public synchronized ClientScriptLoader fork() {
+        var copy = new ClientScriptLoader(library.fork());
+        copy.initialized = initialized;
+        copy.lastErrors = lastErrors;
+        return copy;
+    }
 
     /** 一个客户端脚本：稳定 ID（脚本 ID + 内部类名）和对象。 */
     public record Loaded(String id, ClientScript script) {}
@@ -32,41 +41,40 @@ public final class ClientScriptLoader {
         return net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("client_scripts");
     }
 
-    public static List<Loaded> loadBuiltin() {
-        return load(Map.of());
+    public List<Loaded> loadBuiltin() {
+        return load(Map.of(), true, false).scripts();
     }
 
-    public static synchronized List<Loaded> load(Map<String, String> remote) {
-        return loadInternal(remote, true);
-    }
+    public record Batch(List<Loaded> scripts, int errors) {}
+    private int lastErrors;
 
-    /** 增量检查并加载：若已初始化且源码与注入锚点均无变化，返回 null（不重编、不重建实例）。 */
-    @org.jetbrains.annotations.Nullable
-    public static synchronized List<Loaded> reloadIfChanged(Map<String, String> remote) {
-        return loadInternal(remote, false);
-    }
-
-    @org.jetbrains.annotations.Nullable
-    private static List<Loaded> loadInternal(Map<String, String> remote, boolean force) {
+    /** scripts 为 null 表示源码未变化，保留现有实例。 */
+    public synchronized Batch load(Map<String, String> remote, boolean force, boolean authoritative) {
         ClassLoader parent = ClientScriptLoader.class.getClassLoader();
         Path local = root();
         try {
             java.nio.file.Files.createDirectories(local);
         } catch (java.io.IOException ignored) {
         }
-        var dirty = LIBRARY.reload(local, parent, remote);   // 模组内置的 + 本机外置的（增量编译 + 锚点注入比对）
-        if (!force && initialized && dirty.isEmpty()) {
-            return null;
+        int prevCount = library.entries().size();
+        var dirty = library.reload(authoritative ? null : local, parent, remote);
+        if (!force && initialized && dirty.isEmpty() && library.entries().size() == prevCount) {
+            return new Batch(null, lastErrors);
         }
-        initialized = true;
-        ScriptClassLoader loader = LIBRARY.newGeneration(parent);
+        initialized = false;
+        int errors = 0;
+        ScriptClassLoader loader = library.newGeneration(parent);
         List<Loaded> out = new ArrayList<>();
-        Map<String, ScriptLibrary.Entry> sorted = new TreeMap<>(LIBRARY.entries());
+        Map<String, ScriptLibrary.Entry> sorted = new TreeMap<>(library.entries());
         for (ScriptLibrary.Entry e : sorted.values()) {
+            errors += e.errors.size();
             e.errors.forEach(err -> LOGGER.warn("Client script {}: {}", e.id, err));
+        }
+        if (errors != 0 && (authoritative || !force)) return new Batch(null, errors);
+        for (ScriptLibrary.Entry e : sorted.values()) {
             LOGGER.debug("Client scripts: {} compiled {} class(es)", e.id, e.classes.size());
             for (String name : new TreeMap<>(e.classes).keySet()) {
-                boolean builtin = !e.origin.equals(ScriptLibrary.SERVER) && !e.origin.equals(ScriptLibrary.REMOTE_CLIENT);
+                boolean builtin = !e.origin.equals(ScriptLibrary.SERVER);
                 if (builtin && !name.contains("$")) {
                     continue;   // 内置的只加载内部类（外层是服务端脚本）
                 }
@@ -79,11 +87,14 @@ public final class ClientScriptLoader {
                     ClientScript script = (ClientScript) c.getDeclaredConstructor().newInstance();
                     out.add(new Loaded(e.id + "/" + c.getSimpleName(), script));
                 } catch (Throwable t) {
+                    errors++;
                     LOGGER.warn("Client script {} could not be loaded", name, t);
                 }
             }
         }
-        LOGGER.info("Loaded {} built-in client script(s)", out.size());
-        return out;
+        lastErrors = errors;
+        initialized = true;
+        LOGGER.info("Loaded {} client scripts, {} errors, {} remote sources", out.size(), errors, remote.size());
+        return new Batch(out, errors);
     }
 }

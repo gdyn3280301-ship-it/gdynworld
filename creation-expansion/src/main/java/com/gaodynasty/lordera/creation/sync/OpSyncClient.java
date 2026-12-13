@@ -38,7 +38,7 @@ final class OpSyncClient {
     private static int nextId;
     private static Operation pending;
 
-    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK }
+    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK, RESULT }
 
     private static final class Operation {
         final int id = ++nextId;
@@ -49,7 +49,7 @@ final class OpSyncClient {
         final String prefix;
         final Map<Key, FileMeta> remote = new LinkedHashMap<>();
         List<FileMeta> wanted = List.of();
-        List<PushChange> pushed = List.of();
+        OpSyncState.Ticket ticket;
         final Map<Key, byte[]> received = new LinkedHashMap<>();
         final Map<Key, Integer> offsets = new LinkedHashMap<>();
         int rev = -1;
@@ -109,13 +109,32 @@ final class OpSyncClient {
         var op = new Operation(key, action, force, delete, prefix);
         pending = op;
         try {
+            if (action == Action.RESULT || action == Action.ROLLBACK || action == Action.PUSH) {
+                var last = OpSyncState.ticket(key);
+                if (action == Action.RESULT || (last != null && last.pending())) {
+                    if (last == null) {
+                        pending = null;
+                        say(ChatFormatting.YELLOW, "tx_none");
+                        return 0;
+                    }
+                    op.ticket = last;
+                    if (action != Action.RESULT) say(ChatFormatting.YELLOW, "tx_check");
+                    PacketDistributor.sendToServer(new ResultReq(op.id, last.id(), last.digest()));
+                    return 1;
+                }
+            }
             switch (action) {
                 case LOG -> PacketDistributor.sendToServer(new LogReq(op.id));
-                case ROLLBACK -> PacketDistributor.sendToServer(new RollbackReq(op.id, targetRev));
+                case ROLLBACK -> {
+                    var tx = OpSyncJournal.rollback(Minecraft.getInstance().player.getUUID(), java.util.UUID.randomUUID(), targetRev);
+                    op.ticket = new OpSyncState.Ticket(tx.id(), tx.digest(), Map.of(), true);
+                    OpSyncState.saveTicket(key, op.ticket);
+                    PacketDistributor.sendToServer(new RollbackReq(op.id, targetRev, tx.id()));
+                }
                 default -> PacketDistributor.sendToServer(new ManifestReq(op.id));
             }
             return 1;
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             pending = null;
             fail(e);
             return 0;
@@ -150,7 +169,8 @@ final class OpSyncClient {
                     response.history().forEach(version -> say(ChatFormatting.GRAY, "log_entry", version.rev(),
                             DATE.format(Instant.ofEpochMilli(version.timestampMs()).atZone(ZoneId.systemDefault())),
                             version.authorName(), version.summaryCount(),
-                            Component.translatable(LANG + ("rollback".equals(version.action()) ? "action_rollback" : "action_push"))));
+                            Component.translatable(LANG + ("rollback".equals(version.action()) ? "action_rollback" : "action_push")),
+                            version.shortVersion()));
                 }
                 default -> throw new IOException("Unexpected sync message");
             }
@@ -201,15 +221,15 @@ final class OpSyncClient {
             String there = hash(op.remote, key);
             if (Objects.equals(here, saved) && Objects.equals(here, there)) continue;
             if (Objects.equals(here, there)) {
-                say(ChatFormatting.GRAY, "same", key);
+                say(ChatFormatting.GRAY, "same", key.toString());
             } else if (!Objects.equals(here, saved) && !Objects.equals(there, saved)) {
-                say(ChatFormatting.RED, "conflict", key);
+                say(ChatFormatting.RED, "conflict", key.toString());
             } else if (!Objects.equals(there, saved)) {
-                say(ChatFormatting.YELLOW, "remote_update", key);
+                say(ChatFormatting.YELLOW, "remote_update", key.toString());
             } else if (here == null) {
-                say(ChatFormatting.YELLOW, "missing", key);
+                say(ChatFormatting.YELLOW, "missing", key.toString());
             } else {
-                say(ChatFormatting.GREEN, saved == null ? "local_added" : "local_modified", key);
+                say(ChatFormatting.GREEN, saved == null ? "local_added" : "local_modified", key.toString());
             }
             count++;
         }
@@ -309,7 +329,7 @@ final class OpSyncClient {
                 byte[] data = edit.data() != null ? edit.data()
                         : (Component.translatable(LANG + "remote_deleted").getString() + "\n").getBytes(StandardCharsets.UTF_8);
                 OpSyncFiles.write(compare, data);
-                say(ChatFormatting.RED, "kept", edit.key(), compare.getFileName());
+                say(ChatFormatting.RED, "kept", edit.key().toString(), compare.getFileName().toString());
                 conflicts++;
             } else {
                 OpSyncFiles.write(path, edit.data());
@@ -321,7 +341,7 @@ final class OpSyncClient {
         for (Path compare : resolved) OpSyncFiles.write(compare, null);
         OpSyncState.save(op.server, conflicts == 0 ? op.rev : baseline.baseRev(), hashes);
         pending = null;
-        if (backup != null) say(ChatFormatting.YELLOW, "backup", backup);
+        if (backup != null) say(ChatFormatting.YELLOW, "backup", backup.toString());
         say(conflicts == 0 ? ChatFormatting.GREEN : ChatFormatting.YELLOW, "pull_done", changed, conflicts);
     }
 
@@ -336,15 +356,15 @@ final class OpSyncClient {
             String there = hash(op.remote, key);
             if (Objects.equals(here, there)) continue;
             if (here == null && !op.delete) {
-                say(ChatFormatting.YELLOW, "delete_skipped", key);
+                say(ChatFormatting.YELLOW, "delete_skipped", key.toString());
                 continue;
             }
             if (here != null && here.equals(saved)) {
-                say(ChatFormatting.YELLOW, "remote_update", key);
+                say(ChatFormatting.YELLOW, "remote_update", key.toString());
                 continue;
             }
             if (!op.force && !Objects.equals(there, saved)) {
-                say(ChatFormatting.RED, "conflict", key);
+                say(ChatFormatting.RED, "conflict", key.toString());
                 conflict = true;
                 continue;
             }
@@ -366,17 +386,25 @@ final class OpSyncClient {
             say(ChatFormatting.GRAY, "push_empty");
         } else {
             var packets = OpSyncTransfers.split(op.id, op.force, changes);
-            op.pushed = changes;
+            var tx = OpSyncJournal.push(Minecraft.getInstance().player.getUUID(), packets.getFirst().transferId(), op.force, changes);
+            var edits = new LinkedHashMap<String, String>();
+            for (var edit : changes)
+                edits.put(edit.key().toString(), edit.content() == null ? "-" : OpSyncFiles.hash(edit.content()));
+            op.ticket = new OpSyncState.Ticket(tx.id(), tx.digest(), edits, true);
+            OpSyncState.saveTicket(op.server, op.ticket);
             for (var packet : packets) PacketDistributor.sendToServer(packet);
         }
     }
 
     private static void pushed(Operation op, PushResp response) throws IOException {
         pending = null;
+        var ticket = op.ticket;
         if (!response.ok()) {
+            if (ticket != null && !response.code().equals("uncertain") && !response.code().equals("denied")
+                    && !response.code().equals("tx_mismatch")) resolve(op);
             say(ChatFormatting.RED, "failed");
             switch (response.code()) {
-                case "conflict", "denied", "missing_revision", "rollback_large", "upload_invalid" ->
+                case "tx_missing", "tx_aborted", "tx_mismatch", "uncertain", "conflict", "denied", "missing_revision", "rollback_large", "upload_invalid" ->
                         say(ChatFormatting.RED, "response_" + response.code(), response.rev());
                 case "remote_changed" -> say(ChatFormatting.YELLOW, "remote_changed");
                 default -> { }
@@ -385,16 +413,26 @@ final class OpSyncClient {
             if (response.moreErrors() > 0) say(ChatFormatting.GRAY, "more_errors", response.moreErrors());
             return;
         }
-        if (op.action == Action.ROLLBACK) {
-            say(ChatFormatting.GREEN, "rollback_done", response.rev());
-            return;
+        if (ticket == null) throw new IOException("Unexpected transaction response");
+        if (ticket.pending() && !ticket.edits().isEmpty()) {
+            var baseline = OpSyncState.load(op.server);
+            if (baseline.baseRev() <= response.rev()) {
+                var hashes = new LinkedHashMap<>(baseline.hashes());
+                ticket.edits().forEach((path, hash) ->
+                        setHash(hashes, Key.parse(path), hash.equals("-") ? null : hash));
+                OpSyncState.save(op.server, response.rev(), hashes);
+            }
         }
-        var hashes = new LinkedHashMap<>(OpSyncState.load(op.server).hashes());
-        for (PushChange edit : op.pushed) {
-            setHash(hashes, edit.key(), edit.content() == null ? null : OpSyncFiles.hash(edit.content()));
-        }
-        OpSyncState.save(op.server, response.rev(), hashes);
-        say(ChatFormatting.GREEN, "push_done", op.pushed.size(), response.rev());
+        resolve(op);
+        if (response.code().equals("replayed")) say(ChatFormatting.GREEN, "tx_committed", ticket.id(), response.rev());
+        else if (op.action == Action.ROLLBACK) say(ChatFormatting.GREEN, "rollback_done", response.rev());
+        else say(ChatFormatting.GREEN, "push_done", ticket.edits().size(), response.rev());
+        if (response.code().equals("distribution_failed")) say(ChatFormatting.RED, "distribution_failed");
+    }
+
+    private static void resolve(Operation op) throws IOException {
+        var t = op.ticket;
+        if (t.pending()) OpSyncState.saveTicket(op.server, new OpSyncState.Ticket(t.id(), t.digest(), t.edits(), false));
     }
 
     private static TreeSet<Key> tracked(Map<Key, FileMeta> files, OpSyncState.Baseline baseline) {

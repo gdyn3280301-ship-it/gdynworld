@@ -1,0 +1,106 @@
+package com.gaodynasty.gdynworld.internal.script;
+
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
+import net.neoforged.fml.ModList;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Run with gradlew clientSyncCheck. No game process, server files or network required. */
+public final class ClientSyncCheck {
+    private static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    private static void reject(Runnable op) {
+        try {
+            op.run();
+            throw new AssertionError("Accepted invalid transfer");
+        } catch (IllegalArgumentException expected) {}
+    }
+
+    public static void main(String[] args) throws Exception {
+        ModList.of(List.of(), List.of());
+        var before = Map.of("A.java", "原版", "B.java", "keep", "C.java", "removed");
+        var after = Map.of("A.java", "变化", "B.java", "keep");
+        var target = ClientManifest.of(after);
+        var reverse = new LinkedHashMap<String, String>();
+        reverse.put("B.java", "keep");
+        reverse.put("A.java", "变化");
+        check(target.equals(ClientManifest.of(reverse)));
+        reject(() -> new ClientManifest(target.hashes(), "0".repeat(64)));
+        reject(() -> ClientManifest.of(Map.of("../A.java", "bad")));
+        var delta = new ClientManifest.Incoming(target, 1, before);
+        reject(delta::finish); // lost last packet
+        delta.accept("A.java", "变化");
+        check(delta.finish().equals(after));
+        check(new ClientManifest.Incoming(target, 0, after).finish().equals(after));
+        check(new ClientManifest.Incoming(ClientManifest.of(Map.of()), 0, before).finish().isEmpty());
+        reject(() -> new ClientManifest.Incoming(target, 0, before).finish());
+        reject(() -> new ClientManifest.Incoming(target, 0, Map.of()).finish());
+        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("A.java", "tampered"));
+        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("C.java", "extra"));
+        var partial = new ClientManifest.Incoming(target, 2, Map.of());
+        partial.accept("A.java", "变化");
+        reject(() -> partial.accept("A.java", "变化"));
+        var retry = new ClientManifest.Incoming(target, 2, Map.of());
+        after.forEach(retry::accept);
+        check(retry.finish().equals(after));
+
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var offer = new ClientScriptSync.Offer(7, target, 1);
+            var data = new ClientScriptSync.Snapshot(7, "A.java", "变化");
+            var ack = new ClientScriptSync.Receipt(7, target.version(), 2, 0, ClientScriptSync.State.READY);
+            var release = new ClientScriptSync.Release(after, target);
+            var first = new ClientScriptSync.Pending(7, release, 0, 100);
+            var last = new ClientScriptSync.Pending(9, release, 2, 1900);
+            check(!first.expired(999) && first.expired(1000) && first.canRetry());
+            check(!last.canRetry() && !last.matches(ack));
+            check(first.matches(ack) && !first.needsFullSync(ack));
+            check(first.needsFullSync(new ClientScriptSync.Receipt(7, ClientManifest.of(before).version(),
+                    2, 0, ClientScriptSync.State.READY)));
+            check(!first.needsFullSync(new ClientScriptSync.Receipt(7, "-", 0, 1, ClientScriptSync.State.FAILED)));
+            ClientScriptSync.Offer.CODEC.encode(buf, offer);
+            ClientScriptSync.Snapshot.STREAM_CODEC.encode(buf, data);
+            ClientScriptSync.Receipt.CODEC.encode(buf, ack);
+            check(offer.equals(ClientScriptSync.Offer.CODEC.decode(buf)));
+            check(data.equals(ClientScriptSync.Snapshot.STREAM_CODEC.decode(buf)));
+            check(ack.equals(ClientScriptSync.Receipt.CODEC.decode(buf)));
+            check(!buf.isReadable());
+        } finally {
+            buf.release();
+        }
+
+        var parent = ClientSyncCheck.class.getClassLoader();
+        var live = new ScriptLibrary(false);
+        String code = "public class A { public static String get(){return \"Aa\";} }";
+        String edit = code.replace("Aa", "BB");
+        check(code.hashCode() == edit.hashCode());
+        var local = Files.createTempDirectory(Path.of("build"), "sync-check");
+        try {
+            Files.writeString(local.resolve("A.java"), code);
+            live.reload(local, parent);
+            var candidate = live.fork();
+            check(candidate.reload(null, parent, Map.of("A.java", edit)).size() == 1);
+            check(candidate.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("BB"));
+            check(candidate.reload(null, parent, Map.of("A.java", edit)).isEmpty());
+            var broken = candidate.fork();
+            broken.reload(null, parent, Map.of("A.java", code, "B.java", "class B { oops }"));
+            check(!broken.entries().get("server:B").errors.isEmpty());
+            check(candidate.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("BB"));
+            candidate.reload(null, parent, Map.of());
+            check(candidate.entries().isEmpty());
+            check(Files.readString(local.resolve("A.java")).equals(code));
+            check(live.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("Aa"));
+        } finally {
+            Files.deleteIfExists(local.resolve("A.java"));
+            Files.deleteIfExists(local);
+        }
+        System.out.println("PASS client manifest, delta, retry, protocol, deletion and isolated compilation");
+    }
+}

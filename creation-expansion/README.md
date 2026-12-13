@@ -49,6 +49,8 @@
 
 ## OP 文件镜像
 
+联机协作请先读[好友客户端推送与验收手册](FRIEND-AI-GUIDE.md)，含普通玩家接收、OP 单文件推送、冲突、断线和验证流程。另有 [MCP 直接导入与上传简表](FRIEND-UPLOAD.md)。
+
 在游戏内运行 `/lordera_creation sync init`，点击聊天栏里的本机路径即可复制。镜像位于 `gdynworld/op_sync/`，用编辑器直接打开。镜像和服务端使用相同的相对路径，分别为 `server_scripts/`、`client_scripts/`、`shaders/`、`assets/`，服务端脚本语言文件位于 `server_scripts/lang/`。每个服务器在 `.sync_state/` 中维护独立的文件基线。服务端同步操作需要二级 OP，`init` 只创建本地目录。
 
 镜像同步和 `ScriptImport` 只处理白名单中的外置文件。核心和各附属 JAR 中的内置脚本由模组随版本发布，清单、拉取、推送、删除与回滚都不会访问这些内置脚本。
@@ -59,9 +61,14 @@
 | `/lordera_creation sync pull [force] [路径]` | 增量拉取，冲突时生成 `.remote`；加 `force` 先备份到 `.backup/` 再覆盖。 |
 | `/lordera_creation sync push [force] [delete] [路径]` | 只推本地变更；`force` 覆盖有冲突的文件，`delete` 提交已跟踪文件的本地删除。 |
 | `/lordera_creation sync log` | 查看最近十条服务端操作。 |
+| `/lordera_creation sync result` | 按当前服务器和角色查询最近一笔推送或回滚，已提交的推送会补记文件基线。 |
 | `/lordera_creation sync rollback <rev>` | 恢复指定快照，成功时写成一个新版本。 |
 
 可以只拉 `server_scripts/combat/` 或 `server_scripts/combat/LightGod.java`，推送也接受相同的路径。服务端逐个核对提交文件的基线 SHA-256，其他文件的更新不影响当前提交。每次推送最多 128 项、16 MiB，客户端自动拆成不超过 900 KiB 的网络包。服务端收齐后一次性导入，未完成的上传在 30 秒后清理。清单会复用未改文件的 SHA-256。PNG 导入要求标准文件头且宽高各不超过 1024，OGG 要有标准开头，语言文件名须使用小写。回滚使用一次核心原子导入，差量大于 128 项或 16 MiB 时会拒绝整次回滚。服务端保留最近十份版本快照，手工修改服务端文件会被下一次文件比对识别。
+
+推送和回滚会通知全服。大文件接收期间，快捷栏上方显示已接收分包数和总分包数。聊天栏显示操作人、推送文件数或回滚目标，成功后显示新版本、当前服务端脚本总数、报错文件数和处理耗时。冲突、上传中断或失败时全服只看到摘要，具体诊断仅供有权限的玩家查看。
+
+客户端发包前保存事务编号和摘要。若上一笔仍待确认，再次推送或回滚只会查询旧事务，请根据回执决定是否重新发起。不要使用 force 猜测上次是否成功。服务端恢复和测试说明见 [客户端脚本发布与恢复](../docs/client-script-delivery.md)。
 
 ## Photon Shader Graph
 

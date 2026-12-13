@@ -28,7 +28,11 @@ final class OpSyncHistory {
     static final int KEEP = 10;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
-    record Version(int rev, long timestampMs, String authorName, int summaryCount, String action) {}
+    record Version(int rev, long timestampMs, String authorName, int summaryCount, String action, String clientVersion) {
+        String shortVersion() {
+            return clientVersion == null || clientVersion.length() < 10 ? "-" : clientVersion.substring(0, 10);
+        }
+    }
     record Index(int rev, List<Version> history) {}
     record Outcome(boolean ok, int rev, String code, List<String> errors) {
         static Outcome error(int rev, String detail) {
@@ -53,7 +57,7 @@ final class OpSyncHistory {
         return index;
     }
 
-    static Outcome push(MinecraftServer server, boolean force, List<OpSyncNetwork.PushChange> changes, String author)
+    static Outcome push(MinecraftServer server, boolean force, List<OpSyncNetwork.PushChange> changes, String author, OpSyncJournal.Tx tx)
             throws IOException {
         Index index = index();
         Path live = OpSyncFiles.gameRoot();
@@ -81,10 +85,10 @@ final class OpSyncHistory {
         if (!conflicts.isEmpty()) {
             return new Outcome(false, index.rev(), "conflict", conflicts);
         }
-        return commit(server, index, OpSyncFiles.snapshot(live, manifest), entries, author, "push");
+        return commit(server, index, OpSyncFiles.snapshot(live, manifest), entries, author, "push", tx);
     }
 
-    static Outcome rollback(MinecraftServer server, int targetRev, String author) throws IOException {
+    static Outcome rollback(MinecraftServer server, int targetRev, String author, OpSyncJournal.Tx tx) throws IOException {
         Index index = index();
         if (targetRev < Math.max(0, index.rev() - KEEP + 1) || targetRev > index.rev()) {
             return Outcome.error(index.rev(), "missing_revision");
@@ -104,7 +108,7 @@ final class OpSyncHistory {
         if (changes.size() > 128 || bytes > 16L * 1024 * 1024) {
             return Outcome.error(index.rev(), "rollback_large");
         }
-        return commit(server, index, before, changes, author, "rollback");
+        return commit(server, index, before, changes, author, "rollback", tx);
     }
 
     private static List<Entry> difference(Map<Key, byte[]> before, Map<Key, byte[]> wanted) {
@@ -119,7 +123,7 @@ final class OpSyncHistory {
     }
 
     private static Outcome commit(MinecraftServer server, Index index, Map<Key, byte[]> before, List<Entry> changes,
-                                  String author, String action) throws IOException {
+                                  String author, String action, OpSyncJournal.Tx tx) throws IOException {
         int previous = index.rev();
         int rev = Math.incrementExact(previous);
         var expected = new LinkedHashMap<>(before);
@@ -131,42 +135,33 @@ final class OpSyncHistory {
         Path old = directory().resolve("rev_" + previous);
         Path next = directory().resolve("rev_" + rev);
         var versions = new ArrayList<Version>();
-        versions.add(new Version(rev, System.currentTimeMillis(), author, difference(before, expected).size(), action));
+        var clientSources = new java.util.TreeMap<String, String>();
+        expected.forEach((key, bytes) -> {
+            if (key.root() == ScriptImport.Root.CLIENT_SCRIPTS)
+                clientSources.put(key.path(), new String(bytes, StandardCharsets.UTF_8));
+        });
+        String clientVersion = com.gaodynasty.gdynworld.internal.script.ClientManifest.of(clientSources).version();
+        versions.add(new Version(rev, System.currentTimeMillis(), author, difference(before, expected).size(), action, clientVersion));
         versions.addAll(index.history().stream().limit(KEEP - 1).toList());
 
         // Reserve and verify history storage before changing live files.
         boolean initial = !OpSyncFiles.check(old, true);
-        boolean applied = false;
-        boolean committed = false;
+        if (initial) saveSnapshot(old, before);
+        removeSnapshot(next);
+        saveSnapshot(next, expected);
+        var journal = new OpSyncJournal(OpSyncFiles.gameRoot());
+        byte[] newIndex = JSON.toJson(new Index(rev, versions)).getBytes(StandardCharsets.UTF_8);
+        journal.prepare(tx, rev, newIndex, before, expected);
+        ScriptImport.Result result;
         try {
-            if (initial) saveSnapshot(old, before);
-            removeSnapshot(next);
-            saveSnapshot(next, expected);
-            ScriptImport.Result result = ScriptImport.apply(server, changes);
-            if (!result.ok()) return new Outcome(false, previous, "", result.errors());
-            applied = true;
-
-            OpSyncFiles.write(directory().resolve("index.json"), JSON.toJson(new Index(rev, versions)).getBytes(StandardCharsets.UTF_8));
-            committed = true;
-            prune(rev);
-            return new Outcome(true, rev, "", List.of());
-        } catch (IOException | RuntimeException e) {
-            if (!applied || committed) throw e;
-            var errors = new ArrayList<String>();
-            errors.add("Could not save sync history: " + e.getMessage());
-            try {
-                var restore = ScriptImport.apply(server, difference(expected, before));
-                errors.addAll(restore.errors());
-            } catch (RuntimeException restore) {
-                errors.add("Could not restore files after history failure: " + restore.getMessage());
-            }
-            return new Outcome(false, previous, "", errors);
+            result = ScriptImport.apply(server, changes, () -> journal.publish(newIndex));
         } finally {
-            if (!committed) {
-                cleanup(next);
-                if (initial) cleanup(old);
-            }
+            // 同一恢复逻辑处理正常结束、导入异常以及下次启动。恢复失败时保留日志，拒绝后续写入。
+            journal.recover();
         }
+        if (!result.ok()) return new Outcome(false, previous, "", result.errors());
+        prune(rev);
+        return new Outcome(true, rev, result.errors().isEmpty() ? "" : "distribution_failed", result.errors());
     }
 
     private static void saveSnapshot(Path path, Map<Key, byte[]> files) throws IOException {

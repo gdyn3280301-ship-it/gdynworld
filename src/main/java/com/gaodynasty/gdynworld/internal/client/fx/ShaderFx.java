@@ -409,6 +409,11 @@ public final class ShaderFx {
         ACTIVE.removeIf(i -> i.handle == handle);
     }
 
+    /** 清掉所有客户端脚本创建的着色器（正句柄），保留服务端发来的（负句柄）。客户端脚本重载/卸载时调用。 */
+    public static void clearClient() {
+        ACTIVE.removeIf(i -> i.handle > 0);
+    }
+
     @Nullable
     private static ShaderInstance shader(ResourceLocation id) {
         ShaderInstance s = CACHE.get(id);

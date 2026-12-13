@@ -181,6 +181,11 @@ public final class ScriptRuntime {
 
     public static void reload(MinecraftServer server) {
         reload(server, diagnostics -> true);
+        try {
+            ClientScriptSync.broadcast(server);
+        } catch (java.io.UncheckedIOException e) {
+            LOGGER.warn("Could not synchronize external client scripts on reload", e);
+        }
     }
 
     static synchronized void reload(MinecraftServer server, java.util.function.Predicate<Map<Path, List<String>>> accept) {

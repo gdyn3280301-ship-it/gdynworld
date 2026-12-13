@@ -226,6 +226,7 @@ public class GdynSettingsScreen extends Screen {
 
     private void buildExternalClientPage(ClientSettings.Page page) {
         page.section(Component.translatable(P + "section.manage_scripts"));
+        com.gaodynasty.gdynworld.internal.client.script.ScriptTrust.settings(page);
         page.action("client_scripts",
                 Component.translatable(P + "client_scripts"),
                 Component.translatable(P + "client_scripts.desc"),

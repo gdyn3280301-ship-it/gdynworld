@@ -5,6 +5,7 @@ import com.gaodynasty.lordera.creation.sync.OpSyncFiles.Key;
 import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushChange;
 import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushFragment;
 import com.gaodynasty.lordera.creation.sync.OpSyncNetwork.PushReq;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -176,18 +177,29 @@ final class OpSyncTransfers {
         }
     }
 
-    static void expire(long now) {
-        ACTIVE.values().removeIf(upload -> now - upload.started >= TIMEOUT);
+    static List<UUID> expire(long now) {
+        var expired = new ArrayList<UUID>();
+        ACTIVE.forEach((id, upload) -> {
+            if (now - upload.started >= TIMEOUT) expired.add(id);
+        });
+        expired.forEach(ACTIVE::remove);
+        return expired;
     }
 
     @SubscribeEvent
     static void onTick(ServerTickEvent.Post event) {
-        if (!ACTIVE.isEmpty()) expire(System.nanoTime());
+        if (ACTIVE.isEmpty()) return;
+        for (UUID id : expire(System.nanoTime())) {
+            var player = event.getServer().getPlayerList().getPlayer(id);
+            if (player != null) OpSyncNetwork.interrupted(player);
+        }
     }
 
     @SubscribeEvent
     static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        ACTIVE.remove(event.getEntity().getUUID());
+        if (event.getEntity() instanceof ServerPlayer player && ACTIVE.remove(player.getUUID()) != null) {
+            OpSyncNetwork.interrupted(player);
+        }
     }
 
     @SubscribeEvent

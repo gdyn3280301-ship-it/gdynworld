@@ -11,6 +11,9 @@ public abstract class ClientScript extends com.gaodynasty.gdynworld.api.script.P
     /** 加载后调一次：注册输入手势（{@link ClientInputs}）这类一次性的事。 */
     public void init() {}
 
+    /** 卸载、禁用、热重载或退出世界前调一次：清理自己注册的外部监听器或资源。 */
+    public void close() {}
+
     /** 世界里画东西，每帧一次（半透明方块之后）。 */
     public void renderWorld(WorldDraw draw) {}
 

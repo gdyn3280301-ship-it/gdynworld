@@ -38,6 +38,11 @@ public final class PotionSlots {
 
     private PotionSlots() {}
 
+    public static boolean unbound(Potion value) {
+        return value instanceof SlotPotion slot
+                && !AdditionalSlots.data(AdditionalSlots.Kind.POTION, slot.index).contains("id");
+    }
+
     public static ItemStack stack(String id) {
         int i = AdditionalSlots.index(AdditionalSlots.Kind.POTION, id);
         return i < 0 ? ItemStack.EMPTY : PotionContents.createItemStack(Items.POTION, POOL.holder(i));

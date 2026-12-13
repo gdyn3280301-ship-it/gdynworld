@@ -63,6 +63,7 @@ public final class NpcSpawn {
     private float yaw;
     private SpawnReason reason = SpawnReason.SCRIPT;
     @Nullable private UUID owner;
+    private boolean factionSet;
     @Nullable private DyeColor faction;
     @Nullable private Component name;
     private final List<String> tags = new ArrayList<>();
@@ -93,8 +94,8 @@ public final class NpcSpawn {
     public NpcSpawn yaw(float y) { this.yaw = y; return this; }
     /** 主人（玩家 UUID）。召唤时默认跟召唤者同一个主人。 */
     public NpcSpawn owner(@Nullable UUID o) { this.owner = o; return this; }
-    /** 单独指定阵营（不跟主人）。 */
-    public NpcSpawn faction(@Nullable DyeColor c) { this.faction = c; return this; }
+    /** 单独指定阵营（不跟主人）；传 {@code null} 时显式设为无阵营。 */
+    public NpcSpawn faction(@Nullable DyeColor c) { this.faction = c; this.factionSet = true; return this; }
     public NpcSpawn name(@Nullable Component n) { this.name = n; return this; }
     public NpcSpawn tag(String t) { if (!tags.contains(t)) tags.add(t); return this; }
     public NpcSpawn tags(String... ts) { for (String t : ts) tag(t); return this; }
@@ -106,8 +107,16 @@ public final class NpcSpawn {
         if (by != null && owner == null) {
             owner = by instanceof GdynNpc n ? n.owner() : by instanceof net.minecraft.world.entity.player.Player ? by.getUUID() : null;
         }
-        if (by instanceof GdynNpc n && faction == null) {
-            faction = n.factionOverrideValue();
+        if (by instanceof GdynNpc n && !factionSet) {
+            if (n.hasFactionOverride()) {
+                factionSet = true;
+                faction = n.factionOverrideValue();
+            } else if (n.faction() == null && owner != null) {
+                factionSet = true;
+                faction = null;
+            } else {
+                faction = n.factionOverrideValue();
+            }
         }
         return this;
     }
@@ -213,7 +222,7 @@ public final class NpcSpawn {
     }
 
     private void copyFrom(NpcSpawn o) {
-        level = o.level; pos = o.pos; yaw = o.yaw; reason = o.reason; owner = o.owner; faction = o.faction; name = o.name;
+        level = o.level; pos = o.pos; yaw = o.yaw; reason = o.reason; owner = o.owner; factionSet = o.factionSet; faction = o.faction; name = o.name;
         tags.clear(); tags.addAll(o.tags); record = o.record; summoner = o.summoner; lifetime = o.lifetime; bound = o.bound;
         fullHealth = o.fullHealth; configure = o.configure; cancelled = o.cancelled; keepUuid = o.keepUuid;
     }
@@ -237,7 +246,9 @@ public final class NpcSpawn {
         if (owner != null) {
             npc.setOwner(owner);
         }
-        if (faction != null) {
+        if (factionSet) {
+            npc.setFactionOverride(true, faction);
+        } else if (faction != null) {
             npc.setFactionOverride(faction);
         }
         if (name != null) {
@@ -277,7 +288,8 @@ public final class NpcSpawn {
             return false;
         }
         if (s.owner != null) npc.setOwner(s.owner);
-        if (s.faction != null) npc.setFactionOverride(s.faction);
+        if (s.factionSet) npc.setFactionOverride(true, s.faction);
+        else if (s.faction != null) npc.setFactionOverride(s.faction);
         if (s.name != null) npc.setCustomName(s.name);
         if (s.configure != null) s.configure.accept(npc);
         if (!s.tags.isEmpty() || s.summoner != null || s.lifetime > 0) {

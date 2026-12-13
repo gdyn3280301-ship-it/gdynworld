@@ -1,0 +1,93 @@
+package com.gaodynasty.lordera.creation.sync;
+
+import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
+import com.gaodynasty.lordera.creation.sync.OpSyncFiles.Key;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+public final class TransactionCheck {
+    private static final Key A = new Key(Root.SCRIPTS, "a.java");
+    private static final Key B = new Key(Root.SCRIPTS, "b.java");
+    private static final Key C = new Key(Root.SCRIPTS, "c.java");
+    private static final UUID user = new UUID(11, 12), id = new UUID(13, 14);
+    private static final byte[] old = {1}, next = {2}, index = {3};
+    private static final Map<Key,byte[]> before = Map.of(A, old, B, old);
+    private static final Map<Key,byte[]> after = Map.of(A, next, C, next);
+    private static final OpSyncJournal.Tx tx = OpSyncJournal.rollback(user, id, 1);
+
+    private static void check(boolean value) {
+        if (!value) throw new AssertionError();
+    }
+
+    private static void write(Path root, Key key, byte[] bytes) throws IOException {
+        OpSyncFiles.write(OpSyncFiles.file(root, key), bytes);
+    }
+
+    private static void interrupt(Path root, int step) throws IOException {
+        var journal = new OpSyncJournal(root);
+        for (var e : before.entrySet()) write(root, e.getKey(), e.getValue());
+        for (var e : after.entrySet()) write(root.resolve(".op_sync_history/rev_1"), e.getKey(), e.getValue());
+        journal.prepare(tx, 1, index, before, after);
+        if (step >= 1) write(root, A, next);
+        if (step >= 2) write(root, B, null);
+        if (step >= 3) write(root, C, next);
+        if (step >= 4) journal.publish(index);
+    }
+
+    private static void verify(Path root, boolean commit) throws Exception {
+        var journal = new OpSyncJournal(root);
+        journal.recover();
+        journal.recover();
+        for (var key : List.of(A, B, C)) {
+            byte[] actual = OpSyncFiles.read(OpSyncFiles.file(root, key), 8);
+            check(Arrays.equals(actual, (commit ? after : before).get(key)));
+        }
+        var result = journal.lookup(user, id, tx.digest());
+        check(result != null && result.ok() == commit && result.rev() == (commit ? 1 : 0));
+        check(result.equals(journal.lookup(user, id, tx.digest())));
+        check(journal.lookup(user, id, OpSyncJournal.rollback(user, id, 2).digest()).code().equals("tx_mismatch"));
+        check(journal.lookup(UUID.randomUUID(), id, tx.digest()) == null);
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 2) {
+            var root = Path.of(args[0]).toRealPath();
+            check(root.getParent().equals(Path.of("build").toRealPath()) && root.getFileName().toString().startsWith("tx-check-"));
+            interrupt(root, Integer.parseInt(args[1]));
+            Runtime.getRuntime().halt(83); // child JVM only: no shutdown hooks
+        }
+        for (int step = 0; step <= 4; ++step) {
+            var root = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "tx-check-");
+            var pb = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    TransactionCheck.class.getName(), root.toString(), Integer.toString(step)).inheritIO();
+            pb.environment().put("CLASSPATH", System.getProperty("java.class.path"));
+            var process = pb.start();
+            check(process.waitFor(40, TimeUnit.SECONDS) && process.exitValue() == 83);
+            verify(root, step == 4);
+        }
+        var root = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "tx-check-");
+        interrupt(root, 2);
+        write(root, A, new byte[]{9});
+        try {
+            new OpSyncJournal(root).recover();
+            throw new AssertionError("Overwrote an external edit");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("Recovery conflict"));
+        }
+        check(Files.exists(root.resolve(".op_sync_history/pending.json")));
+        write(root, A, next);
+        verify(root, false);
+        var redo = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "tx-check-");
+        interrupt(redo, 4);
+        write(redo, A, old);
+        verify(redo, true);
+        var change = new OpSyncNetwork.PushChange(A, null, next);
+        var other = new OpSyncNetwork.PushChange(B, null, null);
+        var push = OpSyncJournal.push(user, id, false, List.of(change, other));
+        check(push.equals(OpSyncJournal.push(user, id, false, List.of(other, change))));
+        check(!push.equals(OpSyncJournal.push(user, id, true, List.of(change, other))));
+        System.out.println("PASS five interrupted JVMs, rollback, redo, duplicate lookup, transaction identity, external edits");
+    }
+}

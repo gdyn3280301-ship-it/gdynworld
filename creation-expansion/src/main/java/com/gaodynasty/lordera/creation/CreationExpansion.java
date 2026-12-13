@@ -31,6 +31,8 @@ public final class CreationExpansion {
     }
 
     public CreationExpansion(IEventBus modBus) {
+        // Mod construction precedes the core's common-setup script prewarm.
+        OpSyncNetwork.recoverBeforePrewarm();
         ITEMS.register(modBus);
         TABS.register(modBus);
         modBus.addListener(OpSyncNetwork::register);

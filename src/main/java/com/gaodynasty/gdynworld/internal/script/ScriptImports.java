@@ -51,6 +51,11 @@ public final class ScriptImports {
     private record Backup(Change change, @Nullable byte[] content) {}
 
     public static Result apply(MinecraftServer server, List<Entry> entries) {
+        return apply(server, entries, null);
+    }
+
+    public static Result apply(MinecraftServer server, List<Entry> entries,
+                               @Nullable com.gaodynasty.gdynworld.api.script.ScriptImport.Commit commit) {
         if (!server.isSameThread() || !server.isRunning()) {
             return new Result(false, List.of("Import requires the running server thread"));
         }
@@ -59,14 +64,15 @@ public final class ScriptImports {
             if (importing) return new Result(false, List.of("An import is already in progress"));
             importing = true;
             try {
-                return applyLocked(server, entries);
+                return applyLocked(server, entries, commit);
             } finally {
                 importing = false;
             }
         }
     }
 
-    private static Result applyLocked(MinecraftServer server, List<Entry> entries) {
+    private static Result applyLocked(MinecraftServer server, List<Entry> entries,
+                                      @Nullable com.gaodynasty.gdynworld.api.script.ScriptImport.Commit commit) {
         if (entries.size() > MAX_ENTRIES) {
             return new Result(false, List.of("Too many files in one import (maximum " + MAX_ENTRIES + ")"));
         }
@@ -138,7 +144,17 @@ public final class ScriptImports {
                 });
             }
             if (errors.isEmpty()) {
-                sync(server, roots);
+                if (commit == null) {
+                    sync(server, roots);
+                } else {
+                    commit.persist();
+                    try {
+                        sync(server, roots);
+                    } catch (RuntimeException e) {
+                        LogUtils.getLogger().error("Import committed but distribution failed. Reload required", e);
+                        return new Result(true, List.of("Distribution failed after commit"));
+                    }
+                }
                 return new Result(true, List.of());
             }
         } catch (IOException | RuntimeException e) {
@@ -156,7 +172,7 @@ public final class ScriptImports {
         }
         try {
             if (reload && applied > 0) {
-                ScriptRuntime.reload(server);
+                ScriptRuntime.reload(server, diagnostics -> true);
             }
             if (applied > 0) {
                 sync(server, roots);
@@ -168,7 +184,9 @@ public final class ScriptImports {
     }
 
     private static void sync(MinecraftServer server, Set<Root> roots) {
-        if (roots.contains(Root.CLIENT_SCRIPTS)) ClientScriptSync.broadcast(server);
+        // 混合提交和回滚都只在整批校验结束后分发一次。
+        if (roots.contains(Root.CLIENT_SCRIPTS) || roots.contains(Root.SCRIPTS) || roots.contains(Root.LANG))
+            ClientScriptSync.broadcast(server);
         if (roots.contains(Root.SHADERS)) ShaderSync.refresh();
         if (roots.contains(Root.ASSETS)) AssetSync.requestRefresh();
     }
@@ -286,7 +304,11 @@ public final class ScriptImports {
         Files.createDirectories(path.getParent());
         Path staged = Files.createTempFile(path.getParent(), ".lordera-import-", ".tmp");
         try {
-            Files.write(staged, content);
+            try (var channel = java.nio.channels.FileChannel.open(staged, java.nio.file.StandardOpenOption.WRITE)) {
+                var bytes = java.nio.ByteBuffer.wrap(content);
+                while (bytes.hasRemaining()) channel.write(bytes);
+                channel.force(true);
+            }
             Files.move(staged, path, ATOMIC_MOVE, REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(staged);

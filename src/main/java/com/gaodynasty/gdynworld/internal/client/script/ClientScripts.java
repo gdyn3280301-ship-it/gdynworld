@@ -3,6 +3,8 @@ package com.gaodynasty.gdynworld.internal.client.script;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.client.WorldDraw;
 import com.gaodynasty.gdynworld.internal.script.ClientScriptLoader;
+import com.gaodynasty.gdynworld.internal.script.ClientManifest;
+import com.gaodynasty.gdynworld.internal.script.ClientScriptSync;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -25,6 +27,9 @@ import java.util.List;
 public final class ClientScripts {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static List<Entry> scripts;
+    // 编译失败会保留上一次成功的字节码，禁止跨连接复用远端缓存。
+    private static ClientScriptLoader loader = new ClientScriptLoader();
+    private static boolean usedRemote;
 
     private static final class Entry {
         final ClientScriptLoader.Loaded loaded;
@@ -52,13 +57,15 @@ public final class ClientScripts {
     /** 游戏启动时在后台线程编译客户端脚本。 */
     public static void prewarm() {
         if (pending == null) {
-            pending = java.util.concurrent.CompletableFuture.supplyAsync(ClientScriptLoader::loadBuiltin,
+            pending = java.util.concurrent.CompletableFuture.supplyAsync(loader::loadBuiltin,
                     com.gaodynasty.gdynworld.internal.concurrent.Workers.background());
         }
     }
 
     private static List<Entry> scripts() {
         if (scripts == null) {
+            // 可信联机等待首份清单，禁止登录时短暂启用本地已删除的副本。
+            if (!Minecraft.getInstance().hasSingleplayerServer() && ScriptTrust.trusted()) return List.of();
             prewarm();
             if (!pending.isDone()) {
                 if (!announced) {
@@ -126,8 +133,15 @@ public final class ClientScripts {
         }
     }
 
-    /** 清掉客户端脚本登记的东西，按顺序 init 开着的脚本。 */
+    /** 清掉客户端脚本登记的东西，先关闭旧脚本实例，再按顺序 init 开着的脚本。 */
+    private static int initErrors;
+
     private static void initAll(List<Entry> list) {
+        initErrors = 0;
+        closeAll(scripts);
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.clearClient();
+        com.gaodynasty.gdynworld.api.script.client.ClientCamera.reset();
+        com.gaodynasty.gdynworld.api.script.client.ClientBones.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientInputs.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientKeys.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientAnimations.clear();
@@ -146,7 +160,21 @@ public final class ClientScripts {
             try {
                 e.loaded.script().init();
             } catch (Throwable t) {
+                initErrors++;
                 LOGGER.error("Client script {} failed in init", e.loaded.id(), t);
+            }
+        }
+    }
+
+    private static void closeAll(@org.jetbrains.annotations.Nullable List<Entry> list) {
+        if (list == null) {
+            return;
+        }
+        for (Entry e : list) {
+            try {
+                e.loaded.script().close();
+            } catch (Throwable t) {
+                LOGGER.error("Client script {} failed in close", e.loaded.id(), t);
             }
         }
     }
@@ -171,72 +199,154 @@ public final class ClientScripts {
         }
     }
 
-    private static java.util.Map<String, String> remoteScripts = java.util.Map.of();
-    private static java.util.Map<String, String> receivingScripts;
-    private static int receivingBytes;
+    private static ClientScriptSync.Offer offer;
+    private static ClientManifest.Incoming incoming;
+    private static java.util.Map<String, String> activeFiles = java.util.Map.of();
+    private static String activeVersion = "-";
+    private static final java.util.concurrent.atomic.AtomicLong RELOAD_GEN = new java.util.concurrent.atomic.AtomicLong();
+    private static java.util.concurrent.CompletableFuture<Void> queue = java.util.concurrent.CompletableFuture.completedFuture(null);
 
-    public static void receiveSnapshot(com.gaodynasty.gdynworld.internal.script.ClientScriptSync.Snapshot packet) {
-        var mc = net.minecraft.client.Minecraft.getInstance();
-        boolean local = mc.hasSingleplayerServer();
-        var server = mc.getCurrentServer();
-        String trusted = System.getProperty("lordera.trustedClientScriptServer", "");
-        if (!local && (trusted.isEmpty() || server == null || !trusted.equalsIgnoreCase(server.ip))) {
+    private static boolean trusted() {
+        return Minecraft.getInstance().hasSingleplayerServer() || ScriptTrust.trusted();
+    }
+
+    public static void receiveOffer(ClientScriptSync.Offer next) {
+        RELOAD_GEN.incrementAndGet();
+        offer = next;
+        incoming = null;
+        if (!trusted()) {
+            if (usedRemote) {
+                initAll(List.of());
+                scripts = List.of();
+                loader = new ClientScriptLoader();
+                usedRemote = false;
+                activeFiles = java.util.Map.of();
+                activeVersion = "-";
+            }
+            reloadFrom(java.util.Map.of(), true);
             return;
         }
-        if (packet.path().isEmpty() && packet.text().equals("begin")) {
-            receivingScripts = new java.util.LinkedHashMap<>();
-            receivingBytes = 0;
-        } else if (receivingScripts != null && packet.path().isEmpty() && packet.text().equals("end")) {
-            var next = local ? java.util.Map.<String, String>of() : java.util.Map.copyOf(receivingScripts);
-            receivingScripts = null;
-            if (local || !next.equals(remoteScripts)) reloadFrom(next, local);
-        } else if (!local && receivingScripts != null) {
-            receivingBytes += packet.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-            if (!packet.path().endsWith(".java") || packet.path().contains("..") || packet.path().startsWith("/")
-                    || packet.path().contains("\\") || packet.path().contains(":")
-                    || receivingBytes > com.gaodynasty.gdynworld.internal.script.ClientScriptSync.MAX_TOTAL
-                    || receivingScripts.size() >= com.gaodynasty.gdynworld.internal.script.ClientScriptSync.MAX_FILES) {
-                receivingScripts = null;
+        incoming = new ClientManifest.Incoming(next.manifest(), next.changed(), activeFiles);
+        if (incoming.complete()) finish();
+    }
+
+    public static void receiveSnapshot(ClientScriptSync.Snapshot packet) {
+        if (incoming == null || packet.batch() != offer.batch()) return;
+        try {
+            incoming.accept(packet.path(), packet.text());
+        } catch (IllegalArgumentException invalid) {
+            incoming = null;
+            report(ClientScriptSync.State.INVALID, 1);
+            return;
+        }
+        if (incoming.complete()) finish();
+    }
+
+    private static void finish() {
+        var received = incoming;
+        incoming = null;
+        try {
+            if (!trusted()) {
+                receiveOffer(offer);
                 return;
             }
-            receivingScripts.put(packet.path(), packet.text());
+            reloadFrom(received.finish(), false);
+        } catch (IllegalArgumentException invalid) {
+            report(ClientScriptSync.State.INVALID, 1);
         }
     }
 
-    private static void reloadFrom(java.util.Map<String, String> sources, boolean skipIfUnchanged) {
-        remoteScripts = sources;
-        if (skipIfUnchanged && scripts != null) {
-            // 先在后台增量检查：源码与注入锚点均未变化时保持现有脚本实例不动，零重编零闪烁
-            java.util.concurrent.CompletableFuture.supplyAsync(
-                    () -> ClientScriptLoader.reloadIfChanged(sources),
-                    com.gaodynasty.gdynworld.internal.concurrent.Workers.background())
-                    .thenAccept(loaded -> {
-                        if (loaded != null) {
-                            net.minecraft.client.Minecraft.getInstance().execute(() -> {
-                                List<Entry> list = new ArrayList<>();
-                                loaded.forEach(l -> list.add(new Entry(l)));
-                                ClientScriptParams.bind(list.stream().map(e -> e.loaded).toList());
-                                initAll(list);
-                                scripts = list;
-                                announced = false;
-                            });
-                        }
-                    });
-            return;
+    private static void reloadFrom(java.util.Map<String, String> sources, boolean localOnly) {
+        long gen = RELOAD_GEN.get();
+        var base = loader;
+        boolean force = scripts == null || initErrors != 0;
+        // 只在后台修改候选库。新清单到达或离线都会作废旧任务。
+        queue = queue.<Void>handleAsync((ignored, previousError) -> {
+            if (gen != RELOAD_GEN.get()) return null;
+            var candidate = base.fork();
+            if (gen != RELOAD_GEN.get()) return null;
+            var batch = candidate.load(sources, force, !localOnly);
+            Minecraft.getInstance().execute(() -> {
+                if (gen != RELOAD_GEN.get()) return;
+                if (!localOnly && !trusted()) {
+                    receiveOffer(offer);
+                    return;
+                }
+                if (batch.errors() != 0) {
+                    report(ClientScriptSync.State.FAILED, batch.errors());
+                    return;
+                }
+                try {
+                    if (batch.scripts() != null) install(batch.scripts());
+                    loader = candidate;
+                    usedRemote = !localOnly;
+                    activeFiles = sources;
+                    activeVersion = localOnly ? "-" : offer.manifest().version();
+                } catch (Throwable t) {
+                    LOGGER.error("Client script installation failed", t);
+                    report(ClientScriptSync.State.FAILED, 1);
+                    return;
+                }
+                report(localOnly ? ClientScriptSync.State.LOCAL : ClientScriptSync.State.READY, 0);
+            });
+            return null;
+        }, com.gaodynasty.gdynworld.internal.concurrent.Workers.background()).exceptionally(error -> {
+            Minecraft.getInstance().execute(() -> {
+                if (gen != RELOAD_GEN.get()) return;
+                LOGGER.error("Client script compilation failed", error);
+                report(ClientScriptSync.State.FAILED, 1);
+            });
+            return null;
+        });
+    }
+
+    private static void install(List<ClientScriptLoader.Loaded> loaded) {
+        var next = new ArrayList<Entry>();
+        loaded.forEach(l -> next.add(new Entry(l)));
+        var previous = scripts == null ? List.<Entry>of() : scripts;
+        OFF.addAll(loadOff());
+        try {
+            ClientScriptParams.bind(loaded);
+            initAll(next);
+            if (initErrors > 0) throw new IllegalStateException("Client script init errors: " + initErrors);
+            scripts = next;
+            pending = null;
+            announced = false;
+        } catch (Throwable t) {
+            // 重新绑定上一批注册项。脚本自行产生的外部副作用无法自动撤销。
+            scripts = next;
+            try {
+                ClientScriptParams.bind(previous.stream().map(e -> e.loaded).toList());
+                initAll(previous);
+            } finally {
+                scripts = previous;
+                if (initErrors != 0) activeVersion = "-";
+            }
+            throw t;
         }
-        if (scripts != null) {
-            initAll(List.of());
-            scripts = null;
-        }
-        announced = false;
-        pending = java.util.concurrent.CompletableFuture.supplyAsync(() -> ClientScriptLoader.load(sources),
-                com.gaodynasty.gdynworld.internal.concurrent.Workers.background());
+    }
+
+    private static void report(ClientScriptSync.State state, int errors) {
+        if (Minecraft.getInstance().getConnection() == null || offer == null) return;
+        int count = scripts == null ? 0 : scripts.size();
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                new ClientScriptSync.Receipt(offer.batch(), activeVersion, count, errors, state));
     }
 
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
-        receivingScripts = null;
-        if (!remoteScripts.isEmpty()) reloadFrom(java.util.Map.of(), false);
+        offer = null;
+        incoming = null;
+        activeFiles = java.util.Map.of();
+        activeVersion = "-";
+        RELOAD_GEN.incrementAndGet();
+        loader = new ClientScriptLoader();
+        usedRemote = false;
+        if (scripts != null) initAll(List.of());
+        scripts = null;
+        pending = null;
+        announced = false;
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.clearClient();
         com.gaodynasty.gdynworld.api.script.client.ClientCamera.reset();
         com.gaodynasty.gdynworld.api.script.client.ClientBones.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();

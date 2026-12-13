@@ -1,6 +1,7 @@
 package com.gaodynasty.lordera.creation.sync;
 
 import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
+import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 import com.gaodynasty.lordera.creation.CreationExpansion;
 import com.gaodynasty.lordera.creation.sync.OpSyncFiles.FileMeta;
 import com.gaodynasty.lordera.creation.sync.OpSyncFiles.Key;
@@ -9,6 +10,8 @@ import com.gaodynasty.lordera.creation.sync.OpSyncHistory.Version;
 import com.mojang.logging.LogUtils;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -99,13 +102,26 @@ public final class OpSyncNetwork {
         @Override public Type<LogResp> type() { return TYPE; }
     }
 
-    record RollbackReq(int id, int rev) implements Message {
+    record ResultReq(int id, UUID transaction, String digest) implements Message {
+        static final Type<ResultReq> TYPE = payload("result_req");
+        @Override public Type<ResultReq> type() { return TYPE; }
+    }
+
+    public static void recoverBeforePrewarm() {
+        try {
+            new OpSyncJournal(OpSyncFiles.gameRoot()).recover();
+        } catch (IOException e) {
+            throw new IllegalStateException("OP sync recovery blocked. Preserve .op_sync_history and inspect the journal", e);
+        }
+    }
+
+    record RollbackReq(int id, int rev, UUID transaction) implements Message {
         static final Type<RollbackReq> TYPE = payload("rollback_req");
         @Override public Type<RollbackReq> type() { return TYPE; }
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("2");
+        var registrar = event.registrar("4");
         registrar.playToServer(ManifestReq.TYPE, codec((b, p) -> b.writeVarInt(p.id()), b -> new ManifestReq(b.readVarInt())),
                 (p, ctx) -> server(p, ctx, OpSyncNetwork::manifest));
         registrar.playToClient(ManifestResp.TYPE, codec((b, p) -> {
@@ -150,11 +166,24 @@ public final class OpSyncNetwork {
                 buf.writeUtf(v.authorName(), 64);
                 buf.writeVarInt(v.summaryCount());
                 buf.writeUtf(v.action(), 16);
+                buf.writeUtf(v.shortVersion(), 10);
             });
         }, b -> new LogResp(b.readVarInt(), b.readVarInt(), list(b, buf -> new Version(
-                buf.readVarInt(), buf.readLong(), buf.readUtf(64), buf.readVarInt(), buf.readUtf(16))))), OpSyncNetwork::client);
-        registrar.playToServer(RollbackReq.TYPE, codec((b, p) -> revision(b, p, p.rev()),
-                b -> new RollbackReq(b.readVarInt(), b.readVarInt())),
+                buf.readVarInt(), buf.readLong(), buf.readUtf(64), buf.readVarInt(), buf.readUtf(16), buf.readUtf(10))))), OpSyncNetwork::client);
+        registrar.playToServer(ResultReq.TYPE, codec((b, p) -> {
+            b.writeVarInt(p.id());
+            b.writeUUID(p.transaction());
+            b.writeUtf(p.digest(), 64);
+        }, b -> new ResultReq(b.readVarInt(), b.readUUID(), b.readUtf(64))),
+                (p, ctx) -> server(p, ctx, (player, request) -> {
+                    var result = new OpSyncJournal(OpSyncFiles.gameRoot()).lookup(player.getUUID(),
+                            request.transaction(), request.digest());
+                    reply(player, request, result == null ? Outcome.error(0, "tx_missing") : result);
+                }));
+        registrar.playToServer(RollbackReq.TYPE, codec((b, p) -> {
+            revision(b, p, p.rev());
+            b.writeUUID(p.transaction());
+        }, b -> new RollbackReq(b.readVarInt(), b.readVarInt(), b.readUUID())),
                 (p, ctx) -> server(p, ctx, OpSyncNetwork::rollback));
     }
 
@@ -265,7 +294,7 @@ public final class OpSyncNetwork {
                 action.run(player, packet);
             } catch (IOException | RuntimeException e) {
                 LogUtils.getLogger().warn("OP sync {} failed for {}", packet.type().id(), player.getScoreboardName(), e);
-                reply(player, packet, new Outcome(false, 0, "", List.of(String.valueOf(e.getMessage()))));
+                reply(player, packet, new Outcome(false, 0, "uncertain", List.of(String.valueOf(e.getMessage()))));
             }
         });
     }
@@ -322,22 +351,80 @@ public final class OpSyncNetwork {
         try {
             changes = OpSyncTransfers.accept(player.getUUID(), req, System.nanoTime());
         } catch (IllegalArgumentException e) {
+            announce(player, "invalid", ChatFormatting.RED, false, player.getScoreboardName());
             reply(player, req, new Outcome(false, 0, "upload_invalid", List.of(e.getMessage())));
             return;
         }
-        if (changes != null) {
-            var result = OpSyncHistory.push(player.server, req.force(), changes, player.getGameProfile().getName());
-            for (var change : changes) MANIFEST_HASHES.invalidate(OpSyncFiles.file(OpSyncFiles.gameRoot(), change.key()));
-            reply(player, req, result);
+        String author = player.getGameProfile().getName();
+        if (changes == null) {
+            int received = req.partIndex() + 1;
+            int step = Math.max(1, (req.partCount() + 9) / 10);
+            if (received == 1 || received % step == 0) {
+                announce(player, "receiving", ChatFormatting.AQUA, true, author, received, req.partCount());
+            }
+            return;
         }
+        var tx = OpSyncJournal.push(player.getUUID(), req.transferId(), req.force(), changes);
+        if (answered(player, req, tx)) return;
+        announce(player, "start", ChatFormatting.YELLOW, false, author, changes.size());
+        Outcome result = published(player, () -> OpSyncHistory.push(player.server, req.force(), changes, author, tx));
+        for (var change : changes) MANIFEST_HASHES.invalidate(OpSyncFiles.file(OpSyncFiles.gameRoot(), change.key()));
+        reply(player, req, result);
+    }
+
+    private static boolean answered(ServerPlayer player, Message request, OpSyncJournal.Tx tx) throws IOException {
+        var journal = new OpSyncJournal(OpSyncFiles.gameRoot());
+        journal.requireClean();
+        Outcome prior = journal.lookup(tx.actor(), tx.id(), tx.digest());
+        if (prior == null) return false;
+        reply(player, request, prior);
+        return true;
     }
 
     private static void rollback(ServerPlayer player, RollbackReq req) throws IOException {
+        var tx = OpSyncJournal.rollback(player.getUUID(), req.transaction(), req.rev());
+        if (answered(player, req, tx)) return;
         try {
-            reply(player, req, OpSyncHistory.rollback(player.server, req.rev(), player.getGameProfile().getName()));
+            String author = player.getGameProfile().getName();
+            announce(player, "rollback", ChatFormatting.YELLOW, false, author, req.rev());
+            reply(player, req, published(player, () -> OpSyncHistory.rollback(player.server, req.rev(), author, tx)));
         } finally {
             clearManifestCache();
         }
+    }
+
+    @FunctionalInterface
+    private interface Publication {
+        Outcome run() throws IOException;
+    }
+
+    private static Outcome published(ServerPlayer player, Publication publication) throws IOException {
+        long start = System.nanoTime();
+        Outcome result;
+        try {
+            result = publication.run();
+        } catch (IOException | RuntimeException e) {
+            announce(player, "failed", ChatFormatting.RED, false, player.getScoreboardName());
+            throw e;
+        }
+        if (result.ok()) {
+            int errors = ScriptRuntime.errors().size();
+            announce(player, "done", errors == 0 ? ChatFormatting.GREEN : ChatFormatting.YELLOW, false,
+                    result.rev(), ScriptRuntime.types().size(), errors, (System.nanoTime() - start) / 1_000_000);
+        } else {
+            announce(player, "conflict".equals(result.code()) ? "conflict" : "failed",
+                    ChatFormatting.RED, false, player.getScoreboardName());
+        }
+        return result;
+    }
+
+    static void interrupted(ServerPlayer player) {
+        announce(player, "interrupted", ChatFormatting.RED, false, player.getScoreboardName());
+    }
+
+    private static void announce(ServerPlayer player, String key, ChatFormatting color, boolean overlay, Object... args) {
+        var message = Component.translatable("sync.lordera_creation.broadcast." + key, args).withStyle(color);
+        player.server.getPlayerList().broadcastSystemMessage(message, overlay);
     }
 
     static void clearManifestCache() {

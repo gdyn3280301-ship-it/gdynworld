@@ -25,14 +25,16 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("2")
+        event.registrar("3")
                 .playToServer(ServerSettingsReq.TYPE, ServerSettingsReq.CODEC, ServerSettingsReq::handle)
                 .playToClient(ServerSettingsSnapshot.TYPE, ServerSettingsSnapshot.CODEC, ServerSettingsSnapshot::handle)
                 .playToServer(ServerSettingsApplyReq.TYPE, ServerSettingsApplyReq.CODEC, ServerSettingsApplyReq::handle)
                 .playToClient(ServerSettingsApplyResp.TYPE, ServerSettingsApplyResp.CODEC, ServerSettingsApplyResp::handle)
                 .playToServer(ScriptImportPayload.TYPE, ScriptImportPayload.STREAM_CODEC, ScriptImportPayload::handle)
                 .playToClient(ScriptImportPayload.Reply.TYPE, ScriptImportPayload.Reply.STREAM_CODEC, ScriptImportPayload.Reply::handle)
+                .playToClient(ClientScriptSync.Offer.TYPE, ClientScriptSync.Offer.CODEC, ClientScriptSync.Offer::handle)
                 .playToClient(ClientScriptSync.Snapshot.TYPE, ClientScriptSync.Snapshot.STREAM_CODEC, ClientScriptSync.Snapshot::handle)
+                .playToServer(ClientScriptSync.Receipt.TYPE, ClientScriptSync.Receipt.CODEC, ClientScriptSync.Receipt::handle)
                 .playToServer(NpcCommandPayload.TYPE, NpcCommandPayload.STREAM_CODEC, NpcCommands::handle)
                 .playToServer(com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.TYPE, com.gaodynasty.gdynworld.internal.mob.MobOrderPayload.STREAM_CODEC, com.gaodynasty.gdynworld.internal.mob.MobOrderPayload::handle)
                 .playToServer(com.gaodynasty.gdynworld.internal.building.BuildingWorkPayload.TYPE, com.gaodynasty.gdynworld.internal.building.BuildingWorkPayload.STREAM_CODEC, com.gaodynasty.gdynworld.internal.building.BuildingPlacement::work)

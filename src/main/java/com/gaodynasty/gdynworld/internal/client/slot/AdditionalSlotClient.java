@@ -31,6 +31,7 @@ public final class AdditionalSlotClient {
             for (int i = 0; i < TabSlots.POOL.size(); i++) {
                 TabSlots.POOL.get(i).buildContents(params);
             }
+            CreativeSlotFilter.refresh(true);
         }
     }
 

@@ -38,6 +38,7 @@ public final class GdynWorld {
         container.registerConfig(ModConfig.Type.SERVER, com.gaodynasty.gdynworld.internal.config.GdynServerConfig.SPEC);
         if (FMLEnvironment.dist.isClient()) {
             com.gaodynasty.gdynworld.internal.client.GdynClientEntry.register(container);
+            modBus.addListener(com.gaodynasty.gdynworld.internal.client.slot.CreativeSlotFilter::filter);
         }
         // 内置脚本在后台预编译，不卡启动：进世界时服务端只增量编改过的，客户端脚本编好了再在主线程 init
         modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent e) -> {
