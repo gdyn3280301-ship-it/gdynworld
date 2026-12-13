@@ -215,7 +215,9 @@ public final class ScriptEvents {
             context.enqueueWork(() -> {
                 Data d = new Data(p.channel, p.tag == null ? new CompoundTag() : p.tag);
                 d.registries = context.player().registryAccess();
-                clientSink.accept(d);
+                if (p.channel.equals("gdynworld:player_models")) {
+                    com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.receive(d.tag());
+                } else clientSink.accept(d);
             });
         }
     }

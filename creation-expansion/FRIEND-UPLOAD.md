@@ -19,7 +19,7 @@ MCP 的 `lordera_list_scripts` 和 `lordera_read_script` 读的是当前玩家�
 
 AI 没有连接 MCP 时，让它准备好文件，你自己在游戏里执行命令。
 
-1. 输入 `/lordera_creation sync init`，点击聊天里给出的路径，打开本地镜像 `gdynworld/op_sync/`。把这个路径告诉 AI。
+1. 输入 `/lordera_creation sync init`，点击聊天里给出的路径，打开该服对应的镜像（可能在 `gdynworld/op_sync/.servers/` 下）。把这个路径告诉 AI。
 2. 如果目标已有同名文件，在替换本地副本前，先执行 `/lordera_creation sync pull server_scripts/friends/lin/LinLantern.java`。
 3. 让 AI 将文件放进镜像对应位置。然后在聊天栏输入 `/lordera_creation sync push server_scripts/friends/lin/LinLantern.java`，只推送该脚本。上传素材时同样传入路径，例如 `/lordera_creation sync push assets/items/friends/lin/lantern.png`。把 `lin` 和文件名换成自己的。
 4. 看到「已推送」和新版本号后，进游戏检查效果。出现冲突时，保留自己的副本，拉取并核对服务器版本后再合并提交。

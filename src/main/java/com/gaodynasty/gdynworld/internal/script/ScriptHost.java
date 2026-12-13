@@ -14,7 +14,7 @@ import java.util.List;
  * 保存一个 NPC 或一座建筑的脚本实例和技能。每个回调只索引重写了该方法的挂载实例，空数组无需遍历。
  */
 final class ScriptHost {
-    static final int HOOKS = 18;
+    static final int HOOKS = 19;
     private static final Attached[] NONE = new Attached[0];
 
     /** 一份挂载：类型、这一代的脚本对象、存档里的挂载实例（ID、参数、状态）。 */

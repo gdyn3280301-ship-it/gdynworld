@@ -65,6 +65,7 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         @Override
         public void render(PoseStack pose, MultiBufferSource buffers, int light, GdynNpc npc, float limbSwing, float limbSwingAmount,
                            float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
+            if (!ghostPass) com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.drawParts(npc, getParentModel(), pose, buffers, light);
             if (!ghostPass && com.gaodynasty.gdynworld.api.script.client.ClientBones.wanted(npc)) {
                 com.gaodynasty.gdynworld.api.script.client.ClientBones.capture(npc, BASE, pose.last().pose(), getParentModel(),
                         npc.getPosition(partialTick));

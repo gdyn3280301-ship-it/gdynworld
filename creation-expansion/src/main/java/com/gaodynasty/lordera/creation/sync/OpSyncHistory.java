@@ -57,7 +57,7 @@ final class OpSyncHistory {
         return index;
     }
 
-    static Outcome push(MinecraftServer server, boolean force, List<OpSyncNetwork.PushChange> changes, String author, OpSyncJournal.Tx tx)
+    static Outcome push(MinecraftServer server, List<OpSyncNetwork.PushChange> changes, String author, OpSyncJournal.Tx tx)
             throws IOException {
         Index index = index();
         Path live = OpSyncFiles.gameRoot();
@@ -77,7 +77,7 @@ final class OpSyncHistory {
                 throw new IOException("Path casing must match the server file: " + current.key());
             }
             String hash = current == null ? null : current.sha256();
-            if (!force && !java.util.Objects.equals(hash, change.expectedServerHash())) {
+            if (!java.util.Objects.equals(hash, change.expectedServerHash())) {
                 conflicts.add(key.toString());
             }
             entries.add(new Entry(key.root(), key.path(), change.content()));

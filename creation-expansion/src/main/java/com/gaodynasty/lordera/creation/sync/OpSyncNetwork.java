@@ -367,7 +367,7 @@ public final class OpSyncNetwork {
         var tx = OpSyncJournal.push(player.getUUID(), req.transferId(), req.force(), changes);
         if (answered(player, req, tx)) return;
         announce(player, "start", ChatFormatting.YELLOW, false, author, changes.size());
-        Outcome result = published(player, () -> OpSyncHistory.push(player.server, req.force(), changes, author, tx));
+        Outcome result = published(player, () -> OpSyncHistory.push(player.server, changes, author, tx));
         for (var change : changes) MANIFEST_HASHES.invalidate(OpSyncFiles.file(OpSyncFiles.gameRoot(), change.key()));
         reply(player, req, result);
     }

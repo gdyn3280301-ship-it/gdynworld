@@ -25,7 +25,7 @@ final class OpSyncState {
     private static Path ticketFile(String server) {
         var player = Minecraft.getInstance().player;
         if (player == null) throw new IllegalStateException("No connected player");
-        return stateFile(server).resolveSibling(server + "-" + player.getUUID() + ".transaction");
+        return OpSyncFiles.gameRoot().resolve("op_sync/.sync_state").resolve(server + "-" + player.getUUID() + ".transaction");
     }
 
     static Ticket ticket(String server) throws IOException {
@@ -50,8 +50,32 @@ final class OpSyncState {
         String hash(Key key) { return hashes.get(key.toString()); }
     }
 
-    static Path mirror() {
-        return OpSyncFiles.gameRoot().resolve("op_sync");
+    static Path mirror() throws IOException {
+        String key = serverKey(Minecraft.getInstance());
+        if (key == null) throw new IOException("No server selected");
+        return workspace(OpSyncFiles.gameRoot().resolve("op_sync"), key);
+    }
+
+    // Keep a single legacy workspace in place. Never guess ownership of a mixed mirror.
+    static Path workspace(Path root, String key) throws IOException {
+        if (!key.matches("local|[a-f0-9]{16}")) throw new IllegalArgumentException("Invalid server key");
+        var state = root.resolve(".sync_state");
+        var primary = state.resolve("primary");
+        byte[] owner = OpSyncFiles.read(primary, 64);
+        if (owner == null) {
+            var known = new java.util.HashSet<String>();
+            if (OpSyncFiles.check(state, true)) {
+                try (var paths = java.nio.file.Files.list(state)) {
+                    paths.map(path -> path.getFileName().toString())
+                            .filter(name -> name.matches("(local|[a-f0-9]{16})([.]json|-.+[.]transaction)"))
+                            .forEach(name -> known.add(name.split("[.-]", 2)[0]));
+                }
+            }
+            String selected = known.isEmpty() ? key : known.size() == 1 ? known.iterator().next() : "mixed";
+            owner = selected.getBytes(StandardCharsets.UTF_8);
+            OpSyncFiles.write(primary, owner);
+        }
+        return key.equals(new String(owner, StandardCharsets.UTF_8)) ? root : root.resolve(".servers").resolve(key);
     }
 
     static Path backupFolder() throws IOException {
@@ -70,9 +94,9 @@ final class OpSyncState {
         return OpSyncFiles.hash(server.ip.trim().toLowerCase(java.util.Locale.ROOT).getBytes(StandardCharsets.UTF_8)).substring(0, 16);
     }
 
-    private static Path stateFile(String server) {
+    private static Path stateFile(String server) throws IOException {
         if (!server.equals("local") && !server.matches("[a-f0-9]{16}")) throw new IllegalArgumentException("Invalid server key");
-        return mirror().resolve(".sync_state").resolve(server + ".json");
+        return workspace(OpSyncFiles.gameRoot().resolve("op_sync"), server).resolve(".sync_state").resolve(server + ".json");
     }
 
     static Baseline load(String server) throws IOException {
@@ -90,8 +114,14 @@ final class OpSyncState {
     }
 
     static void save(String server, int revision, Map<String, String> hashes) throws IOException {
+        OpSyncFiles.write(stateFile(server), encode(revision, hashes));
+    }
+
+    static byte[] encode(int revision, Map<String, String> hashes) throws IOException {
         if (hashes.size() > OpSyncFiles.MAX_FILES) throw new IOException("Too many files in sync baseline");
         var baseline = new Baseline(revision, new TreeMap<>(hashes));
-        OpSyncFiles.write(stateFile(server), JSON.toJson(baseline).getBytes(StandardCharsets.UTF_8));
+        byte[] bytes = JSON.toJson(baseline).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 4 * 1024 * 1024) throw new IOException("Sync baseline too large");
+        return bytes;
     }
 }

@@ -23,6 +23,22 @@ public final class GdynClientSetup {
     private GdynClientSetup() {}
 
     @SubscribeEvent
+    static void addPlayerLayers(EntityRenderersEvent.AddLayers event) {
+        var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (var type : event.getEntityTypes()) {
+            var renderer = event.getRenderer(type);
+            if (renderer instanceof net.minecraft.client.renderer.entity.LivingEntityRenderer<?, ?> living
+                    && !(living instanceof NpcRenderer)
+                    && !(living instanceof net.minecraft.client.renderer.entity.player.PlayerRenderer)
+                    && seen.add(living)) HumanoidAttachments.install(living);
+        }
+        for (var skin : event.getSkins()) {
+            if (event.getSkin(skin) instanceof net.minecraft.client.renderer.entity.player.PlayerRenderer renderer)
+                renderer.addLayer(new PlayerBodyLayer(renderer));
+        }
+    }
+
+    @SubscribeEvent
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(GdynEntities.NPC.get(), NpcRenderer::new);
         event.registerEntityRenderer(GdynEntities.SCRIPT_PROJECTILE.get(), ScriptProjectileRenderer::new);

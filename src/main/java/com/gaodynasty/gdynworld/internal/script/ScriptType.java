@@ -57,7 +57,7 @@ final class ScriptType {
     /** 回调位标记。 */
     static final int ATTACH = 1, DETACH = 1 << 1, TICK = 1 << 2, HURT = 1 << 3, DEATH = 1 << 4, KILL = 1 << 5,
             WORKING = 1 << 6, BROKEN = 1 << 7, RESIDENT_ENTER = 1 << 8, RESIDENT_LEAVE = 1 << 9, PICKUP = 1 << 10, WAKE = 1 << 11,
-            THREAT = 1 << 12, RECIPES = 1 << 13, TAGS = 1 << 14, LOOT = 1 << 15, DEAL = 1 << 16, DAMAGED = 1 << 17;
+            THREAT = 1 << 12, RECIPES = 1 << 13, TAGS = 1 << 14, LOOT = 1 << 15, DEAL = 1 << 16, DAMAGED = 1 << 17, BODY_MODEL = 1 << 18;
     /** 有没有哪个脚本写了 {@code onThreat}（没有时预告不去找人通知）。 */
     static volatile boolean anyThreat;
 
@@ -231,6 +231,8 @@ final class ScriptType {
             kind = NpcScript.class.isAssignableFrom(cls) || (effectTarget != null && GdynNpc.class.isAssignableFrom(effectTarget)) ? Kind.NPC
                     : com.gaodynasty.gdynworld.api.script.PlayerScript.class.isAssignableFrom(cls) ? Kind.PLAYER
                     : com.gaodynasty.gdynworld.api.script.MobScript.class.isAssignableFrom(cls) ? Kind.MOB : Kind.LIVING;
+            hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, BODY_MODEL, "models");
+            if (kind == Kind.PLAYER) hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.PlayerScript.class, BODY_MODEL, "bodyModel");
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, ATTACH, "onAttach", net.minecraft.world.entity.LivingEntity.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, DETACH, "onDetach", net.minecraft.world.entity.LivingEntity.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, THREAT, "onThreat", net.minecraft.world.entity.LivingEntity.class,

@@ -25,6 +25,15 @@ public final class ClientSyncCheck {
 
     public static void main(String[] args) throws Exception {
         ModList.of(List.of(), List.of());
+        var original = com.gaodynasty.gdynworld.api.script.ScriptModel.define("test:ornament");
+        var model = original.geometry("server:models/gem").texture("server:models/blue")
+                .attach(com.gaodynasty.gdynworld.api.script.ScriptModel.Bone.HEAD)
+                .offset(2, -3, 4).rotate(10, 15, 25).scale(0.8);
+        check(original.scale() == 1 && original.geometry().equals("test:ornament"));
+        check(model.equals(com.gaodynasty.gdynworld.api.script.ScriptModel.load(model.save())));
+        reject(() -> original.scale(Double.NaN));
+        reject(() -> original.geometry("bad path"));
+        System.out.println("PASS ScriptModel immutable transforms, NBT and invalid input");
         var before = Map.of("A.java", "原版", "B.java", "keep", "C.java", "removed");
         var after = Map.of("A.java", "变化", "B.java", "keep");
         var target = ClientManifest.of(after);

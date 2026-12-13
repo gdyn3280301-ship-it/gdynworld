@@ -19,6 +19,9 @@ import net.minecraft.world.entity.LivingEntity;
  * 默认启用（{@code @Script(defaultOn = true)}）只对 NPC 生效（玩家脚本对玩家生效），不会自动挂到原版生物身上。
  */
 public abstract class LivingScript<E extends LivingEntity> extends ScriptBase {
+    /** 实例启用期间的常驻附加模型。实体重建挂载时重新求值。 */
+    public java.util.List<ScriptModel> models() { return java.util.List.of(); }
+
     /** 脚本挂上时调用，读档、重载、实体重新进世界后也会调用。 */
     public void onAttach(E entity) {}
 

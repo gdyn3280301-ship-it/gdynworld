@@ -28,6 +28,7 @@
   "param.BasicDispatch.heartbeat": "Full refresh interval (ticks)",
   "script.BasicHud": "Presentation & overhead HUD",
   "script.BasicTelegraph": "Skill telegraphs",
+  "script.CrystalRegalia": "Crystal Regalia",
   "script.PlayerHud": "Player skill bar & menu",
   "script.BasicLifesteal": "Lifesteal",
   "param.BasicLifesteal.ratio": "Lifesteal ratio (of damage dealt)"

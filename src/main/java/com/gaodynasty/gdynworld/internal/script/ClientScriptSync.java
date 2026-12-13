@@ -47,6 +47,44 @@ public final class ClientScriptSync {
     private static final Map<java.util.UUID, Pending> waiting = new java.util.HashMap<>();
     private static final Map<java.util.UUID, ClientManifest> confirmed = new java.util.HashMap<>();
     private static Release current;
+    private static final Map<java.util.UUID, net.minecraft.network.chat.Component> reports = new java.util.HashMap<>();
+
+    static int delivery(net.minecraft.commands.CommandSourceStack source) {
+        var server = source.getServer();
+        var online = server.getPlayerList().getPlayers();
+        int ready = 0;
+        for (var player : online) {
+            var id = player.getUUID();
+            var pending = waiting.get(id);
+            if (pending != null) {
+                source.sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.sync.waiting",
+                        player.getScoreboardName(), shortId(pending.release.manifest.version()), pending.attempt,
+                        (server.getTickCount() - pending.started) / 20));
+            } else {
+                source.sendSystemMessage(reports.getOrDefault(id, net.minecraft.network.chat.Component.translatable(
+                        "message.gdynworld.sync.unknown", player.getScoreboardName())));
+                if (current != null && current.manifest.equals(confirmed.get(id))) ready++;
+            }
+        }
+        source.sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.sync.summary",
+                current == null ? "-" : shortId(current.manifest.version()), ready, online.size()));
+        return ready;
+    }
+
+    static int resend(net.minecraft.commands.CommandSourceStack source, ServerPlayer player) {
+        try {
+            var release = readRelease();
+            confirmed.remove(player.getUUID());
+            send(player, release, 0);
+            source.sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.sync.resent",
+                    player.getScoreboardName(), shortId(release.manifest.version())));
+            return 1;
+        } catch (RuntimeException ex) {
+            LogUtils.getLogger().warn("Could not resend client scripts", ex);
+            source.sendFailure(net.minecraft.network.chat.Component.translatable("message.gdynworld.sync.resend_failed"));
+            return 0;
+        }
+    }
 
     private static Release readRelease() {
         var files = Map.copyOf(snapshot());
@@ -63,6 +101,7 @@ public final class ClientScriptSync {
 
     @SubscribeEvent
     static void onServerStarted(ServerStartedEvent event) {
+        reports.clear();
         waiting.clear();
         confirmed.clear();
         current = null;
@@ -113,6 +152,7 @@ public final class ClientScriptSync {
     @SubscribeEvent
     static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            reports.remove(player.getUUID());
             waiting.remove(player.getUUID());
             confirmed.remove(player.getUUID());
         }
@@ -151,6 +191,7 @@ public final class ClientScriptSync {
         var message = net.minecraft.network.chat.Component.translatable("message.gdynworld.sync." + state,
                 player.getScoreboardName(), shortId(target), shortId(active), count, errors)
                 .withStyle(errors > 0 ? net.minecraft.ChatFormatting.RED : net.minecraft.ChatFormatting.GRAY);
+        reports.put(player.getUUID(), message);
         for (var op : player.server.getPlayerList().getPlayers()) {
             if (op == player || op.hasPermissions(2)) op.sendSystemMessage(message);
         }

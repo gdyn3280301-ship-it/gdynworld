@@ -16,4 +16,6 @@ import net.minecraft.server.level.ServerPlayer;
  * 挂载列表和参数存在玩家身上。OP 在控制模式里选中玩家按 Q+J 编辑。
  */
 public abstract class PlayerScript extends LivingScript<ServerPlayer> {
+    /** 此挂载启用时显示的模型 ID（命名空间:路径），由客户端 ClientPlayerModels.register 提供画法。空串表示无模型。 */
+    public String bodyModel() { return ""; }
 }

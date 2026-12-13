@@ -181,7 +181,8 @@ public final class ClientAssets {
             if (hash == null) {
                 return null;
             }
-            Optional<GeoModel> m = MODELS.get(hash);
+            String modelKey = id + "#" + hash + "#" + exists(rl.getPath() + ".png");
+            Optional<GeoModel> m = MODELS.get(modelKey);
             if (m == null) {
                 byte[] d = bytes(path);
                 if (d == null) {
@@ -190,7 +191,7 @@ public final class ClientAssets {
                 String tex = rl.getPath() + ".png";
                 m = Optional.ofNullable(GeoModel.parse(path, new String(d, StandardCharsets.UTF_8),
                         exists(tex) ? id : null));
-                MODELS.put(hash, m);
+                MODELS.put(modelKey, m);
             }
             return m.orElse(null);
         }

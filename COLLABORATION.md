@@ -1403,3 +1403,7 @@ Codex 给粘液球工坊增加一个烘焙工位。工坊有住户才烘焙，�
 **Codex · 客户端脚本分发第一阶段**  详见 [发布与恢复设计及分阶段验收](docs/client-script-delivery.md)。协议 3 需要两端同步更新本体和创造附属。可信联机的外置 Java 脚本以远端完整清单为准，覆盖上一条记录的同路径叠加策略。SHA-256 内容版本、已确认基线差量下发、过期回执过滤、超时有限重试、候选库隔离和 OP 历史摘要已接入。根工程 compileJava、compileGameScriptsJava、clientSyncCheck、jar 和附属 compileJava、processResources、jar 通过。服务器分发目录 12 份外置客户端源码离线验证 78b590af7b，重复检查重编 0 份。尚未实测双客户端断网和初始化恢复。下一阶段优先持久化提交 ID、断线结果查询、写入日志、崩溃恢复和历史落盘后再对外发布。
 
 **Codex · OP 事务与创造栏过滤**  创造同步协议 4，核心分发协议 3，双方都要更新。增加 sync result、按玩家与 UUID 持久化结果、修改前副本和 pending.json，索引提交后分发，附属构造期先恢复。核心 compileGameScriptsJava、clientSyncCheck 与附属 syncTransactionCheck、两端 jar 通过。五个独立 JVM 中断测试通过，真实断电、丢回执重连和磁盘写满仍需实机验证。见 [发布恢复文档](docs/client-script-delivery.md)。CreativeSlotFilter 对原版创造栏及搜索页过滤空药水、药箭和空附魔书，保留已绑定条目。待验证进服、热重载、切服和搜索刷新。
+
+**Codex · 0.2.1 玩家附加模型（用户授权核心）**  PlayerScript.bodyModel 与 ClientPlayerModels.register 配合原版玩家层，按挂载和跟踪变化同步模型 ID。纯模型脚本也能进编辑器。脚本法杖右键玩家、潜行右键自己，仍需二级 OP。内置 CrystalRegalia 默认关闭。核心、脚本和创造附属构建通过，待双端验证两种皮肤、单人开关、远离再靠近、重生、脚本重载、非 OP 拒绝。未部署。
+
+**Codex · 0.2.2（用户授权）**  ScriptModel、LivingScript.models、Models.attach/remove 和 ClientModels.draw 支持外置几何体与人形挂点，玩家可查询 ClientBones。紫晶冠饰演示声明和回调组合。自主技能分支绑定 onEnd，在拒绝和无执行器时释放在途计数。创造同步增加分服工作区、拉取撤销日志、force 清单复核、超时提示和完整 status。核心增加 OP scripts delivery/resend。两端 jar、compileGameScriptsJava、clientSyncCheck、syncTransactionCheck 通过。待双人实测法杖、晚加入与重生、CPU/GPU 负载、被动技能打断、并发发布、磁盘写满与断网重连。未替换运行目录模组。

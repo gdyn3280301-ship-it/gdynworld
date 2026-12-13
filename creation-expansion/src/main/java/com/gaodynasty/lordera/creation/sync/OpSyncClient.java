@@ -75,8 +75,8 @@ final class OpSyncClient {
     private OpSyncClient() {}
 
     static int init() {
-        var mirror = OpSyncState.mirror();
         try {
+            var mirror = OpSyncState.mirror();
             OpSyncFiles.init(mirror);
             String path = mirror.toString();
             var clickable = Component.literal(path).withStyle(style -> style.withUnderlined(true)
@@ -109,7 +109,8 @@ final class OpSyncClient {
         var op = new Operation(key, action, force, delete, prefix);
         pending = op;
         try {
-            if (action == Action.RESULT || action == Action.ROLLBACK || action == Action.PUSH) {
+            if (new OpSyncPull(OpSyncState.mirror()).recover()) say(ChatFormatting.YELLOW, "pull_recovered");
+            if (action == Action.RESULT || action == Action.ROLLBACK || action == Action.PUSH || action == Action.PULL) {
                 var last = OpSyncState.ticket(key);
                 if (action == Action.RESULT || (last != null && last.pending())) {
                     if (last == null) {
@@ -147,6 +148,15 @@ final class OpSyncClient {
         if (Arrays.stream(prefix.split("/")).anyMatch(part -> part.isEmpty() || part.startsWith("."))) return false;
         return Arrays.stream(Root.values()).map(root -> OpSyncFiles.directory(Path.of(""), root).toString().replace('\\', '/'))
                 .anyMatch(root -> prefix.equals(root) || prefix.startsWith(root + "/"));
+    }
+
+    @SubscribeEvent
+    static void timeout(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        if (pending != null && System.nanoTime() - pending.lastPacket >= java.util.concurrent.TimeUnit.SECONDS.toNanos(30)) {
+            var op = pending;
+            pending = null;
+            say(ChatFormatting.YELLOW, op.ticket == null ? "timeout" : "timeout_tx");
+        }
     }
 
     @SubscribeEvent
@@ -215,7 +225,9 @@ final class OpSyncClient {
         say(op.rev > baseline.baseRev() ? ChatFormatting.YELLOW : ChatFormatting.AQUA,
                 op.rev > baseline.baseRev() ? "behind" : "revisions", op.rev, baseline.baseRev());
         int count = 0;
-        for (Key key : tracked(local, baseline)) {
+        var keys = tracked(local, baseline);
+        keys.addAll(op.remote.keySet());
+        for (Key key : keys) {
             String saved = baseline.hash(key);
             String here = hash(local, key);
             String there = hash(op.remote, key);
@@ -283,16 +295,13 @@ final class OpSyncClient {
         var hashes = new LinkedHashMap<>(baseline.hashes());
         var scope = tracked(op.remote, baseline);
         var edits = new ArrayList<PullEdit>();
-        var resolved = new ArrayList<Path>();
+        var resolved = new ArrayList<Key>();
         for (Key key : scope) {
             if (!op.includes(key)) continue;
             String here = hash(local, key);
             String there = hash(op.remote, key);
             if (Objects.equals(here, there)) {
-                if (there != null) {
-                    Path path = OpSyncFiles.file(mirror, key);
-                    resolved.add(path.resolveSibling(path.getFileName() + ".remote"));
-                }
+                resolved.add(key);
                 setHash(hashes, key, there);
                 continue;
             }
@@ -309,7 +318,7 @@ final class OpSyncClient {
             OpSyncFiles.check(path.resolveSibling(path.getFileName() + ".remote"), false);
         }
 
-        for (Path compare : resolved) OpSyncFiles.check(compare, false);
+        var pull = new OpSyncPull(mirror);
 
         Path backup = null;
         if (op.force) {
@@ -328,18 +337,19 @@ final class OpSyncClient {
             if (edit.conflict() && !op.force) {
                 byte[] data = edit.data() != null ? edit.data()
                         : (Component.translatable(LANG + "remote_deleted").getString() + "\n").getBytes(StandardCharsets.UTF_8);
-                OpSyncFiles.write(compare, data);
+                pull.stage(edit.key(), true, null, data);
                 say(ChatFormatting.RED, "kept", edit.key().toString(), compare.getFileName().toString());
                 conflicts++;
             } else {
-                OpSyncFiles.write(path, edit.data());
-                OpSyncFiles.write(compare, null);
+                pull.stage(edit.key(), false, edit.local() == null ? "-" : edit.local().sha256(), edit.data());
+                pull.stage(edit.key(), true, null, null);
                 setHash(hashes, edit.key(), hash(op.remote, edit.key()));
                 changed++;
             }
         }
-        for (Path compare : resolved) OpSyncFiles.write(compare, null);
-        OpSyncState.save(op.server, conflicts == 0 ? op.rev : baseline.baseRev(), hashes);
+        for (Key key : resolved) pull.stage(key, true, null, null);
+        boolean complete = conflicts == 0 && op.prefix.isEmpty();
+        pull.commit(op.server, OpSyncState.encode(complete ? op.rev : baseline.baseRev(), hashes));
         pending = null;
         if (backup != null) say(ChatFormatting.YELLOW, "backup", backup.toString());
         say(conflicts == 0 ? ChatFormatting.GREEN : ChatFormatting.YELLOW, "pull_done", changed, conflicts);
@@ -376,7 +386,7 @@ final class OpSyncClient {
                 return;
             }
             byte[] data = meta == null ? null : OpSyncFiles.readMatching(OpSyncState.mirror(), meta);
-            changes.add(new PushChange(key, saved, data));
+            changes.add(new PushChange(key, there, data));
         }
         if (conflict) {
             pending = null;

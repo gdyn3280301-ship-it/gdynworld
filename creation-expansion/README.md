@@ -49,15 +49,23 @@
 
 ## OP 文件镜像
 
+**0.2.2 协作约定**。服务器和所有参与开发的客户端请一起更新。每次换服先执行 `sync init` 查看路径。完整命令见下表。
+
+- 即使用 `push force`，服务器也会比较本次获取清单时的哈希。如果上传途中另一位 OP 修改了相同文件，本次整笔拒绝。保留本地修改，拉取后对比 `.remote` 再合入。
+- 拉取先准备撤销文件再写工作区和基线。中断后下一次同步命令会尝试回退，保留中断后编辑器另存的内容。请保留 `.sync_state/pull.pending` 和 `pull.undo`。不要让两个游戏进程同时写同一镜像。
+- 超过 30 秒无回包会提示。推送或回滚结果不确定时执行 `/lordera_creation sync result`。有未确认事务时，下一次拉取、推送或回滚先查结果，原操作要重新执行。
+- OP 用 `/lordera scripts delivery` 查询在线玩家客户端脚本批次和确认数。用 `/lordera scripts resend <玩家>` 定向重发完整源码，仍遵守对方信任设置。此处不含模型、音频和着色器的加载回执。
+
+
 联机协作请先读[好友客户端推送与验收手册](FRIEND-AI-GUIDE.md)，含普通玩家接收、OP 单文件推送、冲突、断线和验证流程。另有 [MCP 直接导入与上传简表](FRIEND-UPLOAD.md)。
 
-在游戏内运行 `/lordera_creation sync init`，点击聊天栏里的本机路径即可复制。镜像位于 `gdynworld/op_sync/`，用编辑器直接打开。镜像和服务端使用相同的相对路径，分别为 `server_scripts/`、`client_scripts/`、`shaders/`、`assets/`，服务端脚本语言文件位于 `server_scripts/lang/`。每个服务器在 `.sync_state/` 中维护独立的文件基线。服务端同步操作需要二级 OP，`init` 只创建本地目录。
+在游戏内运行 `/lordera_creation sync init`，点击聊天栏里的本机路径即可复制。请用编辑器打开 `init` 输出的实际路径。首个服务器沿用 `gdynworld/op_sync/`，其他地址使用其下的 `.servers/<地址摘要>/`。旧目录若含多服记录则全部使用独立子目录，旧目录原样保留，先拉取再手动合入未推送修改。单人存档仍共用 local 工作区。镜像和服务端使用相同的相对路径，分别为 `server_scripts/`、`client_scripts/`、`shaders/`、`assets/`，服务端脚本语言文件位于 `server_scripts/lang/`。每个服务器在 `.sync_state/` 中维护独立的文件基线。服务端同步操作需要二级 OP，`init` 只创建本地目录。
 
 镜像同步和 `ScriptImport` 只处理白名单中的外置文件。核心和各附属 JAR 中的内置脚本由模组随版本发布，清单、拉取、推送、删除与回滚都不会访问这些内置脚本。
 
 | 命令 | 用途 |
 | --- | --- |
-| `/lordera_creation sync status` | 查看本地已有文件与已跟踪删除的差异。 |
+| `/lordera_creation sync status` | 比较本地、基线和服务器清单，包含仅服务端存在的文件。 |
 | `/lordera_creation sync pull [force] [路径]` | 增量拉取，冲突时生成 `.remote`；加 `force` 先备份到 `.backup/` 再覆盖。 |
 | `/lordera_creation sync push [force] [delete] [路径]` | 只推本地变更；`force` 覆盖有冲突的文件，`delete` 提交已跟踪文件的本地删除。 |
 | `/lordera_creation sync log` | 查看最近十条服务端操作。 |
