@@ -41,7 +41,9 @@
 1. 让用户从实际启动器打开当前实例目录。PCL、HMCL、Prism Launcher、官方启动器和开发实例都可能启用版本隔离。不要默认使用系统全局 .minecraft，也不要套用服主的 Windows 用户名。
 2. 在该目录检查 `mods/`、`logs/latest.log`、`config/`。核对日志修改时间与刚才启动或进服时间。多开时以本次游戏执行 `sync init` 返回的绝对路径为准。
 3. 确认用户已经加入指定多人服务器。确认方法包括玩家自己看到的多人游戏条目、刚才的连接记录、服主确认的名称。只在本机核对地址。服务器不确定就暂停涉及写入的步骤。
-4. 如果只想接收效果，无需创建工作目录。准备上传时按第 3 节执行 `sync init`，路径末尾应为 `gdynworld/op_sync`。
+4. 如果只想接收效果，无需创建工作目录。准备上传时按第 3 节执行 `sync init`，以游戏返回的实际路径为准。
+
+**0.2.2 补充**。推送时即使用 force，传输中同一文件又被修改也会拒绝。拉取异常退出后保留 `.sync_state`，下一次同步自动尝试回退。30 秒超时后先查 `/lordera_creation sync result`。联机时请 OP 用 `/lordera scripts delivery` 查客户端脚本确认情况，必要时用 `/lordera scripts resend <玩家>` 定向重发。模型贴图和其他资源需另外验证。
 
 ### 1.2 对齐模组构建
 
@@ -49,10 +51,10 @@
 
 | 文件 | 本次构建 SHA-256 |
 |---|---|
-| `gdynworld-0.2.0.jar` | `3A5CBA932214BD7D8CFA4385476DA0FCF523873080F0E0CEA91C1984917B992F` |
-| `lordera-creation-0.2.0.jar` | `209318E30584CB92BAC2AEF5277FDD4C11A0AD2F467185DDB82E4B200255E0D2` |
+| `gdynworld-0.2.2.jar` | `A6E744D8955E3EAFFC32AA1F2EB30A510D1EDD1CA86EDF66A5F3C759A6463F6C` |
+| `lordera-creation-0.2.2.jar` | `028CD6F320E7F6EBC1E9BA80D116A45EA47AC45D477022A3C75879F079008E16` |
 
-旧包和新包可能都叫 0.2.0。与服主核对实际加载的 JAR 哈希，尤其留意 `gdynworld-dev.jar` 和正式包同时存在。开发者通过 Gradle 直接加载附属类时，mods 目录里可能没有独立附属 JAR。请服主核对开发构建来源，勿擅自再塞第二份。
+旧包和新包可能都叫 0.2.2。与服主核对实际加载的 JAR 哈希，尤其留意 `gdynworld-dev.jar` 和正式包同时存在。开发者通过 Gradle 直接加载附属类时，mods 目录里可能没有独立附属 JAR。请服主核对开发构建来源，勿擅自再塞第二份。
 
 Windows PowerShell 只读检查示例。替换第一行，保留引号。若目录不存在，先停下重新定位。
 
@@ -111,7 +113,7 @@ Get-ChildItem -LiteralPath (Join-Path $game 'mods') -File -Filter '*.jar' |
 /lordera_creation sync init
 ```
 
-点击聊天中的路径即可复制。它指向 `<当前游戏目录>/gdynworld/op_sync/`，本文简称「镜像根」。init 只创建本地目录，不上传、不下载、不证明 OP 权限。AI 有文件访问能力时请让玩家只提供这个目录或对应工作区的访问权限。
+点击聊天中的路径即可复制。首服通常指向 `<当前游戏目录>/gdynworld/op_sync/`，其他服务器可能指向其下 `.servers/<地址摘要>/`。旧工作区有多服记录时，先在新目录拉取，再手动合入旧文件。下表和命令示例均以首服为例，按实际路径替换，本文简称「镜像根」。init 只创建本地目录，不上传、不下载、不证明 OP 权限。AI 有文件访问能力时请让玩家只提供这个目录或对应工作区的访问权限。
 
 | 位置 | 职责 | 能否作为普通 push 的来源 |
 |---|---|---|
@@ -423,7 +425,7 @@ Get-Content -LiteralPath $log -Encoding UTF8 -Tail 2500 |
 | 命令 | 作用 |
 |---|---|
 | `/lordera_creation sync init` | 创建本地镜像并显示可复制路径 |
-| `/lordera_creation sync status` | 列出本地与已跟踪路径的差异，不接受文件参数 |
+| `/lordera_creation sync status` | 列出本地、已跟踪路径及仅服务器存在的差异，不接受文件参数 |
 | `/lordera_creation sync pull client_scripts/friends/lin/LinSyncBadge.java` | 只拉取示例 |
 | `/lordera_creation sync push client_scripts/friends/lin/LinSyncBadge.java` | 只提交示例 |
 | `/lordera_creation sync result` | 查询上笔 OP 推送或回滚的结果 |

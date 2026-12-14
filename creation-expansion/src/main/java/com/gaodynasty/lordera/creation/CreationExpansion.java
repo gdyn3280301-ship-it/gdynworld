@@ -36,5 +36,6 @@ public final class CreationExpansion {
         ITEMS.register(modBus);
         TABS.register(modBus);
         modBus.addListener(OpSyncNetwork::register);
+        modBus.addListener(com.gaodynasty.lordera.creation.ai.AgentNetwork::register);
     }
 }

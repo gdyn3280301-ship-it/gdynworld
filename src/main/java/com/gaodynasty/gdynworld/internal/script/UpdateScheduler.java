@@ -40,12 +40,8 @@ final class UpdateScheduler {
     private UpdateScheduler() {}
 
     static void register(ScriptHost host) {
-        for (ScriptHost.Attached a : host.attached) {
-            if (!a.type().updates.isEmpty()) {
-                HOSTS.computeIfAbsent(host.level, l -> new LinkedHashSet<>()).add(host);
-                return;
-            }
-        }
+        if (host.updates().length == 0) unregister(host);
+        else HOSTS.computeIfAbsent(host.level, l -> new LinkedHashSet<>()).add(host);
     }
 
     static void unregister(ScriptHost host) {
@@ -63,9 +59,15 @@ final class UpdateScheduler {
     }
 
     /** 一个成员：哪个脚本对象、传给方法的东西、它在哪（分区和附近有没有人用）。 */
-    private record Member(ScriptBase script, Object element, Vec3 pos, String brokenKey, String clockKey) {
+    private record Member(ScriptBase script, Object element, Vec3 pos, String brokenKey, String clockKey,
+                          ScriptHost host, ScriptHost.Attached[] snapshot, ScriptHost.Attached entry) {
+        private Member(ScriptBase script, Object element, Vec3 pos, String broken, String clock) {
+            this(script, element, pos, broken, clock, null, null, null);
+        }
+        boolean stale() { return host != null && !host.activeUpdate(snapshot, entry); }
+
         private Member(ScriptBase script, Object element, Vec3 pos, String key) {
-            this(script, element, pos, key, key);
+            this(script, element, pos, key, key, null, null, null);
         }
     }
 
@@ -80,8 +82,10 @@ final class UpdateScheduler {
                     hosts.remove(host);
                     continue;
                 }
-                for (ScriptHost.Attached a : host.attached) {
+                var snapshot = host.updates();
+                for (ScriptHost.Attached a : snapshot) {
                     for (ScriptType.UpdateDef def : a.type().updates) {
+                        if (!host.activeUpdate(snapshot, a)) break;
                         if (host.owner instanceof net.minecraft.server.MinecraftServer || host.owner instanceof ServerLevel) {
                             global(level, host, a, def, now);   // 规则 / 维度脚本
                             continue;
@@ -108,7 +112,7 @@ final class UpdateScheduler {
                         if (region) {
                             grouped.computeIfAbsent(def, d -> new LinkedHashMap<>())
                                     .computeIfAbsent(region(pos, def.annotation().region()), r -> new ArrayList<>())
-                                    .add(new Member(a.script(), element, pos, broken));
+                                    .add(new Member(a.script(), element, pos, broken, broken, host, snapshot, a));
                         } else {
                             run(level, def, new Member(a.script(), element, pos, broken), null);
                         }
@@ -174,6 +178,7 @@ final class UpdateScheduler {
             LAST_RUN.values().removeIf(t -> now - t > 12000);   // 很久没跑的（卸载了的）清掉
         }
         grouped.forEach((def, regions) -> regions.forEach((regionKey, members) -> {
+            members.removeIf(Member::stale);
             List<Object> elements = new ArrayList<>();
             for (Member m : members) {
                 elements.add(m.element());
@@ -203,7 +208,9 @@ final class UpdateScheduler {
             return;
         }
         var dim = host.owner instanceof ServerLevel l ? l.dimension() : null;
+        var snapshot = host.updates();
         com.gaodynasty.gdynworld.internal.npc.data.NpcTable.forEachRow(r -> {
+            if (!host.activeUpdate(snapshot, a)) return;
             if (dim != null && dim != com.gaodynasty.gdynworld.internal.npc.data.NpcTable.dimension(r)) {
                 return;
             }

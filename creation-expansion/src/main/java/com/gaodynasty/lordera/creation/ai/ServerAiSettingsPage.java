@@ -32,6 +32,12 @@ public final class ServerAiSettingsPage {
             var service = text("section.service");
             var generation = text("section.generation");
             page.saveWith(ServerAiConfig::save);
+            page.intField(KEY+"dailyRequests",generation,text("daily_requests"),text("daily_requests.hint"),
+                    1,10000,1,false,s->get(s).dailyRequests,(s,v)->get(s).dailyRequests=v);
+            page.intField(KEY+"dailyPlayerTokens",generation,text("daily_player"),text("daily_player.hint"),
+                    1000,100000000,1000,false,s->get(s).dailyPlayerTokens,(s,v)->get(s).dailyPlayerTokens=v);
+            page.intField(KEY+"dailyServerTokens",generation,text("daily_server"),text("daily_server.hint"),
+                    1000,1000000000,10000,false,s->get(s).dailyServerTokens,(s,v)->get(s).dailyServerTokens=v);
             page.boolField(KEY + "enabled", service, text("enabled"), text("enabled.hint"), false,
                     s -> get(s).enabled, (s,v) -> get(s).enabled = v);
             page.enumField(KEY + "provider", service, text("provider"), text("provider.hint"),

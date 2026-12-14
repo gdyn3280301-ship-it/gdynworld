@@ -23,8 +23,52 @@ public final class ClientSyncCheck {
         } catch (IllegalArgumentException expected) {}
     }
 
+    private static void updateMutation() throws Exception {
+        var host = new ScriptHost(new Object(), null, 1);
+        var seen = new java.util.ArrayList<String>();
+        var edit = new Runnable[1];
+        var def = com.gaodynasty.gdynworld.api.script.ScriptDef.npc("test:reentrant")
+                .update(1, (self, owner) -> edit[0].run());
+        var type = new ScriptType(def.snapshot(), "test", "test:reentrant");
+        var first = new ScriptHost.Attached(type, type.instantiate(), new AttachmentList.Rec(1, type.id, null, null));
+        var old = new ScriptHost.Attached(type, type.instantiate(), new AttachmentList.Rec(2, type.id, null, null));
+        var keep = new ScriptHost.Attached(type, type.instantiate(), new AttachmentList.Rec(3, type.id, null, null));
+        var replacement = new ScriptHost.Attached(type, type.instantiate(), old.rec());
+        host.attached.addAll(List.of(first, old, keep));
+        host.index();
+        var snapshot = host.updates();
+        check(snapshot == host.updates());
+        edit[0] = () -> {
+            host.attached.remove(first);
+            host.attached.remove(old);
+            host.attached.add(0, replacement);
+            host.index();
+        };
+        for (var a : snapshot) {
+            if (!host.activeUpdate(snapshot, a)) continue;
+            seen.add(Long.toString(a.rec().id));
+            if (a == first) type.updates.getFirst().method().invoke(a.script(), new Object[]{null});
+        }
+        check(seen.equals(List.of("1", "3")));
+        check(!host.activeUpdate(snapshot, first) && !host.activeUpdate(snapshot, old));
+        check(host.updates().length == 2 && host.updates()[0] == replacement);
+        host.alive = false;
+        check(!host.activeUpdate(snapshot, keep));
+        System.out.println("PASS @Update self removal, replacement, reorder, surviving callback and detach");
+    }
+
     public static void main(String[] args) throws Exception {
         ModList.of(List.of(), List.of());
+        updateMutation();
+        var original = com.gaodynasty.gdynworld.api.script.ScriptModel.define("test:ornament");
+        var model = original.geometry("server:models/gem").texture("server:models/blue")
+                .attach(com.gaodynasty.gdynworld.api.script.ScriptModel.Bone.HEAD)
+                .offset(2, -3, 4).rotate(10, 15, 25).scale(0.8);
+        check(original.scale() == 1 && original.geometry().equals("test:ornament"));
+        check(model.equals(com.gaodynasty.gdynworld.api.script.ScriptModel.load(model.save())));
+        reject(() -> original.scale(Double.NaN));
+        reject(() -> original.geometry("bad path"));
+        System.out.println("PASS ScriptModel immutable transforms, NBT and invalid input");
         var before = Map.of("A.java", "原版", "B.java", "keep", "C.java", "removed");
         var after = Map.of("A.java", "变化", "B.java", "keep");
         var target = ClientManifest.of(after);

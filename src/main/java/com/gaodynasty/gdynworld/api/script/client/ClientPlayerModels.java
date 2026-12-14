@@ -1,0 +1,100 @@
+package com.gaodynasty.gdynworld.api.script.client;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.world.entity.LivingEntity;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/** 在 ClientScript.init 中注册。模型随玩家脚本独立启停，客户端重载时自动清除旧画法。 */
+public final class ClientPlayerModels {
+    private ClientPlayerModels() {}
+    private static final Map<String, Renderer> renderers = new HashMap<>();
+    private static final Map<UUID, String[]> players = new HashMap<>();
+
+    @FunctionalInterface
+    public interface Renderer { void draw(Frame frame); }
+
+    /** 已处于玩家模型空间。part 内的原点为对应骨骼枢轴，1 格 = 16 模型像素。 */
+    public record Frame(AbstractClientPlayer player, PlayerModel<AbstractClientPlayer> model,
+                        PoseStack pose, MultiBufferSource buffers, int light, float partialTick) {
+        public void part(ModelPart bone, Runnable draw) {
+            if (!bone.visible) return;
+            pose.pushPose();
+            try {
+                bone.translateAndRotate(pose);
+                draw.run();
+            } finally { pose.popPose(); }
+        }
+    }
+
+    public static void register(String id, Renderer renderer) {
+        if (id.length() > 192 || !id.contains(":") || ResourceLocation.tryParse(id) == null)
+            throw new IllegalArgumentException(id);
+        renderers.put(id, java.util.Objects.requireNonNull(renderer));
+    }
+
+    public static void clearRenderers() { renderers.clear(); }
+    private static final Map<UUID, java.util.List<ScriptModel>> geometry = new HashMap<>();
+    public static void clearPlayers() { players.clear(); geometry.clear(); }
+    public static void drawParts(LivingEntity entity, HumanoidModel<?> model, PoseStack pose,
+                                 MultiBufferSource buffers, int light) {
+        var parts = geometry.get(entity.getUUID());
+        if (parts == null || entity.isInvisible() || entity.isSpectator()) return;
+        for (var part : parts) {
+            var bone = switch (part.bone()) {
+                case HEAD -> model.head;
+                case BODY -> model.body;
+                case LEFT_ARM -> model.leftArm;
+                case RIGHT_ARM -> model.rightArm;
+                case LEFT_LEG -> model.leftLeg;
+                case RIGHT_LEG -> model.rightLeg;
+            };
+            if (!bone.visible) continue;
+            pose.pushPose();
+            try {
+                bone.translateAndRotate(pose);
+                ClientModels.draw(part, pose, buffers, light);
+            } finally { pose.popPose(); }
+        }
+    }
+    public static void receive(CompoundTag tag) {
+        if (!tag.hasUUID("player")) return;
+        var uuid = tag.getUUID("player");
+        var list = tag.getList("geometry", 10);
+        if (list.isEmpty()) geometry.remove(uuid);
+        else {
+            var parts = new java.util.ArrayList<ScriptModel>();
+            for (int i = 0; i < list.size(); i++) parts.add(ScriptModel.load(list.getCompound(i)));
+            geometry.put(uuid, parts);
+        }
+        var ids = tag.getString("models");
+        if (ids.isEmpty()) players.remove(uuid);
+        else players.put(uuid, ids.split(","));
+    }
+
+    public static void render(AbstractClientPlayer player, PlayerModel<AbstractClientPlayer> model,
+                              PoseStack pose, MultiBufferSource buffers, int light, float partialTick) {
+        var ids = players.get(player.getUUID());
+        if (ids == null || player.isInvisible() || player.isSpectator()) return;
+        var frame = new Frame(player, model, pose, buffers, light, partialTick);
+        for (var id : ids) {
+            var renderer = renderers.get(id);
+            if (renderer == null) continue;
+            pose.pushPose();
+            try { renderer.draw(frame); }
+            catch (Throwable ex) {
+                renderers.remove(id);
+                com.mojang.logging.LogUtils.getLogger().error("Player model {} disabled", id, ex);
+            } finally { pose.popPose(); }
+        }
+    }
+}

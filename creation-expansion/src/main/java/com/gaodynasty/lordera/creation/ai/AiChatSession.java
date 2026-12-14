@@ -12,6 +12,26 @@ public final class AiChatSession {
     private static final int HISTORY_LIMIT = 20;
     private final ArrayDeque<ChatMessage> history = new ArrayDeque<>();
     private final AtomicBoolean busy = new AtomicBoolean();
+    public record Question(String title,java.util.List<String> options,boolean multiple,boolean custom,
+                           boolean deletion,java.util.concurrent.CompletableFuture<String> answer) {
+        public Question {
+            options=java.util.List.copyOf(options);
+            if (title.isBlank() || title.length()>500 || options.size()<2 || options.size()>4
+                    || options.stream().anyMatch(v->v.isBlank() || v.length()>120)
+                    || options.stream().distinct().count()!=options.size()) throw new IllegalArgumentException();
+        }
+    }
+    private final java.util.concurrent.atomic.AtomicReference<Question> waiting=new java.util.concurrent.atomic.AtomicReference<>();
+    Question pending() { return waiting.get(); }
+
+    String awaitAnswer(Question card) throws InterruptedException,java.util.concurrent.ExecutionException {
+        if (!waiting.compareAndSet(null,card)) throw new IllegalStateException();
+        try { return card.answer.get(); }
+        finally {
+            waiting.compareAndSet(card,null);
+            card.answer.cancel(false);
+        }
+    }
     private long generation;
     private AiProvider provider;
     private String baseUrl;
@@ -21,13 +41,34 @@ public final class AiChatSession {
 
     public int rounds() { return history.size() / 2; }
 
-    public void clear() {
+    java.util.List<ChatMessage> messages() { return java.util.List.copyOf(history); }
+    boolean busy() { return busy.get(); }
+
+    boolean current(Turn turn) { return generation == turn.generation() && busy(); }
+
+    void cancel() {
+        var card=waiting.getAndSet(null);
+        if (card!=null) card.answer.cancel(false);
         generation++;
-        history.clear();
         busy.set(false);
     }
 
-    void select(AiConfig config) {
+    boolean matches(AiConfig config) {
+        return provider==config.provider && config.resolvedBaseUrl().equals(baseUrl)
+                && config.resolvedModel().equals(model);
+    }
+
+    void restore(AiConfig config,java.util.List<ChatMessage> messages) {
+        select(config);
+        history.addAll(messages);
+    }
+
+    public void clear() {
+        cancel();
+        history.clear();
+    }
+
+    boolean select(AiConfig config) {
         // Never forward old messages to another endpoint after the player changes providers.
         if (provider != config.provider || !config.resolvedBaseUrl().equals(baseUrl)
                 || !config.resolvedModel().equals(model)) {
@@ -35,7 +76,9 @@ public final class AiChatSession {
             provider = config.provider;
             baseUrl = config.resolvedBaseUrl();
             model = config.resolvedModel();
+            return true;
         }
+        return false;
     }
 
     Turn begin(AiConfig config, String question, String system) {
@@ -50,10 +93,18 @@ public final class AiChatSession {
     }
 
     boolean finish(Turn turn, String reply) {
+        return finish(turn,reply,turn.question().content());
+    }
+
+    boolean finish(Turn turn,String reply,String combinedQuestion) {
+        return finish(turn,reply,combinedQuestion,java.util.List.of());
+    }
+
+    boolean finish(Turn turn,String reply,String combinedQuestion,java.util.List<String> suggestions) {
         if (turn.generation() != generation || !busy.compareAndSet(true,false)) return false;
         if (reply != null && !reply.isBlank()) {
-            history.addLast(turn.question());
-            history.addLast(new ChatMessage("assistant",reply));
+            history.addLast(new ChatMessage("user",combinedQuestion));
+            history.addLast(new ChatMessage("assistant",reply,suggestions));
             while (history.size() > HISTORY_LIMIT) {
                 history.removeFirst();
                 history.removeFirst();

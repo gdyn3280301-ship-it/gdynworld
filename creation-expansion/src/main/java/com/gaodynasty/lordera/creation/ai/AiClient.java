@@ -44,8 +44,10 @@ public final class AiClient {
 
     public record AiRequest(String system, String prompt) {}
     public record AiResponse(String text) {}
-    public record ChatMessage(String role, String content) {
+    public record ChatMessage(String role, String content,List<String> suggestions) {
+        public ChatMessage(String role,String content) { this(role,content,List.of()); }
         public ChatMessage {
+            suggestions=suggestions==null?List.of():suggestions.stream().filter(s->s!=null && !s.isBlank() && s.length()<=120).limit(3).toList();
             if (role == null || !Set.of("system","user","assistant").contains(role) || content == null)
                 throw new IllegalArgumentException("Invalid chat message");
         }

@@ -1,5 +1,7 @@
 package com.gaodynasty.gdynworld.internal.script;
 
+import com.gaodynasty.gdynworld.api.script.ScriptValidation;
+
 import org.eclipse.jdt.core.compiler.CategorizedProblem;
 import org.eclipse.jdt.internal.compiler.ClassFile;
 import org.eclipse.jdt.internal.compiler.CompilationResult;
@@ -31,7 +33,7 @@ import java.util.Set;
  * 使用 ECJ 在内存中编译脚本源码。游戏随附的 Java 通常没有 javac，因此模组内置了 ECJ。Minecraft、NeoForge、本模组和 JDK 的依赖类直接从运行中的类加载器读取，
  * 脚本因此会针对当前游戏环境编译。
  */
-final class ScriptCompiler {
+public final class ScriptCompiler {
     /** 一个要编译的源文件：脚本 ID、显示用的文件名（带包路径，唯一）、源码。 */
     record Unit(String id, String fileName, String text) {}
 
@@ -45,6 +47,25 @@ final class ScriptCompiler {
      * 编译时当作已有的类引用，不重编。
      */
     static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader) {
+        return compile(units, cached, loader, false, null);
+    }
+
+    public static ScriptValidation.Result validate(ScriptValidation.Side side, Map<String,String> sources) {
+        var diagnostics = new ArrayList<ScriptValidation.Diagnostic>();
+        var units = new ArrayList<Unit>();
+        sources.forEach((path, source) -> units.add(new Unit(path, path, source)));
+        if (!units.isEmpty()) compile(units, Map.of(), ScriptCompiler.class.getClassLoader(),
+                side == ScriptValidation.Side.SERVER, (id, problem) -> {
+            String text = sources.get(id);
+            int offset = Math.clamp(problem.getSourceStart(), 0, text.length());
+            diagnostics.add(new ScriptValidation.Diagnostic(id, problem.getSourceLineNumber(),
+                    offset - text.lastIndexOf('\n', offset - 1), problem.getMessage()));
+        });
+        return new ScriptValidation.Result(diagnostics);
+    }
+
+    private static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader,
+                                  boolean serverOnly, java.util.function.BiConsumer<String,CategorizedProblem> report) {
         List<ICompilationUnit> ecjUnits = new ArrayList<>();
         Set<String> ownTypes = new HashSet<>();
         // 编译结果按编译单元对象本身对回脚本（不靠文件名：ECJ 报回来的文件名可能和传进去的写法不一样）
@@ -75,6 +96,7 @@ final class ScriptCompiler {
             final String sid = id;
             if (result.hasErrors()) {
                 for (CategorizedProblem p : result.getErrors()) {
+                    if (report != null) report.accept(sid, p);
                     errors.computeIfAbsent(sid, f -> new ArrayList<>())
                             .add("line " + p.getSourceLineNumber() + ": " + p.getMessage());
                 }
@@ -98,7 +120,7 @@ final class ScriptCompiler {
         settings.put(CompilerOptions.OPTION_ReportUncheckedTypeOperation, CompilerOptions.IGNORE);
         CompilerOptions options = new CompilerOptions(settings);
 
-        Compiler compiler = new Compiler(new Environment(loader, ownTypes, cached), DefaultErrorHandlingPolicies.proceedWithAllProblems(),
+        Compiler compiler = new Compiler(new Environment(loader, ownTypes, cached, serverOnly), DefaultErrorHandlingPolicies.proceedWithAllProblems(),
                 options, requestor, new DefaultProblemFactory(Locale.ENGLISH));
         compiler.compile(ecjUnits.toArray(new ICompilationUnit[0]));
         return new Result(classes, errors);
@@ -129,7 +151,10 @@ final class ScriptCompiler {
         private final Map<String, NameEnvironmentAnswer> cache = new HashMap<>();
         private final Set<String> missing = new HashSet<>();
 
-        Environment(ClassLoader loader, Set<String> ownTypes, Map<String, byte[]> cached) {
+        private final boolean serverOnly;
+
+        Environment(ClassLoader loader, Set<String> ownTypes, Map<String, byte[]> cached, boolean serverOnly) {
+            this.serverOnly = serverOnly;
             this.loader = loader;
             this.ownTypes = ownTypes;
             this.cached = cached;
@@ -147,6 +172,7 @@ final class ScriptCompiler {
         }
 
         private NameEnvironmentAnswer find(String internalName) {
+            if (serverOnly && internalName.startsWith("net/minecraft/client/")) return null;
             if (ownTypes.contains(internalName.replace('/', '.'))) {
                 return null; // 此类正在本次编译中。
             }

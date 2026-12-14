@@ -88,6 +88,43 @@ public final class TransactionCheck {
         var push = OpSyncJournal.push(user, id, false, List.of(change, other));
         check(push.equals(OpSyncJournal.push(user, id, false, List.of(other, change))));
         check(!push.equals(OpSyncJournal.push(user, id, true, List.of(change, other))));
+        var mirror = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "pull-check-");
+        write(mirror, A, old);
+        write(mirror, B, old);
+        Path baseline = mirror.resolve(".sync_state/local.json");
+        OpSyncFiles.write(baseline, old);
+        check(OpSyncState.workspace(mirror, "local").equals(mirror));
+        var alternate = OpSyncState.workspace(mirror, "0123456789abcdef");
+        check(!alternate.equals(mirror));
+        check(!Files.exists(OpSyncFiles.file(alternate, A)));
+        var mixed = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "mixed-check-");
+        OpSyncFiles.write(mixed.resolve(".sync_state/local.json"), old);
+        OpSyncFiles.write(mixed.resolve(".sync_state/0123456789abcdef.json"), old);
+        check(!OpSyncState.workspace(mixed, "local").equals(mixed));
+        check(!OpSyncState.workspace(mixed, "0123456789abcdef").equals(mixed));
+        var pull = new OpSyncPull(mirror);
+        pull.stage(A, false, OpSyncFiles.hash(old), next);
+        pull.stage(B, false, OpSyncFiles.hash(old), null);
+        pull.stage(C, false, "-", next);
+        pull.prepare("local", next);
+        write(mirror, A, next);
+        write(mirror, B, null);
+        write(mirror, C, index); // editor wrote a different value after the interruption
+        OpSyncFiles.write(baseline, next);
+        check(new OpSyncPull(mirror).recover());
+        check(!new OpSyncPull(mirror).recover());
+        check(Arrays.equals(Files.readAllBytes(baseline), old));
+        check(Arrays.equals(Files.readAllBytes(OpSyncFiles.file(mirror, A)), old));
+        check(Arrays.equals(Files.readAllBytes(OpSyncFiles.file(mirror, B)), old));
+        check(Arrays.equals(Files.readAllBytes(OpSyncFiles.file(mirror, C)), index));
+        var retry = new OpSyncPull(mirror);
+        retry.stage(A, false, OpSyncFiles.hash(old), next);
+        retry.stage(B, false, OpSyncFiles.hash(old), null);
+        retry.commit("local", next);
+        check(!Files.exists(OpSyncFiles.file(mirror, B)));
+        check(Arrays.equals(Files.readAllBytes(baseline), next));
+        check(Arrays.equals(Files.readAllBytes(OpSyncFiles.file(mirror, A)), next));
+        System.out.println("PASS interrupted mirror, external edits, baseline rollback and retry");
         System.out.println("PASS five interrupted JVMs, rollback, redo, duplicate lookup, transaction identity, external edits");
     }
 }

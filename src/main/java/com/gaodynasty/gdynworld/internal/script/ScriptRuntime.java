@@ -404,6 +404,7 @@ public final class ScriptRuntime {
             }
         }
         call(host, ScriptType.ATTACH, a -> attachHook(a, host));
+        if (owner instanceof GdynNpc npc) ModelSync.refresh(npc, host);
         return host;
     }
 
@@ -527,7 +528,6 @@ public final class ScriptRuntime {
             return false;
         }
         rebind(npc, host);
-        UpdateScheduler.register(host);
         long now = host.level.getGameTime();
         for (ScriptHost.SkillEntry entry : host.skills) {
             if (entry.from == a && entry.skill.spec().passive()) {
@@ -659,6 +659,7 @@ public final class ScriptRuntime {
             }
         }
         host.bindSites();
+        UpdateScheduler.register(host);
         setChains(npc, host);
     }
 
@@ -722,6 +723,7 @@ public final class ScriptRuntime {
             return;
         }
         host.alive = false;
+        if (host.owner instanceof LivingEntity e) ModelSync.refresh(e, null);
         indexSkills(host, false);
         UpdateScheduler.unregister(host);
         Set<ScriptHost> tickers = TICKERS.get(host.level);
@@ -1540,10 +1542,17 @@ public final class ScriptRuntime {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void autonomous(LivingEntity e, com.gaodynasty.gdynworld.internal.exec.Behavior task, int priority) {
-        var ex = com.gaodynasty.gdynworld.internal.exec.Execs.of(e);
-        if (ex != null) {
-            ex.submit(com.gaodynasty.gdynworld.internal.exec.Branch.of(e instanceof GdynNpc ? Node.of(task) : task)
-                    .origin(com.gaodynasty.gdynworld.api.script.Command.autonomy()).priority(priority));
+        var pending = task instanceof Committing<?> c ? c : null;
+        boolean submitted = false;
+        try {
+            var ex = com.gaodynasty.gdynworld.internal.exec.Execs.of(e);
+            if (ex == null) return;
+            var branch = com.gaodynasty.gdynworld.internal.exec.Branch.of(e instanceof GdynNpc ? Node.of(task) : task)
+                    .origin(com.gaodynasty.gdynworld.api.script.Command.autonomy()).priority(priority);
+            if (pending != null) branch.onEnd(pending::release);
+            submitted = ex.submit(branch);
+        } finally {
+            if (!submitted && pending != null) pending.release();
         }
     }
 
@@ -1878,6 +1887,7 @@ public final class ScriptRuntime {
 
     /** 回调表：NPC 合上规则、维度的钩子；别的实体只有自己挂的（没挂脚本的原版生物零开销）。 */
     private static void setChains(LivingEntity e, ScriptHost host) {
+        ModelSync.refresh(e, host);
         if (e instanceof GdynNpc npc) {
             npc.hookChains = Hooks.table(java.util.Arrays.asList(ruleHost, DIM_HOSTS.get(host.level), host));
         } else {

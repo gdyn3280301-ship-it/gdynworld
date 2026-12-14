@@ -33,6 +33,9 @@ public final class ServerAiConfig {
     double temperature = 0.3;
     int maxTokens = 4096;
     int maxRequestsPerMinute = 20;
+    int dailyRequests = 25;
+    int dailyPlayerTokens = 100000;
+    int dailyServerTokens = 1000000;
     private transient boolean unreadable;
 
     private ServerAiConfig() {}
@@ -63,6 +66,9 @@ public final class ServerAiConfig {
             c.temperature = Double.isFinite(c.temperature) ? Math.clamp(c.temperature,0,1.5) : 0.3;
             c.maxTokens = Math.clamp(c.maxTokens,512,16384);
             c.maxRequestsPerMinute = Math.clamp(c.maxRequestsPerMinute,1,120);
+            c.dailyRequests=Math.clamp(c.dailyRequests,1,10000);
+            c.dailyPlayerTokens=Math.clamp(c.dailyPlayerTokens,1000,100000000);
+            c.dailyServerTokens=Math.clamp(c.dailyServerTokens,1000,1000000000);
             c.resolvedBaseUrl();
             return c;
         } catch (IOException | RuntimeException ignored) {

@@ -2098,7 +2098,46 @@ ModelFx.remove(boss, h);
 ## 玩家脚本 `PlayerScript` 和玩家技能
 
 挂在玩家身上，和 NPC 脚本平级：`onAttach(ServerPlayer)`、`onDetach`、`@Update(ServerPlayer)`。挂载列表和参数存在玩家身上，死亡重生、换维度都会重新挂。
-OP 在控制模式里选中玩家按 **Q+J** 编辑。
+OP 可以用脚本法杖右键玩家，潜行右键编辑自己，也可以在控制模式选中玩家按 **Q+J**。添加后保存，只影响选中的玩家。
+
+### ScriptModel 通用模型（0.2.2）
+
+使用 **脚本法杖** 给一名玩家启用「紫晶冠饰与肩甲」，按 F5 查看。示例里的冠尖来自 `assets/gdynworld/lordera_models/crystal_crown.geo.json`，金环和肩甲由客户端回调绘制。两种方式可并用。
+
+**常驻外观**。把 Blockbench 导出的 Bedrock 模型和贴图分别放在 `gdynworld/assets/models/wings.geo.json` 与 `gdynworld/assets/models/wings.png`。资源和下方 Java 文件可一起从工作区推送，无须另写客户端脚本。
+
+```java
+import com.gaodynasty.gdynworld.api.script.*;
+import java.util.List;
+
+@Script(defaultOn = false)
+public class Wings extends PlayerScript {
+    static final ScriptModel WINGS = ScriptModel.define("demo:wings")
+        .geometry("server:models/wings")
+        .attach(ScriptModel.Bone.BODY)
+        .offset(0, 3, 2.5).rotate(0, 0, 0).scale(1);
+
+    @Override public List<ScriptModel> models() { return List.of(WINGS); }
+}
+```
+
+- `models()` 也可写在 NpcScript 和 LivingScript 上。挂载变化时发送模型快照，新进入跟踪范围时补发。存档保存脚本挂载，重建时重新读取声明。不要在这里写逐帧动画。
+- `define` 的 ID 必须有命名空间。默认几何路径与 ID 相同。资源包内 `demo:wings` 对应 `assets/demo/lordera_models/wings.geo.json`。默认贴图同名，可用 `.texture("server:models/blue")` 指定另一张 PNG。外置路径省略扩展名。资源未到时跳过该部件。
+- `HEAD / BODY / LEFT_ARM / RIGHT_ARM / LEFT_LEG / RIGHT_LEG` 对应骨骼枢轴。模型以 Blockbench 原点贴到枢轴，偏移单位为模型像素（16 像素一格），Y 正向朝下，Z 正向朝背后。旋转为角度。所有变换方法返回新定义，复用原定义不会串值。
+- 支持标准玩家、常规人形 NPC 和使用 HumanoidModel 的生物渲染层。自定义整身替换渲染器、第一人称手臂、非人形骨骼需要单独适配。每个实体快照最多 32 个几何模型。同 ID 只画一个，挂载列表中后声明者优先。
+
+**临时外观**。服务端技能、物品等可以调用 `Models.attach(entity, WINGS)`。同 ID 临时定义覆盖常驻定义，结束时用 `Models.remove(entity, WINGS)` 恢复。临时模型不存档，脚本作者负责在结束、取消和卸载时成对清理。需要两份同时显示就使用不同 ID。
+
+**自绘与骨骼**。客户端在已有模型坐标系内调用 `ClientModels.draw(def, pose, buffers, light)`，自行选择挂点。玩家和人形 NPC 可用 `ClientBones.of(entity, "right_hand")` 获取最近帧世界坐标。首次查询或没有渲染时可能返回 null。OP 可用 `/lordera scripts delivery` 检查在线客户端脚本回执，`/lordera scripts resend <玩家>` 定向重发客户端脚本。这两个命令不验证模型贴图下载状态。
+
+### 给玩家挂身体模型（客户端自绘）
+
+运行示例见核心内置的 `lordera_scripts/CrystalRegalia.java`（紫晶冠饰与肩甲）。切第三人称观察。它不占装备栏，显式声明 `@Script(defaultOn = false)`，每位玩家单独启用。
+
+1. 服务端 `PlayerScript` 重写 `public String bodyModel() { return "demo:outfit"; }`，返回固定的带命名空间 ID。不同 ID 可叠加，同一 ID 只画一次。
+2. 客户端 `ClientScript.init()` 里调用 `ClientPlayerModels.register("demo:outfit", frame -> { ... });`。外置脚本将两端分放在 `server_scripts` 和 `client_scripts`，观看者也需要加载对应的客户端脚本和资源。
+3. 在回调中用 `frame.part(frame.model().leftArm, () -> { ... });` 取得当前手臂的局部坐标，内部通过 `frame.pose()`、`frame.buffers()`、`frame.light()` 绘制模型。也可选 `head`、`body`、`rightArm`、`leftLeg`、`rightLeg`。模型像素用 1/16 格，Y 轴向下。一个回调可画多个部位，不要改动共享的原版骨骼。
+4. 这是第三人称玩家附加层，保留原皮肤和装备。隐身和旁观时不画。重新加载客户端脚本时旧注册自动清空。
 
 玩家脚本里的 `@Effect` 就是这个玩家自己的技能。目标是准星指着的（64 格内的实体，或者方块）：`target = UNIT` 要指着单位，`POINT` 是指着的点，`NONE` 不用指。执行者 `t.actor(ServerPlayer.class)`。
 

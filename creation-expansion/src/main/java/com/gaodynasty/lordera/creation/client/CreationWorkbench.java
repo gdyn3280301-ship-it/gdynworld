@@ -18,7 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-final class CreationWorkbench extends Editor {
+public final class CreationWorkbench extends Editor {
     private static final String PREFIX = "gui.lordera_creation.workbench.";
     private static final ResourceLocation WINDOW_ID =
             ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "workbench");
@@ -72,11 +72,20 @@ final class CreationWorkbench extends Editor {
                 showPreviewProperties();
             }
         });
-        preview.addChildren(sample, reset);
+        var assistant = new Button().setText(com.gaodynasty.lordera.creation.ai.ClientAgent.label("title"))
+                .setOnClick(e -> openAgent());
+        assistant.layout(l -> l.width(110).height(20));
+        preview.addChildren(assistant, sample, reset);
         placeView(preview, () -> centerWindow.getLeftTop());
         placeView(treeView, () -> centerWindow.getLeftTop());
 
         reset();
+    }
+
+    public static void openAgent() {
+        if (net.minecraft.client.Minecraft.getInstance().player == null) return;
+        com.gaodynasty.lordera.creation.ai.ClientAgent.select();
+        AgentView.open();
     }
 
     static void open(@Nullable GdynNpc npc) {

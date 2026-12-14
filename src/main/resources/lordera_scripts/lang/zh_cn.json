@@ -28,6 +28,7 @@
   "param.BasicDispatch.heartbeat": "全部重算间隔（刻）",
   "script.BasicHud": "表现与头顶 HUD",
   "script.BasicTelegraph": "技能预告画法",
+  "script.CrystalRegalia": "紫晶冠饰与肩甲",
   "script.PlayerHud": "玩家技能栏与技能界面",
   "script.BasicLifesteal": "吸血",
   "param.BasicLifesteal.ratio": "吸血比例（按实际扣血）"

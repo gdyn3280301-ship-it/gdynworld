@@ -25,6 +25,10 @@ public final class ScriptCommands {
                             ScriptRuntime.reload(ctx.getSource().getServer());
                             return ScriptRuntime.types().size();
                         }))
+                        .then(Commands.literal("delivery").executes(ctx -> ClientScriptSync.delivery(ctx.getSource())))
+                        .then(Commands.literal("resend").then(Commands.argument("player", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(ctx -> ClientScriptSync.resend(ctx.getSource(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(ctx, "player")))))
                         .then(Commands.literal("list").executes(ctx -> list(ctx.getSource())))));
     }
 

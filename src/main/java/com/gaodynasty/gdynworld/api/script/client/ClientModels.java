@@ -40,6 +40,29 @@ public final class ClientModels {
 
     private ClientModels() {}
 
+    /** 在调用方当前模型坐标系绘制几何体。资源下载期间返回 false。 */
+    public static boolean draw(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
+                               MultiBufferSource buffers, int light) {
+        var geo = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.model(def.geometry());
+        if (geo == null) return false;
+        String texture = def.texture().isEmpty() ? geo.texture() : def.texture();
+        if (texture == null) return false;
+        var tex = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(texture);
+        if (tex == null) return false;
+        pose.pushPose();
+        try {
+            var p = def.offset();
+            var r = def.rotation();
+            pose.translate(p.x / 16, p.y / 16, p.z / 16);
+            pose.mulPose(new org.joml.Quaternionf().rotationZYX((float)Math.toRadians(r.z),
+                    (float)Math.toRadians(r.y), (float)Math.toRadians(r.x)));
+            float scale = (float)def.scale();
+            pose.scale(scale, scale, scale);
+            geo.renderAtOrigin(pose, buffers, light, tex);
+            return true;
+        } finally { pose.popPose(); }
+    }
+
     /** 登记一个模型 ID 的画法（同 ID 覆盖，客户端脚本重载时重新登记）。 */
     public static void register(String id, Adapter adapter) {
         ADAPTERS.put(id, adapter);

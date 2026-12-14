@@ -1403,3 +1403,13 @@ Codex 给粘液球工坊增加一个烘焙工位。工坊有住户才烘焙，�
 **Codex · 客户端脚本分发第一阶段**  详见 [发布与恢复设计及分阶段验收](docs/client-script-delivery.md)。协议 3 需要两端同步更新本体和创造附属。可信联机的外置 Java 脚本以远端完整清单为准，覆盖上一条记录的同路径叠加策略。SHA-256 内容版本、已确认基线差量下发、过期回执过滤、超时有限重试、候选库隔离和 OP 历史摘要已接入。根工程 compileJava、compileGameScriptsJava、clientSyncCheck、jar 和附属 compileJava、processResources、jar 通过。服务器分发目录 12 份外置客户端源码离线验证 78b590af7b，重复检查重编 0 份。尚未实测双客户端断网和初始化恢复。下一阶段优先持久化提交 ID、断线结果查询、写入日志、崩溃恢复和历史落盘后再对外发布。
 
 **Codex · OP 事务与创造栏过滤**  创造同步协议 4，核心分发协议 3，双方都要更新。增加 sync result、按玩家与 UUID 持久化结果、修改前副本和 pending.json，索引提交后分发，附属构造期先恢复。核心 compileGameScriptsJava、clientSyncCheck 与附属 syncTransactionCheck、两端 jar 通过。五个独立 JVM 中断测试通过，真实断电、丢回执重连和磁盘写满仍需实机验证。见 [发布恢复文档](docs/client-script-delivery.md)。CreativeSlotFilter 对原版创造栏及搜索页过滤空药水、药箭和空附魔书，保留已绑定条目。待验证进服、热重载、切服和搜索刷新。
+
+**Codex · 0.2.1 玩家附加模型（用户授权核心）**  PlayerScript.bodyModel 与 ClientPlayerModels.register 配合原版玩家层，按挂载和跟踪变化同步模型 ID。纯模型脚本也能进编辑器。脚本法杖右键玩家、潜行右键自己，仍需二级 OP。内置 CrystalRegalia 默认关闭。核心、脚本和创造附属构建通过，待双端验证两种皮肤、单人开关、远离再靠近、重生、脚本重载、非 OP 拒绝。未部署。
+
+**Codex · 0.2.2（用户授权）**  ScriptModel、LivingScript.models、Models.attach/remove 和 ClientModels.draw 支持外置几何体与人形挂点，玩家可查询 ClientBones。紫晶冠饰演示声明和回调组合。自主技能分支绑定 onEnd，在拒绝和无执行器时释放在途计数。创造同步增加分服工作区、拉取撤销日志、force 清单复核、超时提示和完整 status。核心增加 OP scripts delivery/resend。两端 jar、compileGameScriptsJava、clientSyncCheck、syncTransactionCheck 通过。待双人实测法杖、晚加入与重生、CPU/GPU 负载、被动技能打断、并发发布、磁盘写满与断网重连。未替换运行目录模组。
+
+**Codex · 0.2.3 调度热修**  两次服务端崩溃均指向 UpdateScheduler.tick 原第 83 行。ScriptHost.index 缓存定时挂载快照，回调前按实例身份检查，分区负责人失效则跳过，重绑同步注册状态。核心 jar、compileGameScriptsJava、clientSyncCheck（含 @Update 自卸载、重开及排序）通过。附属 JAR 与 0.2.2 仅清单不同，附属测试进程因自动审批中断。尚未实机重现，未部署。游戏内助手设计见 docs/mc-agent.md。
+
+**2026-12-14 · Codex · 创作台** 用户授权核心新增 ScriptValidation，ECJ 在内存返回路径、行列及诊断，不定义或执行生成类。创造附属新增 /lordera_creation ai、共享额度与可选本地通道、沙盒草稿与试编、预览确认及撤销、独立投稿审核队列、AgentRegistry。详见 creation-expansion/README.md。Java 21 直接编译和 checks 模拟流程通过。Gradle 用户缓存锁无写权限。待实机核验独立服网络握手、共享 SSE 与中止、多人额度、切服隔离、LDLib2 布局与输入、截图拖图、非 OP 投稿及 OP 审阅确认推送。未打包、未替换、未推送。
+
+**Codex · 创作台附件** 新增胶囊标签、剪贴板图片与文件、F2 目录与最新 PNG、DynamicTexture 灯箱、系统打开。图片发送仅走个人视觉模型，聊天存档不写入附件。Java 21 直接编译及 6 组检查通过。待实机验证 Windows 剪贴板、LDLib2 胶囊与灯箱、系统关联打开及视觉模型。

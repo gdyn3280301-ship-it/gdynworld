@@ -14,7 +14,7 @@ import java.util.List;
  * 保存一个 NPC 或一座建筑的脚本实例和技能。每个回调只索引重写了该方法的挂载实例，空数组无需遍历。
  */
 final class ScriptHost {
-    static final int HOOKS = 18;
+    static final int HOOKS = 19;
     private static final Attached[] NONE = new Attached[0];
 
     /** 一份挂载：类型、这一代的脚本对象、存档里的挂载实例（ID、参数、状态）。 */
@@ -131,7 +131,21 @@ final class ScriptHost {
 
     private boolean hasParams;
 
+    // 回调可以同步挂载、卸载或重排脚本。只在重建索引时替换数组，已开始的遍历持有旧数组。
+    private Attached[] updates = NONE;
+
+    Attached[] updates() { return updates; }
+
+    boolean activeUpdate(Attached[] snapshot, Attached entry) {
+        if (!alive || !entry.rec().on) return false;
+        if (snapshot == updates) return true;
+        // 同一条存档记录被关掉再开启时，旧实例不能继续执行。
+        for (Attached current : updates) if (current == entry) return true;
+        return false;
+    }
+
     void index() {
+        updates = attached.stream().filter(a -> !a.type().updates.isEmpty()).toArray(Attached[]::new);
         hasParams = attached.stream().anyMatch(a -> !a.type().params.isEmpty());
         for (int i = 0; i < HOOKS; i++) {
             int bit = 1 << i;

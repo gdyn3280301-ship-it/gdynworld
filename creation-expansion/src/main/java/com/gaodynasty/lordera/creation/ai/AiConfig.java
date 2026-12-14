@@ -36,9 +36,12 @@ public final class AiConfig {
     int timeoutSeconds = 60;
     double temperature = 0.3;
     int maxTokens = 4096;
+    static final int MAX_AGENT_STEPS = 128;
+    int maxAgentSteps = 32;
     int maxFixRetries = 2;
     boolean previewBeforeApply = true;
     boolean includeApiContext = true;
+    boolean localAgent;
 
     private AiConfig() {}
 
@@ -74,6 +77,7 @@ public final class AiConfig {
         timeoutSeconds = Math.clamp(timeoutSeconds, 10, 180);
         temperature = Double.isFinite(temperature) ? Math.clamp(temperature, 0.0, 1.5) : 0.3;
         maxTokens = Math.clamp(maxTokens, 512, 16384);
+        maxAgentSteps = Math.clamp(maxAgentSteps, 1, MAX_AGENT_STEPS);
         maxFixRetries = Math.clamp(maxFixRetries, 0, 5);
     }
 

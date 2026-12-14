@@ -222,6 +222,12 @@ public final class GeoModel {
     }
 
     /** 当物品画（姿势栈在 0～1 的方块格子里，模型脚下在格子底部中心）。 */
+    public void renderAtOrigin(PoseStack pose, MultiBufferSource buffers, int light, ResourceLocation texture) {
+        root.getAllParts().forEach(ModelPart::resetPose);
+        pose.translate(0, -1.5F, 0);
+        root.render(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(texture)), light, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+    }
+
     public void renderItem(PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer vc, int light, int overlay, int color) {
         root.getAllParts().forEach(ModelPart::resetPose);
         pose.pushPose();

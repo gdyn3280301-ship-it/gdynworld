@@ -1,7 +1,7 @@
 package com.gaodynasty.gdynworld.api.script.client;
 
-import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import net.minecraft.client.Minecraft;
+
+
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.world.entity.Entity;
@@ -14,7 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 人形 NPC 模型上的点在这一帧的世界坐标（动画、挥手都算进去），刀光贴着武器尖端、特效挂在手上用。
+ * 玩家和人形 NPC 模型上的点在这一帧的世界坐标（动画、挥手都算进去），刀光贴着武器尖端、特效挂在手上用。
  * 只有画出来的 NPC 才有；第一次问某个 NPC 后的一秒内每帧都记（没人问的不算），所以第一次可能拿到 null。
  * 骨骼：{@code head}（头顶）、{@code eyes}、{@code body}（胸口）、{@code right_hand} / {@code left_hand}（握持点）、
  * {@code right_tip} / {@code left_tip}（手持物品前端，约一把剑长）、{@code right_foot} / {@code left_foot}。
@@ -44,12 +44,12 @@ public final class ClientBones {
         return f.points.get(bone);
     }
 
-    private static long frame() {
-        return Minecraft.getInstance().getFrameTimeNs();
-    }
+    private static long currentFrame;
+    public static void nextFrame() { currentFrame++; }
+    private static long frame() { return currentFrame; }
 
     /** 引擎用：这个 NPC 这一帧要不要记。 */
-    public static boolean wanted(GdynNpc npc) {
+    public static boolean wanted(Entity npc) {
         Long at = WANTED.get(npc.getId());
         if (at == null) {
             return false;
@@ -65,7 +65,7 @@ public final class ClientBones {
     /**
      * 引擎用（人形渲染器最后一层调）：{@code base} 是实体渲染开始时的姿势矩阵（原点 = 实体脚下），{@code model} 是模型空间的矩阵。
      */
-    public static void capture(GdynNpc npc, Matrix4f base, Matrix4f model, HumanoidModel<?> m, Vec3 feet) {
+    public static void capture(Entity npc, Matrix4f base, Matrix4f model, HumanoidModel<?> m, Vec3 feet) {
         Matrix4f toLocal = new Matrix4f(base).invert();
         Map<String, Vec3> out = new HashMap<>(12);
         out.put("head", point(toLocal, model, m.head, 0, -8.5F, 0, feet));

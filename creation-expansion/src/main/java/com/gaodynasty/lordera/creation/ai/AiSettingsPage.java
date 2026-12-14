@@ -35,6 +35,12 @@ public final class AiSettingsPage {
 
     static void build(ClientSettings.Page page, AiConfig c) {
         page.section(text("section.connection"));
+        page.toggle("localAgent",text("local_agent"),text("local_agent.hint"),
+                () -> c.localAgent, value -> { c.localAgent=value; c.save(); });
+        if (Minecraft.getInstance().player != null) {
+            page.action("open_agent", ClientAgent.label("title"), text("open_agent.hint"), text("open_agent"),
+                    () -> Minecraft.getInstance().tell(com.gaodynasty.lordera.creation.client.CreationWorkbench::openAgent));
+        }
         page.cycle("provider", text("provider"), text("provider.hint"),
                 () -> Component.translatable(c.provider.languageKey()), () -> {
                     var providers = AiProvider.values();
@@ -55,6 +61,8 @@ public final class AiSettingsPage {
                 () -> c.temperature, value -> { c.temperature = value; c.save(); });
         page.number("maxTokens", text("max_tokens"), text("max_tokens.hint"), 512, 16384, 256,
                 () -> c.maxTokens, value -> { c.maxTokens = (int) value; c.save(); });
+        page.number("maxAgentSteps", text("steps"), text("steps.hint"), 1, AiConfig.MAX_AGENT_STEPS, 1,
+                () -> c.maxAgentSteps, value -> { c.maxAgentSteps = (int) value; c.save(); });
         page.number("maxFixRetries", text("retries"), text("retries.hint"), 0, 5, 1,
                 () -> c.maxFixRetries, value -> { c.maxFixRetries = (int) value; c.save(); });
 
