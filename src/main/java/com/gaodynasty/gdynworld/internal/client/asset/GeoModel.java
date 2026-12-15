@@ -225,7 +225,10 @@ public final class GeoModel {
     public void renderAtOrigin(PoseStack pose, MultiBufferSource buffers, int light, ResourceLocation texture) {
         root.getAllParts().forEach(ModelPart::resetPose);
         pose.translate(0, -1.5F, 0);
-        root.render(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(texture)), light, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+        if(buffers instanceof SecondaryBuffers view) {
+            root.render(pose,view.vertices(),light,net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
+            view.commit(texture);
+        } else root.render(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(texture)), light, net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
     }
 
     public void renderItem(PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer vc, int light, int overlay, int color) {

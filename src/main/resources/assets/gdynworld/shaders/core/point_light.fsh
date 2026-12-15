@@ -1,6 +1,8 @@
 #version 150
 #moj_import <gdynworld:effect_depth.glsl>
 #moj_import <gdynworld:effect_blocks.glsl>
+#moj_import <gdynworld:model_light.glsl>
+#moj_import <gdynworld:effect_material.glsl>
 uniform vec4 Params;
 in vec4 vertexColor;
 out vec4 fragColor;
@@ -36,8 +38,13 @@ void main() {
     float falloff=1.0-d2/max(0.0001,EffectRadius*EffectRadius);
     if(z>=1.0 || falloff<=0.0) discard;
     float diffuse=max(0.0,dot(n,delta)*inversesqrt(max(1e-24,dot(n,n)*d2)));
-    if(diffuse<=0.0) discard;
-    if(Params.y>0.0 && shadowed(-delta)) diffuse*=1.0-min(Params.y,1.0);
     float power=Params.x>0.0?min(Params.x,4.0):0.65;
-    fragColor=vec4(vertexColor.rgb*power,vertexColor.a*diffuse*falloff*falloff*lifetime());
+    vec3 response=vec3(diffuse);
+    ivec2 pixel=ivec2(gl_FragCoord.xy);
+    if(materialVisible(pixel,z))
+        response=localResponse(texelFetch(MaterialSampler,pixel,0),-p,delta);
+    if(max(response.r,max(response.g,response.b))<=0.0) discard;
+    if(Params.y>0.0 && shadowed(-delta)) response*=1.0-min(Params.y,1.0);
+    float weight=max(1e-8,min(1.0,max(response.r,max(response.g,response.b))));
+    fragColor=vec4(vertexColor.rgb*power*(response/weight),vertexColor.a*weight*falloff*falloff*lifetime());
 }

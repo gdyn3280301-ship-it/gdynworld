@@ -20,3 +20,9 @@
 - [脚本完整手册](../run/gdynworld/server_scripts/README.md) 含其他 API 的短例子。可搜“局部体积雾”“世界调色”“实例化粒子”或“模型泛光”。
 
 开发实例和独立服各自使用自己的 gdynworld 目录。以上部分运行目录仅在本机存在。
+
+- [地面与金属反射](ground-reflections/README.md) 提供可热重载的着色器和跨脚本参数 API，默认关闭。
+
+- [定向体积光与吸光](volume-light/README.md) 支持任意方向、变宽或收束、独立流速和正反散射。安装后按脚本调用绘制。
+
+- [材质筛选与多层后处理](surface-passes/README.md) 按可见 GLB 材质、颜色与法线选择像素，自定义效果顺序。

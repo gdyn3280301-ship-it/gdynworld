@@ -22,7 +22,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
     private static final ModConfigSpec.BooleanValue SELECT_MOBS;
     private static final ModConfigSpec.BooleanValue CUSTOM_RENDERING;
-    private static final ModConfigSpec.BooleanValue MODEL_BLOOM;
+    private static final ModConfigSpec.BooleanValue MODEL_BLOOM, MODEL_LIGHTS;
     private static final ModConfigSpec.BooleanValue CONTACT_AO, REFLECTIONS, WORLD_HDR, AUTO_EXPOSURE, SUN_SHADOWS;
     private static final ModConfigSpec.IntValue LOD_MEDIUM;
     private static final ModConfigSpec.IntValue LOD_FAR;
@@ -40,6 +40,7 @@ public final class GdynClientConfig {
         CUSTOM_RENDERING = b.comment("Batch NPC draws and draw model effects with Lord Era's own shaders (turned off automatically while a shader pack is in use)")
                 .define("customRendering", true);
         MODEL_BLOOM = b.define("modelBloom", true);
+        MODEL_LIGHTS = b.define("modelLights", true);
         CONTACT_AO = b.define("contactAO", false);
         REFLECTIONS = b.define("screenReflections", false);
         WORLD_HDR = b.define("worldHdr",false);
@@ -98,6 +99,7 @@ public final class GdynClientConfig {
     public static boolean contactAO() { return get(CONTACT_AO,false); }
     public static void setContactAO(boolean value) { set(CONTACT_AO,value); }
 
+    public static boolean modelLights() { return get(MODEL_LIGHTS,true); }
     public static boolean modelBloom() { return get(MODEL_BLOOM,true); }
     public static void setModelBloom(boolean value) { set(MODEL_BLOOM,value); }
 

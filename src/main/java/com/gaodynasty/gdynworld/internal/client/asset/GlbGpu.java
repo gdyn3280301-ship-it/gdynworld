@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import com.gaodynasty.gdynworld.internal.client.RenderMode;
 import com.gaodynasty.gdynworld.internal.client.fx.ShaderFx;
+import com.gaodynasty.gdynworld.internal.client.fx.PbrBuffer;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -176,6 +177,10 @@ final class GlbGpu implements AutoCloseable {
                     shader.apply();
                     glBindVertexArray(meshes.get(part).vao);
                     drawMesh(part);
+                    if(surface!=null && PbrBuffer.startPart(shader.getId())) {
+                        try { drawMesh(part); }
+                        finally { PbrBuffer.endPart(); }
+                    }
                     if(glow!=0) GlbBloom.capture(shader.getId(),part);
                 } finally {
                     shader.clear();

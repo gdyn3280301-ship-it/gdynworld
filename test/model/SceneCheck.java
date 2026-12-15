@@ -5,7 +5,12 @@ import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL32C.*;
 
 public final class SceneCheck {
+    public static void useShaderFiles() {
+        PassState.resources=path->Files.readString(Path.of("src/main/resources/assets/gdynworld/shaders/pass",path));
+    }
+
     public static void main(String[] args) throws Exception {
+        useShaderFiles();
         if(!glfwInit()) throw new AssertionError();
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3);
@@ -17,16 +22,107 @@ public final class SceneCheck {
         System.out.println(glGetString(GL_RENDERER));
         for(int format:new int[]{GL_DEPTH_COMPONENT24,GL_DEPTH32F_STENCIL8,GL_DEPTH24_STENCIL8})
             check(format);
-        for(String name:new String[]{"point_light","projected_decal","soft_particle","color_grade","depth_focus","surface_post","volume_mist","energy_field"}) link(name);
+        for(String name:new String[]{"point_light","projected_decal","soft_particle","color_grade","depth_focus","surface_post","reflections","volume_mist","energy_field","volume_light","surface_mix","surface_copy","surface_blend"}) link(name);
         reuse();
         exposure();
-        int terrain=PassState.program(TerrainViews.VERTEX,TerrainViews.FRAGMENT);
+        int terrain=PassState.program("terrain_view","terrain_view");
+        var original=PassState.resources;
+        PassState.resources=path->path.endsWith(".fsh")?"#version 150\\ninvalid":original.read(path);
+        int fallback=PassState.program("terrain_view","terrain_view");
+        assert glGetProgrami(fallback,GL_LINK_STATUS)==GL_TRUE;
+        glDeleteProgram(fallback);
+        PassState.resources=path->path.endsWith(".fsh")?"#version 150\nuniform float marker; out vec4 result; void main(){result=vec4(marker);}":original.read(path);
+        int updated=PassState.program("terrain_view","terrain_view");
+        assert glGetUniformLocation(updated,"marker")>=0;
+        glDeleteProgram(updated);
+        PassState.resources=original;
+        PassState.forgetSources();
+        System.out.println("PASS shader override, broken source rollback and recovery");
         assert glGetAttribLocation(terrain,"Position")==0 && glGetAttribLocation(terrain,"UV0")==2;
         camera(terrain);
+        overlay(terrain,false);
+        overlay(terrain,true);
         glDeleteProgram(terrain);
         link("world_view");
         glfwDestroyWindow(win);
         glfwTerminate();
+    }
+
+    private static void overlay(int program,boolean sun) {
+        var terrain=new TerrainViews.Target();
+        try(var state=new PassState(); var mesh=new ViewMesh()) {
+            int tex=PassState.texture(GL_RGBA8,1,1);
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_FLOAT,new float[]{1,1,1,1});
+            terrain.bind(32,sun);
+            glClearBufferfv(GL_DEPTH,0,new float[]{.6f});
+            int read=glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+            for(int frame=0;frame<3;frame++) {
+                mesh.reset();
+                float x=frame==1?.6f:0, z=frame==2?.8f:-.4f;
+                mesh.addVertex(x-.25f,-.25f,z);
+                mesh.addVertex(x+.25f,-.25f,z);
+                mesh.addVertex(x+.25f,.25f,z);
+                mesh.addVertex(x-.25f,.25f,z);
+                mesh.commit(tex);
+                assert mesh.fits(65532,255) && !mesh.fits(65533,1) && !mesh.fits(4,256);
+                mesh.addVertex(0,0,0);
+                mesh.rollback();
+                int array=glGetInteger(GL_ARRAY_BUFFER_BINDING);
+                var dynamic=TerrainViews.overlay(terrain,new org.joml.Matrix4f(),sun,mesh,program,false);
+                assert glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING)==terrain.id;
+                assert glGetInteger(GL_READ_FRAMEBUFFER_BINDING)==read;
+                assert glGetInteger(GL_ARRAY_BUFFER_BINDING)==array;
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,dynamic.id);
+                float[] depth=new float[1];
+                glReadPixels(16,16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+                assert Math.abs(depth[0]-(frame==0?.3f:.6f))<.001f:depth[0];
+                if(!sun) {
+                    int[] px=new int[1];
+                    glReadPixels(16,16,1,1,GL_RGBA,GL_UNSIGNED_BYTE,px);
+                    assert frame==0?(px[0]&255)==255:(px[0]&255)<130;
+                }
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+            }
+            if(!sun) {
+                mesh.reset();
+                // Submit near glass before far glass and opaque geometry to check ordering.
+                layer(mesh,tex,-.8f,0x80ff0000,true,1,0);
+                layer(mesh,tex,-.6f,0x8000ff00,true,4,0);
+                layer(mesh,tex,-.4f,0xff000000,false,9,0xff0000ff);
+                layer(mesh,tex,.8f,0xffffffff,true,16,0);
+                var target=TerrainViews.overlay(terrain,new org.joml.Matrix4f(),false,mesh,program,false);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,target.id);
+                float[] rgba=new float[4], depth=new float[1];
+                glReadPixels(16,16,1,1,GL_RGBA,GL_FLOAT,rgba);
+                glReadPixels(16,16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+                assert Math.abs(depth[0]-.3)<.001;
+                assert Math.abs(rgba[0]-.5)<.01 && Math.abs(rgba[1]-.25)<.01 && Math.abs(rgba[2]-.25)<.01:
+                        java.util.Arrays.toString(rgba);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+                for(boolean blocked:new boolean[]{false,true}) {
+                    mesh.reset();
+                    layer(mesh,tex,-.4f,0xff000000,false,9,0xffff0000);
+                    if(blocked) layer(mesh,tex,-.6f,0xff000000,false,4,0);
+                    var lit=TerrainViews.overlay(terrain,new org.joml.Matrix4f(),false,mesh,program,true);
+                    assert lit.bloom.bytes()>0;
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER,lit.id);
+                    glReadPixels(23,16,1,1,GL_RGBA,GL_FLOAT,rgba);
+                    assert blocked?rgba[0]<.45:rgba[0]>.47:rgba[0];
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+                }
+                System.out.println("PASS secondary bloom halo and occluded emitter");
+                System.out.println("PASS secondary glow mask, sorted alpha, occlusion and depth preservation");
+            }
+            glDeleteTextures(tex);
+            terrain.close();
+        }
+        assert glGetError()==0;
+        System.out.println("PASS dynamic "+(sun?"shadow":"view")+" motion, occlusion and GL isolation");
+    }
+
+    private static void layer(ViewMesh mesh,int tex,float z,int color,boolean blend,double distance,int glow) {
+        for(int i=0;i<4;i++) mesh.addVertex(i==1||i==2?.4f:-.4f,i<2?-.4f:.4f,z).setColor(color);
+        mesh.commit(tex,blend,distance,tex,glow);
     }
 
     private static void reuse() {
@@ -220,14 +316,29 @@ public final class SceneCheck {
 
     static void link(String name) throws Exception {
         var root=Path.of("src/main/resources/assets/gdynworld/shaders/core");
-        var json=com.google.gson.JsonParser.parseString(Files.readString(root.resolve(name+".json"))).getAsJsonObject();
+        var external=java.nio.file.Path.of("examples/ground-reflections/shaders");
+        var descriptor=switch(name) {
+            case "reflections" -> external;
+            case "surface_mix","surface_copy","surface_blend" -> java.nio.file.Path.of("examples/surface-passes/shaders");
+            case "volume_light" -> java.nio.file.Path.of("examples/volume-light/shaders");
+            default -> root;
+        };
+        var json=com.google.gson.JsonParser.parseString(Files.readString(descriptor.resolve(name+".json"))).getAsJsonObject();
         int program=glCreateProgram();
         for(String stage:new String[]{"vertex","fragment"}) {
             boolean vertex=stage.equals("vertex");
             String file=json.get(stage).getAsString().split(":")[1]+(vertex?".vsh":".fsh");
             int shader=glCreateShader(vertex?GL_VERTEX_SHADER:GL_FRAGMENT_SHADER);
-            glShaderSource(shader,Files.readString(root.resolve(file)).replace("#moj_import <gdynworld:effect_blocks.glsl>",Files.readString(root.resolve("../include/effect_blocks.glsl"))).replace("#moj_import <gdynworld:effect_depth.glsl>",
+            var source=json.get(stage).getAsString().startsWith("server:")?descriptor:root;
+            glShaderSource(shader,Files.readString(source.resolve(file)).replace("#moj_import <gdynworld:effect_blocks.glsl>",Files.readString(root.resolve("../include/effect_blocks.glsl"))).replace("#moj_import <gdynworld:effect_depth.glsl>",
                     Files.readString(root.resolve("../include/effect_depth.glsl")))
+                    .replace("#moj_import <gdynworld:surface_sun.glsl>",Files.readString(root.resolve("../include/surface_sun.glsl")))
+                    .replace("#moj_import <gdynworld:surface_contact.glsl>",Files.readString(root.resolve("../include/surface_contact.glsl")))
+                    .replace("#moj_import \"world_cells.glsl\"",Files.readString(external.resolve("world_cells.glsl")))
+                    .replace("#moj_import \"surface_filter.glsl\"",Files.readString(java.nio.file.Path.of("examples/surface-passes/shaders/surface_filter.glsl")))
+                    .replace("#moj_import <gdynworld:effect_material.glsl>",Files.readString(root.resolve("../include/effect_material.glsl")))
+                    .replace("#moj_import <gdynworld:model_light.glsl>",Files.readString(root.resolve("../include/model_light.glsl")))
+                    .replace("#moj_import <gdynworld:effect_volume.glsl>",Files.readString(root.resolve("../include/effect_volume.glsl")))
                     .replace("#moj_import <gdynworld:effect_medium.glsl>",Files.readString(root.resolve("../include/effect_medium.glsl"))));
             glCompileShader(shader);
             if(glGetShaderi(shader,GL_COMPILE_STATUS)==0) throw new AssertionError(glGetShaderInfoLog(shader));
@@ -280,10 +391,16 @@ public final class SceneCheck {
             glUniform1i(glGetUniformLocation(program,"SurfaceFlags"),1);
             contact(program);
             sunlight(program);
+        } else if(name.equals("reflections")) {
+            glDisable(GL_BLEND);
+            glUniform1i(glGetUniformLocation(program,"SceneSampler"),1);
             reflections(program);
         }
         else if(name.equals("color_grade") || name.equals("depth_focus")) post(program,name);
         else if(name.equals("volume_mist") || name.equals("energy_field")) medium(program,name);
+        else if(name.equals("volume_light")) directedLight(program);
+        else if(name.equals("surface_mix")) surfaceMix(program);
+        else if(name.equals("surface_copy") || name.equals("surface_blend")) targetPixels(program,name.equals("surface_blend"));
         else world(program,name);
         assert glGetError()==0;
         glDisable(GL_BLEND);
@@ -309,6 +426,7 @@ public final class SceneCheck {
             int red=pixel[0]&255;
             assert visible?red>10:red==0:name+" "+visible+" red "+red;
             if(visible && name.equals("point_light")) {
+                localMaterials(program);
                 glUniform3f(glGetUniformLocation(program,"GridCenter"),4.5f,3.5f,4.1f);
                 glUniform4f(glGetUniformLocation(program,"Params"),1,1,0,0);
                 float[] grid=new float[16];
@@ -327,6 +445,49 @@ public final class SceneCheck {
                 glUniform4f(glGetUniformLocation(program,"Params"),1,0,0,0);
             }
         }
+    }
+
+    private static void localMaterials(int p) {
+        int old=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        glUniform3f(glGetUniformLocation(p,"Center"),.03f,.03f,.2f);
+        glUniform4f(glGetUniformLocation(p,"Params"),.5f,0,0,0);
+        // Give the reconstructed view vector a positive Z component at depth 0.5.
+        glUniformMatrix4fv(glGetUniformLocation(p,"InvViewMat"),false,
+                new org.joml.Matrix4f().translation(0,0,-.45f).get(new float[16]));
+        int plain=centerRed();
+        PbrBuffer.begin(true,System.nanoTime());
+        PbrBuffer.prepare(32,32);
+        int target=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        glClearBufferfv(GL_DEPTH,0,new float[]{.5f});
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,PbrBuffer.materialTexture());
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D,PbrBuffer.depthTexture());
+        glUniform1i(glGetUniformLocation(p,"MaterialSampler"),2);
+        glUniform1i(glGetUniformLocation(p,"MaterialDepth"),3);
+        glUniform1i(glGetUniformLocation(p,"UseMaterial"),1);
+        int[] result=new int[4];
+        for(int i=0;i<4;i++) {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);
+            float mr=(i==0?255:i==1?65535:255*256+90)/65535f;
+            glClearBufferfv(GL_COLOR,0,new float[]{.5f,.5f,mr,(19*2048+38*32+19)/65535f});
+            if(i==3) glClearBufferfv(GL_DEPTH,0,new float[]{.7f});
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,old);
+            result[i]=centerRed();
+        }
+        System.out.println("local matte/metal/polished/occluded "+java.util.Arrays.toString(result)+" plain "+plain);
+        assert result[0]>0 && result[0]!=result[1] && result[2]>result[1] && result[3]==plain;
+        glUniform1i(glGetUniformLocation(p,"UseMaterial"),0);
+        glUniformMatrix4fv(glGetUniformLocation(p,"InvViewMat"),false,new org.joml.Matrix4f().get(new float[16]));
+        glUniform3f(glGetUniformLocation(p,"Center"),0,0,.3f);
+        glActiveTexture(GL_TEXTURE0);
+        PbrBuffer.finish();
+        long now=System.nanoTime();
+        PbrBuffer.begin(false,now);
+        assert PbrBuffer.bytes()==32L*32*12;
+        PbrBuffer.begin(false,now+2_000_000_000L);
+        assert PbrBuffer.bytes()==0;
+        PbrBuffer.release();
     }
 
     private static int centerRed() {
@@ -355,16 +516,246 @@ public final class SceneCheck {
             glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,colors);
             glActiveTexture(GL_TEXTURE0);
             glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,depth);
-            for(int flags:new int[]{0,2,3}) {
-                glUniform1i(glGetUniformLocation(program,"SurfaceFlags"),flags);
+            if(wall) cellSelection(program);
+            for(int gain:new int[]{0,1}) {
+                glUniform4f(glGetUniformLocation(program,"Params"),gain,1,10,.94f);
                 centerRed();
                 int[] pixel=new int[1];
                 glReadPixels(16,8,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
                 int red=pixel[0]&255;
-                assert wall && flags!=0?red>65:Math.abs(red-51)<=1:taps+" wall="+wall+" flags="+flags+" red="+red;
+                assert wall && gain!=0?red>65:Math.abs(red-51)<=1:taps+" wall="+wall+" gain="+gain+" red="+red;
             }
         }
-        System.out.println("PASS ground reflection, sky rejection, AO composition");
+        System.out.println("PASS external ground reflection, sky rejection, strength control");
+        metalReflection(program);
+    }
+
+    // The sampled point is (0.03125,-0.46875,-1) relative to the camera.
+    // Place it across a 256-block boundary and change only the selected cell.
+    private static void cellSelection(int p) {
+        int mask=glGenTextures();
+        glActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D,mask);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glUniform1i(glGetUniformLocation(p,"CellSampler"),4);
+        glUniform1f(glGetUniformLocation(p,"UseCells"),1);
+        glUniform3f(glGetUniformLocation(p,"CameraLocal"),.25f,.25f,.25f);
+        glUniform4f(glGetUniformLocation(p,"Params"),1,0,10,.94f);
+        float[] cells=new float[32*513*4];
+        cells[0]=cells[2]=240f/255;
+        cells[1]=248f/255;
+        cells[3]=1;
+        for(int x:new int[]{15,16,17}) {
+            int offset=4*(x+32*(1+7*32+15));
+            cells[offset]=1;
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,32,513,0,GL_RGBA,GL_FLOAT,cells);
+            centerRed();
+            int[] pixel=new int[1];
+            glReadPixels(16,8,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+            int red=pixel[0]&255;
+            assert x==16?red>65:Math.abs(red-51)<=1:"cell "+x+" red="+red;
+            cells[offset]=0;
+        }
+        glUniform1f(glGetUniformLocation(p,"UseCells"),0);
+        glDeleteTextures(mask);
+        glActiveTexture(GL_TEXTURE0);
+        System.out.println("PASS selective SSR, neighbor exclusion and wrapped origin");
+    }
+
+    private static void targetPixels(int p,boolean blend) {
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        int main=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        int source=glGetInteger(GL_TEXTURE_BINDING_2D);
+        glUniform1i(glGetUniformLocation(p,"SceneSampler"),0);
+        glUniform1i(glGetUniformLocation(p,"LayerSampler"),1);
+        glUniform4f(glGetUniformLocation(p,"Params"),.5f,0,0,0);
+        var route=java.util.Map.of("@output","test:a","@history:LayerSampler","test:a");
+        var world=new Object();
+        try(var pool=new PostTargets()) {
+            float[] color=new float[1024];
+            int prior=0;
+            for(int frame=0;frame<3;frame++) {
+                pool.begin(world,32,32,false);
+                pool.declare(1,route);
+                pool.declare(2,java.util.Map.of("@output","test:a"));
+                pool.declare(3,java.util.Map.of("@output","test:b"));
+                pool.prepare();
+                assert pool.read("test:a",false)==-1 && pool.read("missing",true)==-1;
+                assert pool.read("test:a",true)==prior;
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D,source);
+                java.util.Arrays.fill(color,frame==0?.8f:.2f);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,color);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D,prior==0?source:prior);
+                glActiveTexture(GL_TEXTURE0);
+                assert !pool.draw("test:a",2,()->{throw new AssertionError();});
+                assert pool.draw("test:a",1,()->glDrawArrays(GL_TRIANGLE_STRIP,0,4));
+                assert glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING)==main;
+                assert glGetInteger(GL_TEXTURE_BINDING_2D)==source;
+                int current=pool.read("test:a",false);
+                assert current!=0 && current!=prior && pool.read("test:a",true)==prior;
+                glBindTexture(GL_TEXTURE_2D,current);
+                glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_FLOAT,color);
+                float expected=frame==0?.8f:blend?(frame==1?.5f:.35f):.2f;
+                assert Math.abs(color[512]-expected)<.006f:color[512]+" expected "+expected;
+                assert pool.draw("test:b",3,()->glDrawArrays(GL_TRIANGLE_STRIP,0,4));
+                assert pool.read("test:b",false)!=current;
+                assert pool.bytes()==32*32*4*3;
+                pool.finish();
+                prior=current;
+            }
+            pool.begin(world,32,32,false);
+            pool.declare(4,route);
+            pool.prepare();
+            assert pool.read("test:a",true)==0 && pool.read("test:b",false)<0;
+            try {
+                pool.draw("test:a",4,()->{throw new IllegalStateException("test");});
+                throw new AssertionError();
+            } catch(IllegalStateException expected) {
+                assert glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING)==main;
+                assert pool.read("test:a",false)<0;
+            }
+            pool.finish();
+            pool.begin(world,32,32,false);
+            pool.declare(4,route);
+            pool.prepare();
+            assert pool.read("test:a",true)==0;
+            assert pool.draw("test:a",4,()->{});
+            pool.finish();
+            pool.invalidate();
+            pool.begin(world,32,32,false);
+            pool.declare(4,route);
+            pool.prepare();
+            assert pool.read("test:a",true)==0;
+            assert pool.draw("test:a",4,()->{});
+            pool.finish();
+            pool.begin(world,16,16,false);
+            assert pool.bytes()==0;
+            pool.declare(4,route);
+            pool.prepare();
+            assert pool.read("test:a",true)==0 && pool.draw("test:a",4,()->{});
+            pool.finish();
+            pool.begin(world,16,16,true);
+            assert pool.bytes()==0;
+            pool.declare(4,route);
+            pool.prepare();
+            assert pool.draw("test:a",4,()->{});
+            assert pool.bytes()==16*16*8*2;
+            pool.finish();
+            pool.begin(new Object(),16,16,true);
+            assert pool.bytes()==0 && pool.read("test:a",true)<0;
+            pool.begin(world,8192,8192,true);
+            pool.declare(1,route);
+            pool.prepare();
+            assert !pool.draw("test:a",1,()->{throw new AssertionError();});
+            assert pool.bytes()==0;
+        }
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,source);
+        System.out.println("PASS target routing, ping-pong, duplicate writer, isolation, rollback and memory cap");
+    }
+
+    private static void surfaceMix(int p) {
+        glDisable(GL_BLEND);
+        glUniform1i(glGetUniformLocation(p,"SceneSampler"),1);
+        glUniform1i(glGetUniformLocation(p,"MaterialSampler"),2);
+        glUniform1i(glGetUniformLocation(p,"MaterialDepth"),3);
+        int enabled=glGetUniformLocation(p,"UseMaterial"), mode=glGetUniformLocation(p,"MixMode");
+        int params=glGetUniformLocation(p,"Params");
+        int material=glGenTextures(), z=glGenTextures();
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,material);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D,z);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        float[] data=new float[1024*4],values=new float[1024];
+        glUniform4f(glGetUniformLocation(p,"MaterialRange"),.7f,1,0,.35f);
+        glUniform4f(glGetUniformLocation(p,"Facing"),0,1,0,.9f);
+        glUniform4f(glGetUniformLocation(p,"BaseFilter"),1,0,0,.1f);
+        for(int i=0;i<7;i++) {
+            for(int j=0;j<1024;j++) {
+                data[4*j]=.5f;
+                data[4*j+1]=i==3?0:1;
+                data[4*j+2]=((i==1?0:255)*256+(i==2?180:51))/65535f;
+                data[4*j+3]=i==4?1:63488f/65535f;
+            }
+            glActiveTexture(GL_TEXTURE2);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16,32,32,0,GL_RGBA,GL_FLOAT,data);
+            for(int unit:new int[]{0,1,3}) {
+                java.util.Arrays.fill(values,unit==1?.2f:unit==3 && i==5?.7f:.5f);
+                glActiveTexture(GL_TEXTURE0+unit);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,values);
+            }
+            glUniform1i(enabled,i==6?0:1);
+            glUniform1f(mode,1);
+            glUniform4f(params,.4f,0,0,1);
+            int first=centerRed();
+            assert Math.abs(first-(i==0?153:51))<=1:"filter "+i+" red="+first;
+            if(i==0) {
+                glActiveTexture(GL_TEXTURE1);
+                glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,32,32);
+                glUniform1f(mode,2);
+                glUniform4f(params,.5f,1,1,1);
+                int second=centerRed();
+                assert Math.abs(second-77)<=1:"chained red="+second;
+            }
+        }
+        glDeleteTextures(material);
+        glDeleteTextures(z);
+        glActiveTexture(GL_TEXTURE0);
+        System.out.println("PASS ordered color composition, metal, roughness, normal, base color, occlusion and missing material");
+    }
+
+    private static void metalReflection(int p) {
+        int old=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        PbrBuffer.begin(true,System.nanoTime());
+        PbrBuffer.prepare(32,32);
+        int buffer=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,PbrBuffer.materialTexture());
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D,PbrBuffer.depthTexture());
+        glUniform1i(glGetUniformLocation(p,"MaterialSampler"),2);
+        glUniform1i(glGetUniformLocation(p,"MaterialDepth"),3);
+        glUniform1i(glGetUniformLocation(p,"UseMaterial"),1);
+        for(int taps:new int[]{6,12}) for(boolean sky:new boolean[]{false,true}) {
+            glUniform1i(glGetUniformLocation(p,"TapCount"),taps);
+            float[] depth=new float[1024],color=new float[1024];
+            for(int i=0;i<1024;i++) {
+                float ndc=((sky?i/32:i%32)+.5f)/16-1;
+                float plane=ndc<0?-.46875f/ndc:10;
+                float z=Math.min(plane,sky?10:2);
+                depth[i]=z>=10?1:(10f-1f/z)/9.9f;
+                color[i]=plane>2?1:.2f;
+            }
+            glActiveTexture(GL_TEXTURE1);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,color);
+            glActiveTexture(GL_TEXTURE0);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,depth);
+            int[] values=new int[5];
+            for(int i=0;i<5;i++) {
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER,buffer);
+                glClearBufferfv(GL_DEPTH,0,new float[]{i==4?.99f:9f/9.9f});
+                int rough=i==1?140:51;
+                float mr=((i==2?0:255)*256+rough)/65535f;
+                glClearBufferfv(GL_COLOR,0,new float[]{sky?.5f:1,sky?1:.5f,mr,i==3?2047f/65535f:1});
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER,old);
+                centerRed();
+                int[] pixel=new int[1];
+                glReadPixels(sky?16:8,sky?8:16,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+                values[i]=pixel[0]&255;
+            }
+            System.out.println("SSR sky="+sky+" taps="+taps+" polished/rough/dielectric/tinted/hidden "+java.util.Arrays.toString(values));
+            assert values[0]>values[1] && values[1]>values[2] && values[3]<values[2];
+            assert Math.abs(values[2]-51)<=1 && Math.abs(values[4]-51)<=1;
+        }
+        glUniform1i(glGetUniformLocation(p,"UseMaterial"),0);
+        PbrBuffer.release();
     }
 
     private static void contact(int program) {
@@ -429,6 +820,55 @@ public final class SceneCheck {
         }
         glUniform1f(glGetUniformLocation(program,"Progress"),1);
         assert Math.abs(centerRed()-153)<=1;
+    }
+
+    private static void directedLight(int p) {
+        var proj=new org.joml.Matrix4f().perspective((float)Math.toRadians(70),1,.05f,100);
+        glUniformMatrix4fv(glGetUniformLocation(p,"ProjMat"),false,proj.get(new float[16]));
+        glUniformMatrix4fv(glGetUniformLocation(p,"InvProjMat"),false,
+                new org.joml.Matrix4f(proj).invert().get(new float[16]));
+        int axis=glGetUniformLocation(p,"Axis"), profile=glGetUniformLocation(p,"Profile");
+        int params=glGetUniformLocation(p,"Params"), center=glGetUniformLocation(p,"Center");
+        glUniform1f(glGetUniformLocation(p,"EffectRadius"),1.5f);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        float[] depth=new float[1024];
+        for(int steps:new int[]{4,8,12,20}) {
+            glUniform1i(glGetUniformLocation(p,"StepLimit"),steps);
+            glUniform3f(center,0,0,-3);
+            glUniform3f(axis,0,1,0);
+            glUniform4f(profile,2,.05f,.8f,.3f);
+            glUniform4f(params,1,0,0,0);
+            for(float wall:new float[]{1,8}) {
+                float ndc=proj.transformProject(new org.joml.Vector3f(0,0,-wall)).z();
+                java.util.Arrays.fill(depth,ndc*.5f+.5f);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,depth);
+                int red=centerRed();
+                assert wall==1?red==0:red>50:"depth "+red;
+            }
+            int[] up=new int[1024],down=new int[1024];
+            glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,up);
+            glUniform3f(axis,0,-1,0);
+            centerRed();
+            glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,down);
+            assert (up[21*32+16]&255)>(down[21*32+16]&255);
+            assert (up[10*32+16]&255)<(down[10*32+16]&255);
+            glUniform3f(axis,0,0,1);
+            glUniform4f(profile,2,.5f,.5f,.2f);
+            glUniform4f(params,.2f,.5f,0,0);
+            int forward=centerRed();
+            glUniform4f(params,.2f,-.5f,0,0);
+            assert forward>centerRed();
+            glUniform3f(center,0,0,0);
+            glClearColor(1,1,1,1);
+            glUniform4f(params,-1,0,0,0);
+            int dark=centerRed();
+            assert dark>0 && dark<200:"inside "+dark;
+            glUniform4f(params,0,0,0,0);
+            assert centerRed()==255;
+            glClearColor(0,0,0,0);
+        }
+        System.out.println("PASS directed volume, flipped cone, depth, phase, absorption and camera inside");
     }
 
     private static void medium(int program,String name) {

@@ -10,13 +10,14 @@ import net.minecraft.client.renderer.ViewArea;
 import static org.lwjgl.opengl.GL32C.*;
 
 public final class WorldPass {
-    private static boolean failed,inside;
+    private static boolean failed,inside,filterLayers;
     private static int original;
     private static RenderTarget main;
 
     public static boolean begin() {
         if(inside) return false;
         inside=true;
+        filterLayers=com.gaodynasty.gdynworld.api.render.RenderHooks.LIVING_LAYER.active() && RenderMode.custom();
         RenderProfile.next();
         if(failed || !GdynClientConfig.worldHdr() || !RenderMode.custom()) {
             if(main!=null) release();
@@ -70,9 +71,12 @@ public final class WorldPass {
             }
         } finally {
             original=0;
+            filterLayers=false;
             inside=false;
         }
     }
+
+    public static boolean filterLayers() { return filterLayers; }
 
     static boolean hdr() { return original!=0; }
 

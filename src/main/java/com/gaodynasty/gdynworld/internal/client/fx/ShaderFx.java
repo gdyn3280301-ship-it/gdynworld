@@ -75,6 +75,25 @@ public final class ShaderFx {
                             float height, float top, Map<String, String> textures, Map<String, float[]> uniforms,
                             @Nullable com.gaodynasty.gdynworld.api.script.client.Mesh mesh, float reach) {}
 
+    private static boolean modelLightLastFrame;
+
+    private static boolean worldPass(Instance effect) {
+        return effect.shape==Shaders.Shape.SCREEN && effect.uniforms.containsKey("WorldPost");
+    }
+
+    private static boolean allowedPost(Instance effect) {
+        return worldPass(effect) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom()
+                && (!effect.uniforms.containsKey("RequiresReflections")
+                || com.gaodynasty.gdynworld.internal.config.GdynClientConfig.reflections());
+    }
+
+    static boolean needsMaterials() {
+        if(modelLightLastFrame) return true;
+        for(var effect:ACTIVE) if(LIGHT.equals(effect.shader)
+                || (effect.uniforms.containsKey("MaterialInput") && allowedPost(effect))) return true;
+        return false;
+    }
+
     private static final List<Instance> ACTIVE = new ArrayList<>();
     private static final Map<ResourceLocation, ShaderInstance> CACHE = new HashMap<>();
     private static final Set<ResourceLocation> FAILED = new HashSet<>();
@@ -140,6 +159,7 @@ public final class ShaderFx {
     }
 
     private static void forget(ResourceLocation id) {
+        RenderFrame.targets.invalidate();
         var world = CACHE.remove(id);
         var model = MODEL_CACHE.remove(id);
         if (world != null) world.close();
@@ -191,23 +211,33 @@ public final class ShaderFx {
         if (packs.isEmpty()) {
             return;
         }
-        String json = !src.json().isBlank() ? src.json() : generatedJson(src, program, model);
-        net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
-            if (loc.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
-                String path = loc.getPath();
-                String text = path.equals("shaders/core/" + program + ".json") ? json
-                        : path.equals("shaders/core/" + program + ".fsh") ? src.fsh()
-                        : path.equals("shaders/core/" + program + ".vsh") && !src.vsh().isBlank() ? src.vsh() : null;
-                if (text == null) {
-                    return java.util.Optional.empty();
-                }
-                byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                return java.util.Optional.of(new net.minecraft.server.packs.resources.Resource(packs.get(),
-                        () -> new java.io.ByteArrayInputStream(bytes)));
-            }
-            return mc.getResourceManager().getResource(loc);   // 内置顶点着色器、#moj_import 走资源包
-        };
         try {
+            String json;
+            if(src.json().isBlank()) json=generatedJson(src,program,model);
+            else {
+                var descriptor=com.google.gson.JsonParser.parseString(src.json()).getAsJsonObject();
+                // The files refer to their stable ID. Only this compilation uses the versioned program.
+                for(String stage:List.of("fragment","vertex")) {
+                    if(descriptor.has(stage) && id.toString().equals(descriptor.get(stage).getAsString()))
+                        descriptor.addProperty(stage,id.getNamespace()+":"+program);
+                }
+                json=descriptor.toString();
+            }
+            net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
+                if (loc.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
+                    String path = loc.getPath();
+                    String text = path.equals("shaders/core/" + program + ".json") ? json
+                            : path.equals("shaders/core/" + program + ".fsh") ? src.fsh()
+                            : path.equals("shaders/core/" + program + ".vsh") && !src.vsh().isBlank() ? src.vsh() : null;
+                    if (text == null) {
+                        return java.util.Optional.empty();
+                    }
+                    byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    return java.util.Optional.of(new net.minecraft.server.packs.resources.Resource(packs.get(),
+                            () -> new java.io.ByteArrayInputStream(bytes)));
+                }
+                return mc.getResourceManager().getResource(loc);   // 内置顶点着色器、#moj_import 走资源包
+            };
             ShaderInstance fresh = new ShaderInstance(provider,
                     ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, program),
                     model ? DefaultVertexFormat.NEW_ENTITY : DefaultVertexFormat.POSITION_TEX_COLOR);
@@ -224,6 +254,7 @@ public final class ShaderFx {
                 mark(NEEDS_VIEW, id, json.contains("ViewSampler"));
             }
             if (old != null) {
+                RenderFrame.targets.invalidate();
                 old.close();
             }
             failed.remove(id);
@@ -329,9 +360,38 @@ public final class ShaderFx {
             case TORUS -> size + Math.max(0, h);
             default -> size;
         };
-        ACTIVE.add(new Instance(handle, shader, shape, size, Shaders.yOf(look), Shaders.ticksOf(look),
+        var effect = new Instance(handle, shader, shape, size, Shaders.yOf(look), Shaders.ticksOf(look),
                 Shaders.colorOf(look), Shaders.paramsOf(look).clone(), pos, entity, pos2, entity2, start,
-                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), Map.copyOf(Shaders.uniformsOf(look)), mesh, reach));
+                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), Map.copyOf(Shaders.uniformsOf(look)), mesh, reach);
+        register(effect);
+    }
+
+    private static void register(Instance effect) {
+        // Maintain only the post-processing subsequence. Equal ranks keep registration order.
+        int at = ACTIVE.size();
+        int rank = postRank(effect);
+        if (rank != Integer.MAX_VALUE) {
+            for (int n = 0; n < ACTIVE.size(); n++) {
+                int other = postRank(ACTIVE.get(n));
+                if (other != Integer.MAX_VALUE && other > rank) {
+                    at = n;
+                    break;
+                }
+            }
+        }
+        ACTIVE.add(at, effect);
+    }
+
+    private static int postRank(Instance effect) {
+        if (effect.shape != Shaders.Shape.SCREEN) return Integer.MAX_VALUE;
+        if (worldPass(effect)) {
+            var order = effect.uniforms.get("PostOrder");
+            return order != null && order.length == 1 && Float.isFinite(order[0])
+                    ? Math.clamp((int)order[0], -32768, 32767) : 0;
+        }
+        if (FOCUS.equals(effect.shader)) return 100;
+        if (GRADE.equals(effect.shader)) return 200;
+        return Integer.MAX_VALUE;
     }
 
     private static float meshReach(com.gaodynasty.gdynworld.api.script.client.Mesh mesh) {
@@ -370,6 +430,7 @@ public final class ShaderFx {
     /** 清掉所有客户端脚本创建的着色器（正句柄），保留服务端发来的（负句柄）。客户端脚本重载/卸载时调用。 */
     public static void clearClient() {
         ACTIVE.removeIf(i -> i.handle > 0);
+        RenderFrame.targets.invalidate();
     }
 
     @Nullable
@@ -431,9 +492,11 @@ public final class ShaderFx {
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         ACTIVE.clear();
+        modelLightLastFrame=false;
         Runnable cleanup = () -> {
             viewTexture=0;
             RenderFrame.release();
+            PassState.forgetSources();
             for (String name : SOURCES.keySet()) {
                 forget(ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, name));
             }
@@ -459,8 +522,8 @@ public final class ShaderFx {
         return gameTime + partial;
     }
 
-    private static boolean medium(ResourceLocation id) {
-        return MIST.equals(id) || ENERGY.equals(id);
+    private static boolean medium(Instance effect) {
+        return effect.uniforms.containsKey("VolumePass") || MIST.equals(effect.shader) || ENERGY.equals(effect.shader);
     }
 
     private static boolean bind(Instance i, double now, Vec3 center) {
@@ -486,7 +549,23 @@ public final class ShaderFx {
             s.setSampler("ViewSampler",viewTexture);
         }
         if (!RenderFrame.bind(s,NEEDS_SCENE.contains(id),NEEDS_DEPTH.contains(id))) return false;
+        if (LIGHT.equals(id) || uniforms.containsKey("MaterialInput")) PbrBuffer.bind(s);
         for (var e : textures.entrySet()) {
+            String key = e.getKey();
+            if (key.startsWith("@")) {
+                if (!uniforms.containsKey("WorldPost")) return false;
+                if (PostTargets.OUTPUT.equals(key)) continue;
+                boolean previous = key.startsWith(PostTargets.HISTORY);
+                if (!previous && !key.startsWith(PostTargets.INPUT)) return false;
+                int texture = RenderFrame.targets.read(e.getValue(), previous);
+                if (texture < 0) return false;
+                String sampler = key.substring(key.indexOf(':')+1);
+                if (previous) s.safeGetUniform(sampler+"Valid").set(texture == 0 ? 0f : 1f);
+                if (texture == 0) texture = RenderFrame.sceneTexture();
+                if (texture == 0) return false;
+                s.setSampler(sampler,texture);
+                continue;
+            }
             ResourceLocation tex = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(e.getValue());
             if (tex == null) {
                 return false;   // 外置贴图还没下好：这一帧先不画
@@ -589,9 +668,10 @@ public final class ShaderFx {
 
     @SubscribeEvent
     static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || ACTIVE.isEmpty()) {
-            return;
-        }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        int candidates=com.gaodynasty.gdynworld.internal.client.asset.GlbLights.finish();
+        modelLightLastFrame=candidates>0;
+        if (ACTIVE.isEmpty() && candidates==0) return;
         Minecraft mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         double now = now(partial);
@@ -632,6 +712,22 @@ public final class ShaderFx {
             centers.add(c);
             ends.add(end);
         }
+        if(candidates>0) {
+            int slots=mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST?4:16;
+            for(var existing:drawn) if(LIGHT.equals(existing.shader)) slots--;
+            slots=Math.min(slots,MAX_DRAWN-drawn.size());
+            for(int index=0;index<candidates && slots>0;index++) {
+                var source=com.gaodynasty.gdynworld.internal.client.asset.GlbLights.get(index);
+                Vec3 pos=source.center();
+                float radius=source.radius();
+                if(!event.getFrustum().isVisible(new AABB(pos,pos).inflate(radius))) continue;
+                drawn.add(new Instance(source.key(),LIGHT,Shaders.Shape.BILLBOARD,radius,0,0,source.color(),
+                        new float[]{source.power(),1,0,0},pos,-1,pos,-1,0,0,0,Map.of(),Map.of(),null,radius));
+                centers.add(pos);
+                ends.add(pos);
+                slots--;
+            }
+        }
         if (drawn.isEmpty()) {
             shown.clear();
             return;
@@ -660,7 +756,7 @@ public final class ShaderFx {
             ResourceLocation shader=drawn.get(index).shader;
             if (LIGHT.equals(shader) && lights--<=0 || DECAL.equals(shader) && decals--<=0
                     || SWARM.equals(shader) && (!custom || swarms--<=0)
-                    || medium(shader) && (!custom || volumes--<=0)) continue;
+                    || medium(drawn.get(index)) && (!custom || volumes--<=0)) continue;
             order[count++]=index;
         }
         RenderProfile.effects(n,count);
@@ -698,7 +794,7 @@ public final class ShaderFx {
                     continue;
                 }
                 float x = (float) c.x, y = (float) c.y, z = (float) c.z, r = i.size;
-                if (medium(i.shader)) {
+                if (medium(i)) {
                     // Reduce the cost when the projected volume covers most of the screen.
                     boolean near = c.lengthSqr() < 4.0*r*r;
                     CACHE.get(i.shader).safeGetUniform("StepLimit").set(RenderProfile.budget.taps(fast ? 8 : near ? 12 : 20));
@@ -800,6 +896,7 @@ public final class ShaderFx {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
         try { worldPost(event); }
         finally {
+            RenderFrame.targets.finish();
             RenderFrame.invalidate();
             RenderProfile.finish();
         }
@@ -813,20 +910,42 @@ public final class ShaderFx {
     private static void worldPost(RenderLevelStageEvent event) {
         RenderFrame.invalidate();
         boolean ao=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.contactAO();
-        boolean ssr=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.reflections();
+        boolean scripted=false;
         viewTexture=0;
         boolean shadows=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows();
-        boolean surface=(ao || ssr || shadows) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
-        if(!surface && ACTIVE.isEmpty()) return;
+        boolean surface=(ao || shadows) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
+        var targets = RenderFrame.targets;
+        if(!surface && ACTIVE.isEmpty()) {
+            targets.close();
+            return;
+        }
+        boolean routing = false;
         double time=now(event.getPartialTick().getGameTimeDeltaPartialTick(false));
         Instance focus=null,grade=null,view=null;
         for(Instance i:ACTIVE) {
             if(i.shape!=Shaders.Shape.SCREEN) continue;
+            if(worldPass(i)) {
+                if(allowedPost(i)) {
+                    scripted=true;
+                    if(!i.textures.isEmpty()) {
+                        if(!routing) {
+                            var mc = Minecraft.getInstance();
+                            var main = mc.getMainRenderTarget();
+                            targets.begin(mc.level, main.width, main.height, WorldPass.hdr());
+                            routing=true;
+                        }
+                        targets.declare(i.handle, i.textures);
+                    }
+                }
+                continue;
+            }
             if(VIEW.equals(i.shader)) view=i;
             if(FOCUS.equals(i.shader)) focus=i;
             if(GRADE.equals(i.shader)) grade=i;
         }
-        if(!surface && focus==null && grade==null && view==null) return;
+        if(routing) targets.prepare();
+        else targets.close();
+        if(!surface && !scripted && focus==null && grade==null && view==null) return;
         boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
         if(view!=null) {
             viewOwner=view.handle;
@@ -840,8 +959,8 @@ public final class ShaderFx {
             try { shadow=RenderFrame.shadow(fast); }
             finally { RenderProfile.end(RenderTimers.Stage.SHADOW); }
         }
-        surface=surface && (ao || ssr || shadow!=0);
-        if(!surface && focus==null && grade==null) return;
+        surface=surface && (ao || shadow!=0);
+        if(!surface && !scripted && focus==null && grade==null) return;
         boolean depth=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
         boolean blend=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
         boolean cull=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
@@ -857,16 +976,27 @@ public final class ShaderFx {
                         var pass=CACHE.get(SURFACE);
                         pass.setSampler("ShadowMap",shadow!=0?shadow:RenderFrame.depthTexture());
                         pass.safeGetUniform("SunMatrix").set(TerrainViews.lightMatrix());
-                        pass.safeGetUniform("SurfaceFlags").set((ao?1:0) | (ssr?2:0) | (shadow!=0?4:0));
+                        pass.safeGetUniform("SurfaceFlags").set((ao?1:0) | (shadow!=0?4:0));
                         drawPost(SURFACE,-1);
                     }
                 } finally { RenderProfile.end(RenderTimers.Stage.SURFACE); }
             }
-            if(focus!=null || grade!=null) {
+            if(scripted || focus!=null || grade!=null) {
                 RenderProfile.begin(RenderTimers.Stage.POST);
                 try {
-                    if(focus!=null) post(focus,time);
-                    if(grade!=null) post(grade,time);
+                    for(var effect:ACTIVE) {
+                        if(effect==focus || effect==grade) {
+                            post(effect,time);
+                            continue;
+                        }
+                        if(!allowedPost(effect) || !bind(effect,time,Vec3.ZERO)) continue;
+                        CACHE.get(effect.shader).safeGetUniform("TapCount").set(RenderProfile.budget.taps(fast?6:12));
+                        String output = effect.textures.get(PostTargets.OUTPUT);
+                        if (output == null) drawPost(effect.shader,effect.color);
+                        else if (RenderFrame.canRoute()) {
+                            targets.draw(output, effect.handle, () -> quad(IDENTITY,1,1,effect.color));
+                        }
+                    }
                 } finally { RenderProfile.end(RenderTimers.Stage.POST); }
             }
         } finally {
@@ -904,7 +1034,7 @@ public final class ShaderFx {
         RenderSystem.disableDepthTest();
         try {
             for (Instance i : List.copyOf(ACTIVE)) {
-                if (i.shape != Shaders.Shape.SCREEN || SURFACE.equals(i.shader) || FOCUS.equals(i.shader) || GRADE.equals(i.shader) || !bind(i, now, Vec3.ZERO)) {
+                if (i.shape != Shaders.Shape.SCREEN || worldPass(i) || SURFACE.equals(i.shader) || FOCUS.equals(i.shader) || GRADE.equals(i.shader) || !bind(i, now, Vec3.ZERO)) {
                     continue;
                 }
                 if(VIEW.equals(i.shader)) {

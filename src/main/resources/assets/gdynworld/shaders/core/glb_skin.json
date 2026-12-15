@@ -15,7 +15,7 @@
     {"name":"BaseColor","type":"float","count":4,"values":[1,1,1,1]},
     {"name":"Surface","type":"float","count":4,"values":[-1,1,0,0]},
     {"name":"HasMetalMap","type":"int","count":1,"values":[0]},
-    {"name":"BloomPass","type":"int","count":1,"values":[0]},
+    {"name":"ModelPass","type":"int","count":1,"values":[0]},
     {"name":"Emission","type":"float","count":4,"values":[1,1,1,1]},
     {"name":"FogColor","type":"float","count":4,"values":[1,1,1,1]},
     {"name":"Light0_Direction","type":"float","count":3,"values":[0,0,0]},

@@ -152,6 +152,7 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientEvents.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
+        com.gaodynasty.gdynworld.api.render.RenderHooks.clearAll();
         for (Entry e : list) {
             boolean on = !OFF.contains(e.loaded.id());
             e.world = e.hud = e.tick = on;
@@ -353,6 +354,7 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientCamera.reset();
         com.gaodynasty.gdynworld.api.script.client.ClientBones.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
+        com.gaodynasty.gdynworld.api.render.RenderHooks.clearAll();
         com.gaodynasty.gdynworld.api.script.client.ClientAnimations.clearVersioned();
         com.gaodynasty.gdynworld.api.script.client.ClientChoices.disconnect();   // 服务端声明的动画按连接缓存：换服、断开就清
     }

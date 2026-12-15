@@ -2102,7 +2102,7 @@ OP 可以用脚本法杖右键玩家，潜行右键编辑自己，也可以在�
 
 ### ScriptModel 通用模型（0.2.2）
 
-#### Blender GLB 模型（0.2.7）
+#### Blender GLB 模型（0.2.8）
 
 在 Blender 中选中模型，应用缩放，把原点放到挂点，导出 glTF 2.0 的 GLB，保留默认 Y 向上，关闭 Draco 压缩。将 `crown.glb` 放进 `gdynworld/assets/models/`。联机协作时放在对应服务器镜像的 `assets/models/` 并和脚本一起推送。
 
@@ -2137,7 +2137,7 @@ static final ScriptModel ARMOR = ScriptModel.define("demo:armor")
 
 - 材质名大小写敏感，每个模型最多覆盖 16 个名称。重名部件共用覆盖，找不到的名称不影响其他部件。对同名材质再次调用 material 会替换该组设置。
 - tint 乘到基础色，color 指定发光色。rainbow 以秒为周期改变发光色。pulse 的两个参数是周期秒数和最低强度比例。周期可用 0.25 到 3600 秒，0 关闭。emissive 范围 0 到 64，0 关闭发光。使用白色发光纹理可完整保留 RGB 颜色，彩色纹理会与发光色相乘。
-- 单独的局部发光层不改变世界亮度。使用自定义渲染时可额外启用模型泛光，局部发光本身不创建动态点光源。无贴图时指定发光会覆盖整块材质。动画由客户端本地计时，不保证不同客户端同一瞬间颜色一致。
+- 主视图开启自定义渲染且 config/gdynworld-client.toml 中 modelLights 为 true（默认）时，每个可见人形 GLB 挂件最多贡献一个动态点光源。按发光材质的颜色、强度、脉冲和彩虹混色，位置由动画网格采样估算，不逐像素计算遮罩面积。仅照亮画面中有深度的表面，不改变世界亮度或刷怪。快速画质最多 1 盏，其他最多 4 盏，优先保留脚本显式点光，22 至 28 格淡出。模型泛光开关独立。无贴图时指定发光会覆盖整块材质。动画由客户端本地计时，不保证不同客户端同一瞬间颜色一致。
 
 #### GPU 蒙皮与距离分级
 
@@ -2152,6 +2152,202 @@ static final ScriptModel ARMOR = ScriptModel.define("demo:armor")
 分级按相机与实体的距离选择，阈值读取客户端 lod.medium 和 lod.far，并乘以 ScriptModel.scale。下载首选档位时会继续使用已经就绪的其他档位。只提供主文件也可以使用。客户端主动调用 ClientModels.draw 时，可用第五个参数传相机距离的平方，省略时使用近景。
 
 开启自定义渲染且未使用光影包时，标准实体缓冲中的不透明模型可使用 GPU。每个 GLB 按文件哈希缓存网格，带法线的索引网格可复用顶点。CPU 采样动画和骨骼矩阵，GPU 对顶点蒙皮并合成发光。使用半透明混合材质、特殊缓冲、光影包或着色器不可用时走 CPU 路径。不支持自动减面，简化模型由作者导出。
+
+#### 原版渲染挂点 RenderHooks
+
+在 ClientScript.init 注册，close 时释放。开启客户端自定义渲染后生效，光影包接管时跳过。只改客户端显示，不修改天气、实体、碰撞或存档。以下可保存为 client_scripts/VioletClouds.java。把云抬高 24 格，混入紫色，把降水绘制强度降至四分之一。
+
+```java
+import com.gaodynasty.gdynworld.api.render.RenderHooks;
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import net.minecraft.world.phys.Vec3;
+
+public final class VioletClouds extends ClientScript {
+    private RenderHooks.Binding height, tint, rain;
+
+    @Override public void init() {
+        height = RenderHooks.CLOUD_HEIGHT.on((frame, y) -> y + 24f);
+        tint = RenderHooks.CLOUD_COLOR.on((frame, rgb) -> rgb.lerp(new Vec3(.7, .4, 1), .5));
+        rain = RenderHooks.PRECIPITATION.on((frame, strength) -> strength * .25f);
+    }
+
+    @Override public void close() {
+        if (height != null) height.close();
+        if (tint != null) tint.close();
+        if (rain != null) rain.close();
+    }
+}
+```
+
+每个通道使用 on((上下文, 上一步结果) -> 新结果)，按注册顺序传递。返回的 Binding 可以单独 close，客户端脚本整批重载、退出世界时也会清理。所有回调都在客户端渲染期间同步执行。不要在回调中读文件、扫描世界或反复注册。回调抛错或返回无效值会移除该回调并保留上一步结果。同一通道递归调用时返回输入。
+
+| 通道 | 上下文与返回值 |
+| --- | --- |
+| SKY / CLOUDS | Frame 和是否显示原版天空或云。返回 false 跳过这一层，后续可用 renderStage 绘制自己的内容 |
+| SKY_COLOR / CLOUD_COLOR / FOG_COLOR | Frame 和 Vec3 RGB，通常每分量 0 到 1。云色变化会触发原版云网格更新，避免每帧大幅改变 |
+| CLOUD_HEIGHT | Frame 和云层高度 Float，单位为格。原本无云的维度或玩家关闭云时不强制绘制 |
+| PRECIPITATION | Frame 和降水渲染强度 Float，0 到 1。雨雪类型仍取决于生物群系，不改声音、粒子和世界天气 |
+| FOG_RANGE | Fog 和 Range。可读取 frame()、mode()、medium()，返回 new RenderHooks.Range(近端, 远端, 形状)，远端必须大于近端 |
+| ENTITY | Entity 和是否绘制。仅过滤主世界画面的原版逐实体调用，不影响 GUI 预览、交互、独立批绘和其他模组另画的图层 |
+
+Frame 包含 camera() 世界坐标与 partialTick()。天空颜色在 ClientEnv.sky 之后处理。雾使用 NeoForge 的视口事件，在常规优先级之后合成。其他维度渲染器接管天空、云或雨雪时不强行替换。控制视角隐藏云、原版已有的可见性筛选仍然有效。其他渲染器完全替换目标方法时，对应挂点可能不会触发。
+
+
+##### 天体、天气粒子、实体图层与双手
+
+| 通道 | 回调参数和用途 |
+| --- | --- |
+| SUN_TEXTURE / MOON_TEXTURE | Frame 与 ResourceLocation。可返回资源包完整贴图路径，或外部 server:sky/sun，对应 gdynworld/assets/sky/sun.png。外部 ID 省略 .png，未下载时沿用原图。月相贴图遵循原版四列两行布局 |
+| SUN_SIZE / MOON_SIZE | Frame 与非负 Float。原版四边形半宽为 30 和 20，返回 0 可隐藏。仅影响可见尺寸 |
+| MOON_PHASE | Frame 与 0 到 7 的 Integer，仅改变绘制的月相 |
+| STARS | Frame 与 0 到 1 的 Float，原版仍会按降水衰减亮度 |
+| RAIN_HIT | 落点 Vec3 和 Optional<ParticleOptions>，可以替换落地水花或热表面烟粒，返回 Optional.empty() 跳过单次粒子。与雨幕、声音独立 |
+| LIVING_LAYER | Layer 和是否显示。用 entity() 识别生物，renderer() 判断披风、护甲等图层。仅处理世界渲染期间走原版 LivingEntityRenderer 图层循环的对象 |
+| HAND / HAND_POSE | Hand 和是否绘制、或局部 Pose。可读 side()、stack() 副本、partialTick()、swing()、equip()。先判断显示再应用位移、XYZ 角度、正数等比缩放，作用于原版整只手及持物。其他模组通过 NeoForge 接管的手部不会再调用 |
+
+##### 方块与流体染色 TerrainTints
+
+block(block, rgb) 仅覆盖原版区块模型标记了染色索引的面。fluid(fluid, rgb) 覆盖原版流体网格颜色，包含同类静止与流动变体。两者保留原有透明度，使用与 RenderHooks 相同的 Binding。相同目标后登记者优先，撤销恢复上一层。替换了原版网格生成路径的渲染器可能不经过这里。
+
+脚本在客户端线程注册，区块编译线程只看不可变颜色表。每刻合并变化，有效表改变时标记当前渲染区块重新构建。适合长期规则，不要逐帧改色。频繁变化或局部选区优先用 WorldMask。下面的 DreamSky.java 展示多种独立规则，按需保留。默认不会安装这个效果。
+
+```java
+import com.gaodynasty.gdynworld.api.render.RenderHooks;
+import com.gaodynasty.gdynworld.api.render.TerrainTints;
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import net.minecraft.client.renderer.entity.layers.CapeLayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
+import java.util.ArrayList;
+import java.util.Optional;
+
+public final class DreamSky extends ClientScript {
+    private final ArrayList<RenderHooks.Binding> hooks = new ArrayList<>();
+
+    @Override public void init() {
+        hooks.add(RenderHooks.SUN_SIZE.on((frame, r) -> r * .65f));
+        hooks.add(RenderHooks.MOON_SIZE.on((frame, r) -> r * 2));
+        hooks.add(RenderHooks.MOON_PHASE.on((frame, phase) -> 0));
+        hooks.add(RenderHooks.STARS.on((frame, light) -> Math.max(light, .35f)));
+        hooks.add(RenderHooks.RAIN_HIT.on((point, particle) -> Optional.empty()));
+        hooks.add(RenderHooks.LIVING_LAYER.on((layer, show) ->
+                show && !(layer.renderer() instanceof CapeLayer)));
+        hooks.add(RenderHooks.HAND_POSE.on((hand, pose) ->
+                hand.side() == InteractionHand.OFF_HAND
+                ? new RenderHooks.Pose(pose.offset().add(0, -.08, 0), pose.degrees(), pose.scale())
+                : pose));
+        hooks.add(TerrainTints.block(Blocks.OAK_LEAVES, 0xaa88ff));
+        hooks.add(TerrainTints.fluid(Fluids.WATER, 0x52dacc));
+    }
+
+    @Override public void close() {
+        hooks.forEach(RenderHooks.Binding::close);
+        hooks.clear();
+    }
+}
+```
+
+
+#### 材质筛选与多层后处理
+
+将 examples/surface-passes 中的 client_scripts 与 shaders 合并到 gdynworld 目录。模块只提供 API，默认不绘制。以下客户端脚本对光滑金属先叠加青光，经过景深和调色后再轻微压低红色分量。两次筛选都使用模型原始材质。
+
+```java
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import visuals.SurfacePass;
+
+public final class CoolMetal extends ClientScript {
+    private SurfacePass glow, finish;
+
+    @Override public void init() {
+        var polished = SurfacePass.Material.ALL.metal(.7f, 1).roughness(0, .35f);
+        glow = SurfacePass.mix(20, polished, SurfacePass.Blend.ADD, 0x00CFFF, .24f);
+        finish = SurfacePass.mix(210, polished, SurfacePass.Blend.MULTIPLY, 0xAAFFFF, .35f);
+    }
+
+    @Override public void close() {
+        if (finish != null) finish.close();
+        if (glow != null) glow.close();
+    }
+}
+```
+
+- Material.ALL 指当前可见且写入 GPU 材质缓冲的 GLB 像素。无数据、被遮挡、透明混合或回退到 CPU 时跳过。原版方块与流体可用 WorldMask。材质筛选无法区分使用相同材质的不同实体。
+- metal 和 roughness 接受 0 到 1 的闭区间，粗糙度解码下限 0.12。facing(direction, minDot) 按世界法线与指定方向的点积筛选。color(rgb, tolerance) 按归一化 RGB 距离筛选，基础色为 RGB565，建议留量化容差。多个条件取交集。
+- mix 的混合方式有 TINT、ADD、MULTIPLY，强度 0 到 1。关闭用 close()。不要每帧重建。
+- 自定义着色器可用 SurfacePass.open(order, shader, Shaders.screen().loop())。需要材质时用 filter.bind(look) 并导入同目录 surface_filter.glsl，JSON 声明见 surface_mix.json。贴图和参数仍可自行指定。
+- 执行顺序由 .uniform("PostOrder", 数字) 控制，范围 -32768 到 32767，越小越早，同序按注册先后。表面合成在前，普通 WorldPost 默认 0，原有景深 100，调色 200，之后仍在 HUD 之前。每次需要 SceneSampler 的后续阶段会复制更新后的画面，深度继续复用。顺序只影响世界后处理。
+
+
+##### 离屏目标、历史帧与通道传图
+
+安装 examples/surface-passes 的 client_scripts 与 shaders。以下 EchoFrame.java 实现屏幕空间残影。第 10 层混合当前画面和上一帧结果，只写入 demo:echo。第 11 层读取本帧结果显示到画面上。修改 .75 可以调节残影，值越接近 1，衰减越慢。默认不装这个调用脚本。
+
+```java
+import com.gaodynasty.gdynworld.api.script.Shaders;
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import visuals.SurfacePass;
+
+public final class EchoFrame extends ClientScript {
+    private SurfacePass accumulate, show;
+
+    @Override public void init() {
+        String id = "demo:echo";
+        var look = Shaders.screen().loop().param(0, .75);
+        SurfacePass.previous(look, "LayerSampler", id);
+        SurfacePass.output(look, id);
+        accumulate = SurfacePass.open(10, "server:surface_blend", look);
+        show = SurfacePass.blend(11, id, false, 1);
+    }
+
+    @Override public void close() {
+        if (show != null) show.close();
+        if (accumulate != null) accumulate.close();
+    }
+}
+```
+
+- SurfacePass.capture(order, name) 在该顺序位置保存画面。SurfacePass.blend(order, name, previous, weight) 以 0 到 1 的权重混入目标，previous 为 true 时取上一帧。返回的每个通道均应在 close 中释放。
+- 自定义着色器用 SurfacePass.output(look, name) 指定输出，input(look, sampler, name) 读本帧，previous(look, sampler, name) 读上一帧。先绑定，再 open。JSON 必须声明自定义 sampler2D。可额外声明一个 float，名称为采样器名后接 Valid，如 LayerSamplerValid，读取历史时 0 表示首帧用当前场景代替，1 表示历史有效。
+- 目标名用 namespace:path。每个目标每帧仅接受按绘制顺序最先声明的写入者。没有生产者或本帧读取早于写入时跳过该读者。反馈循环请用 previous。切换世界、尺寸、HDR 格式、更新脚本或生产者时会重置历史。
+- 输出是和主画面同尺寸的颜色贴图，普通模式 RGBA8，HDR 模式 RGBA16F。深度仍来自原场景。每个普通目标一张贴图，读取历史时两张交替使用。命名目标的颜色贴图合计上限 128 MiB，超出时跳过分配。1080p 普通历史目标约 15.8 MiB。每个通道多一次全屏绘制。此示例使用固定的每帧权重，没有运动矢量重投影，转动相机也会留下残影。
+
+
+#### 定向体积光与吸光
+
+安装 examples/volume-light 下的 client_scripts 和 shaders 到同一个 gdynworld 目录。该模块只提供 API，进入世界时不自动绘制。调用者保存返回值，重建前和 close 时释放。下面的客户端脚本在玩家前方 3 格创建由下向上扩张的光束，位置固定在生成时的世界坐标。
+
+```java
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
+import visuals.VolumeLight;
+
+public final class RisingLight extends ClientScript {
+    private VolumeLight light;
+
+    @Override public void tick() {
+        var player = Minecraft.getInstance().player;
+        if (player == null || light != null) return;
+        Vec3 base = player.position().add(player.getForward().multiply(1, 0, 1).normalize().scale(3));
+        light = VolumeLight.between(base, base.add(0, 6, 0), .15, 1.2, VolumeLight.DEFAULT);
+    }
+
+    @Override public void close() {
+        if (light != null) light.close();
+        light = null;
+    }
+}
+```
+
+between 的参数为起点、终点、起始半径、结束半径、样式。长度 0.01 到 128 格，半径 0 到 32 格，较大的半径至少 0.01 格。半径相同为圆柱，交换两端坐标可反转方向。渲染距离仍受客户端特效距离限制。
+
+可将最后一项替换为 new VolumeLight.Style(0x80CCFF, .45, .55, -.3, .35, -1)。参数依次为 RGB、强度（-8 到 8）、边缘柔和度（0 到 1）、散射方向偏好（-0.9 到 0.9）、扰动量（0 到 1）、轴向流速（-16 到 16 格每秒）。正强度混入颜色，负强度按穿过的距离压暗，零强度不提交绘制。正的散射偏好沿传播方向更亮，负值反向更亮。负流速让纹理逆向运动。光束只计算相机到可见表面的区间，不计算光源到场景的投影阴影，也不修改原版亮度。
+
+自定义算法可复用 gdynworld:effect_volume 顶点着色器和 effect_depth.glsl、effect_volume.glsl。通过 Shaders.billboard(包围球半径).uniform("VolumePass", 1) 加入体积预算。快速画质最多同时一个，其他画质四个。核心提供 StepLimit 和相机数据，着色器自行决定体积形状和颜色。自定义渲染关闭或光影包接管时跳过。
+
 
 #### 局部体积雾与能量场
 
@@ -2173,19 +2369,65 @@ ClientShaders.at(pos, "gdynworld:energy_field",
 
 客户端设置中，模型泛光下方的「接触暗部（SSAO）」默认关闭，无需脚本。开启自定义渲染后可用。在墙角、台阶或模型脚下观察效果。快速画质每像素最多采样 6 次，其他画质最多 12 次。视深 18 至 36 格渐隐。只根据当前画面深度估算，屏幕外物体和不写深度的透明材质无法提供遮蔽。与景深、调色同时开启时先算接触暗部。
 
-#### 地面反射（SSR）
+#### 地面反射（SSR）与 GLB 金属反射
 
-客户端「地面反射（SSR）」默认关闭，需启用自定义渲染。为可见且朝上的水平表面添加湿润反光，所有材质统一处理，草地也会反光。快速画质最多追踪 12 步，其他画质 24 步，命中后细化 4 次。追踪距离 10 格以内，地面视深 12 到 24 格渐隐。只反射当前画面里写入深度的表面，屏幕外、被遮挡的物体和天空无法反射。与接触暗部共用一次场景快照与全屏绘制，可分别启用。外部光影包接管时两项均跳过。
+这是可移除的外部模块。将 examples/ground-reflections 下的 client_scripts 和 shaders 合并到当前实例的 gdynworld 下，保留目录结构。单人开发实例已安装。客户端打开自定义渲染，再在核心设置中开启「地面反射（SSR）」。开关默认关闭，光影包接管时停用。单开开关不会自动安装模块。
+
+其他 ClientScript 可直接 import visuals.GroundReflections，在客户端线程使用这组脚本 API。调用者和模块要一起安装、一起编译。示例只保留金属反射，并在调用者关闭时还原。
+
+```java
+import com.gaodynasty.gdynworld.api.script.client.ClientScript;
+import visuals.GroundReflections;
+
+public final class DryGround extends ClientScript {
+    @Override public void init() {
+        GroundReflections.set("weather:dry", new GroundReflections.Settings(0, 1, 8, .94f));
+    }
+    @Override public void close() {
+        GroundReflections.remove("weather:dry");
+    }
+}
+```
+
+Settings 依次为地面强度、金属强度、追踪距离（1 到 10 格）、地面法线向上分量下限。其余三项范围均为 0 到 1。current() 读当前参数，默认值为 1、1、10、0.94。每个调用者使用独立 ID，最后一次 set 生效，remove 后恢复上一份参数。两项强度均为零时停止绘制。脚本不能通过这个 API 打开玩家关闭的总开关。
+
+改 client_scripts/visuals/GroundReflections.java 调整默认值或触发条件，改 shaders/reflections.fsh 调整追踪、粗糙度过滤和边缘淡出，shaders/reflections.json 声明输入。保存后走脚本和着色器热重载。只反射屏幕内可见信息，普通地形按朝向筛选，草地也可能反光。GLB 金属依赖 GPU 材质缓冲。快速和其他画质最多追踪 12 和 24 步。
+
+通用世界后处理使用 ClientShaders.screen 配合 Shaders.screen()。以下标记通过 .uniform("WorldPost", 1) 一类调用传入，按键是否存在判断，关闭时省略该键。WorldPost 默认在世界表面合成后、景深和调色前执行，可通过 PostOrder 调整顺序，跳过 HUD 阶段。MaterialInput 请求材质缓冲。RequiresReflections 遵守客户端反射开关。着色器 JSON 可用稳定的 server:资源名引用自己的阶段，热重载由核心处理版本。TapCount 是核心按画质和预算提供的 int 采样数。
+
+##### 只让选中的表面反射
+
+需要完整安装 examples/ground-reflections 的两个脚本和三个着色器文件，包括 visuals/WorldMask.java 和 world_cells.glsl。客户端脚本在 init 中任选一种调用，在 close 中调用 GroundReflections.remove("pond:surface")。
+
+```java
+// 原版水、脚本流体逻辑 ID 或模组流体注册 ID。包含同类流动态，排除含水方块。
+GroundReflections.onlyFluid("pond:surface", "minecraft:water", GroundReflections.DEFAULT);
+
+// 自定义选择规则。这里选取海平面以上的冰。
+GroundReflections.set("pond:surface", GroundReflections.DEFAULT,
+    (world, pos, state) -> pos.getY() >= world.getSeaLevel()
+        && state.is(net.minecraft.world.level.block.Blocks.ICE));
+```
+
+两种选择模式都只使用地面强度，不给其他金属模型额外加反射。普通 set(owner, settings) 可恢复无筛选模式。选择器只读，位置对象会复用，不要保存它或在里面加载区块。
+
+WorldMask 是独立脚本库。它用客户端已经加载的方块状态生成选择贴图，可给任意屏幕效果复用。创建时给独立的非 server 命名空间 .png ID 和选择函数，通过 mask.bind(look) 添加 CellSampler 和 UseCells，每个客户端 tick 调 mask.tick()，卸载时 mask.close()。着色器导入 #moj_import "world_cells.glsl"，JSON 声明 CellSampler、UseCells 和 CameraLocal，再用 selectedCell(相对相机的世界坐标) 查询。CameraLocal 是核心将相机各轴按 256 格取正余数的 vec3，避免远离出生点时丢失小数精度。
+
+窗口为相机周围 32×16×32 格。贴图被请求后才扫描，通常四个游戏刻刷新一次，相机移动四格提前刷新。首帧可能尚无选择。通过可见深度估计像素所属方格，未写深度的透明面、同格内多个物体和遮挡边缘无法保证逐像素区分。反射仍需通过朝向和距离筛选。
 
 #### 世界 HDR、曝光和太阳阴影
 
 「世界 HDR（实验）」默认关闭。开启后，世界绘制阶段暂用 RGBA16F 颜色纹理，沿用原深度；在手持物和 HUD 前压缩高光并恢复主目标。可再单独关闭「自动曝光」。测光覆盖 12×8 个样本，曝光倍率限制在 0.72～1.55。没有改变显示器输出格式，着色器内部已截断的亮度无法恢复。外部光影、极佳画质、超过 900 万像素或不兼容帧缓冲跳过世界 HDR。
 
-「地形太阳阴影」默认关闭。使用太阳方向正交投影，快速画质 512，其他画质 1024。相机附近 17 至 23 格渐隐。只用已编译的实心和镂空地形投影，未包含实体、方块实体和半透明层。
+「地形太阳阴影」默认关闭。使用太阳方向正交投影，快速画质 512，其他画质 1024。相机附近 17 至 23 格渐隐。已编译的实心和镂空地形及下列动态模型可以投影，半透明层不参与投影。
+
+第二视图和太阳阴影支持玩家、默认人形 NPC、部分原版生物、箱子、床和潜影盒。每个视图优先绘制附近的生物，快速画质最多 32 个，其他画质最多 96 个。方块实体上限为对应数量的一半，性能压力大时自动下调。
+
+人形实体可显示标准盔甲和 ScriptModel 骨骼挂件（GLB、Geo）。GLB 保留动作切换和骨骼动画，近处优先使用 LOD1，远处优先使用 LOD2，缺少对应资源时使用已加载的其他精度。顶点或材质批次预算不足会跳过整个 GLB 挂件。第二相机支持 GLB 自发光遮罩、脉冲、彩虹与半透明。半透明批次按实体距离从远到近混合，不写深度，同一模型内交叉的透明面可能出现排序误差。太阳阴影跳过半透明和发光效果。第二相机沿用「模型泛光」设置，开启时从可见 GLB 发光区域生成光晕。关闭后保留自发光。两台相机使用独立缓冲，副视图不额外重绘发光模型。双手物品支持标准第三人称烘焙模型，以及原版盾牌及其旗帜图案、三叉戟、箱子、陷阱箱、末影箱、床和潜影盒。其他专用物品渲染器、盔甲纹饰和附魔光效暂不支持。副视图不执行自定义玩家绘制回调或改写主视图挂点。
 
 #### 客户端地形第二视图 gdynworld:world_view
 
-使用 ClientShaders.screen 注册并用返回句柄停止。每帧最多一台，最后注册者生效。使用独立视锥和方形离屏纹理，快速画质 256，其他画质 512。只画当前维度已编译的实心及镂空区块网格，采用图集和顶点颜色，背景为固定天空色。没有额外区块加载、实体、方块实体、水面、动态天气或完整光照。与太阳阴影一样，在关闭自定义渲染、开启光影包或检测到 Sodium / Embeddium / Rubidium 时停用。
+使用 ClientShaders.screen 注册并用返回句柄停止。每帧最多一台，最后注册者生效。使用独立视锥和方形离屏纹理，快速画质 256，其他画质 512。绘制当前维度已编译的实心及镂空区块网格和上述动态模型，采用贴图和顶点颜色，背景为固定天空色。不额外加载区块，不含水面、动态天气或完整光照。与太阳阴影一样，在关闭自定义渲染、开启光影包或检测到 Sodium / Embeddium / Rubidium 时停用。
 
 - ViewOrigin 为可选三分量世界坐标，省略时使用当前相机位置。
 - 参数 0、1 分别为原版偏航角和俯仰角（度），参数 2 为垂直视野（默认 60，限制 5～120）。
@@ -2268,6 +2510,10 @@ MeshFx.vat(draw, mesh, pos, "server:textures/fx/offsets", fractionalFrame, 2f);
 在 Blender 使用 Principled BSDF，导出内嵌图片的 GLB，使用第一套 UV。基础色为彩色贴图，其他材质数据图选 Non-Color。金属度读 B、粗糙度读 G，遮蔽读 R，可共享同一张 ORM 图。法线贴图选切线空间、OpenGL 方向。支持 metallicFactor、roughnessFactor、normalTexture.scale 与 occlusionTexture.strength。无需额外脚本。没有 UV 的模型可直接设置金属度和粗糙度常量。
 
 GPU 路径使用双方向光、游戏光照贴图和近似天空/地面反射。法线依据变形后的三角形和 UV 求切线，退化 UV 使用几何法线，未使用导出的 TANGENT。发光独立叠加。透明混合、特殊渲染环境或 GPU 回退时保留基础色与发光，不提供上述材质光照。
+
+主视图中，脚本 point_light 和挂件灯都能照亮采用 GPU 材质路径的 GLB。点光与方向光共用 GGX 高光计算，金属度、粗糙度和法线图影响亮斑颜色与宽度。模型被挡住时，前景沿用自身受光。仅挂件灯首次出现时，第一帧可能先用普通点光。
+
+这项效果对每个参与的网格多绘制一次材质，1080p 约占 24 MiB 额外显存。渲染目标超过 420 万像素、自动预算进入最高压力档或缓冲不可用时，点光退回普通受光。
 
 #### 按实体状态切换动作
 
@@ -2502,6 +2748,25 @@ public DispatchPolicy depotsFirst(ServerLevel level, Orig<DispatchPolicy> orig) 
 逻辑 LOD 的区块档位按维度缓存，只在玩家换区块时重算。
 
 ## 着色器 `Shaders`：服务端写、自动分发、热编译
+
+### 从哪里改渲染效果
+
+先确定改的是哪一层。开发单人实例的游戏目录是仓库下的 creation-expansion/run/client。下表路径都相对当前游戏目录。
+
+| 想改什么 | 入口 | 何时生效 |
+|---|---|---|
+| 触发条件、位置、颜色、持续时间 | gdynworld/client_scripts/，使用 ClientScript 与 ClientShaders | 单人游戏保存后等待脚本刷新。持有的句柄在 close 中停止 |
+| 一个新法阵、屏幕滤镜或模型效果 | gdynworld/shaders/ 下的 .fsh、可选同名 .vsh 和 .json，脚本按 server:路径 引用 | 单人集成服或服主改动后自动同步，已使用的着色器在客户端重编 |
+| 模型挂件、贴图、动作 | gdynworld/assets/ 放 GLB 和贴图，gdynworld/server_scripts/ 用 ScriptModel 组合 | 走素材同步和脚本重载 |
+| 替换底层通道的具体画法 | 已启用资源包的 assets/gdynworld/shaders/ | 保存后按 F3+T，重新加载本机资源 |
+| 新顶点格式、相机、深度缓冲或生命周期 | 核心提供通用接口 | 修改 Java 核心后重建并重启 |
+
+**第一次试**。单人开启作弊，执行 /lordera shader list。若列表有 server:blood_god_sigil，执行 /lordera shader play server:blood_god_sigil 3 10 ground，低头看脚下。改动对应 .fsh 后再次播放即可对比。多人客户端本地的 shaders 文件夹不会直接覆盖远端服务器。
+
+**底层资源包**。pass/bloom.fsh 控制模型光晕，pass/exposure.fsh 控制测光和曝光，两者共用 pass/fullscreen.vsh。pass/terrain_view.vsh 和 pass/terrain_view.fsh 供第二相机与太阳阴影共用。保持原有输入、uniform、输出和深度约定，文件为完整 GLSL 150 源码。这三组通道首次使用时编译，当前会话已有可用版本时，编译失败会尝试复用上次成功的源码。查看 logs/latest.log 排错。其他内置着色器仍沿用 core/ 和 include/ 资源约定。F3+T 会重载整套资源，不保证无卡顿。
+
+**验证泛光**。在单人开发实例中，若安装了 LordEra-Bloom 文件夹资源包，先打开自定义渲染和模型泛光，再到选项的资源包页面启用它。第三人称看发光的 GLB 模型，编辑该包 assets/gdynworld/shaders/pass/bloom.fsh 顶部的 BLOOM_GAIN，把 0.25 改为 1.2，保存后按 F3+T。停用资源包即可恢复内置画法。无需开启地面反射。
+
 
 **写**：在服务端的 `gdynworld/shaders/` 下放 `名字.fsh`（子文件夹也行），ID 就是 `server:名字`。只写片段着色器就行：
 顶点着色器默认用内置的 `gdynworld:fx_quad`，json 由客户端按源码里声明的 `uniform` 自动生成（想自己写也可以放 `名字.vsh`、`名字.json`）。

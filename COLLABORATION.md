@@ -1489,3 +1489,63 @@ ViewReuse 增加 50 ms 地形缓存和阴影矩阵修正。连续世界后处理
 
 ### 2026-12-15 · 自动渲染预算
 AdaptiveBudget 复用世界计时器，按连续窗口控制 swarm 数量、体积与后处理采样、阴影复用和 NPC/GLB 切档距离。客户端默认关闭，目标 60 FPS，面板显示实际目标与降档。核心与脚本编译、AdaptiveBudgetCheck 和 Iris Xe 三组离屏测试通过。仅更新单人开发 JAR。待游戏内验证压力变化、NPC 密集场景、垂直同步和画质切换。
+
+### 客户端 · 第二视图动态模型与太阳阴影
+
+TerrainViews 接入 ViewActors / ViewMesh，按帧重绘玩家、默认人形 NPC、部分原版生物和箱子等方块实体，复用静态地形深度。两份手册已同步。核心、脚本编译和 Iris Xe 离屏移动、遮挡、状态恢复测试通过。已替换单人开发 JAR。待实机检查第二相机下的角色动作、箱盖开合、日影与大量 NPC 的帧耗时。自定义 GLB 和装备层暂未接入。
+
+### 客户端 · 副视图骨骼挂件与盔甲
+
+ViewActors 通过 SecondaryBuffers 复用人形 ScriptModel 挂件、GLB 动画与 Geo，增加标准盔甲层。副视图不回写主视图挂点。三档翅膀容量拒绝和完整提交、播放状态、离屏遮挡及 GPU 测试通过，两份手册已同步。单人开发 JAR 已更新。未发现第二相机或翅膀重复注册。待实机验证潜行折翼、盔甲与太阳阴影，副视图暂不含半透明、发光和手持物。
+
+### 客户端 · 副视图材质及双手物品
+
+单人 RenderSelfTest 移除遮挡准星的 VAT 测试片，序列帧移至世界落点，完整测试保留在 examples/render-selftest。第二相机复用 GLB 自发光遮罩与动画，透明批次按实体距离排序且不写深度。增加双手普通烘焙物品。编译与离屏混合、深度、GLB 回归通过。沿用单人 0.2.7 开发 JAR，待实机复测回响碎片、彩色翼灯与双手持物。专用渲染器、透明面内部排序与泛光未覆盖。
+
+### 客户端 · 副相机泛光与特殊手持物
+
+BloomTargets 统一主副视图泛光，第二相机用多渲染目标记录可见发光，随模型泛光设置开关。ViewActors 增加原版盾牌图案、三叉戟、箱类、床与潜影盒。两份手册已同步。编译和 Iris Xe 主副视图泛光、遮挡、透明、GLB 回归通过，单人 0.2.7 开发 JAR 已更新。待实机验证双手持物方向、盾牌图案、翅膀泛光开关及其他模组兼容。
+
+### 客户端 · GLB 材质动态灯光
+
+GlbLights 根据主视图动画挂件发光参数与顶点采样生成逐帧点光，复用 ShaderFx 和 EffectBlocks，显式灯优先。modelLights 默认开启。两份手册同步，核心、脚本及三档翅膀、离屏回归通过。单人 0.2.7 开发 JAR 已更新。待游戏内第三人称复测夜间墙面与实体受光、切换动作、多角色帧耗。仅处理主视图已绘制挂件，光源位置不按遮罩像素细分。
+
+### 客户端 · GLB 动态点光材质
+
+PbrBuffer 按需采集 GPU GLB 法线、金属度、粗糙度、基础色及独立深度，point_light 与 glb_skin 共用 model_light.glsl。超过 420 万像素或压力 3 级回退，空闲两秒释放。脚本手册同步，编译及 Iris Xe 离屏材质、遮挡和回收测试通过。单人 0.2.7 开发 JAR 已替换并备份。待游戏内检查移动灯光、其他渲染模组及 1080p GPU 耗时。
+
+### 客户端 · 金属环境反射
+
+GLB 与地面共享 surface_post SSR，金属材质支持倾斜面、粗糙度过滤、颜色和可见天空。复用 PbrBuffer，脚本手册已同步。编译、Iris Xe 离屏墙面、天空及遮挡对比通过。仅单人 0.2.7 开发实例启用 screenReflections，原配置和 JAR 已备份。待实机用 AuroraWings 第三人称检查翼面反光、屏幕边缘过渡与帧耗。
+
+### 渲染框架分工和资源重载
+
+核心保留 PBR、渲染通道与资源管理。BloomTargets、WorldExposure、TerrainViews 的 GLSL 已迁到 assets/gdynworld/shaders/pass，资源包 F3+T 后按需重编，同一会话失败回退已验证。脚本特效沿用 server: 和 ShaderSync。单人开发 JAR 已同步，地面 SSR 关闭，可选包 LordEra-Bloom 默认不启用。已完成编译、离屏替换与泛光强度验证。待实机检查 F3+T、切包、退出世界及其他模组兼容性。
+
+### 2026-12-15 外置反射模块
+
+ShaderFx 支持世界后处理与按需材质输入，外部着色器 JSON 自引用随热编译版本更新。地面和 GLB 金属 SSR 移到 examples/ground-reflections，由 visuals.GroundReflections 提供 set、current、remove。保留默认关闭的客户端开关。待单人实机检查开关、脚本重载、着色器重载及光影包回退。
+
+### 2026-12-15 世界选择与表面模块
+
+RenderFrame 增加 CameraLocal。外部 WorldMask 支持选择已加载方格，GroundReflections.onlyFluid 按流体筛选。接触遮蔽与太阳阴影 GLSL 独立替换。ECJ 跨脚本编译、离屏相邻格排除与跨边界测试通过。待单人实测流动水、脚本流体、含水方块、切维度及 F3+T。透明表面取决于深度写入。
+
+### 2026-12-15 定向体积光
+
+ShaderFx 支持 VolumePass，现有雾和能量场共享 effect_volume.glsl。外部 visuals.VolumeLight 与 volume_light.fsh 控制方向、流动、形状和明暗。Iris Xe 离屏测试通过，待单人验证热重载、快速画质与多效果同屏、光影包回退。
+
+### 2026-12-15 材质筛选与通道顺序
+
+ShaderFx 在注册时稳定排序 WorldPost，景深 100、调色 200。外置 SurfacePass 支持 GLB 材质范围、法线与底色筛选，提供三种混合模式。Gradle、ECJ、乱序及同序注册与撤销、Iris Xe 离屏材质和顺序合成测试通过。单人开发实例已同步，待实机检查热重载、同屏多层开销及其他光影包回退。
+
+### 2026-12-15 原版渲染挂点
+
+新增 api.render.RenderHooks，复用 LevelRendererMixin、ViewportEvent 与 ClientScripts 重载清理。天空、云、降水、雾、主画面实体共九个通道。ECJ 手册示例、六处调用描述符、错误隔离与重载测试通过。待游戏内验证 Mixin 实际注入、切维度、与 ClientEnv 叠加、F3+T 和其他渲染器接管。
+
+### 2026-12-15 第二批原版渲染挂点
+
+RenderHooks 增加天体、落地粒子、生物图层和双手共十个通道。TerrainTints 提供方块染色面与流体颜色快照。新增四个客户端 Mixin。VanillaHooksCheck 验证 17 个目标及规则撤销，DreamSky 示例 ECJ 通过。待实机核对 Mixin 注入、主副手互不干扰、云雨和月相、区块网格刷新、光影与第三方渲染器回退。
+
+### 2026-12-15 命名目标和历史帧
+
+PostTargets 负责同尺寸离屏颜色缓冲、按需双缓冲、128 MiB 上限与生命周期。外部 SurfacePass 提供 output、input、previous、capture、blend。Gradle、ECJ EchoFrame、Iris Xe 连续像素读回、尺寸和 HDR 切换、世界隔离及异常恢复通过。单人开发实例已同步。待实机验证 F3+T、切维度、长时间显存与第三方光影切换。

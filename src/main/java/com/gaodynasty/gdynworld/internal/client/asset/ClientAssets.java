@@ -126,6 +126,11 @@ public final class ClientAssets {
         var id=ResourceLocation.parse(def.geometry());
         if (!id.getNamespace().equals(AssetSync.NAMESPACE)) return false;
         String path=id.getPath();
+        if(buffers instanceof SecondaryBuffers view) {
+            // Prefer at least LOD1 at secondary resolutions, falling back to an available tier.
+            double middle=RenderProfile.lodDistance(com.gaodynasty.gdynworld.internal.config.GdynClientConfig.lodMedium())*def.scale();
+            distanceSquared=Math.max(view.distanceSquared(),middle*middle+1);
+        }
         var mesh=selectMesh(path,distanceSquared,def.scale());
         if(mesh==null) return false;
         String ref=def.texture();

@@ -1,0 +1,182 @@
+package com.gaodynasty.gdynworld.api.render;
+
+import com.gaodynasty.gdynworld.internal.client.RenderMode;
+import com.mojang.blaze3d.shaders.FogShape;
+import com.mojang.logging.LogUtils;
+import net.minecraft.client.renderer.FogRenderer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import java.util.Optional;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
+
+/** Render-thread value transforms. No script listener is installed on the NeoForge bus. */
+@EventBusSubscriber(modid = "gdynworld", value = Dist.CLIENT)
+public final class RenderHooks {
+    private RenderHooks() {}
+
+    public record Frame(Vec3 camera, float partialTick) {}
+    public record Fog(Frame frame, FogRenderer.FogMode mode, FogType medium) {}
+    public record Range(float near, float far, FogShape shape) {}
+
+    public interface Binding extends AutoCloseable {
+        @Override void close();
+    }
+
+    private static final List<Channel<?, ?>> channels = new ArrayList<>();
+    private static int listeners;
+
+    public static final Channel<Frame, Boolean> SKY = new Channel<>("sky", Objects::nonNull);
+    public static final Channel<Frame, Vec3> SKY_COLOR = new Channel<>("skyColor", RenderHooks::color);
+    public static final Channel<Frame, Boolean> CLOUDS = new Channel<>("clouds", Objects::nonNull);
+    public static final Channel<Frame, Float> CLOUD_HEIGHT = new Channel<>("cloudHeight", Float::isFinite);
+    public static final Channel<Frame, Vec3> CLOUD_COLOR = new Channel<>("cloudColor", RenderHooks::color);
+    public static final Channel<Frame, Float> PRECIPITATION = new Channel<>("precipitation", v -> v >= 0 && v <= 1);
+    public static final Channel<Frame, Vec3> FOG_COLOR = new Channel<>("fogColor", RenderHooks::color);
+    public static final Channel<Fog, Range> FOG_RANGE = new Channel<>("fogRange",
+            v -> Float.isFinite(v.near) && Float.isFinite(v.far) && v.far > v.near && v.shape != null);
+    public static final Channel<Entity, Boolean> ENTITY = new Channel<>("entity", Objects::nonNull);
+
+    public record Layer(Entity entity, RenderLayer<?, ?> renderer) {}
+    public record Hand(InteractionHand side, ItemStack stack, float partialTick, float swing, float equip) {}
+    /** Translation in hand space, rotation in degrees about X/Y/Z, uniform scale. */
+    public record Pose(Vec3 offset, Vec3 degrees, float scale) {
+        public static final Pose IDENTITY = new Pose(Vec3.ZERO, Vec3.ZERO, 1);
+    }
+
+    public static final Channel<Frame, ResourceLocation> SUN_TEXTURE = new Channel<>("sunTexture", Objects::nonNull);
+    public static final Channel<Frame, ResourceLocation> MOON_TEXTURE = new Channel<>("moonTexture", Objects::nonNull);
+    public static final Channel<Frame, Float> SUN_SIZE = new Channel<>("sunSize", RenderHooks::radius);
+    public static final Channel<Frame, Float> MOON_SIZE = new Channel<>("moonSize", RenderHooks::radius);
+    public static final Channel<Frame, Integer> MOON_PHASE = new Channel<>("moonPhase", v -> v >= 0 && v < 8);
+    public static final Channel<Frame, Float> STARS = new Channel<>("stars", v -> v >= 0 && v <= 1);
+    public static final Channel<Vec3, Optional<ParticleOptions>> RAIN_HIT = new Channel<>("rainHit", Objects::nonNull);
+    public static final Channel<Layer, Boolean> LIVING_LAYER = new Channel<>("livingLayer", Objects::nonNull);
+    public static final Channel<Hand, Boolean> HAND = new Channel<>("hand", Objects::nonNull);
+    public static final Channel<Hand, Pose> HAND_POSE = new Channel<>("handPose",
+            p -> color(p.offset) && color(p.degrees) && p.scale > 0 && Float.isFinite(p.scale));
+
+    private static boolean radius(float value) { return value >= 0 && Float.isFinite(value); }
+
+    private static boolean color(Vec3 v) {
+        return Float.isFinite((float)v.x) && Float.isFinite((float)v.y) && Float.isFinite((float)v.z);
+    }
+
+    public static final class Channel<C,T> {
+        private final String name;
+        private final Predicate<T> valid;
+        private List<Entry> entries = List.of();
+        private boolean running;
+
+        private Channel(String name, Predicate<T> valid) {
+            this.name = name;
+            this.valid = valid;
+            channels.add(this);
+        }
+
+        private final class Entry implements Binding {
+            final BiFunction<C,T,T> fn;
+            boolean closed;
+            Entry(BiFunction<C,T,T> fn) { this.fn = fn; }
+            @Override public void close() {
+                if (closed) return;
+                closed = true;
+                var next = new ArrayList<>(entries);
+                next.remove(this);
+                entries = List.copyOf(next);
+                listeners--;
+            }
+        }
+
+        /** Registration order. New registrations take effect on the next dispatch. */
+        public Binding on(BiFunction<C,T,T> transform) {
+            var entry = new Entry(Objects.requireNonNull(transform));
+            var next = new ArrayList<>(entries);
+            next.add(entry);
+            entries = List.copyOf(next);
+            listeners++;
+            return entry;
+        }
+
+        public boolean active() { return !entries.isEmpty(); }
+
+        /** Engine entry point. Recursive calls see the unmodified input. */
+        public T apply(C context, T input) {
+            if (running || entries.isEmpty()) return input;
+            var snapshot = entries;
+            T value = input;
+            running = true;
+            try {
+                for (int i = 0; i < snapshot.size(); i++) {
+                    var entry = snapshot.get(i);
+                    if (entry.closed) continue;
+                    try {
+                        T next = entry.fn.apply(context, value);
+                        if (next == null || !valid.test(next)) throw new IllegalArgumentException(name);
+                        value = next;
+                    } catch (Throwable error) {
+                        entry.close();
+                        LogUtils.getLogger().error("Disabled failing render hook {}", name, error);
+                    }
+                }
+                return value;
+            } finally {
+                running = false;
+            }
+        }
+
+        private void clear() {
+            for (var entry : entries) entry.closed = true;
+            entries = List.of();
+        }
+    }
+
+    /** Engine lifecycle. Old bindings cannot unregister listeners from a new script generation. */
+    public static void clearAll() {
+        for (var channel : channels) channel.clear();
+        listeners = 0;
+        TerrainTints.clear();
+    }
+
+    public static boolean enabled() { return listeners != 0 && RenderMode.custom(); }
+
+    private static Frame frame(ViewportEvent event) {
+        return new Frame(event.getCamera().getPosition(), (float)event.getPartialTick());
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOW)
+    static void fogColor(ViewportEvent.ComputeFogColor event) {
+        if (!FOG_COLOR.active() || !enabled()) return;
+        var rgb = FOG_COLOR.apply(frame(event), new Vec3(event.getRed(), event.getGreen(), event.getBlue()));
+        event.setRed((float)rgb.x);
+        event.setGreen((float)rgb.y);
+        event.setBlue((float)rgb.z);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOW, receiveCanceled = true)
+    static void fogRange(ViewportEvent.RenderFog event) {
+        if (!FOG_RANGE.active() || !enabled()) return;
+        var original = new Range(event.getNearPlaneDistance(), event.getFarPlaneDistance(), event.getFogShape());
+        var result = FOG_RANGE.apply(new Fog(frame(event), event.getMode(), event.getType()), original);
+        if (result.equals(original)) return;
+        event.setNearPlaneDistance(result.near);
+        event.setFarPlaneDistance(result.far);
+        event.setFogShape(result.shape);
+        event.setCanceled(true);
+    }
+}

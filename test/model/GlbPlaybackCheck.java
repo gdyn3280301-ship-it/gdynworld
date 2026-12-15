@@ -8,6 +8,64 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 public final class GlbPlaybackCheck {
+    private static final class Probe implements SecondaryBuffers, com.mojang.blaze3d.vertex.VertexConsumer {
+        int count, expected, groups, expectedGroups;
+        boolean accept;
+        public boolean fits(int n,int m) { expected=n; expectedGroups=m; return accept; }
+        public double distanceSquared() { return 4; }
+        public Probe vertices() { return this; }
+        public boolean shadow() { return true; }
+        public void commit(net.minecraft.resources.ResourceLocation texture,boolean transparent,
+                           net.minecraft.resources.ResourceLocation mask,int glow) {
+            assert !transparent && mask==null && glow==0;
+            groups++;
+        }
+        public Probe addVertex(float x,float y,float z) {
+            assert Float.isFinite(x+y+z);
+            count++;
+            return this;
+        }
+        public Probe setColor(int r,int g,int b,int a) { return this; }
+        public Probe setNormal(float x,float y,float z) { return this; }
+        public Probe setUv(float u,float v) { return this; }
+        public Probe setUv1(int u,int v) { return this; }
+        public Probe setUv2(int u,int v) { return this; }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void lights(GlbModel model,ScriptModel def) throws Exception {
+        var field=GlbModel.class.getDeclaredField("parts");
+        field.setAccessible(true);
+        var parts=(java.util.List<GlbModel.Part>)field.get(model);
+        var lamp=def.material("Crystal",m->m.emissive(2).rainbow(4))
+                .material("LightStrip",m->m.emissive(2).rainbow(4));
+        var pose=new Matrix4f().rotateY(.6f).translate(3,1,2);
+        var local=new Matrix4f().translate(.3f,1,.2f);
+        var mount=new Matrix4f(pose).mul(local);
+        model.sample("Soar",.3);
+        var expected=GlbLights.sample(1,Vec3.ZERO,local,parts,lamp,0,Vec3.ZERO);
+        assert expected!=null && expected.power()>0 && expected.radius()<=3;
+        var shifted=GlbLights.sample(1,Vec3.ZERO,local,parts,lamp,2,Vec3.ZERO);
+        assert shifted.color()!=expected.color();
+        assert GlbLights.sample(1,Vec3.ZERO,local,parts,lamp,0,new Vec3(100,0,0))==null;
+        GlbLights.begin(Vec3.ZERO,2);
+        for(int id:new int[]{9,3,3,0}) {
+            GlbLights.before(id,pose,.5f);
+            GlbLights.capture(id,new Vec3(id,0,0),mount,parts,lamp,0);
+        }
+        assert GlbLights.finish()==2;
+        assert GlbLights.get(0).center().distanceTo(expected.center())<.0001;
+        assert GlbLights.get(1).center().distanceTo(expected.center().add(3,0,0))<.0001;
+        assert GlbLights.finish()==0;
+        model.sample("Fold",.3);
+        var folded=GlbLights.sample(1,Vec3.ZERO,local,parts,lamp,0,Vec3.ZERO);
+        assert folded.center().distanceTo(expected.center())>.001;
+        GlbLights.begin(Vec3.ZERO,0);
+        GlbLights.offer(folded);
+        assert GlbLights.finish()==0;
+        System.out.println("PASS attached light, motion, color, range, nearest budget and frame reset");
+    }
+
     private static Vector3f tip(GlbModel model) {
         return model.nodeMatrix("wing_tip_r").getTranslation(new Vector3f());
     }
@@ -55,6 +113,16 @@ public final class GlbPlaybackCheck {
             assert Math.abs(socket.forward().length()-1)<.00001 && Math.abs(socket.up().length()-1)<.00001;
             model.play(a,"Fold",1,.56,0);
             assert a.source==null && tip(model).distance(end)>.1;
+            var probe=new Probe();
+            var pose=new com.mojang.blaze3d.vertex.PoseStack();
+            var tex=net.minecraft.resources.ResourceLocation.parse("test:wing");
+            model.draw(pose,probe,0,tex,mounted,null);
+            assert probe.expected>0 && probe.count==0 && probe.groups==0;
+            probe.accept=true;
+            model.draw(pose,probe,0,tex,mounted,null);
+            assert probe.count==probe.expected && probe.groups==probe.expectedGroups;
+            System.out.println("PASS secondary GLB "+suffix+" vertices="+probe.count);
+            lights(model,mounted);
             model.close();
         }
         System.out.println("PASS interrupted fades, per-player isolation, LOD socket transforms, motion NBT");

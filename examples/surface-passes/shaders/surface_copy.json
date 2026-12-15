@@ -1,0 +1,7 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:surface_copy",
+  "attributes": ["Position","UV0","Color"],
+  "samplers": [{"name":"SceneSampler"}],
+  "uniforms": []
+}

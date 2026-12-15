@@ -142,6 +142,16 @@ final class GlbModel implements AutoCloseable {
 
     record Binding(Skin skin,short[] joints,float[] weights) {}
     record Part(float[] source,float[] vertices,int[] indices,GlbMaterial material,Node node,Binding binding) {
+        Matrix4f transform(int k,Matrix4f matrix) {
+            if(binding==null) return node.world;
+            matrix.zero();
+            for(int j=k/2;j<k/2+4;j++) {
+                float w=binding.weights[j];
+                if(w!=0) matrix.fma4x3(binding.skin.palette[binding.joints[j]],w);
+            }
+            return matrix.m33(1);
+        }
+
         void update() {
             var matrix=new Matrix4f();
             var normal=new Matrix3f();
@@ -152,12 +162,7 @@ final class GlbModel implements AutoCloseable {
             }
             for(int k=0;k<source.length;k+=8) {
                 if(binding!=null) {
-                    matrix.zero();
-                    for(int j=k/2;j<k/2+4;j++){
-                        float w=binding.weights[j];
-                        if(w!=0) matrix.fma4x3(binding.skin.palette[binding.joints[j]],w);
-                    }
-                    matrix.m33(1);
+                    transform(k,matrix);
                     matrix.normal(normal);
                 }
                 matrix.transformPosition(v.set(source[k],source[k+1],source[k+2]));
@@ -553,8 +558,33 @@ final class GlbModel implements AutoCloseable {
     void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
               ScriptModel def,LivingEntity entity) {
         double seconds=net.minecraft.Util.getMillis()*0.001;
+        if(buffers instanceof SecondaryBuffers view) {
+            int vertices=0, materials=0;
+            for(var part:parts) if(!view.shadow() || !part.material.translucent()) {
+                vertices+=(part.indices==null?part.vertices.length/8:part.indices.length)/3*4;
+                materials++;
+            }
+            if(materials==0 || !view.fits(vertices,materials)) return;
+            animate(entity,def,seconds);
+            updateCpu();
+            for(var part:parts) {
+                var mat=part.material;
+                if(view.shadow() && mat.translucent()) continue;
+                var tex=override!=null?override:texture(mat.diffuse());
+                var style=def.materials().get(mat.name());
+                int glow=view.shadow()?0:mat.lightColor(style,seconds);
+                var mask=glow==0?null:texture(mat.mask());
+                emit(part,stack.last(),view.vertices(),mat.baseColor(style),light);
+                view.commit(tex,mat.translucent(),mask,glow);
+            }
+            return; // Do not publish secondary coordinates to GlbSockets or submit glow layers.
+        }
         animate(entity,def,seconds);
-        if(entity!=null) GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
+        if(entity!=null) {
+            GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
+            if(GlbLights.wanted(entity.getId()) && !entity.isInvisible() && !entity.isSpectator())
+                GlbLights.capture(entity.getId(),entity.getPosition(GlbLights.partial),stack.last().pose(),parts,def,seconds);
+        }
         var pose=stack.last();
         if (!gpuFailed && GlbGpu.enabled(buffers)) {
             try {

@@ -52,6 +52,8 @@ public final class GlbSockets {
 
     @SubscribeEvent
     static void before(RenderLivingEvent.Pre<?,?> event) {
+        if(GlbLights.collecting() && RenderSystem.getProjectionMatrix().m33()==0)
+            GlbLights.before(event.getEntity().getId(),event.getPoseStack().last().pose(),event.getPartialTick());
         var c=requests.get(event.getEntity());
         if(c==null) return;
         c.frame=-1;

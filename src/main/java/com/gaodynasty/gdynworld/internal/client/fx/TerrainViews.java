@@ -17,6 +17,8 @@ final class TerrainViews {
     private static final Target shadow=new Target(), camera=new Target();
     private static final Matrix4f sunMatrix=new Matrix4f();
     private static int program;
+    private static ViewActors actors;
+    private static boolean actorsFailed;
     private static boolean failed;
     private static final class Vanilla {
         static final boolean replaced=ModList.get().isLoaded("sodium") || ModList.get().isLoaded("embeddium")
@@ -24,7 +26,12 @@ final class TerrainViews {
         static final RenderType[] layers={RenderType.solid(),RenderType.cutoutMipped(),RenderType.cutout()};
     }
 
-    private static final class Target {
+    static final class Target {
+        final java.util.List<net.minecraft.world.level.block.entity.BlockEntity> blocks=new java.util.ArrayList<>();
+        Target composite;
+        final BloomTargets bloom=new BloomTargets(true);
+        boolean bloomFailed;
+        long bloomUsed;
         final ViewReuse cache=new ViewReuse();
         long used;
         int id,color,depth,size;
@@ -57,6 +64,11 @@ final class TerrainViews {
             if(!depthOnly) glClearBufferfv(GL_COLOR,0,new float[]{.43f,.63f,.82f,1});
         }
         void close() {
+            if(composite!=null) composite.close();
+            composite=null;
+            blocks.clear();
+            if(bloom.bytes()!=0) bloom.release();
+            bloomFailed=false;
             glDeleteFramebuffers(id);
             glDeleteTextures(color);
             glDeleteTextures(depth);
@@ -68,6 +80,7 @@ final class TerrainViews {
     static void begin(boolean enabled,long now) {
         if(camera.id!=0 && (!enabled || now-camera.used>=2_000_000_000L)) camera.close();
         if(shadow.id!=0 && (!enabled || now-shadow.used>=2_000_000_000L)) shadow.close();
+        if(camera.id==0 && shadow.id==0 && actors!=null) { actors.close(); actors=null; }
     }
 
     static int sun(Vec3 eye,Vector3f sun,boolean fast) {
@@ -80,14 +93,17 @@ final class TerrainViews {
         double y=eye.x*rotation.m01()+eye.y*rotation.m11()+eye.z*rotation.m21();
         sunMatrix.setOrtho(-24,24,-24,24,-48,48)
                 .translate((float)(x-Math.rint(x/texel)*texel),(float)(y-Math.rint(y/texel)*texel),0).mul(rotation);
-        return draw(shadow,eye,sunMatrix,size,sun)?shadow.depth:0;
+        if(!draw(shadow,eye,sunMatrix,size,sun)) return 0;
+        return dynamic(shadow,eye,sunMatrix,true,fast).depth;
     }
 
     static Matrix4f lightMatrix() { return sunMatrix; }
 
     static int view(Vec3 origin,float yaw,float pitch,float fov,boolean fast) {
         if(!Double.isFinite(origin.lengthSqr()) || !Float.isFinite(yaw+pitch+fov)) return 0;
-        return draw(camera,origin,cameraMatrix(yaw,pitch,fov),fast?256:512,null)?camera.color:0;
+        var matrix=cameraMatrix(yaw,pitch,fov);
+        if(!draw(camera,origin,matrix,fast?256:512,null)) return 0;
+        return dynamic(camera,origin,matrix,false,fast).color;
     }
 
     static Matrix4f cameraMatrix(float yaw,float pitch,float fov) {
@@ -110,19 +126,22 @@ final class TerrainViews {
         if(cached) return true;
         int atlas=mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getId();
         try(var state=new PassState()) {
-            if(program==0) program=PassState.program(VERTEX,FRAGMENT);
+            if(program==0) program=PassState.program("terrain_view","terrain_view");
             target.bind(size,sun!=null);
             glUseProgram(program);
             glBindTexture(GL_TEXTURE_2D,atlas);
             glUniformMatrix4fv(glGetUniformLocation(program,"transform"),false,matrix.get(new float[16]));
             int offset=glGetUniformLocation(program,"offset");
             var frustum=new FrustumIntersection(matrix);
+            target.blocks.clear();
             for(var section:area.sections) {
                 if(section==null) continue;
                 var p=section.getOrigin();
                 float x=(float)(p.getX()-origin.x),y=(float)(p.getY()-origin.y),z=(float)(p.getZ()-origin.z);
                 if(!frustum.testAab(x,y,z,x+16,y+16,z+16)) continue;
                 var compiled=section.getCompiled();
+                for(var block:compiled.getRenderableBlockEntities())
+                    if(ViewActors.sheet(block)!=null) target.blocks.add(block);
                 for(var layer:Vanilla.layers) {
                     if(compiled.isEmpty(layer)) continue;
                     var buffer=section.getBuffer(layer);
@@ -143,41 +162,90 @@ final class TerrainViews {
         }
     }
 
-    static long bytes() { return 4L*shadow.size*shadow.size+8L*camera.size*camera.size; }
+    private static Target dynamic(Target terrain,Vec3 origin,Matrix4f transform,boolean sun,boolean fast) {
+        if(actorsFailed) return terrain;
+        try {
+            if(actors==null) actors=new ViewActors();
+            var stream=actors.collect(origin,new FrustumIntersection(transform),sun,fast,RenderFrame.partial,terrain.blocks);
+            if(stream.empty()) {
+                if(terrain.composite!=null && System.nanoTime()-terrain.composite.used>=2_000_000_000L) {
+                    terrain.composite.close();
+                    terrain.composite=null;
+                }
+                return terrain;
+            }
+            return overlay(terrain,transform,sun,stream,program,!sun && stream.emits()
+                    && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.modelBloom());
+        } catch(RuntimeException error) {
+            actorsFailed=true;
+            com.mojang.logging.LogUtils.getLogger().warn("Secondary model rendering disabled",error);
+            return terrain;
+        }
+    }
+
+    // Always restore the static color/depth before drawing moving objects, even on a terrain cache hit.
+    static Target overlay(Target terrain,Matrix4f transform,boolean sun,ViewMesh stream,int shader,boolean glow) {
+        try(var state=new PassState()) {
+            if(terrain.composite==null) terrain.composite=new Target();
+            var output=terrain.composite;
+            int size=terrain.size;
+            output.bind(size,sun);
+            output.used=System.nanoTime();
+            int read=glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+            try {
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,terrain.id);
+                glBlitFramebuffer(0,0,size,size,0,0,size,size,
+                        GL_DEPTH_BUFFER_BIT|(sun?0:GL_COLOR_BUFFER_BIT),GL_NEAREST);
+                RenderProfile.blit();
+            } finally { glBindFramebuffer(GL_READ_FRAMEBUFFER,read); }
+            glUseProgram(shader);
+            glUniformMatrix4fv(glGetUniformLocation(shader,"transform"),false,transform.get(new float[16]));
+            glUniform3f(glGetUniformLocation(shader,"offset"),0,0,0);
+            boolean capture=false;
+            if(glow && !sun && !output.bloomFailed) {
+                try {
+                    output.bloom.prepare(size,size);
+                    PassState.attach(GL_COLOR_ATTACHMENT1,output.bloom.emission());
+                    glDrawBuffers(new int[]{GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1});
+                    PassState.check();
+                    output.bloomUsed=output.used;
+                    capture=true;
+                } catch(RuntimeException ex) {
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+                    PassState.attach(GL_COLOR_ATTACHMENT1,0);
+                    output.bloom.release();
+                    output.bloomFailed=true;
+                    com.mojang.logging.LogUtils.getLogger().warn("Secondary bloom unavailable",ex);
+                }
+            } else if(output.bloom.bytes()!=0 && output.used-output.bloomUsed>2_000_000_000L) {
+                output.bloom.release();
+            }
+            try { stream.draw(shader); }
+            finally {
+                if(capture) {
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+                    PassState.attach(GL_COLOR_ATTACHMENT1,0);
+                }
+            }
+            if(capture) output.bloom.composite(output.id,output.depth);
+            return output;
+        }
+    }
+
+    static long bytes() {
+        return (shadow.composite==null?4L:8L)*shadow.size*shadow.size
+                +(camera.composite==null?8L:16L)*camera.size*camera.size
+                +(camera.composite==null?0:camera.composite.bloom.bytes());
+    }
 
     static void release() {
+        if(actors!=null) actors.close();
+        actors=null;
+        actorsFailed=false;
         shadow.close();
         camera.close();
         if(program!=0) glDeleteProgram(program);
         program=0;
         failed=false;
     }
-
-    static final String VERTEX="""
-        #version 150
-        in vec3 Position;
-        in vec4 Color;
-        in vec2 UV0;
-        uniform mat4 transform;
-        uniform vec3 offset;
-        out vec2 uv;
-        out vec4 tint;
-        void main() {
-            gl_Position=transform*vec4(Position+offset,1);
-            uv=UV0;
-            tint=Color;
-        }
-        """;
-    static final String FRAGMENT="""
-        #version 150
-        uniform sampler2D atlas;
-        in vec2 uv;
-        in vec4 tint;
-        out vec4 result;
-        void main() {
-            vec4 c=texture(atlas,uv);
-            if(c.a<0.5) discard;
-            result=vec4(c.rgb*tint.rgb,1);
-        }
-        """;
 }

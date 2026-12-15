@@ -15,8 +15,10 @@ final class RenderFrame {
     static final String SCENE="SceneSampler", DEPTH="DepthSampler";
     private static final Matrix4f projection=new Matrix4f(), invProj=new Matrix4f(), invView=new Matrix4f();
     private static final Vector3f sun=new Vector3f(0,1,0);
+    static float partial;
     private static Vec3 camera=Vec3.ZERO;
     private static final SceneSnapshot snapshot=new SceneSnapshot();
+    static final PostTargets targets = new PostTargets();
     private static boolean enabled,failed;
 
     private RenderFrame() {}
@@ -28,13 +30,18 @@ final class RenderFrame {
         snapshot.begin(enabled,now);
         TerrainViews.begin(enabled,now);
         GlbBloom.begin(enabled);
+        PbrBuffer.begin(enabled && RenderProfile.budget.level()<3 && ShaderFx.needsMaterials(),now);
         projection.set(event.getProjectionMatrix()).invert(invProj);
         // AFTER_SKY precedes LevelRenderer's push of the camera rotation onto RenderSystem.
         // The event already carries the view used to draw the world, including third person.
         event.getModelViewMatrix().invert(invView);
         camera=event.getCamera().getPosition();
+        int budget=mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST?1:4;
+        com.gaodynasty.gdynworld.internal.client.asset.GlbLights.begin(camera,
+                enabled && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.modelLights()
+                        ? Math.max(1,budget-RenderProfile.budget.level()) : 0);
         if(mc.level!=null) {
-            float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
+            partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
             double t=mc.level.getTimeOfDay(partial)*Math.PI*2;
             sun.set((float)-Math.sin(t),(float)Math.cos(t),0);
         }
@@ -54,7 +61,13 @@ final class RenderFrame {
         return enabled && mainBound()?TerrainViews.view(eye,yaw,pitch,params[2]>0?params[2]:60,fast):0;
     }
 
-    static long bytes() { return snapshot.bytes(); }
+    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes(); }
+
+    static int sceneTexture() {
+        return enabled && !failed && mainBound() && copy(GL_COLOR_BUFFER_BIT) ? snapshot.color() : 0;
+    }
+
+    static boolean canRoute() { return enabled && !failed && mainBound(); }
 
     static int depthTexture() { return snapshot.depth(); }
 
@@ -62,6 +75,7 @@ final class RenderFrame {
     static void colorChanged() { snapshot.invalidateColor(); }
 
     static void finishParticles() {
+        PbrBuffer.finish();
         if(GlbBloom.pending()) {
             RenderProfile.begin(RenderTimers.Stage.BLOOM);
             try { GlbBloom.finish(enabled && mainBound()); }
@@ -83,12 +97,19 @@ final class RenderFrame {
             if(color) shader.setSampler(SCENE,snapshot.color());
             if(depth) shader.setSampler(DEPTH,snapshot.depth());
         }
+        // Preserve the sub-block offset even near the world border.
+        var local = shader.getUniform("CameraLocal");
+        if (local != null) local.set(wrapped(camera.x), wrapped(camera.y), wrapped(camera.z));
         shader.safeGetUniform("CameraPos").set((float)camera.x,(float)camera.y,(float)camera.z);
         shader.safeGetUniform("SunDir").set(sun.x,sun.y,sun.z);
         shader.safeGetUniform("SceneProjMat").set(projection);
         shader.safeGetUniform("InvProjMat").set(invProj);
         shader.safeGetUniform("InvViewMat").set(invView);
         return true;
+    }
+
+    static float wrapped(double coordinate) {
+        return (float)(coordinate - Math.floor(coordinate / 256.0) * 256.0);
     }
 
     private static boolean copy(int requested) {
@@ -105,9 +126,11 @@ final class RenderFrame {
 
     static void release() {
         enabled=failed=false;
+        targets.close();
         snapshot.close();
         RenderProfile.release();
         GlbBloom.release();
+        PbrBuffer.release();
         WorldPass.release();
         TerrainViews.release();
     }

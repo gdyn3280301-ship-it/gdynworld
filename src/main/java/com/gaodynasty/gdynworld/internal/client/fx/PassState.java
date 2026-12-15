@@ -5,7 +5,7 @@ import static org.lwjgl.opengl.GL32C.*;
 /** Snapshot only the state touched by the private framebuffer passes. */
 final class PassState implements AutoCloseable {
     private final int target=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),
-            shader=glGetInteger(GL_CURRENT_PROGRAM), unit=glGetInteger(GL_ACTIVE_TEXTURE),
+            array=glGetInteger(GL_ARRAY_BUFFER_BINDING), shader=glGetInteger(GL_CURRENT_PROGRAM), unit=glGetInteger(GL_ACTIVE_TEXTURE),
             unpack=glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING), func=glGetInteger(GL_DEPTH_FUNC),
             src=glGetInteger(GL_BLEND_SRC_RGB), dst=glGetInteger(GL_BLEND_DST_RGB),
             srcA=glGetInteger(GL_BLEND_SRC_ALPHA), dstA=glGetInteger(GL_BLEND_DST_ALPHA),
@@ -33,6 +33,7 @@ final class PassState implements AutoCloseable {
         glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         glUseProgram(shader);
         glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER,array);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack);
         for(int i=0;i<2;i++) {
             glActiveTexture(GL_TEXTURE0+i);
@@ -48,14 +49,45 @@ final class PassState implements AutoCloseable {
         toggle(GL_CULL_FACE,cull);
     }
 
+    @FunctionalInterface
+    interface Source { String read(String path) throws java.io.IOException; }
+
+    static Source resources=path -> {
+        var id=net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("gdynworld","shaders/pass/"+path);
+        try(var input=net.minecraft.client.Minecraft.getInstance().getResourceManager().open(id)) {
+            return new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        }
+    };
+
+    private record Stages(String vertex,String fragment) {}
+    private static final java.util.Map<String,Stages> working=new java.util.HashMap<>();
+
+    static void forgetSources() { working.clear(); }
+
     static int program(String vertex,String fragment) {
+        try {
+            var stages=new Stages(resources.read(vertex+".vsh"),resources.read(fragment+".fsh"));
+            int program=link(stages);
+            working.put(fragment,stages);
+            return program;
+        } catch(java.io.IOException | RuntimeException ex) {
+            var previous=working.get(fragment);
+            if(previous==null) throw new IllegalStateException("Cannot load shader pass "+fragment,ex);
+            com.mojang.logging.LogUtils.getLogger().warn("Shader pass {} failed, using previous sources",fragment,ex);
+            return link(previous);
+        }
+    }
+
+    private static int link(Stages stages) {
         int p=glCreateProgram();
         try {
-            compile(p,GL_VERTEX_SHADER,vertex);
-            compile(p,GL_FRAGMENT_SHADER,fragment);
+            compile(p,GL_VERTEX_SHADER,stages.vertex);
+            compile(p,GL_FRAGMENT_SHADER,stages.fragment);
             glBindAttribLocation(p,0,"Position");
             glBindAttribLocation(p,1,"Color");
             glBindAttribLocation(p,2,"UV0");
+            glBindFragDataLocation(p,0,"result");
+            glBindFragDataLocation(p,1,"bloomColor");
             glLinkProgram(p);
             if(glGetProgrami(p,GL_LINK_STATUS)==0) throw new IllegalStateException(glGetProgramInfoLog(p));
             return p;

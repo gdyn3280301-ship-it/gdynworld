@@ -19,6 +19,10 @@
     "client.CameraMixin",
     "client.ClientLevelMixin",
     "client.LevelRendererMixin",
+    "client.LivingEntityRendererMixin",
+    "client.ItemInHandRendererMixin",
+    "client.BlockTintMixin",
+    "client.FluidTintMixin",
     "client.MinecraftMixin",
     "client.SoundEngineMixin"
   ],
