@@ -1845,7 +1845,7 @@ public final class ScriptRuntime {
         if (server.getTickCount() % WATCH_INTERVAL == 0 && watch().changed()) {   // 系统通知目录变了才看（不每次遍历目录）
             long stamp = ScriptFiles.stamp(ScriptFiles.root());
             if (stamp != lastStamp) {
-                reload(server); // 脚本或语言文件变化时热重载。
+                ScriptImports.prepare(server, List.of(), () -> reload(server));
             }
         }
         ScriptNet.tick(server);
@@ -2152,6 +2152,7 @@ public final class ScriptRuntime {
 
     @SubscribeEvent
     static void onServerStopped(ServerStoppedEvent event) {
+        ScriptImports.stopped(event.getServer());
         UpdateScheduler.clear();
         com.gaodynasty.gdynworld.api.script.Gdyn.clearLater();
         TICKERS.clear();

@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.npc;
 import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.gaodynasty.gdynworld.internal.client.fx.RenderProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidArmorModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -124,7 +125,9 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         double d = Math.sqrt(npc.distanceToSqr(cam)) * 1.8 / Math.max(0.5, npc.getBbHeight());
         int now = npc.renderLod;
         // 近处细节名额：最近的那些才画全细节（离镜头的真实距离超过第 64 近的就降一档）
-        double medium = Math.min(GdynClientConfig.lodMedium(), NpcBatch.nearLimit() * 1.8 / Math.max(0.5, npc.getBbHeight()) + 0.01), far = GdynClientConfig.lodFar();
+        double medium = Math.min(RenderProfile.lodDistance(GdynClientConfig.lodMedium()),
+                NpcBatch.nearLimit() * 1.8 / Math.max(0.5, npc.getBbHeight()) + 0.01);
+        double far = RenderProfile.lodDistance(GdynClientConfig.lodFar());
         int next;
         if (d > far * (now >= 2 ? 1 - HYSTERESIS : 1 + HYSTERESIS)) {
             next = 2;

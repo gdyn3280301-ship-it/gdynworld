@@ -43,12 +43,18 @@ public final class ClientModels {
     /** 在调用方当前模型坐标系绘制几何体。资源下载期间返回 false。 */
     public static boolean draw(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
                                MultiBufferSource buffers, int light) {
-        var geo = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.model(def.geometry());
-        if (geo == null) return false;
-        String texture = def.texture().isEmpty() ? geo.texture() : def.texture();
-        if (texture == null) return false;
-        var tex = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(texture);
-        if (tex == null) return false;
+        return draw(def,pose,buffers,light,0);
+    }
+
+    /** Squared camera distance in blocks, for automatic GLB detail selection. */
+    public static boolean draw(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
+                               MultiBufferSource buffers, int light,double distanceSquared) {
+        return drawAttached(def,pose,buffers,light,distanceSquared,null);
+    }
+
+    static boolean drawAttached(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
+                                MultiBufferSource buffers,int light,double distanceSquared,
+                                net.minecraft.world.entity.LivingEntity entity) {
         pose.pushPose();
         try {
             var p = def.offset();
@@ -58,6 +64,14 @@ public final class ClientModels {
                     (float)Math.toRadians(r.y), (float)Math.toRadians(r.x)));
             float scale = (float)def.scale();
             pose.scale(scale, scale, scale);
+            if (def.geometry().endsWith(".glb"))
+                return com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.drawGlb(def,pose,buffers,light,distanceSquared,entity);
+            var geo=com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.model(def.geometry());
+            if (geo==null) return false;
+            String texture=def.texture().isEmpty() ? geo.texture() : def.texture();
+            if (texture==null) return false;
+            var tex=com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(texture);
+            if (tex==null) return false;
             geo.renderAtOrigin(pose, buffers, light, tex);
             return true;
         } finally { pose.popPose(); }

@@ -44,8 +44,21 @@ public final class ClientBones {
         return f.points.get(bone);
     }
 
+    /** World-space GLB node axes, with forward along local -Z. */
+    public record Socket(Vec3 position,Vec3 forward,Vec3 up) {}
+
+    /** Request a named GLB node on a mounted model. First call may return null. */
+    @Nullable
+    public static Socket socket(net.minecraft.world.entity.LivingEntity entity,String modelId,String nodeName) {
+        if(!ClientPlayerModels.attached(entity,modelId)) return null;
+        return com.gaodynasty.gdynworld.internal.client.asset.GlbSockets.request(entity,modelId,nodeName,currentFrame);
+    }
+
     private static long currentFrame;
-    public static void nextFrame() { currentFrame++; }
+    public static void nextFrame() {
+        currentFrame++;
+        com.gaodynasty.gdynworld.internal.client.asset.GlbSockets.frame(currentFrame);
+    }
     private static long frame() { return currentFrame; }
 
     /** 引擎用：这个 NPC 这一帧要不要记。 */
@@ -96,5 +109,6 @@ public final class ClientBones {
     public static void clear() {
         LAST.clear();
         WANTED.clear();
+        com.gaodynasty.gdynworld.internal.client.asset.GlbSockets.clear();
     }
 }

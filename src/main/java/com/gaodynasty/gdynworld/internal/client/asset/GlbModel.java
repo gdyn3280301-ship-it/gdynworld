@@ -1,0 +1,610 @@
+package com.gaodynasty.gdynworld.internal.client.asset;
+
+import com.google.gson.*;
+import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import net.minecraft.world.entity.LivingEntity;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.resources.ResourceLocation;
+import org.joml.Matrix4f;
+import org.joml.Matrix3f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+// Animated glTF 2.0 scene. Never resolve URIs or load external buffers.
+final class GlbModel implements AutoCloseable {
+    private final List<Node> springs=new ArrayList<>();
+    private final Map<Integer,Node> nodes=new LinkedHashMap<>();
+    private final Map<Integer,Skin> skins=new HashMap<>();
+    private final Map<String,Clip> clips=new LinkedHashMap<>();
+    private static final Matrix4f ROOT=new Matrix4f().scaling(1,-1,-1);
+    private int frame=-1;
+    private Clip last;
+    private int keysLeft=250_000;
+
+    static final class Node {
+        final Node parent;
+        final Matrix4f local=new Matrix4f(),world=new Matrix4f();
+        final Vector3f translation=new Vector3f(),scale=new Vector3f(1);
+        final Quaternionf rotation=new Quaternionf();
+        final Vector3f t=new Vector3f(),s=new Vector3f();
+        final Quaternionf r=new Quaternionf();
+        float spring;
+        final boolean fixed;
+        Node(Node parent,JsonObject json) {
+            this.parent=parent;
+            fixed=json.has("matrix");
+            if (fixed) {
+                float[] m=new float[16];
+                for(int i=0;i<16;i++) m[i]=f(json.getAsJsonArray("matrix"),i);
+                local.set(m);
+            } else {
+                var a=json.getAsJsonArray("translation");
+                if(a!=null) translation.set(f(a,0),f(a,1),f(a,2));
+                a=json.getAsJsonArray("scale");
+                if(a!=null) scale.set(f(a,0),f(a,1),f(a,2));
+                a=json.getAsJsonArray("rotation");
+                if(a!=null) rotation.set(f(a,0),f(a,1),f(a,2),f(a,3)).normalize();
+            }
+        }
+        void reset(){ t.set(translation); s.set(scale); r.set(rotation); }
+        void update(){
+            if(!fixed) local.translationRotateScale(t,r,s);
+            world.set(parent==null?ROOT:parent.world).mul(local);
+        }
+    }
+
+    private record Track(Node target,String path,float[] times,float[] values,boolean step) {
+        void sample(float seconds) {
+            int a=Arrays.binarySearch(times,seconds);
+            if(a<0) a=Math.max(0,-a-2);
+            int b=Math.min(a+1,times.length-1);
+            float u=step || a==b ? 0 : Math.clamp((seconds-times[a])/(times[b]-times[a]),0f,1f);
+            if(path.equals("rotation")) {
+                int i=a*4,j=b*4;
+                target.r.set(values[i],values[i+1],values[i+2],values[i+3]).normalize()
+                    .slerp(new Quaternionf(values[j],values[j+1],values[j+2],values[j+3]).normalize(),u);
+            } else {
+                int i=a*3,j=b*3;
+                var v=path.equals("translation")?target.t:target.s;
+                v.set(values[i]*(1-u)+values[j]*u,values[i+1]*(1-u)+values[j+1]*u,values[i+2]*(1-u)+values[j+2]*u);
+            }
+        }
+    }
+    private record Clip(List<Track> tracks,float duration) {}
+    private void animations() {
+        if(!doc.has("animations")) return;
+        var all=doc.getAsJsonArray("animations");
+        check(all.size()<=128);
+        for(var item:all) {
+            var animation=item.getAsJsonObject();
+            String name=animation.has("name")?animation.get("name").getAsString():"clip_"+clips.size();
+            var tracks=new ArrayList<Track>();
+            float duration=0;
+            for(var ch:animation.getAsJsonArray("channels")) {
+                var channel=ch.getAsJsonObject();
+                var target=channel.getAsJsonObject("target");
+                var node=nodes.get(num(target,"node",-1));
+                String path=target.get("path").getAsString();
+                if(node==null || node.fixed || path.equals("weights")) continue;
+                check(tracks.size()<3072 && Set.of("rotation","translation","scale").contains(path));
+                var sampler=animation.getAsJsonArray("samplers").get(num(channel,"sampler",-1)).getAsJsonObject();
+                String mode=sampler.has("interpolation")?sampler.get("interpolation").getAsString():"LINEAR";
+                int width=path.equals("rotation")?4:3;
+                int stride=mode.equals("CUBICSPLINE")?3:1;
+                Access in=access(num(sampler,"input",-1),1),out=access(num(sampler,"output",-1),width);
+                check(in.type==5126 && out.type==5126 && in.count<=keysLeft && out.count==in.count*stride);
+                keysLeft-=in.count;
+                float[] times=new float[in.count],values=new float[in.count*width];
+                for(int i=0;i<in.count;i++) {
+                    times[i]=in.value(i,0);
+                    check(Float.isFinite(times[i]) && times[i]>=0 && (i==0 || times[i]>times[i-1]));
+                    for(int c=0;c<width;c++) {
+                        float v=out.value(i*stride+stride/2,c);
+                        check(Float.isFinite(v));
+                        values[i*width+c]=v;
+                    }
+                }
+                duration=Math.max(duration,times[times.length-1]);
+                tracks.add(new Track(node,path,times,values,mode.equals("STEP")));
+            }
+            if(!tracks.isEmpty()) clips.put(name,new Clip(tracks,duration));
+        }
+    }
+
+    record Skin(int[] joints,Matrix4f[] inverse,Matrix4f[] palette) {}
+    private Skin skin(int index) {
+        var json=get("skins",index);
+        var list=json.getAsJsonArray("joints");
+        int n=list.size();
+        check(n>0 && n<=256 && skins.size()<32);
+        var result=new Skin(new int[n],new Matrix4f[n],new Matrix4f[n]);
+        Access acc=json.has("inverseBindMatrices")?access(num(json,"inverseBindMatrices",-1),16):null;
+        check(acc==null || acc.count>=n);
+        for(int i=0;i<n;i++){
+            result.joints[i]=list.get(i).getAsInt();
+            result.palette[i]=new Matrix4f();
+            var inverse=result.inverse[i]=new Matrix4f();
+            if(acc!=null) {
+                float[] m=new float[16];
+                for(int j=0;j<16;j++) m[j]=acc.value(i,j);
+                inverse.set(m);
+            }
+        }
+        return result;
+    }
+
+    record Binding(Skin skin,short[] joints,float[] weights) {}
+    record Part(float[] source,float[] vertices,int[] indices,GlbMaterial material,Node node,Binding binding) {
+        void update() {
+            var matrix=new Matrix4f();
+            var normal=new Matrix3f();
+            var v=new Vector3f();
+            if(binding==null) {
+                matrix.set(node.world);
+                matrix.normal(normal);
+            }
+            for(int k=0;k<source.length;k+=8) {
+                if(binding!=null) {
+                    matrix.zero();
+                    for(int j=k/2;j<k/2+4;j++){
+                        float w=binding.weights[j];
+                        if(w!=0) matrix.fma4x3(binding.skin.palette[binding.joints[j]],w);
+                    }
+                    matrix.m33(1);
+                    matrix.normal(normal);
+                }
+                matrix.transformPosition(v.set(source[k],source[k+1],source[k+2]));
+                if(!v.isFinite()) v.zero();
+                put(vertices,k,v);
+                normal.transform(v.set(source[k+5],source[k+6],source[k+7])).normalize();
+                if(!v.isFinite()) v.set(0,1,0);
+                put(vertices,k+5,v);
+            }
+        }
+    }
+
+    private long poseVersion, cpuVersion=-1;
+    private GlbGpu gpu;
+    private boolean gpuFailed;
+
+    void sample(String name,double seconds) {
+        pose(name,seconds);
+        updateCpu();
+    }
+
+    private void updateCpu() {
+        if(cpuVersion==poseVersion) return;
+        for(var part:parts) part.update();
+        cpuVersion=poseVersion;
+    }
+
+    private static final ScriptModel.Motion[] PRIORITY=ScriptModel.Motion.values();
+    private final Map<LivingEntity,Map<String,Playback>> players=new WeakHashMap<>();
+    private final Map<String,Node> names=new HashMap<>();
+
+    Matrix4f nodeMatrix(String name) {
+        Node node=names.get(name);
+        return node==null?null:node.world;
+    }
+
+    private static boolean matches(LivingEntity entity,ScriptModel.Motion motion) {
+        return switch(motion) {
+            case FALL_FLYING -> entity.isFallFlying();
+            case SWIMMING -> entity.isSwimming();
+            case CROUCHING -> entity.isCrouching();
+            case AIRBORNE -> !entity.onGround() && !entity.isInWater() && !entity.isPassenger();
+            case SPRINTING -> entity.isSprinting();
+            case WALKING -> entity.walkAnimation.speed()>0.04f;
+        };
+    }
+
+    private void animate(LivingEntity entity,ScriptModel def,double now) {
+        String clip=def.animation();
+        double rate=def.speed();
+        if(entity==null) {
+            pose(clip,rate==0?-1:now*rate);
+            return;
+        }
+        for(var motion:PRIORITY) {
+            var action=def.motions().get(motion);
+            if(action!=null && matches(entity,motion) && clips.containsKey(action.clip())) {
+                clip=action.clip();
+                rate=action.rate();
+                break;
+            }
+        }
+        var states=players.computeIfAbsent(entity,k->new LinkedHashMap<>());
+        if(states.size()>=32 && !states.containsKey(def.id())) states.remove(states.keySet().iterator().next());
+        Playback state=states.computeIfAbsent(def.id(),k->new Playback());
+        play(state,clip,rate,now,def.transition());
+        if(!springs.isEmpty()) {
+            float partial=net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+            float bend=state.swing((entity.tickCount+(double)partial)/20,entity.getPosition(partial).y);
+            for(Node joint:springs) joint.r.rotateX(joint.spring*bend);
+            updateMatrices();
+            frame=-1; // Never reuse this entity's secondary motion as the next base pose.
+        }
+    }
+
+    // Store a snapshot only while fading. Never retain the mesh's shared mutable node objects.
+    static final class Playback {
+        String clip;
+        double rate,started,duration,lastSeen;
+        float[] source;
+        private double previousTime=Double.NaN,previousY;
+        private float bend,velocity;
+
+        float swing(double seconds,double y) {
+            double dt=seconds-previousTime;
+            if(dt==0) return bend;
+            if(!(dt>0 && dt<=0.25) || Math.abs(y-previousY)>3) {
+                bend=velocity=0;
+            } else {
+                float target=(float)Math.clamp((previousY-y)/(dt*7),-1,1);
+                int steps=(int)Math.ceil(dt*120);
+                float h=(float)(dt/steps);
+                for(int i=0;i<steps;i++) {
+                    velocity+=((target-bend)*180-16*velocity)*h;
+                    bend=Math.clamp(bend+velocity*h,-1f,1f);
+                }
+            }
+            previousY=y;
+            previousTime=seconds;
+            return bend;
+        }
+    }
+
+    void play(Playback state,String clip,double rate,double now,double fade) {
+        if(state.clip==null || now-state.lastSeen>1 || now<state.lastSeen) {
+            state.source=null;
+        } else if(!clip.equals(state.clip) || rate!=state.rate) {
+            if(fade>0) {
+                // Reconstruct this entity's visible pose even if another player rendered last.
+                evaluate(state,now);
+                float[] source=new float[nodes.size()*10];
+                int i=0;
+                for(Node n:nodes.values()) {
+                    put(source,i,n.t);
+                    put(source,i+3,n.s);
+                    source[i+6]=n.r.x; source[i+7]=n.r.y; source[i+8]=n.r.z; source[i+9]=n.r.w;
+                    i+=10;
+                }
+                state.source=source;
+                state.started=now;
+                state.duration=fade;
+            } else state.source=null;
+        }
+        state.lastSeen=now;
+        state.clip=clip;
+        state.rate=rate;
+        evaluate(state,now);
+    }
+
+    private void evaluate(Playback state,double now) {
+        if(now-state.started>=state.duration) state.source=null;
+        double time=state.rate==0?-1:now*state.rate;
+        if(state.source==null) { pose(state.clip,time); return; }
+        float progress=(float)Math.clamp((now-state.started)/state.duration,0,1);
+        float u=progress*progress*(3-2*progress);
+        pose(state.clip,time,state.source,1-u);
+    }
+
+    private void pose(String name,double seconds) { pose(name,seconds,null,0); }
+
+    private void pose(String name,double seconds,float[] source,float mix) {
+        Clip clip=seconds<0 || clips.isEmpty()?null:name.isEmpty()?clips.values().iterator().next():clips.get(name);
+        int tick=clip==null || clip.duration==0?0:(int)((seconds%clip.duration)*30);
+        if(source==null && last==clip && frame==tick) return;
+        last=clip;
+        frame=source==null?tick:-1;
+        for(var node:nodes.values()) node.reset();
+        if(clip!=null) for(var track:clip.tracks) track.sample(tick/30f);
+        if(source!=null) {
+            var v=new Vector3f();
+            var q=new Quaternionf();
+            int i=0;
+            for(Node n:nodes.values()) {
+                n.t.lerp(v.set(source[i],source[i+1],source[i+2]),mix);
+                n.s.lerp(v.set(source[i+3],source[i+4],source[i+5]),mix);
+                n.r.slerp(q.set(source[i+6],source[i+7],source[i+8],source[i+9]),mix);
+                i+=10;
+            }
+        }
+        updateMatrices();
+    }
+
+    private void updateMatrices() {
+        for(var node:nodes.values()) node.update();
+        for(var skin:skins.values()) for(int i=0;i<skin.joints.length;i++)
+            skin.palette[i].set(nodes.get(skin.joints[i]).world).mul(skin.inverse[i]);
+        poseVersion++;
+    }
+
+    private final List<Part> parts=new ArrayList<>();
+    private final Set<Integer> visited=new HashSet<>();
+    private final Map<Integer,byte[]> images=new HashMap<>();
+    private JsonObject doc;
+    private ByteBuffer bin;
+    private int remaining=240_000;
+
+    private static void check(boolean ok) {
+        if (!ok) throw new IllegalArgumentException("Unsupported or invalid static GLB");
+    }
+
+    GlbModel(byte[] data) {
+        var b=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        check(b.getInt()==0x46546c67 && b.getInt()==2 && b.getInt()==data.length);
+        int n=b.getInt();
+        check(b.getInt()==0x4e4f534a && n>0 && n<=b.remaining()-8);
+        doc=JsonParser.parseString(new String(data,b.position(),n,StandardCharsets.UTF_8)).getAsJsonObject();
+        b.position(b.position()+n);
+        int size=b.getInt();
+        check(b.getInt()==0x004e4942 && size==b.remaining());
+        if (doc.has("extensionsRequired")) for (var ext:doc.getAsJsonArray("extensionsRequired"))
+            check("KHR_materials_emissive_strength".equals(ext.getAsString()));
+        bin=b.slice().order(ByteOrder.LITTLE_ENDIAN);
+        var scene=get("scenes",num(doc,"scene",0));
+        for (var node:scene.getAsJsonArray("nodes")) visit(node.getAsInt(),null,0);
+        check(!parts.isEmpty());
+        parts.sort(Comparator.comparing(part->part.material.translucent()));
+        animations();
+        sample("",-1);
+        images.clear();
+        bin=null;
+        doc=null;
+    }
+
+    private static int num(JsonObject obj,String key,int fallback) {
+        return obj.has(key)?obj.get(key).getAsInt():fallback;
+    }
+    private JsonObject get(String array,int i) { return doc.getAsJsonArray(array).get(i).getAsJsonObject(); }
+    private static float f(JsonArray a,int i) { return a.get(i).getAsFloat(); }
+
+    private void visit(int index,Node parent,int depth) {
+        check(depth<64 && visited.size()<1024 && visited.add(index));
+        var node=get("nodes",index);
+        var current=new Node(parent,node);
+        nodes.put(index,current);
+        if(!current.fixed && node.has("extras") && node.get("extras").isJsonObject()) {
+            var value=node.getAsJsonObject("extras").get("lorderaSwing");
+            if(value!=null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
+                float angle=value.getAsFloat();
+                if(Float.isFinite(angle) && angle!=0 && springs.size()<64) {
+                    current.spring=(float)Math.toRadians(Math.clamp(angle,-45f,45f));
+                    springs.add(current);
+                }
+            }
+        }
+        if(node.has("name")) {
+            String name=node.get("name").getAsString();
+            names.put(name,names.containsKey(name)?null:current);
+        }
+        if (node.has("mesh")) {
+            Skin skin=node.has("skin")?skins.computeIfAbsent(num(node,"skin",-1),this::skin):null;
+            var mesh=get("meshes",num(node,"mesh",-1));
+            for (var p:mesh.getAsJsonArray("primitives")) add(p.getAsJsonObject(),current,skin);
+        }
+        if (node.has("children")) for(var child:node.getAsJsonArray("children"))
+            visit(child.getAsInt(),current,depth+1);
+    }
+
+    private ByteBuffer view(int index) {
+        var v=get("bufferViews",index);
+        check(num(v,"buffer",-1)==0);
+        return bin.slice(num(v,"byteOffset",0),num(v,"byteLength",-1)).order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private record Access(ByteBuffer bytes,int start,int stride,int count,int type) {
+        float value(int i,int component) { int p=start+i*stride;
+            return switch(type) {
+                case 5121 -> bytes.get(p+component)&255;
+                case 5123 -> bytes.getShort(p+2*component)&65535;
+                default -> bytes.getFloat(p+4*component);
+            }; }
+        int index(int i) {
+            int p=start+i*stride;
+            return switch(type) {
+                case 5121 -> bytes.get(p)&255;
+                case 5123 -> bytes.getShort(p)&65535;
+                default -> bytes.getInt(p);
+            };
+        }
+    }
+
+    private Access access(int id,int width) {
+        var a=get("accessors",id);
+        int type=num(a,"componentType",0), view=num(a,"bufferView",-1);
+        check(!a.has("sparse") && a.get("type").getAsString().equals(width==1?"SCALAR":width==16?"MAT4":"VEC"+width));
+        int bytes=width*switch(type) {
+            case 5121 -> 1; case 5123 -> 2; case 5125,5126 -> 4;
+            default -> throw new IllegalArgumentException();
+        };
+        check(type==5126 || width==1 || width==4 && type!=5125);
+        int stride=num(get("bufferViews",view),"byteStride",bytes);
+        int start=num(a,"byteOffset",0), count=num(a,"count",0);
+        var data=view(view);
+        check(start>=0 && count>0 && stride>=bytes && start+(count-1L)*stride+bytes<=data.limit());
+        return new Access(data,start,stride,count,type);
+    }
+
+    private byte[] image(int id) {
+        check(images.size()<8);
+        var img=get("images",id);
+        String mime=img.get("mimeType").getAsString();
+        var v=view(num(img,"bufferView",-1)).order(ByteOrder.BIG_ENDIAN);
+        if(mime.equals("image/jpeg")) return jpeg(v);
+        check(mime.equals("image/png"));
+        check(v.getLong(0)==0x89504e470d0a1a0aL && v.getInt(12)==0x49484452);
+        int w=v.getInt(16),h=v.getInt(20);
+        check(w>0 && h>0 && w<=2048 && h<=2048);
+        byte[] bytes=new byte[v.remaining()];
+        v.get(bytes);
+        return bytes;
+    }
+
+    // Decode embedded JPEG on the loader thread after checking dimensions.
+    private static byte[] jpeg(ByteBuffer source) {
+        byte[] data=new byte[source.remaining()];
+        source.get(data);
+        var reader=javax.imageio.ImageIO.getImageReadersByFormatName("JPEG").next();
+        try(var stream=new javax.imageio.stream.MemoryCacheImageInputStream(new java.io.ByteArrayInputStream(data))) {
+            reader.setInput(stream,true,true);
+            check(reader.getWidth(0)<=2048 && reader.getHeight(0)<=2048);
+            var encoded=new java.io.ByteArrayOutputStream();
+            try(var out=new javax.imageio.stream.MemoryCacheImageOutputStream(encoded)) {
+                check(javax.imageio.ImageIO.write(reader.read(0),"png",out));
+            }
+            return encoded.toByteArray();
+        } catch(java.io.IOException e) { throw new IllegalArgumentException("Invalid GLB JPEG",e); }
+        finally { reader.dispose(); }
+    }
+
+    private static void put(float[] dest,int offset,Vector3f v) {
+        dest[offset]=v.x;
+        dest[offset+1]=v.y;
+        dest[offset+2]=v.z;
+    }
+
+    private void add(JsonObject p,Node node,Skin skin) {
+        check(parts.size()<128 && num(p,"mode",4)==4);
+        var a=p.getAsJsonObject("attributes");
+        var pos=access(num(a,"POSITION",-1),3);
+        var uv=a.has("TEXCOORD_0")?access(num(a,"TEXCOORD_0",-1),2):null;
+        var normal=a.has("NORMAL")?access(num(a,"NORMAL",-1),3):null;
+        var indices=p.has("indices")?access(num(p,"indices",-1),1):null;
+        check(indices==null || indices.type!=5126);
+        int count=indices==null?pos.count:indices.count;
+        check(count%3==0 && count<=remaining && (uv==null || uv.count==pos.count)
+                && (normal==null || normal.count==pos.count));
+        remaining-=count;
+        var material=p.has("material")?GlbMaterial.read(get("materials",num(p,"material",-1)),index->{
+            int source=num(get("textures",index),"source",-1);
+            return images.computeIfAbsent(source,this::image);
+        }):GlbMaterial.DEFAULT;
+        // Preserve indexed geometry. Generated flat normals need separate vertices per face.
+        int[] elements=null;
+        int[] referenced=null;
+        if(indices!=null && normal!=null) {
+            int[] remap=new int[pos.count];
+            elements=new int[count];
+            referenced=new int[Math.min(count,pos.count)];
+            int unique=0;
+            for(int i=0;i<count;i++) {
+                int vertex=indices.index(i);
+                check(vertex>=0 && vertex<pos.count);
+                if(remap[vertex]==0) {
+                    referenced[unique]=vertex;
+                    remap[vertex]=++unique;
+                }
+                elements[i]=remap[vertex]-1;
+            }
+            count=unique;
+        }
+        Binding binding=skin==null?null:new Binding(skin,new short[count*4],new float[count*4]);
+        var joints=skin==null?null:access(num(a,"JOINTS_0",-1),4);
+        var weights=skin==null?null:access(num(a,"WEIGHTS_0",-1),4);
+        check(skin==null || (joints.count==pos.count && weights.count==pos.count && joints.type!=5126));
+        var v=new Vector3f();
+        float[] values=new float[count*8];
+        for (int i=0;i<count;i++) {
+            int j=referenced!=null?referenced[i]:indices==null?i:indices.index(i), k=i*8;
+            check(j>=0 && j<pos.count);
+            if (binding!=null) {
+                float total=0;
+                for(int m=0;m<4;m++){
+                    int joint=(int)joints.value(j,m);
+                    float w=weights.value(j,m);
+                    check(joint<skin.joints.length && w>=0);
+                    binding.joints[i*4+m]=(short)joint;
+                    binding.weights[i*4+m]=w;
+                    total+=w;
+                }
+                check(total>0 && Float.isFinite(total));
+                for(int m=0;m<4;m++) binding.weights[i*4+m]/=total;
+            }
+            v.set(pos.value(j,0),pos.value(j,1),pos.value(j,2));
+            put(values,k,v);
+            if(uv!=null) { values[k+3]=uv.value(j,0); values[k+4]=uv.value(j,1); }
+            if (normal!=null) {
+                v.set(normal.value(j,0),normal.value(j,1),normal.value(j,2));
+                put(values,k+5,v);
+            } else if (i%3==2) {
+                int t=k-16;
+                v.set(values[t+8]-values[t],values[t+9]-values[t+1],values[t+10]-values[t+2])
+                    .cross(values[k]-values[t],values[k+1]-values[t+1],values[k+2]-values[t+2]).normalize();
+                if(!v.isFinite()) v.set(0,1,0);
+                for(int m=t;m<=k;m+=8) put(values,m+5,v);
+            }
+        }
+        for(float x:values) check(Float.isFinite(x));
+        parts.add(new Part(values,values.clone(),elements,material,node,binding));
+    }
+
+    private final Map<byte[],ResourceLocation> textures=new IdentityHashMap<>();
+    private final Map<ResourceLocation,RenderType> emissionLayers=new HashMap<>();
+
+    void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
+              ScriptModel def,LivingEntity entity) {
+        double seconds=net.minecraft.Util.getMillis()*0.001;
+        animate(entity,def,seconds);
+        if(entity!=null) GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
+        var pose=stack.last();
+        if (!gpuFailed && GlbGpu.enabled(buffers)) {
+            try {
+                if(gpu==null) gpu=new GlbGpu();
+                if(gpu.draw(parts,pose,poseVersion,light,override,def,seconds,this::texture)) return;
+            } catch (RuntimeException | LinkageError ex) {
+                com.mojang.logging.LogUtils.getLogger().warn("GLB GPU rendering unavailable for {}",def.id(),ex);
+                close();
+                gpuFailed=true;
+            }
+        }
+        updateCpu();
+        for(var part:parts) {
+            var mat=part.material;
+            var style=def.materials().get(mat.name());
+            var tex=override!=null?override:texture(mat.diffuse());
+            var layer=mat.translucent()?RenderType.entityTranslucent(tex):RenderType.entityCutoutNoCull(tex);
+            emit(part,pose,buffers.getBuffer(layer),mat.baseColor(style),light);
+            int emission=mat.lightColor(style,seconds);
+            if(emission!=0) {
+                var mask=texture(mat.mask());
+                var glow=emissionLayers.computeIfAbsent(mask,GlbEmission::layer);
+                emit(part,pose,buffers.getBuffer(glow),emission,net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
+            }
+        }
+    }
+
+    private ResourceLocation texture(byte[] png) {
+        return textures.computeIfAbsent(png,ClientAssets::glbTexture);
+    }
+
+    void collectTextures(Set<ResourceLocation> used) { used.addAll(textures.values()); }
+
+    @Override public void close() {
+        if(gpu!=null) gpu.close();
+        gpu=null;
+        gpuFailed=false;
+        emissionLayers.clear();
+    }
+
+    private static void emit(Part part,PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer out,int color,int light) {
+        // Vanilla entity render types consume quads; duplicate the last vertex.
+        float[] a=part.vertices;
+        int[] indices=part.indices;
+        int count=indices==null?a.length/8:indices.length;
+        for(int i=0;i<count;i+=3) for(int j=0;j<4;j++) {
+            int index=i+Math.min(2,j);
+            int k=(indices==null?index:indices[index])*8;
+            out.addVertex(pose,a[k],a[k+1],a[k+2]).setColor(color).setUv(a[k+3],a[k+4])
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose,a[k+5],a[k+6],a[k+7]);
+        }
+    }
+}

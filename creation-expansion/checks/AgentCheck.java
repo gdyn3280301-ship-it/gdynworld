@@ -122,6 +122,8 @@ class AgentCheck {
   var patch=integrated.additions().get("server_scripts/lang/en_us.json");
   String combined=new String(OpSyncClient.mergeTranslations(remote,patch));
   assert combined.contains("original") && combined.contains("added") && !combined.contains("pending");
+  assert OpSyncClient.containsLocalTranslations(combined.getBytes(),patch.toString().getBytes());
+  assert !OpSyncClient.containsLocalTranslations(combined.getBytes(),"{\"unrelated\":\"pending\"}".getBytes());
   patch.addProperty("server","different");
   assert OpSyncClient.mergeTranslations(remote,patch)==null;
   for (int i=0;i<135;i++) Files.writeString(copy.resolve("server_scripts/Test"+i+".java"),"class Test"+i+" {}");

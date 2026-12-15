@@ -1,0 +1,37 @@
+{
+ "vertex": "gdynworld:world_post",
+ "fragment": "gdynworld:surface_post",
+ "attributes": [
+  "Position",
+  "UV0",
+  "Color"
+ ],
+ "samplers": [
+  {"name":"ShadowMap"},
+  {
+   "name": "SceneSampler"
+  },
+  {
+   "name": "DepthSampler"
+  }
+ ],
+ "uniforms": [
+  {"name":"SunMatrix","type":"matrix4x4","count":16,"values":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+  {"name":"SunDir","type":"float","count":3,"values":[0,1,0]},
+  {"name":"SceneProjMat","type":"matrix4x4","count":16,"values":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+  {"name":"InvViewMat","type":"matrix4x4","count":16,"values":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+  {"name":"SurfaceFlags","type":"int","count":1,"values":[0]},
+  {
+   "name": "InvProjMat",
+   "type": "matrix4x4",
+   "count": 16,
+   "values": [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]
+  },
+  {
+   "name": "TapCount",
+   "type": "int",
+   "count": 1,
+   "values": [12]
+  }
+ ]
+}

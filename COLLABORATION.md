@@ -32,6 +32,8 @@
 
 下文各处「给 Claude」请求、Gemini 反馈和审查待办的当前状态以本表为准；原文保留作设计记录。「已做」均已编译，游戏内待验证。
 
+2026-12-15 清理：P0 增量漏编已随 0.2.1 修复（哈希相同时仍核对文本，并补了碰撞回归）；外置客户端脚本分发、选择树限次循环的确认时机已完成，三条移到「已做」。
+
 **已做**
 
 | 请求 | 落在哪一批 / 入口 |
@@ -56,22 +58,24 @@
 | 外置蓝图热更新、玩家行为树 | 第四十二批 |
 | 敌我统一 `Sides`、脚本按原版继承分层 | 第四十三批 |
 | 原版生物执行器、通用移动 `Go`、`Orders`、控制模式指挥原版生物（即「显式注册可选的非 NPC 实体」） | 第四十四批 |
+| P0 · `ScriptLibrary` 增量漏编（等长且 `String.hashCode` 相同的改值） | 0.2.1（`bf292f2`）：哈希相同仍核对 `text.equals(e.text)`；碰撞回归见 `test/client-sync` 的 `ClientSyncCheck`（`"Aa"` → `"BB"`） |
+| 外置客户端脚本分发（可信服务器、版本化清单、增量与确认、断线重发） | 见[客户端脚本发布与恢复](docs/client-script-delivery.md)；游戏内待验证 |
+| 选择树限次循环的确认时机（达到 `min` 可提前确认，达到 `max` 自动结束） | `Select` 的 `min` / `max` 与 `SelectionSession` |
 
 **还没做**
 
 | 请求 | 说明 |
 |---|---|
 | 同机位第二视图 · 独立世界视口的首轮验收 | Claude 优先核对[同机位第二视图方案](docs/same-camera-view.md)。仅同维度中心窄投影，先验证地形和状态恢复，再接实体与 NPC。无需先建通用原版钩子或实现跨维度传送门。 |
-| P0 · ScriptLibrary 增量漏编（Codex 2026-12-13 实测，待 Claude 核心修复） | 运行版 ScriptLibrary.reload 先编译含 String tag = "Aa" 的脚本，再仅将值改为 "BB"，dirty 为空且 Entry.text 仍为旧值。等长、String.hashCode 相同。建议 hash 相同仍核对 text.equals(e.text)，补碰撞回归。 |
 | P1 · 缩小脚本重载范围（待 Claude 核心评估） | 缓存源文件解析与符号反向依赖，保留增删改的传递依赖，区分钩子目标字符串与类型引用。实测只在注释提到 Widget 也会重编。已有同点第二个 @Before 只重编新脚本，保留此行为。语言变化独立同步。ScriptRuntime、ClientScripts 按受影响的类加载器依赖组替换，保留无关挂载与监听，避免跨代类混用，失败整组回滚。 |
 | 创造脚本 · 独立世界视口（Codex 提交，2026-12-13，待 Claude 核心评估） | 供 `PrismClient` 将当前世界以单独 FOV、宽高比和分辨率渲染到镜片纹理。需要由核心管理渲染阶段、相机和深度状态恢复、禁止递归渲染手部与 HUD、切世界与重载释放。验收为镜外 FOV 不变、镜内有独立远景细节、关闭后无额外渲染。当前保留中空 3D 模型与 1× 视野。 |
 | I 详情统一方形布局、按需同步需求和预约进度 | P1 |
 | 法阵这类地图共享设施按实例 ID 预约 | P0 剩余 |
 | 边走边射：射击动作的导航控制和朝向写入拆开 | P0 剩余 |
-| 选择树混选、命中优先级（只要方块时穿过 NPC）、限次循环的确认时机 | P0 剩余 |
+| 选择树混选、命中优先级（只要方块时穿过 NPC） | P0 剩余 |
 | 调度用 `Production.producers` 反查生产方；预约 / 在途 / 待派分开计数和失败退避 | P0 剩余（现在只有搬运有一部分） |
 | 状态资源与履约扩展（人手、人口、储物、电力、服务） | P2 |
-| 参数编辑里的复杂值选择树、外置客户端脚本分发 | P2 |
+| 参数编辑里的复杂值选择树 | P2 |
 | 更大规模选区（选区版本、分片同步，超过 512） | 超级混战 |
 | 没人改的 `Step.mark` 展开成原表达式 | 开销可以忽略，低优先 |
 | 手脚和共享资源的等待项按变化唤醒、通用上层效用节点 | 见 [CLAUDE-HANDOFF](docs/CLAUDE-HANDOFF.md#本轮审查待办) |
@@ -1413,3 +1417,75 @@ Codex 给粘液球工坊增加一个烘焙工位。工坊有住户才烘焙，�
 **2026-12-14 · Codex · 创作台** 用户授权核心新增 ScriptValidation，ECJ 在内存返回路径、行列及诊断，不定义或执行生成类。创造附属新增 /lordera_creation ai、共享额度与可选本地通道、沙盒草稿与试编、预览确认及撤销、独立投稿审核队列、AgentRegistry。详见 creation-expansion/README.md。Java 21 直接编译和 checks 模拟流程通过。Gradle 用户缓存锁无写权限。待实机核验独立服网络握手、共享 SSE 与中止、多人额度、切服隔离、LDLib2 布局与输入、截图拖图、非 OP 投稿及 OP 审阅确认推送。未打包、未替换、未推送。
 
 **Codex · 创作台附件** 新增胶囊标签、剪贴板图片与文件、F2 目录与最新 PNG、DynamicTexture 灯箱、系统打开。图片发送仅走个人视觉模型，聊天存档不写入附件。Java 21 直接编译及 6 组检查通过。待实机验证 Windows 剪贴板、LDLib2 胶囊与灯箱、系统关联打开及视觉模型。
+
+
+### 2026-12-14 · Codex · GLB 动画开发版
+
+ScriptModel.animation、GlbModel、ClientAssets 与 AssetSync 支持节点动画、四权重 CPU 蒙皮、后台解析和分块传输。协议 4，需两端同步更新。示例见 examples/aurora-wings。已验证示例编译、姿态、循环、NBT 和非法输入。待实机检查 F5 挂点、多人首次下载、切服与高面数帧耗。
+
+### 2026-12-14 · Codex · GLB 材质第一阶段
+
+见 docs/model-pipeline.md。ScriptMaterial 通过 ScriptModel 同步材质覆盖，GlbMaterial 与 GlbEmission 读取内嵌自发光并绘制独立发光层。羽翼样例使用 Crystal 呼吸光和 LightStrip RGB。已测材质参数、遮罩引用、模型快照、骨骼和循环。待实测黑暗、遮挡、半透明表面和多人帧耗。
+
+### 2026-12-14 · Codex · GLB GPU 与距离分级
+
+GlbGpu、GlbLod、glb_skin 着色器和三档羽翼示例已接入；CPU 回退保留。显卡变换反馈和材质回归通过。实机待测项见 docs/model-pipeline.md。
+
+### 2026-12-14 · Codex · GLB 状态动作和挂点
+
+ScriptModel.when / transition 与 ClientBones.socket 已接入玩家和人形实体渲染。examples/aurora-wings 三档模型更新，补充 AuroraTrails 客户端脚本。已测过渡打断、模型配置存取、姿态隔离与世界坐标转换。待实机测试潜行、冲刺、鞘翅、多人和远近切换。
+
+### 2026-12-14 · Codex · GLB 材质光照
+
+GlbMaterial、GlbGpu、glb_skin 支持金属粗糙度、AO、切线法线和近似环境反射。羽翼三档材质、脚本手册与测试同步更新。核心和创造附属构建通过，Iris Xe 通过像素读回、蒙皮和动作回归。待实机检查光影回退、暗处和多人帧耗。Bloom 尚未接入。
+
+### 2026-12-14 · Codex · 模型泛光与特效
+
+新增 GlbBloom、模型泛光开关、MeshFx 和配套着色器，更新 AuroraTrails、三角形预算及遮挡回归测试。两端构建与示例试编通过，两份手册一致。待实机检查光影回退、透明物体、多人帧耗、跨服释放和 VAT 资产。未替换服务器文件。
+
+### 2026-12-14 · Codex · 渲染 P0 / P1
+
+ShaderFx 删除旧颜色、深度复制和矩阵缓存，统一由 RenderFrame 与 SceneSnapshot 管理。GlbBloom 生命周期并入同一阶段，直接采样主深度合成，不再独立订阅事件。沿用 Shaders / ClientShaders 增加 point_light、projected_decal、soft_particle。两份手册已同步。SceneCheck 在 Iris Xe 测试深度、两种深度模板格式、非主目标及局部视口回退、三种着色器像素。核心与游戏脚本编译通过，未打包。
+
+需实机验证 Iris 开关、Sodium / Embeddium、精美画质分离目标、界面预览、调整窗口、重载和切服。未知光影接管状态从保守路径回退。点光无阴影，贴花按可见表面向下投影，深度效果不处理未写深度的透明物体。
+
+### 2026-12-14 · Codex · 特效 P2 首批
+
+复用 ShaderFx 接入 swarm 实例化粒子，新增 EffectTimeline 和 GLB 节点 extras.lorderaSwing。两份手册一致，核心、资源与脚本编译通过。Iris Xe 验证粒子运动和淡出，另测时间轴补发、取消、弹簧隔离与传送重置。待游戏内验证 Blender 节点方向、多人粒子开销和模组组合。仅既有极光羽翼示例部署到本地服，服务端热编译与两名在线玩家的脚本同步已确认，P2 未打包。
+
+### 2026-12-14 · Codex · 轻量世界后处理
+
+沿用 Shaders.screen / ClientShaders.screen 和 RenderFrame，新增可选 depth_focus 与 color_grade。AFTER_LEVEL 阶段先景深后调色，原版手持物与 HUD 随后绘制。共享 effect_depth.glsl，未接管地形、天空和阴影。默认关闭，同类只绘制最近的有效实例。核心编译、资源、脚本以及 Iris Xe 离屏像素回归通过。待游戏内检查透明材质、第三方光影切换、不同 GUI 缩放与帧耗。未打包、未部署。
+
+### 2026-12-14 · Codex · 局部体积与示例索引
+
+volume_mist 和 energy_field 共用 effect_volume.vsh、effect_depth.glsl 与 effect_medium.glsl。沿用 Shaders.billboard 和原有效果预算，新增快速画质限制。examples/README.md 索引羽翼、VolumeField、SceneSequence 和原有脚本。Gradle 编译通过，四份示例试编通过，Iris Xe 离屏验证遮挡、运动、出入体积、折射和淡出。待实机检查多人帧耗、透明材质和模组兼容性。未打包、未部署新示例。
+
+### 2026-12-14 · Codex · 单人特效试玩
+
+四份示例脚本、三档 GLB 已写入 creation-expansion/run/client/gdynworld 并逐文件校验。单人日志确认服务端 70 脚本、客户端 25 脚本零编译错误。ShaderFx 改为首次按实际顶点格式编译，热更新仅重编请求过的变体，删除和登出释放两类缓存，链接失败保留旧版。核心编译通过，离屏测试确认 7 个特效和 4 个旧模型程序可链接。源码修复需下次更新开发 JAR 后实机复测。未打包，未改独立服。
+
+### 2026-12-15 · Codex · 单人体积特效视角与遮挡
+
+AFTER_SKY 发生在全局模型视图栈乘入相机旋转之前。RenderFrame 改用事件的视图矩阵。effect_medium 根据近、远两点重建视线并以近面为遮挡距离起点。VolumeField 触发时检测前方 5 格方块碰撞，遇阻将中心放在命中面外侧。四方向、俯仰、投影位移、转开与墙体遮挡的 GPU 测试通过。已更新单人开发 JAR 和单人示例，待进游戏复核，无发布包和独立服变更。
+
+### 2026-12-15 · 客户端接触暗部
+ShaderFx 在景深和调色前复用 RenderFrame 快照，新增默认关闭的接触暗部（SSAO），快速/其他画质 6/12 采样。已同步双份脚本手册。Iris Xe 离屏 SceneCheck 和核心、脚本编译通过，仅更新创造附属单人开发 JAR。待实机检查墙角、透明物、光影包切换与帧耗。
+
+### 2026-12-15 · 局部方块碰撞与遮挡
+EffectBlocks 为 swarm 负速率下落和 point_light 参数 1 遮挡提供共用的 8×6×8 完整方块掩码。仅按需采样已加载区块，4 刻刷新。两份脚本手册一致。Iris Xe 离屏碰撞、反弹、遮挡及旧效果回归通过，核心和脚本编译通过。仅更新单人开发 JAR，未新增示例。待实机验证多发射器帧耗、移动和方块刷新。
+
+### 2026-12-15 · 地面 SSR 与模型 HDR 泛光
+surface_post 合并接触暗部和地面反射，SSR 默认关闭。GLB 泛光链路使用 RGBA16F，保留高强度发光，主画面仍为 LDR。Iris Xe 离屏反射、天空、遮挡、HDR 与材质测试通过，核心与脚本编译通过，手册已同步。仅替换单人开发 JAR。待实机验证运动边缘、草地反光、帧耗和光影包切换。
+
+### 2026-12-15 · 世界 HDR、自动曝光、太阳阴影和地形视图
+WorldPass 包裹 LevelRenderer.renderLevel，WorldExposure 在手持物前完成浮点世界合成与平滑测光。TerrainViews 复用已编译实心及镂空网格，提供地形投影和 world_view 画中画 / ViewSampler。未覆盖实体和透明层。两份脚本手册一致。核心、脚本编译和 Iris Xe 离屏测试通过，仅更新单人开发 JAR。待游戏内检查 Mixin 加载、跨维度恢复、主画面状态、兼容性和性能。
+
+### 2026-12-15 · 渲染性能面板
+RenderTimers 采用四组时间戳查询，GPU 未就绪时跳过采样，无硬件支持时显示 CPU。RenderProfile 汇总世界及阶段耗时、客户端脚本回调前三、已接入绘制与缓冲估算。客户端设置默认关闭。详见 docs/model-pipeline.md。核心、脚本编译及 Iris Xe 离屏 RenderTimersCheck、SceneCheck、GlbGpuCheck 通过，已更新单人开发 JAR。待游戏内复核文字、各阶段开关、跨世界和多人负载。
+
+### 2026-12-15 · 地形复用和缓冲回收
+ViewReuse 增加 50 ms 地形缓存和阴影矩阵修正。连续世界后处理共用深度，空闲目标两秒后回收。渲染面板增加复制次数、复用率和特效筛选计数。核心与脚本编译、Iris Xe 三组回归测试通过，仅替换单人开发 JAR。待实机测转向、方块变化延迟、跨维度及第三方渲染模组切换。
+
+### 2026-12-15 · 自动渲染预算
+AdaptiveBudget 复用世界计时器，按连续窗口控制 swarm 数量、体积与后处理采样、阴影复用和 NPC/GLB 切档距离。客户端默认关闭，目标 60 FPS，面板显示实际目标与降档。核心与脚本编译、AdaptiveBudgetCheck 和 Iris Xe 三组离屏测试通过。仅更新单人开发 JAR。待游戏内验证压力变化、NPC 密集场景、垂直同步和画质切换。

@@ -71,6 +71,34 @@ final class ScriptLibrary {
 
     /** 服务端编译（去掉客户端部分）；客户端的库编完整的。 */
     private final boolean server;
+    private long generation;
+    private record Prepared(long generation, Map<String,Found> sources, ScriptLibrary compiled, Set<String> dirty) {}
+    private Prepared prepared;
+
+    // Snapshot on the server thread. Only the detached copy is mutated by the worker.
+    Runnable prepare(Path root, Map<String,String> edits, java.util.concurrent.Executor main, Runnable commit) {
+        long version=generation;
+        ScriptLibrary copy=fork();
+        return () -> {
+            Prepared result=null;
+            try {
+                var sources=copy.scan(root);
+                edits.forEach((file,text)->{
+                    String id=SERVER+":"+file.substring(0,file.length()-5);
+                    if (text==null) sources.remove(id);
+                    else sources.put(id,new Found(id,SERVER,SERVER+"/"+file,text));
+                });
+                result=new Prepared(version,sources,copy,copy.compileSources(sources,ScriptLibrary.class.getClassLoader()));
+            } catch (RuntimeException | LinkageError ex) {
+                LOGGER.warn("Script preparation failed, retrying during commit",ex);
+            }
+            Prepared ready=result;
+            main.execute(()->{
+                prepared=ready;
+                try { commit.run(); } finally { prepared=null; }
+            });
+        };
+    }
 
     ScriptLibrary() {
         this(true);
@@ -94,6 +122,12 @@ final class ScriptLibrary {
             copy.entries.put(id, next);
         });
         return copy;
+    }
+
+    void restore(ScriptLibrary snapshot) {
+        generation++;
+        entries.clear();
+        entries.putAll(snapshot.entries);
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
@@ -120,6 +154,16 @@ final class ScriptLibrary {
             String id = SERVER + ":" + file.substring(0, file.length() - 5);
             found.put(id, new Found(id, SERVER, SERVER + "/" + file, text));
         });
+        long version=generation++;
+        if (prepared!=null && prepared.generation==version && prepared.sources.equals(found)) {
+            entries.clear();
+            entries.putAll(prepared.compiled.entries);
+            return prepared.dirty;
+        }
+        return compileSources(found,parent);
+    }
+
+    private Set<String> compileSources(Map<String,Found> found, ClassLoader parent) {
         Set<String> dirty = new HashSet<>();
         // 删掉的：记下类名，引用了它们的脚本要重编（报出找不到类的错）
         Set<String> changedNames = new HashSet<>();
@@ -145,6 +189,7 @@ final class ScriptLibrary {
             e.hash = hash;
             dirty.add(f.id);
         }
+        if (dirty.isEmpty() && changedNames.isEmpty()) return dirty;
         // 编译期改写：解析所有源码找锚点。目标只在需要新的点时重编：已经生成过的点（函数池里有编号）直接复用，
         // 改写方加、删、改方法体都只改运行时绑定；没人改了的点留在字节码里，空链直接走原逻辑，也不重编。
         Map<String, String> texts = new LinkedHashMap<>();

@@ -4,6 +4,7 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.asset.AssetSync;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
+import com.gaodynasty.gdynworld.internal.client.fx.RenderProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -56,6 +57,102 @@ public final class ClientAssets {
     /** 模型：外置按哈希、内置按 ID（没有这个模型也记下，免得每帧去找）。 */
     private static final Map<String, Optional<GeoModel>> MODELS = new HashMap<>();
 
+    private static final Map<String,Optional<GlbModel>> GLB=new HashMap<>();
+    private static final Set<String> LOADING=new HashSet<>();
+    private static final Map<String,java.nio.ByteBuffer> INCOMING=new HashMap<>();
+    private static long epoch;
+
+    private static void loadMesh(String path,String hash) {
+        if (PENDING.contains(hash) || (!DATA.containsKey(hash) && INCOMING.size()+LOADING.size()>=4) || LOADING.size()>=2 || !LOADING.add(hash)) return;
+        if(!hash.matches("[0-9a-f]{40}")) {
+            LOADING.remove(hash);
+            GLB.put(hash,Optional.empty());
+            return;
+        }
+        long session=epoch;
+        byte[] source=DATA.get(hash);
+        Path cache=cacheDir().resolve(hash);
+        var mc=Minecraft.getInstance();
+        java.util.concurrent.CompletableFuture.supplyAsync(()->{
+            byte[] data=source;
+            if (data==null) {
+                try {
+                    if (Files.size(cache)>AssetSync.MAX_GLB) return null;
+                    data=Files.readAllBytes(cache);
+                } catch (IOException ex) { return null; }
+            }
+            if (!hash.equals(AssetSync.hashOf(data))) return null;
+            if (source!=null) try {
+                Files.createDirectories(cache.getParent());
+                Files.write(cache,data);
+            } catch(IOException ex) { LOGGER.warn("Could not cache {}",path); }
+            return new GlbModel(data);
+        },com.gaodynasty.gdynworld.internal.concurrent.Workers.background()).whenCompleteAsync((model,error)->{
+            if (session!=epoch) return;
+            LOADING.remove(hash);
+            DATA.remove(hash);
+            if (!hash.equals(INDEX.get(path))) return;
+            if (error!=null) {
+                LOGGER.warn("Cannot load GLB {}",path,error);
+                GLB.put(hash,Optional.empty());
+            } else if (model==null) {
+                if (PENDING.add(hash)) PacketDistributor.sendToServer(new AssetSync.Request(path,hash,0));
+            } else GLB.put(hash,Optional.of(model));
+        },mc);
+    }
+
+    private static final Map<String,GlbLod> LEVELS=new HashMap<>();
+
+    private static GlbModel selectMesh(String path,double distanceSquared,double scale) {
+        var lod=LEVELS.computeIfAbsent(path,GlbLod::new);
+        var options=lod.order(distanceSquared,scale,
+                RenderProfile.lodDistance(com.gaodynasty.gdynworld.internal.config.GdynClientConfig.lodMedium()),
+                RenderProfile.lodDistance(com.gaodynasty.gdynworld.internal.config.GdynClientConfig.lodFar()));
+        boolean requested=false;
+        for(String candidate:options) {
+            String hash=INDEX.get(candidate);
+            if(hash==null || hash.length()!=40) continue;
+            var mesh=GLB.get(hash);
+            if(mesh==null && !requested) {
+                loadMesh(candidate,hash);
+                requested=true;
+            } else if(mesh!=null && mesh.isPresent()) return mesh.get();
+        }
+        return null;
+    }
+
+    public static boolean drawGlb(com.gaodynasty.gdynworld.api.script.ScriptModel def,
+            com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,int light,double distanceSquared,net.minecraft.world.entity.LivingEntity entity) {
+        var id=ResourceLocation.parse(def.geometry());
+        if (!id.getNamespace().equals(AssetSync.NAMESPACE)) return false;
+        String path=id.getPath();
+        var mesh=selectMesh(path,distanceSquared,def.scale());
+        if(mesh==null) return false;
+        String ref=def.texture();
+        if (ref.isEmpty() && exists(path.substring(0,path.length()-4)+".png"))
+            ref=def.geometry().substring(0,def.geometry().length()-4);
+        var override=ref.isEmpty()?null:texture(ref);
+        if (!ref.isEmpty() && override==null) return false;
+        mesh.draw(pose,buffers,light,override,def,entity);
+        return true;
+    }
+
+    static ResourceLocation glbTexture(byte[] png) {
+        String key=png==null?"white":AssetSync.hashOf(png);
+        return TEXTURES.computeIfAbsent("glb_"+key,k->{
+            var loc=ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID,"external/"+k);
+            try {
+                var image=png==null ? new NativeImage(1,1,false) : NativeImage.read(new ByteArrayInputStream(png));
+                if (png==null) image.setPixelRGBA(0,0,-1);
+                Minecraft.getInstance().getTextureManager().register(loc,new DynamicTexture(image));
+                return loc;
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn("Invalid GLB texture {}",key);
+                return net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation();
+            }
+        });
+    }
+
     private ClientAssets() {}
 
     private static Path cacheDir() {
@@ -75,12 +172,60 @@ public final class ClientAssets {
                 INDEX.put(e.path(), e.hash());
             }
         }
+        var live=new HashSet<>(INDEX.values());
+        PENDING.retainAll(live);
+        INCOMING.keySet().retainAll(live);
+        GLB.entrySet().removeIf(entry->{
+            if(live.contains(entry.getKey())) return false;
+            entry.getValue().ifPresent(GlbModel::close);
+            return true;
+        });
+        LEVELS.clear();
+        var usedTextures=new HashSet<ResourceLocation>();
+        GLB.values().forEach(m->m.ifPresent(model->model.collectTextures(usedTextures)));
+        TEXTURES.entrySet().removeIf(e->{
+            if(!e.getKey().startsWith("glb_") || usedTextures.contains(e.getValue())) return false;
+            if(!e.getValue().equals(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation()))
+                Minecraft.getInstance().getTextureManager().release(e.getValue());
+            return true;
+        });
+        DATA.keySet().retainAll(live);
         if (!full && !entries.isEmpty()) {
             com.gaodynasty.gdynworld.internal.client.slot.SlotAssets.markDirty();   // 服务端改了文件：脚本物品、方块可能用到（没变化时什么都不做）
         }
     }
 
-    public static void onData(String path, String hash, byte[] data) {
+    public static void onData(String path,String hash,int offset,int total,byte[] data) {
+        if (!PENDING.contains(hash)) return;
+        boolean glb=path.endsWith(".glb");
+        if (!hash.equals(INDEX.get(path)) || total<0 || total>(glb?AssetSync.MAX_GLB:AssetSync.MAX_BYTES)
+                || offset<0 || offset>total || data.length!=Math.min(AssetSync.MAX_BYTES,total-offset)) {
+            INCOMING.remove(hash);
+            PENDING.remove(hash);
+            return;
+        }
+        if (total>AssetSync.MAX_BYTES) {
+            if (offset==0) INCOMING.put(hash,java.nio.ByteBuffer.allocate(total));
+            var buf=INCOMING.get(hash);
+            if (buf==null || buf.capacity()!=total || buf.position()!=offset) {
+                INCOMING.remove(hash);
+                PENDING.remove(hash);
+                return;
+            }
+            buf.put(data);
+            if (buf.hasRemaining()) {
+                PacketDistributor.sendToServer(new AssetSync.Request(path,hash,buf.position()));
+                return;
+            }
+            data=buf.array();
+            INCOMING.remove(hash);
+        }
+        if (glb) {
+            PENDING.remove(hash);
+            DATA.put(hash,data);
+            loadMesh(path,hash);
+            return;
+        }
         PENDING.remove(hash);
         if (!hash.equals(AssetSync.hashOf(data))) {
             LOGGER.warn("External asset {} arrived with a wrong hash, ignored", path);
@@ -120,7 +265,7 @@ public final class ClientAssets {
             }
         }
         if (PENDING.add(hash)) {
-            PacketDistributor.sendToServer(new AssetSync.Request(path, hash));
+            PacketDistributor.sendToServer(new AssetSync.Request(path, hash,0));
         }
         return null;
     }
@@ -214,7 +359,10 @@ public final class ClientAssets {
     @SubscribeEvent
     static void onReloadListeners(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) manager ->
-                MODELS.entrySet().removeIf(e -> e.getKey().contains(":")));   // 资源包重载：内置模型重新读
+                com.mojang.blaze3d.systems.RenderSystem.recordRenderCall(()->{
+                    MODELS.clear();
+                    GLB.values().forEach(m->m.ifPresent(GlbModel::close));
+                }));
     }
 
     @SubscribeEvent
@@ -223,8 +371,14 @@ public final class ClientAssets {
         PENDING.clear();
         DATA.clear();   // 本机缓存目录还在
         MODELS.clear();
+        GLB.values().forEach(m->m.ifPresent(GlbModel::close));
+        GLB.clear();
+        LEVELS.clear();
+        epoch++;
+        LOADING.clear();
+        INCOMING.clear();
         var tm = Minecraft.getInstance().getTextureManager();
-        TEXTURES.values().forEach(tm::release);
+        TEXTURES.values().stream().filter(t->!t.equals(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation())).forEach(tm::release);
         TEXTURES.clear();
     }
 }

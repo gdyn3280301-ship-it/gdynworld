@@ -25,13 +25,13 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
 final class OpSyncFiles {
     static final int MAX_PATH = 240;
-    static final int MAX_FILE = 960 * 1024;
+    static final int MAX_FILE = 8 * 1024 * 1024;
     static final int MAX_FILES = 8192;
     static final long MAX_TREE_BYTES = 128L * 1024 * 1024;
     static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
-            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".ogg"),
+            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"),
             Root.LANG, Set.of(".json"));
 
     private OpSyncFiles() {}
@@ -69,7 +69,7 @@ final class OpSyncFiles {
 
     record FileMeta(Key key, String sha256, int sizeBytes) {
         FileMeta {
-            if (!isHash(sha256) || sizeBytes < 0 || sizeBytes > MAX_FILE) {
+            if (!isHash(sha256) || sizeBytes < 0 || sizeBytes > (key.root()==Root.ASSETS && key.path().endsWith(".glb") ? MAX_FILE : 960*1024)) {
                 throw new IllegalArgumentException("Invalid file metadata for " + key);
             }
         }

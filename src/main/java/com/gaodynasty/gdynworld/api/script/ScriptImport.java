@@ -21,6 +21,11 @@ public final class ScriptImport {
         }
     }
 
+    /** Compile on a worker, then invoke the normal checked import on the server thread. */
+    public static void prepare(MinecraftServer server,List<Entry> entries,Runnable commit) {
+        ScriptImports.prepare(server,entries,commit);
+    }
+
     public static Result apply(MinecraftServer server, List<Entry> entries) {
         return ScriptImports.apply(server, entries);
     }

@@ -56,6 +56,7 @@ final class OpSyncClient {
         List<FileMeta> wanted = List.of();
         OpSyncState.Ticket ticket;
         final Map<Key, byte[]> received = new LinkedHashMap<>();
+        final Map<Key, byte[]> mergedLang = new LinkedHashMap<>();
         final Map<Key, Integer> offsets = new LinkedHashMap<>();
         int rev = -1;
         int pageEnd;
@@ -246,7 +247,20 @@ final class OpSyncClient {
                     requestPage(op, 0);
                 }
             }
-            case PUSH -> preparePush(op, baseline, local);
+            case PUSH -> {
+                // A new multiplayer mirror has no base. Fetch only the affected
+                // locales at this revision before adding the task's own keys.
+                if (op.task!=null && !"local".equals(op.server)) {
+                    op.wanted=op.remote.values().stream().filter(m -> m.key().root()==Root.LANG
+                            && op.includes(m.key()) && !m.sha256().equals(hash(local,m.key()))
+                            && !m.sha256().equals(baseline.hash(m.key()))).toList();
+                    if (op.wanted.size()>OpSyncTransfers.MAX_UPLOAD_FILES
+                            || op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum()>OpSyncTransfers.MAX_UPLOAD_BYTES)
+                        throw new IOException("Translation download too large");
+                }
+                if (op.wanted.isEmpty()) preparePush(op, baseline, local);
+                else requestPage(op,0);
+            }
             default -> throw new IOException("Unexpected sync manifest");
         }
     }
@@ -288,7 +302,8 @@ final class OpSyncClient {
     }
 
     private static void download(Operation op, PullResp response) throws IOException {
-        if (op.action != Action.PULL || op.rev != response.rev()) {
+        boolean merging=op.action==Action.PUSH && op.task!=null && !op.wanted.isEmpty() && op.ticket==null;
+        if ((op.action != Action.PULL && !merging) || op.rev != response.rev()) {
             pending = null;
             say(ChatFormatting.YELLOW, "remote_changed");
             return;
@@ -314,6 +329,8 @@ final class OpSyncClient {
         if (!op.offsets.isEmpty()) throw new IOException("Incomplete pull response");
         if (op.pageEnd < op.wanted.size()) {
             requestPage(op, op.pageEnd);
+        } else if (merging) {
+            preparePush(op, OpSyncState.load(op.server), OpSyncFiles.scan(OpSyncState.mirror(),op::includes));
         } else {
             finishPull(op, OpSyncState.load(op.server), OpSyncFiles.scan(OpSyncState.mirror(), op::includes));
         }
@@ -425,12 +442,20 @@ final class OpSyncClient {
             String here = hash(local, key);
             String there = hash(op.remote, key);
             if (Objects.equals(here, there)) continue;
-            if (op.task!=null && "local".equals(op.server)) {
+            if (op.task!=null && ("local".equals(op.server) || op.received.containsKey(key))) {
                 String path=OpSyncFiles.file(Path.of(""),key).toString().replace('\\','/');
                 saved=op.task.bases().getOrDefault(path,saved);
                 if (key.root()==Root.LANG && there!=null) {
-                    var remote=OpSyncFiles.readMatching(OpSyncFiles.gameRoot(),op.remote.get(key));
+                    var remote=op.received.containsKey(key) ? op.received.get(key)
+                            : OpSyncFiles.readMatching(OpSyncFiles.gameRoot(),op.remote.get(key));
                     var merged=mergeTranslations(remote,op.task.additions().get(path));
+                    if (merged!=null && op.received.containsKey(key)) {
+                        if (merged.length>OpSyncFiles.MAX_FILE) throw new IOException("Translation too large");
+                        // Never discard a separate local edit or publish unrelated local keys.
+                        var original=OpSyncFiles.readMatching(OpSyncState.mirror(),local.get(key));
+                        if (containsLocalTranslations(merged,original)) op.mergedLang.put(key,merged);
+                        else merged=null;
+                    }
                     if (merged==null) {
                         say(ChatFormatting.RED,"conflict",key.toString());
                         conflict=true;
@@ -511,7 +536,17 @@ final class OpSyncClient {
                 var hashes = new LinkedHashMap<>(baseline.hashes());
                 ticket.edits().forEach((path, hash) ->
                         setHash(hashes, Key.parse(path), hash.equals("-") ? null : hash));
-                OpSyncState.save(op.server, response.rev(), hashes);
+                if (op.mergedLang.isEmpty()) OpSyncState.save(op.server, response.rev(), hashes);
+                else {
+                    var pull=new OpSyncPull(OpSyncState.mirror());
+                    for (var entry:op.mergedLang.entrySet()) {
+                        var key=entry.getKey();
+                        String path=OpSyncFiles.file(Path.of(""),key).toString().replace('\\','/');
+                        pull.stage(key,false,Objects.requireNonNull(op.taskHashes.get(path)),entry.getValue());
+                        setHash(hashes,key,OpSyncFiles.hash(entry.getValue()));
+                    }
+                    pull.commit(op.server,OpSyncState.encode(response.rev(),hashes));
+                }
             }
         }
         resolve(op);
@@ -519,6 +554,12 @@ final class OpSyncClient {
         else if (op.action == Action.ROLLBACK) say(ChatFormatting.GREEN, "rollback_done", response.rev());
         else say(ChatFormatting.GREEN, "push_done", ticket.edits().size(), response.rev());
         if (response.code().equals("distribution_failed")) say(ChatFormatting.RED, "distribution_failed");
+    }
+
+    static boolean containsLocalTranslations(byte[] merged, byte[] original) {
+        var result=com.google.gson.JsonParser.parseString(new String(merged,StandardCharsets.UTF_8)).getAsJsonObject();
+        var local=com.google.gson.JsonParser.parseString(new String(original,StandardCharsets.UTF_8)).getAsJsonObject();
+        return result.entrySet().containsAll(local.entrySet());
     }
 
     private static void resolve(Operation op) throws IOException {

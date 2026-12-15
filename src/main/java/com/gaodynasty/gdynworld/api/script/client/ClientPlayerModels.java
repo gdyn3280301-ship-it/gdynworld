@@ -45,10 +45,18 @@ public final class ClientPlayerModels {
     public static void clearRenderers() { renderers.clear(); }
     private static final Map<UUID, java.util.List<ScriptModel>> geometry = new HashMap<>();
     public static void clearPlayers() { players.clear(); geometry.clear(); }
+    public static boolean attached(LivingEntity entity,String id) {
+        var parts=geometry.get(entity.getUUID());
+        if(parts!=null) for(var part:parts) if(part.id().equals(id)) return true;
+        return false;
+    }
+
     public static void drawParts(LivingEntity entity, HumanoidModel<?> model, PoseStack pose,
                                  MultiBufferSource buffers, int light) {
         var parts = geometry.get(entity.getUUID());
         if (parts == null || entity.isInvisible() || entity.isSpectator()) return;
+        var camera=net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera();
+        double distanceSquared=entity.distanceToSqr(camera.getPosition());
         for (var part : parts) {
             var bone = switch (part.bone()) {
                 case HEAD -> model.head;
@@ -62,7 +70,7 @@ public final class ClientPlayerModels {
             pose.pushPose();
             try {
                 bone.translateAndRotate(pose);
-                ClientModels.draw(part, pose, buffers, light);
+                ClientModels.drawAttached(part, pose, buffers, light,distanceSquared,entity);
             } finally { pose.popPose(); }
         }
     }

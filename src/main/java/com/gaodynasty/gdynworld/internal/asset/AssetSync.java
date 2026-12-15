@@ -51,6 +51,7 @@ public final class AssetSync {
     private static final Logger LOGGER = LogUtils.getLogger();
     public static final String NAMESPACE = "server";
     /** 一个文件最多多大（字节）。 */
+    public static final int MAX_GLB = 8 * 1024 * 1024;
     public static final int MAX_BYTES = 960 * 1024;
     /** 音效文件最多多大（一个包装得下）。 */
     public static final int MAX_SOUND_BYTES = 960 * 1024;
@@ -83,7 +84,7 @@ public final class AssetSync {
 
     private static boolean wanted(String file) {
         return file.endsWith(".png") || file.endsWith(".json") || file.endsWith(".ogg") || file.endsWith(".mcmeta")
-                || file.endsWith(".obj") || file.endsWith(".mtl");
+                || file.endsWith(".obj") || file.endsWith(".mtl") || file.endsWith(".glb");
     }
 
     private static Map<Path, Long> stamp() {
@@ -119,7 +120,7 @@ public final class AssetSync {
                         LOGGER.warn("External asset {} has an invalid name (use a-z 0-9 _ - / .)", rel);
                         continue;
                     }
-                    int limit = rel.endsWith(".ogg") ? MAX_SOUND_BYTES : MAX_BYTES;
+                    int limit = rel.endsWith(".glb") ? MAX_GLB : rel.endsWith(".ogg") ? MAX_SOUND_BYTES : MAX_BYTES;
                     if (Files.size(p) > limit) {
                         LOGGER.warn("External asset {} is larger than {} bytes and is skipped", rel, limit);
                         continue;
@@ -250,14 +251,15 @@ public final class AssetSync {
     }
 
     /** 客户端 → 服务端：要一份（按路径和哈希）。 */
-    public record Request(String path, String hash) implements CustomPacketPayload {
+    public record Request(String path, String hash, int offset) implements CustomPacketPayload {
         public static final Type<Request> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "asset_request"));
         public static final StreamCodec<FriendlyByteBuf, Request> STREAM_CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeUtf(p.path, 256);
                     buf.writeUtf(p.hash, 64);
+                    buf.writeVarInt(p.offset);
                 },
-                buf -> new Request(buf.readUtf(256), buf.readUtf(64)));
+                buf -> new Request(buf.readUtf(256), buf.readUtf(64), buf.readVarInt()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -268,22 +270,27 @@ public final class AssetSync {
             context.enqueueWork(() -> {
                 Asset a = CURRENT.get(p.path);
                 if (a != null && a.hash().equals(p.hash) && context.player() instanceof ServerPlayer player) {
-                    PacketDistributor.sendToPlayer(player, new Data(a.path(), a.hash(), a.data()));
+                    int start=p.offset(), length=a.data().length;
+                    if (start<0 || start%MAX_BYTES!=0 || (start>0 && start>=length)) return;
+                    var chunk=length<=MAX_BYTES ? a.data() : java.util.Arrays.copyOfRange(a.data(),start,Math.min(length,start+MAX_BYTES));
+                    PacketDistributor.sendToPlayer(player, new Data(a.path(),a.hash(),start,length,chunk));
                 }
             });
         }
     }
 
     /** 服务端 → 客户端：一份的内容。 */
-    public record Data(String path, String hash, byte[] data) implements CustomPacketPayload {
+    public record Data(String path, String hash,int offset,int total,byte[] data) implements CustomPacketPayload {
         public static final Type<Data> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "asset_data"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Data> STREAM_CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeUtf(p.path, 256);
                     buf.writeUtf(p.hash, 64);
+                    buf.writeVarInt(p.offset);
+                    buf.writeVarInt(p.total);
                     buf.writeByteArray(p.data);
                 },
-                buf -> new Data(buf.readUtf(256), buf.readUtf(64), buf.readByteArray(MAX_SOUND_BYTES)));
+                buf -> new Data(buf.readUtf(256), buf.readUtf(64),buf.readVarInt(),buf.readVarInt(),buf.readByteArray(MAX_BYTES)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -291,7 +298,7 @@ public final class AssetSync {
         }
 
         public static void handle(Data p, IPayloadContext context) {
-            context.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.onData(p.path(), p.hash(), p.data()));
+            context.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.onData(p.path(),p.hash(),p.offset(),p.total(),p.data()));
         }
     }
 }

@@ -15,12 +15,11 @@ import java.lang.invoke.MethodType;
 public final class RenderMode {
     private RenderMode() {}
 
-    private static final MethodHandle SHADER_PACK = find();
+    private static final boolean HAS_PIPELINE = ModList.get().isLoaded("iris") || ModList.get().isLoaded("oculus");
+    private static final MethodHandle SHADER_PACK = HAS_PIPELINE ? find() : null;
+    private static boolean queryFailed;
 
     private static MethodHandle find() {
-        if (!ModList.get().isLoaded("iris") && !ModList.get().isLoaded("oculus")) {
-            return null;
-        }
         try {
             Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
             Object instance = api.getMethod("getInstance").invoke(null);
@@ -32,13 +31,13 @@ public final class RenderMode {
 
     /** 正在用光影包。 */
     public static boolean shaderPack() {
-        if (SHADER_PACK == null) {
-            return false;
-        }
+        // Unknown pipeline state: leave the other renderer in control.
+        if (SHADER_PACK == null || queryFailed) return HAS_PIPELINE;
         try {
             return (boolean) SHADER_PACK.invokeExact();
         } catch (Throwable t) {
-            return false;
+            queryFailed=true;
+            return true;
         }
     }
 

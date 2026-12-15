@@ -1,0 +1,98 @@
+package com.gaodynasty.gdynworld.internal.client.fx;
+
+import static org.lwjgl.opengl.GL32C.*;
+
+/** Snapshot only the state touched by the private framebuffer passes. */
+final class PassState implements AutoCloseable {
+    private final int target=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),
+            shader=glGetInteger(GL_CURRENT_PROGRAM), unit=glGetInteger(GL_ACTIVE_TEXTURE),
+            unpack=glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING), func=glGetInteger(GL_DEPTH_FUNC),
+            src=glGetInteger(GL_BLEND_SRC_RGB), dst=glGetInteger(GL_BLEND_DST_RGB),
+            srcA=glGetInteger(GL_BLEND_SRC_ALPHA), dstA=glGetInteger(GL_BLEND_DST_ALPHA),
+            rgb=glGetInteger(GL_BLEND_EQUATION_RGB), alpha=glGetInteger(GL_BLEND_EQUATION_ALPHA);
+    private final boolean depth=glIsEnabled(GL_DEPTH_TEST), blend=glIsEnabled(GL_BLEND),
+            cull=glIsEnabled(GL_CULL_FACE), write=glGetBoolean(GL_DEPTH_WRITEMASK);
+    private final int[] viewport=new int[4], bound=new int[2];
+
+    PassState() {
+        glGetIntegerv(GL_VIEWPORT,viewport);
+        for(int i=1;i>=0;i--) {
+            glActiveTexture(GL_TEXTURE0+i);
+            bound[i]=glGetInteger(GL_TEXTURE_BINDING_2D);
+        }
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_DEPTH_TEST);
+    }
+
+    private static void toggle(int cap,boolean on) { if(on) glEnable(cap); else glDisable(cap); }
+
+    public void close() {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);
+        glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+        glUseProgram(shader);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack);
+        for(int i=0;i<2;i++) {
+            glActiveTexture(GL_TEXTURE0+i);
+            glBindTexture(GL_TEXTURE_2D,bound[i]);
+        }
+        glActiveTexture(unit);
+        glDepthMask(write);
+        glDepthFunc(func);
+        glBlendFuncSeparate(src,dst,srcA,dstA);
+        glBlendEquationSeparate(rgb,alpha);
+        toggle(GL_BLEND,blend);
+        toggle(GL_DEPTH_TEST,depth);
+        toggle(GL_CULL_FACE,cull);
+    }
+
+    static int program(String vertex,String fragment) {
+        int p=glCreateProgram();
+        try {
+            compile(p,GL_VERTEX_SHADER,vertex);
+            compile(p,GL_FRAGMENT_SHADER,fragment);
+            glBindAttribLocation(p,0,"Position");
+            glBindAttribLocation(p,1,"Color");
+            glBindAttribLocation(p,2,"UV0");
+            glLinkProgram(p);
+            if(glGetProgrami(p,GL_LINK_STATUS)==0) throw new IllegalStateException(glGetProgramInfoLog(p));
+            return p;
+        } catch(RuntimeException e) {
+            glDeleteProgram(p);
+            throw e;
+        }
+    }
+
+    private static void compile(int program,int type,String source) {
+        int s=glCreateShader(type);
+        try {
+            glShaderSource(s,source);
+            glCompileShader(s);
+            if(glGetShaderi(s,GL_COMPILE_STATUS)==0) throw new IllegalStateException(glGetShaderInfoLog(s));
+            glAttachShader(program,s);
+        } finally { glDeleteShader(s); }
+    }
+
+    static int texture(int format,int w,int h) {
+        int id=glGenTextures();
+        glBindTexture(GL_TEXTURE_2D,id);
+        boolean depth=format==GL_DEPTH_COMPONENT24;
+        glTexImage2D(GL_TEXTURE_2D,0,format,w,h,0,depth?GL_DEPTH_COMPONENT:GL_RGBA,GL_FLOAT,0L);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,depth?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,depth?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        return id;
+    }
+
+    static void attach(int slot,int texture) {
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,slot,GL_TEXTURE_2D,texture,0);
+    }
+
+    static void check() {
+        if(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+            throw new IllegalStateException("Incomplete world pass framebuffer");
+    }
+}

@@ -207,6 +207,29 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "custom_rendering.desc"),
                 GdynClientConfig::customRendering,
                 GdynClientConfig::setCustomRendering);
+        page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
+                Component.translatable(P + "model_bloom.desc"),
+                GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
+        page.toggle("contact_ao", Component.translatable(P + "contact_ao"),
+                Component.translatable(P + "contact_ao.desc"),
+                GdynClientConfig::contactAO, GdynClientConfig::setContactAO);
+        page.toggle("reflections", Component.translatable(P + "reflections"),
+                Component.translatable(P + "reflections.desc"),
+                GdynClientConfig::reflections, GdynClientConfig::setReflections);
+        page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
+                Component.translatable(P + "world_hdr.desc"), GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
+        page.toggle("auto_exposure", Component.translatable(P + "auto_exposure"),
+                Component.translatable(P + "auto_exposure.desc"), GdynClientConfig::autoExposure, GdynClientConfig::setAutoExposure);
+        page.toggle("sun_shadows", Component.translatable(P + "sun_shadows"),
+                Component.translatable(P + "sun_shadows.desc"), GdynClientConfig::sunShadows, GdynClientConfig::setSunShadows);
+        page.toggle("auto_budget", Component.translatable(P + "auto_budget"),
+                Component.translatable(P + "auto_budget.desc"), GdynClientConfig::autoBudget, GdynClientConfig::setAutoBudget);
+        page.number("target_fps", Component.translatable(P + "target_fps"),
+                Component.translatable(P + "target_fps.desc"), 30,240,5,
+                () -> (double) GdynClientConfig.targetFps(),
+                v -> GdynClientConfig.setTargetFps((int)Math.round(v)));
+        page.toggle("render_profile", Component.translatable(P + "render_profile"),
+                Component.translatable(P + "render_profile.desc"), GdynClientConfig::renderProfile, GdynClientConfig::setRenderProfile);
         page.toggle("show_fps",
                 Component.translatable(P + "show_fps"),
                 Component.translatable(P + "show_fps.desc"),

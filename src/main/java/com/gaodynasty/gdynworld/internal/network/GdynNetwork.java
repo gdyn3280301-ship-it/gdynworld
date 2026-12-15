@@ -25,7 +25,7 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("3")
+        event.registrar("4")
                 .playToServer(ServerSettingsReq.TYPE, ServerSettingsReq.CODEC, ServerSettingsReq::handle)
                 .playToClient(ServerSettingsSnapshot.TYPE, ServerSettingsSnapshot.CODEC, ServerSettingsSnapshot::handle)
                 .playToServer(ServerSettingsApplyReq.TYPE, ServerSettingsApplyReq.CODEC, ServerSettingsApplyReq::handle)

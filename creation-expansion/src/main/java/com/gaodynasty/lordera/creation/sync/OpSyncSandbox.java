@@ -68,7 +68,7 @@ public final class OpSyncSandbox {
                     || RESERVED.matcher(p).matches() || p.endsWith(".")) throw new IOException();
         }
         if (!directory && !switch (parts[0]) {
-            case "assets" -> name.matches(".+\\.(png|mcmeta|json|obj|mtl|ogg)");
+            case "assets" -> name.matches(".+\\.(png|mcmeta|json|obj|mtl|glb|ogg)");
             case "shaders" -> name.matches(".+\\.(fsh|vsh|glsl|json)");
             case "server_scripts" -> parts.length > 2 && parts[1].equalsIgnoreCase("lang")
                     ? parts[1].equals("lang") && name.endsWith(".json") : name.endsWith(".java");
@@ -129,7 +129,7 @@ public final class OpSyncSandbox {
     }
 
     private String disk(String file) throws IOException {
-        if (file.endsWith(".png") || file.endsWith(".ogg")) throw new IOException();
+        if (file.endsWith(".png") || file.endsWith(".glb") || file.endsWith(".ogg")) throw new IOException();
         byte[] bytes = OpSyncFiles.read(path(file,false),524288);
         if (bytes == null) return null;
         String s = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
@@ -156,6 +156,7 @@ public final class OpSyncSandbox {
     }
 
     public void write(String file, String text) throws IOException {
+        if (file.endsWith(".glb")) throw new IOException("binary");
         if (file.startsWith("server_scripts/lang/")) throw new IOException("use_lang");
         if (file.endsWith(".java")) {
             if (text.isBlank()) throw new IOException("empty_script");

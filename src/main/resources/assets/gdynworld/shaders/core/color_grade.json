@@ -1,0 +1,28 @@
+{
+ "vertex": "gdynworld:world_post",
+ "fragment": "gdynworld:color_grade",
+ "attributes": [
+  "Position",
+  "UV0",
+  "Color"
+ ],
+ "samplers": [
+  {
+   "name": "SceneSampler"
+  }
+ ],
+ "uniforms": [
+  {
+   "name": "Params",
+   "type": "float",
+   "count": 4,
+   "values": [0,0,0,0]
+  },
+  {
+   "name": "Progress",
+   "type": "float",
+   "count": 1,
+   "values": [0]
+  }
+ ]
+}

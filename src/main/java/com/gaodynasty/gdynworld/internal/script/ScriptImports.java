@@ -41,7 +41,7 @@ public final class ScriptImports {
     private static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
-            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".ogg"), Root.LANG, Set.of(".json"));
+            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"), Root.LANG, Set.of(".json"));
 
     private static boolean importing;
 
@@ -49,6 +49,36 @@ public final class ScriptImports {
 
     private record Change(Root root, Path path, @Nullable byte[] content) {}
     private record Backup(Change change, @Nullable byte[] content) {}
+
+    // Server-thread queue. Snapshot the next generation only after its predecessor commits.
+    private static final java.util.Map<MinecraftServer,java.util.ArrayDeque<Runnable>> QUEUES =
+            new java.util.IdentityHashMap<>();
+
+    static void stopped(MinecraftServer server) { QUEUES.remove(server); }
+
+    public static void prepare(MinecraftServer server,List<Entry> entries,Runnable commit) {
+        if (!server.isSameThread()) throw new IllegalStateException("Expected server thread");
+        var edits=new java.util.HashMap<String,String>();
+        for (Entry entry:entries) if (entry.root()==Root.SCRIPTS && entry.path().endsWith(".java"))
+            edits.put(entry.path(),entry.content()==null ? null : new String(entry.content(),java.nio.charset.StandardCharsets.UTF_8));
+        var queue=QUEUES.computeIfAbsent(server,s->new java.util.ArrayDeque<>());
+        if (queue.size()>=8) {
+            if (entries.isEmpty()) return;
+            throw new IllegalStateException("Script compile queue full");
+        }
+        queue.add(()->com.gaodynasty.gdynworld.internal.concurrent.Workers.background().execute(
+                ScriptRuntime.library().prepare(ScriptFiles.root(),edits,server,()->{
+                    if (QUEUES.get(server)!=queue) return;
+                    try {
+                        if (server.isRunning()) commit.run();
+                    } finally {
+                        queue.remove();
+                        if (queue.isEmpty()) QUEUES.remove(server);
+                        else queue.element().run();
+                    }
+                })));
+        if (queue.size()==1) queue.element().run();
+    }
 
     public static Result apply(MinecraftServer server, List<Entry> entries) {
         return apply(server, entries, null);
@@ -125,6 +155,7 @@ public final class ScriptImports {
         EnumSet<Root> roots = EnumSet.noneOf(Root.class);
         changes.forEach(c -> roots.add(c.root()));
         boolean reload = roots.contains(Root.SCRIPTS) || roots.contains(Root.LANG);
+        var previousLibrary=reload ? ScriptRuntime.library().fork() : null;
         int applied = 0;
         try {
             for (Change change : changes) {
@@ -172,6 +203,7 @@ public final class ScriptImports {
         }
         try {
             if (reload && applied > 0) {
+                ScriptRuntime.library().restore(previousLibrary);
                 ScriptRuntime.reload(server, diagnostics -> true);
             }
             if (applied > 0) {
@@ -231,11 +263,16 @@ public final class ScriptImports {
             throw new IOException("File name cannot be loaded from this directory");
         }
         if (data != null) {
-            int limit = kind == Root.ASSETS && relative.endsWith(".ogg") ? AssetSync.MAX_SOUND_BYTES
+            int limit = kind == Root.ASSETS && relative.endsWith(".glb") ? AssetSync.MAX_GLB
+                    : kind == Root.ASSETS && relative.endsWith(".ogg") ? AssetSync.MAX_SOUND_BYTES
                     : kind == Root.ASSETS && relative.endsWith(".png") ? AssetSync.MAX_BYTES : TEXT_LIMIT;
             if (data.length > limit) throw new IOException("File exceeds " + limit + " bytes");
             if (relative.endsWith(".png")) {
                 validatePng(data);
+            } else if (relative.endsWith(".glb")) {
+                var header=ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                if (data.length<28 || header.getInt()!=0x46546c67 || header.getInt()!=2 || header.getInt()!=data.length)
+                    throw new IOException("Invalid GLB 2.0 header");
             } else if (relative.endsWith(".ogg")) {
                 validateOgg(data);
             } else {

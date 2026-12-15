@@ -78,75 +78,22 @@ public final class ShaderFx {
     private static final List<Instance> ACTIVE = new ArrayList<>();
     private static final Map<ResourceLocation, ShaderInstance> CACHE = new HashMap<>();
     private static final Set<ResourceLocation> FAILED = new HashSet<>();
-    /** 要当前画面的着色器（声明了 SceneSampler）。 */
     private static final Set<ResourceLocation> NEEDS_SCENE = new HashSet<>();
-    /** 当前画面的拷贝（扭曲用），和这一帧拷过没有。 */
-    @Nullable
-    private static com.mojang.blaze3d.pipeline.TextureTarget scene;
-    private static long sceneFrame = -1;
-    private static final String SCENE = "SceneSampler";
-    /** 要深度的着色器（声明了 DepthSampler）和深度的拷贝。 */
     private static final Set<ResourceLocation> NEEDS_DEPTH = new HashSet<>();
-    private static final String DEPTH = "DepthSampler";
-    @Nullable
-    private static com.mojang.blaze3d.pipeline.TextureTarget depth;
-    private static long depthFrame = -1;
-
-    /** 把主画面的深度拷出来（这一帧拷过就不再拷）。 */
-    private static void copyDepth() {
-        Minecraft mc = Minecraft.getInstance();
-        long frame = mc.getFrameTimeNs();
-        if (frame == depthFrame && depth != null) {
-            return;
-        }
-        depthFrame = frame;
-        var main = mc.getMainRenderTarget();
-        if (depth == null) {
-            depth = new com.mojang.blaze3d.pipeline.TextureTarget(main.width, main.height, true, Minecraft.ON_OSX);
-        } else if (depth.width != main.width || depth.height != main.height) {
-            depth.resize(main.width, main.height, Minecraft.ON_OSX);
-        }
-        depth.copyDepthFrom(main);
-        main.bindWrite(false);
-    }
-
-    // ---- 每帧的公共 uniform（世界阶段算一次，屏幕效果也用这一份） ----
-
-    private static final Matrix4f INV_PROJ = new Matrix4f(), INV_VIEW = new Matrix4f();
-    private static Vec3 frameCam = Vec3.ZERO;
-    private static final Vector3f SUN = new Vector3f(0, 1, 0);
-
-    private static void captureFrame(Matrix4f proj, Matrix4f view, Vec3 cam, float partial) {
-        proj.invert(INV_PROJ);
-        view.invert(INV_VIEW);
-        frameCam = cam;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level != null) {
-            double t = mc.level.getTimeOfDay(partial) * Math.PI * 2;   // 原版天空：先绕 Y 转 -90°，再绕 X 转太阳角
-            SUN.set((float) -Math.sin(t), (float) Math.cos(t), 0);
-        }
-    }
-
-    /** 把主画面拷到 scene（这一帧拷过就不再拷）。 */
-    private static void copyScene(boolean force) {
-        Minecraft mc = Minecraft.getInstance();
-        long frame = mc.getFrameTimeNs();
-        if (!force && frame == sceneFrame && scene != null) {
-            return;
-        }
-        sceneFrame = frame;
-        var main = mc.getMainRenderTarget();
-        if (scene == null) {
-            scene = new com.mojang.blaze3d.pipeline.TextureTarget(main.width, main.height, false, Minecraft.ON_OSX);
-        } else if (scene.width != main.width || scene.height != main.height) {
-            scene.resize(main.width, main.height, Minecraft.ON_OSX);
-        }
-        com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, main.frameBufferId);
-        com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, scene.frameBufferId);
-        com.mojang.blaze3d.platform.GlStateManager._glBlitFrameBuffer(0, 0, main.width, main.height, 0, 0, scene.width, scene.height,
-                org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT, org.lwjgl.opengl.GL11.GL_NEAREST);
-        main.bindWrite(false);
-    }
+    private static final Set<ResourceLocation> NEEDS_VIEW = new HashSet<>();
+    private static final ResourceLocation VIEW = ResourceLocation.fromNamespaceAndPath("gdynworld","world_view");
+    private static int viewTexture;
+    private static long viewOwner;
+    private static final ResourceLocation SURFACE = ResourceLocation.fromNamespaceAndPath("gdynworld","surface_post");
+    private static final float[] NO_PARAMS = new float[4];
+    private static final ResourceLocation FOCUS = ResourceLocation.fromNamespaceAndPath("gdynworld","depth_focus");
+    private static final ResourceLocation GRADE = ResourceLocation.fromNamespaceAndPath("gdynworld","color_grade");
+    private static final ResourceLocation MIST = ResourceLocation.fromNamespaceAndPath("gdynworld","volume_mist");
+    private static final ResourceLocation ENERGY = ResourceLocation.fromNamespaceAndPath("gdynworld","energy_field");
+    private static final ResourceLocation SWARM = ResourceLocation.fromNamespaceAndPath("gdynworld","swarm");
+    private static int swarmVao;
+    private static final ResourceLocation LIGHT = ResourceLocation.fromNamespaceAndPath("gdynworld","point_light");
+    private static final ResourceLocation DECAL = ResourceLocation.fromNamespaceAndPath("gdynworld","projected_decal");
 
     /** 资源包里的着色器：读 json 看要不要当前画面 / 深度。 */
     private static boolean jsonNeeds(ResourceLocation id, String what) {
@@ -175,29 +122,33 @@ public final class ShaderFx {
             java.util.regex.Pattern.compile("uniform\\s+(float|vec2|vec3|vec4|mat4|int)\\s+(\\w+)\\s*;");
     private static final java.util.regex.Pattern SAMPLER = java.util.regex.Pattern.compile("uniform\\s+sampler2D\\s+(\\w+)\\s*;");
 
-    /** 收到服务端的一份源码：存下来，马上编（删掉的就关掉）。 */
+    /** First use selects the vertex format. Recompile only variants that have actually been requested. */
     public static void receive(com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src) {
+        if (!RenderSystem.isOnRenderThread()) {
+            RenderSystem.recordRenderCall(() -> receive(src));
+            return;
+        }
         ResourceLocation id = ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, src.name());
         if (src.removed()) {
             SOURCES.remove(src.name());
-            RenderSystem.recordRenderCall(() -> {
-                ShaderInstance old = CACHE.remove(id);
-                if (old != null) {
-                    old.close();
-                }
-                FAILED.remove(id);
-            });
+            forget(id);
             return;
         }
         SOURCES.put(src.name(), src);
-        RenderSystem.recordRenderCall(() -> {
-            if (MODEL_CACHE.containsKey(id) || MODEL_FAILED.contains(id)) {
-                compileServer(id, src, true);   // 当模型着色器用过：也热编译一遍
-            }
-            if (CACHE.containsKey(id) || FAILED.contains(id) || !MODEL_CACHE.containsKey(id)) {
-                compileServer(id, src, false);
-            }
-        });
+        if (MODEL_CACHE.containsKey(id) || MODEL_FAILED.contains(id)) compileServer(id, src, true);
+        if (CACHE.containsKey(id) || FAILED.contains(id)) compileServer(id, src, false);
+    }
+
+    private static void forget(ResourceLocation id) {
+        var world = CACHE.remove(id);
+        var model = MODEL_CACHE.remove(id);
+        if (world != null) world.close();
+        if (model != null) model.close();
+        FAILED.remove(id);
+        MODEL_FAILED.remove(id);
+        NEEDS_SCENE.remove(id);
+        NEEDS_DEPTH.remove(id);
+        NEEDS_VIEW.remove(id);
     }
 
     // ---- 模型着色器（实体顶点格式，ModelFx 用）----
@@ -260,10 +211,17 @@ public final class ShaderFx {
             ShaderInstance fresh = new ShaderInstance(provider,
                     ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, program),
                     model ? DefaultVertexFormat.NEW_ENTITY : DefaultVertexFormat.POSITION_TEX_COLOR);
+            // Minecraft can log a link failure and still return a ShaderInstance.
+            if (org.lwjgl.opengl.GL20C.glGetProgrami(fresh.getId(),org.lwjgl.opengl.GL20C.GL_LINK_STATUS)==0) {
+                String reason=org.lwjgl.opengl.GL20C.glGetProgramInfoLog(fresh.getId());
+                fresh.close();
+                throw new IllegalStateException(reason);
+            }
             ShaderInstance old = cache.put(id, fresh);
             if (!model) {
-                mark(NEEDS_SCENE, id, json.contains(SCENE));
-                mark(NEEDS_DEPTH, id, json.contains(DEPTH));
+                mark(NEEDS_SCENE, id, json.contains(RenderFrame.SCENE));
+                mark(NEEDS_DEPTH, id, json.contains(RenderFrame.DEPTH));
+                mark(NEEDS_VIEW, id, json.contains("ViewSampler"));
             }
             if (old != null) {
                 old.close();
@@ -430,8 +388,9 @@ public final class ShaderFx {
         try {
             s = new ShaderInstance(Minecraft.getInstance().getResourceManager(), id, DefaultVertexFormat.POSITION_TEX_COLOR);
             CACHE.put(id, s);
-            mark(NEEDS_SCENE, id, jsonNeeds(id, SCENE));
-            mark(NEEDS_DEPTH, id, jsonNeeds(id, DEPTH));
+            mark(NEEDS_SCENE, id, jsonNeeds(id, RenderFrame.SCENE));
+            mark(NEEDS_DEPTH, id, jsonNeeds(id, RenderFrame.DEPTH));
+            mark(NEEDS_VIEW, id, jsonNeeds(id,"ViewSampler"));
         } catch (Exception e) {
             FAILED.add(id);
             LOGGER.error("Script shader {} could not be loaded (expected assets/{}/shaders/core/{}.json)", id, id.getNamespace(), id.getPath(), e);
@@ -448,6 +407,10 @@ public final class ShaderFx {
     }
 
     private static void clearCache() {
+        viewTexture=0;
+        RenderFrame.release();
+        if (swarmVao!=0) org.lwjgl.opengl.GL30C.glDeleteVertexArrays(swarmVao);
+        swarmVao=0;
         CACHE.values().forEach(ShaderInstance::close);
         CACHE.clear();
         MODEL_CACHE.values().forEach(ShaderInstance::close);
@@ -455,6 +418,7 @@ public final class ShaderFx {
         MODEL_FAILED.clear();
         NEEDS_SCENE.clear();
         NEEDS_DEPTH.clear();
+        NEEDS_VIEW.clear();
         SHAPES.clear();
         FAILED.clear();   // 服务端的源码还在，下次用时重新编
     }
@@ -467,16 +431,17 @@ public final class ShaderFx {
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         ACTIVE.clear();
-        SOURCES.clear();   // 换服：上一个服的着色器不留
-        RenderSystem.recordRenderCall(() -> {
-            CACHE.entrySet().removeIf(e -> {
-                if (e.getKey().getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
-                    e.getValue().close();
-                    return true;
-                }
-                return false;
-            });
-        });
+        Runnable cleanup = () -> {
+            viewTexture=0;
+            RenderFrame.release();
+            for (String name : SOURCES.keySet()) {
+                forget(ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, name));
+            }
+            SOURCES.clear();
+            VERSIONS.clear();
+        };
+        if (RenderSystem.isOnRenderThread()) cleanup.run();
+        else RenderSystem.recordRenderCall(cleanup::run);
     }
 
     @SubscribeEvent
@@ -494,35 +459,33 @@ public final class ShaderFx {
         return gameTime + partial;
     }
 
+    private static boolean medium(ResourceLocation id) {
+        return MIST.equals(id) || ENERGY.equals(id);
+    }
+
     private static boolean bind(Instance i, double now, Vec3 center) {
         double age = Math.max(0, now - i.start);
-        return bindShader(i.shader, (float) (age / 20.0), i.ticks > 0 ? (float) Math.min(1.0, age / i.ticks) : 0.0F, i.params,
+        return bindShader(i.shader, i.size, (float) (age / 20.0), i.ticks > 0 ? (float) Math.min(1.0, age / i.ticks) : 0.0F, i.params,
                 center, i.textures, i.uniforms);
     }
 
     /** 绑一个着色器并设好所有 uniform、贴图。{@code center} 是锚点相对镜头的位置。 */
-    private static boolean bindShader(ResourceLocation id, float time, float progress, float[] params, Vec3 center,
+    private static boolean bindShader(ResourceLocation id, float radius, float time, float progress, float[] params, Vec3 center,
                                       Map<String, String> textures, Map<String, float[]> uniforms) {
         ShaderInstance s = shader(id);
         if (s == null) {
             return false;
         }
+        s.safeGetUniform("EffectRadius").set(radius);
         s.safeGetUniform("Time").set(time);
         s.safeGetUniform("Progress").set(progress);
         s.safeGetUniform("Params").set(params[0], params[1], params[2], params[3]);
         s.safeGetUniform("Center").set((float) center.x, (float) center.y, (float) center.z);
-        s.safeGetUniform("CameraPos").set((float) frameCam.x, (float) frameCam.y, (float) frameCam.z);
-        s.safeGetUniform("SunDir").set(SUN.x, SUN.y, SUN.z);
-        s.safeGetUniform("InvProjMat").set(INV_PROJ);
-        s.safeGetUniform("InvViewMat").set(INV_VIEW);
-        if (NEEDS_SCENE.contains(id)) {
-            copyScene(false);   // 扭曲：给它当前画面（这一帧只拷一次）
-            s.setSampler(SCENE, scene.getColorTextureId());
+        if (NEEDS_VIEW.contains(id)) {
+            if(viewTexture==0) return false;
+            s.setSampler("ViewSampler",viewTexture);
         }
-        if (NEEDS_DEPTH.contains(id)) {
-            copyDepth();
-            s.setSampler(DEPTH, depth.getDepthTextureId());
-        }
+        if (!RenderFrame.bind(s,NEEDS_SCENE.contains(id),NEEDS_DEPTH.contains(id))) return false;
         for (var e : textures.entrySet()) {
             ResourceLocation tex = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(e.getValue());
             if (tex == null) {
@@ -554,13 +517,16 @@ public final class ShaderFx {
     public static void drawNow(ResourceLocation id, Shaders.Look look, com.gaodynasty.gdynworld.api.script.client.Mesh mesh, Vec3 origin,
                                Vec3 cam, Matrix4f pose, float partial) {
         Minecraft mc = Minecraft.getInstance();
-        if (mesh.vertices() < 3 || mc.level == null || pack() && NEEDS_SCENE.contains(id)) {
+        if (mesh.vertices() < 3 || mc.level == null) {
             return;
         }
         Vec3 c = origin.add(0, Shaders.yOf(look), 0).subtract(cam);
-        if (!bindShader(id, (float) ((mc.level.getGameTime() + partial) / 20.0), 0, Shaders.paramsOf(look), c,
+        if (!bindShader(id, Shaders.sizeOf(look), (float) ((mc.level.getGameTime() + partial) / 20.0), 0, Shaders.paramsOf(look), c,
                 Shaders.texturesOf(look), Shaders.uniformsOf(look))) {
             return;
+        }
+        if (LIGHT.equals(id) && Shaders.paramsOf(look)[1]>0) {
+            EffectBlocks.bind(mc.level,c.add(cam),CACHE.get(id),true);
         }
         var mv = RenderSystem.getModelViewStack();
         mv.pushMatrix();
@@ -577,6 +543,7 @@ public final class ShaderFx {
             MeshData data = b.build();
             if (data != null) {
                 BufferUploader.drawWithShader(data);
+                RenderProfile.draw();
             }
         } finally {
             RenderSystem.depthMask(true);
@@ -611,21 +578,13 @@ public final class ShaderFx {
         return r;
     }
 
-    private static boolean pack() {
-        return com.gaodynasty.gdynworld.internal.client.RenderMode.shaderPack();
-    }
-
-    /** 世界阶段开始时记下矩阵（屏幕效果、着色器里的 InvProjMat / InvViewMat 用）。 */
-    @SubscribeEvent
+    @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.HIGHEST)
     static void onCapture(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix());
-            if (event.getPoseStack() != null) {
-                view.mul(event.getPoseStack().last().pose());
-            }
-            captureFrame(event.getProjectionMatrix(), view, event.getCamera().getPosition(),
-                    event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            viewTexture=0;
+            RenderFrame.begin(event);
         }
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) RenderFrame.finishParticles();
     }
 
     @SubscribeEvent
@@ -644,10 +603,9 @@ public final class ShaderFx {
         drawn.clear();
         centers.clear();
         ends.clear();
-        boolean pack = com.gaodynasty.gdynworld.internal.client.RenderMode.shaderPack();
         for (Instance i : ACTIVE) {
-            if (i.shape == Shaders.Shape.SCREEN || pack && NEEDS_SCENE.contains(i.shader)) {
-                continue;   // 开着光影时画面不在原版的帧缓冲里，拷不到：要拷画面的扭曲效果不画，其余照画
+            if (i.shape == Shaders.Shape.SCREEN) {
+                continue;
             }
             Vec3 c = i.pos;
             if (i.entity >= 0 && mc.level != null) {
@@ -690,7 +648,22 @@ public final class ShaderFx {
             key[k] = centers.get(k).distanceToSqr(cam) * (shown.contains(drawn.get(k).handle()) ? KEEP : 1.0);
         }
         it.unimi.dsi.fastutil.ints.IntArrays.quickSort(order, 0, n, (a, b) -> Double.compare(key[a], key[b]));   // 选名额：近的优先，上一帧画了的占便宜
-        int count = Math.min(MAX_DRAWN, n);
+        boolean fast = mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
+        boolean custom = com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
+        int volumes = fast ? 1 : 4;
+        int lights = fast ? 4 : 16;
+        int decals = lights * 2;
+        int swarms = lights;
+        int count = 0;
+        for (int k=0;k<n && count<MAX_DRAWN;k++) {
+            int index=order[k];
+            ResourceLocation shader=drawn.get(index).shader;
+            if (LIGHT.equals(shader) && lights--<=0 || DECAL.equals(shader) && decals--<=0
+                    || SWARM.equals(shader) && (!custom || swarms--<=0)
+                    || medium(shader) && (!custom || volumes--<=0)) continue;
+            order[count++]=index;
+        }
+        RenderProfile.effects(n,count);
         SHOWN_NEXT.clear();
         for (int k = 0; k < count; k++) {
             SHOWN_NEXT.add(drawn.get(order[k]).handle());
@@ -716,6 +689,7 @@ public final class ShaderFx {
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(false);
         RenderSystem.disableCull();
+        RenderProfile.begin(RenderTimers.Stage.EFFECTS);
         try {
             for (int k = 0; k < count; k++) {
                 Instance i = drawn.get(order[k]);
@@ -724,12 +698,25 @@ public final class ShaderFx {
                     continue;
                 }
                 float x = (float) c.x, y = (float) c.y, z = (float) c.z, r = i.size;
+                if (medium(i.shader)) {
+                    // Reduce the cost when the projected volume covers most of the screen.
+                    boolean near = c.lengthSqr() < 4.0*r*r;
+                    CACHE.get(i.shader).safeGetUniform("StepLimit").set(RenderProfile.budget.taps(fast ? 8 : near ? 12 : 20));
+                }
+                if (LIGHT.equals(i.shader) && i.params[1]>0 || SWARM.equals(i.shader) && i.params[2]<0) {
+                    EffectBlocks.bind(mc.level,centers.get(order[k]),CACHE.get(i.shader),LIGHT.equals(i.shader));
+                }
+                if (SWARM.equals(i.shader)) {
+                    drawSwarm(i,mc);
+                    continue;
+                }
                 if (i.mesh != null || i.shape.ordinal() >= Shaders.Shape.SPHERE.ordinal()) {
                     BufferBuilder t = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX_COLOR);
                     emit(t, i.mesh != null ? i.mesh : shapeMesh(i), x, y + (i.shape == Shaders.Shape.RING ? 0.02F : 0), z, i.color);
                     MeshData tm = t.build();
                     if (tm != null) {
                         BufferUploader.drawWithShader(tm);
+                        RenderProfile.draw();
                     }
                     continue;
                 }
@@ -741,6 +728,7 @@ public final class ShaderFx {
                     Vec3 view = c.add(e).scale(0.5);
                     Vec3 side = dir.cross(view);
                     if (side.lengthSqr() < 1.0E-8) {
+                        b.build(); // end this empty batch before the next begin()
                         continue;
                     }
                     side = side.normalize().scale(r);
@@ -766,16 +754,141 @@ public final class ShaderFx {
                 }
                 MeshData mesh = b.build();
                 if (mesh != null) {
-                    BufferUploader.drawWithShader(mesh);
+                    boolean additive = LIGHT.equals(i.shader);
+                    if (additive) RenderSystem.blendFuncSeparate(org.lwjgl.opengl.GL11.GL_SRC_ALPHA,
+                            org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO,org.lwjgl.opengl.GL11.GL_ONE);
+                    try { BufferUploader.drawWithShader(mesh); RenderProfile.draw(); }
+                    finally { if (additive) RenderSystem.defaultBlendFunc(); }
                 }
             }
         } finally {
+            RenderProfile.end(RenderTimers.Stage.EFFECTS);
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
             RenderSystem.disableBlend();
             mv.popMatrix();
             RenderSystem.applyModelViewMatrix();
         }
+    }
+
+    // One instanced draw per emitter. All particles are functions of seed and game time.
+    private static void drawSwarm(Instance i,Minecraft mc) {
+        var shader=CACHE.get(SWARM);
+        int max=mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST?256:2048;
+        int count=RenderProfile.budget.particles(Math.clamp(i.params[0]>0?(int)i.params[0]:384,1,max));
+        int previous=org.lwjgl.opengl.GL30C.glGetInteger(org.lwjgl.opengl.GL30C.GL_VERTEX_ARRAY_BINDING);
+        if(swarmVao==0) swarmVao=org.lwjgl.opengl.GL30C.glGenVertexArrays();
+        try {
+            shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES,RenderSystem.getModelViewMatrix(),
+                    RenderSystem.getProjectionMatrix(),mc.getWindow());
+            shader.safeGetUniform("Tint").set((i.color>>>16&255)/255f,(i.color>>>8&255)/255f,
+                    (i.color&255)/255f,(i.color>>>24)/255f);
+            shader.apply();
+            org.lwjgl.opengl.GL30C.glBindVertexArray(swarmVao);
+            org.lwjgl.opengl.GL31C.glDrawArraysInstanced(org.lwjgl.opengl.GL30C.GL_TRIANGLES,0,6,count);
+            RenderProfile.draw();
+            RenderProfile.particles(count);
+        } finally {
+            shader.clear();
+            org.lwjgl.opengl.GL30C.glBindVertexArray(previous);
+        }
+    }
+
+    // World depth is cleared for the hand immediately after AFTER_LEVEL. Keep HUD effects separate.
+    @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.LOWEST)
+    static void finishWorld(RenderLevelStageEvent event) {
+        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        try { worldPost(event); }
+        finally {
+            RenderFrame.invalidate();
+            RenderProfile.finish();
+        }
+    }
+
+    @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.LOWEST)
+    static void profileHud(net.neoforged.neoforge.client.event.RenderGuiEvent.Post event) {
+        RenderProfile.hud(event.getGuiGraphics());
+    }
+
+    private static void worldPost(RenderLevelStageEvent event) {
+        RenderFrame.invalidate();
+        boolean ao=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.contactAO();
+        boolean ssr=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.reflections();
+        viewTexture=0;
+        boolean shadows=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows();
+        boolean surface=(ao || ssr || shadows) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
+        if(!surface && ACTIVE.isEmpty()) return;
+        double time=now(event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        Instance focus=null,grade=null,view=null;
+        for(Instance i:ACTIVE) {
+            if(i.shape!=Shaders.Shape.SCREEN) continue;
+            if(VIEW.equals(i.shader)) view=i;
+            if(FOCUS.equals(i.shader)) focus=i;
+            if(GRADE.equals(i.shader)) grade=i;
+        }
+        if(!surface && focus==null && grade==null && view==null) return;
+        boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
+        if(view!=null) {
+            viewOwner=view.handle;
+            RenderProfile.begin(RenderTimers.Stage.VIEW);
+            try { viewTexture=RenderFrame.view(view.uniforms.get("ViewOrigin"),view.params,fast); }
+            finally { RenderProfile.end(RenderTimers.Stage.VIEW); }
+        }
+        int shadow=0;
+        if(surface && shadows) {
+            RenderProfile.begin(RenderTimers.Stage.SHADOW);
+            try { shadow=RenderFrame.shadow(fast); }
+            finally { RenderProfile.end(RenderTimers.Stage.SHADOW); }
+        }
+        surface=surface && (ao || ssr || shadow!=0);
+        if(!surface && focus==null && grade==null) return;
+        boolean depth=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+        boolean blend=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
+        boolean cull=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
+        var before=RenderSystem.getShader();
+        RenderSystem.disableBlend();
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        try {
+            if(surface) {
+                RenderProfile.begin(RenderTimers.Stage.SURFACE);
+                try {
+                    if(bindShader(SURFACE,0,0,0,NO_PARAMS,Vec3.ZERO,Map.of(),Map.of())) {
+                        var pass=CACHE.get(SURFACE);
+                        pass.setSampler("ShadowMap",shadow!=0?shadow:RenderFrame.depthTexture());
+                        pass.safeGetUniform("SunMatrix").set(TerrainViews.lightMatrix());
+                        pass.safeGetUniform("SurfaceFlags").set((ao?1:0) | (ssr?2:0) | (shadow!=0?4:0));
+                        drawPost(SURFACE,-1);
+                    }
+                } finally { RenderProfile.end(RenderTimers.Stage.SURFACE); }
+            }
+            if(focus!=null || grade!=null) {
+                RenderProfile.begin(RenderTimers.Stage.POST);
+                try {
+                    if(focus!=null) post(focus,time);
+                    if(grade!=null) post(grade,time);
+                } finally { RenderProfile.end(RenderTimers.Stage.POST); }
+            }
+        } finally {
+            RenderSystem.setShader(()->before);
+            if(cull) RenderSystem.enableCull();
+            if(depth) RenderSystem.enableDepthTest();
+            if(blend) RenderSystem.enableBlend();
+        }
+    }
+
+    private static void post(Instance i,double time) {
+        if(!bind(i,time,Vec3.ZERO)) return;
+        drawPost(i.shader,i.color);
+    }
+
+    private static void drawPost(ResourceLocation id,int color) {
+        if(FOCUS.equals(id) || SURFACE.equals(id)) {
+            boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
+            CACHE.get(id).safeGetUniform("TapCount").set(RenderProfile.budget.taps(fast?(SURFACE.equals(id)?6:4):12));
+        }
+        quad(IDENTITY,1,1,color);
+        RenderFrame.colorChanged();
     }
 
     /** 屏幕效果：铺满整个屏幕（HUD 底下）。 */
@@ -791,22 +904,32 @@ public final class ShaderFx {
         RenderSystem.disableDepthTest();
         try {
             for (Instance i : List.copyOf(ACTIVE)) {
-                if (i.shape != Shaders.Shape.SCREEN || pack() && NEEDS_SCENE.contains(i.shader) || !bind(i, now, Vec3.ZERO)) {
+                if (i.shape != Shaders.Shape.SCREEN || SURFACE.equals(i.shader) || FOCUS.equals(i.shader) || GRADE.equals(i.shader) || !bind(i, now, Vec3.ZERO)) {
                     continue;
                 }
-                BufferBuilder b = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-                b.addVertex(m, 0, 0, 0).setUv(0, 0).setColor(i.color);
-                b.addVertex(m, 0, h, 0).setUv(0, 1).setColor(i.color);
-                b.addVertex(m, w, h, 0).setUv(1, 1).setColor(i.color);
-                b.addVertex(m, w, 0, 0).setUv(1, 0).setColor(i.color);
-                MeshData mesh = b.build();
-                if (mesh != null) {
-                    BufferUploader.drawWithShader(mesh);
+                if(VIEW.equals(i.shader)) {
+                    if(viewTexture==0 || i.handle!=viewOwner) continue;
+                    var s=CACHE.get(VIEW);
+                    if(i.params[3]<0) continue;
+                    float[] rect=i.uniforms.get("ViewRect");
+                    if(rect==null || rect.length!=4) s.safeGetUniform("ViewRect").set(.96f-.28f*h/w,.04f,.28f*h/w,.28f);
                 }
+                quad(m,w,h,i.color);
             }
         } finally {
             RenderSystem.enableDepthTest();
             RenderSystem.disableBlend();
         }
     }
+
+    private static void quad(Matrix4f m,float w,float h,int color) {
+        BufferBuilder b=Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX_COLOR);
+        b.addVertex(m,0,0,0).setUv(0,0).setColor(color);
+        b.addVertex(m,0,h,0).setUv(0,1).setColor(color);
+        b.addVertex(m,w,h,0).setUv(1,1).setColor(color);
+        b.addVertex(m,w,0,0).setUv(1,0).setColor(color);
+        MeshData mesh=b.build();
+        if(mesh!=null) { BufferUploader.drawWithShader(mesh); RenderProfile.draw(); }
+    }
+    private static final Matrix4f IDENTITY=new Matrix4f();
 }

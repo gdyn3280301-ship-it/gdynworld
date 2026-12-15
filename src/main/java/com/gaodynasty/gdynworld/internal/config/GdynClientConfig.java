@@ -17,10 +17,13 @@ public final class GdynClientConfig {
 
     public static final ModConfigSpec SPEC;
     private static final ModConfigSpec.EnumValue<BasicButtons> BASIC_BUTTONS;
-    private static final ModConfigSpec.BooleanValue SHOW_FPS;
+    private static final ModConfigSpec.BooleanValue SHOW_FPS, RENDER_PROFILE, AUTO_BUDGET;
+    private static final ModConfigSpec.IntValue TARGET_FPS;
     private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
     private static final ModConfigSpec.BooleanValue SELECT_MOBS;
     private static final ModConfigSpec.BooleanValue CUSTOM_RENDERING;
+    private static final ModConfigSpec.BooleanValue MODEL_BLOOM;
+    private static final ModConfigSpec.BooleanValue CONTACT_AO, REFLECTIONS, WORLD_HDR, AUTO_EXPOSURE, SUN_SHADOWS;
     private static final ModConfigSpec.IntValue LOD_MEDIUM;
     private static final ModConfigSpec.IntValue LOD_FAR;
 
@@ -28,11 +31,20 @@ public final class GdynClientConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         BASIC_BUTTONS = b.comment("Basic command buttons in the unit panel: DEFAULT (with hotkeys), COMPACT (no hotkey labels), HIDDEN")
                 .defineEnum("basicButtons", BasicButtons.DEFAULT);
+        AUTO_BUDGET = b.define("autoRenderBudget",false);
+        TARGET_FPS = b.defineInRange("renderTargetFps",60,30,240);
+        RENDER_PROFILE = b.define("renderProfile",false);
         SHOW_FPS = b.comment("Show FPS in the top-left corner of control mode").define("showFps", true);
         SHOW_PAUSE_BUTTON = b.comment("Show the compact Lord Era settings emblem button next to Options on the pause menu").define("showPauseButton", true);
         SELECT_MOBS = b.comment("Control mode can box-select and command vanilla and modded mobs (your own side's, or any if you are OP)").define("selectMobs", false);
         CUSTOM_RENDERING = b.comment("Batch NPC draws and draw model effects with Lord Era's own shaders (turned off automatically while a shader pack is in use)")
                 .define("customRendering", true);
+        MODEL_BLOOM = b.define("modelBloom", true);
+        CONTACT_AO = b.define("contactAO", false);
+        REFLECTIONS = b.define("screenReflections", false);
+        WORLD_HDR = b.define("worldHdr",false);
+        AUTO_EXPOSURE = b.define("autoExposure",true);
+        SUN_SHADOWS = b.define("sunShadows",false);
         b.push("lod");
         LOD_MEDIUM = b.comment("NPCs farther than this (blocks, scaled by how big they look on screen) drop the shadow and script animation layers (armor stays until the far tier)")
                 .defineInRange("medium", 48, 4, 512);
@@ -73,9 +85,33 @@ public final class GdynClientConfig {
         return get(CUSTOM_RENDERING, true);
     }
 
+    public static boolean worldHdr() { return get(WORLD_HDR,false); }
+    public static void setWorldHdr(boolean value) { set(WORLD_HDR,value); }
+    public static boolean autoExposure() { return get(AUTO_EXPOSURE,true); }
+    public static void setAutoExposure(boolean value) { set(AUTO_EXPOSURE,value); }
+    public static boolean sunShadows() { return get(SUN_SHADOWS,false); }
+    public static void setSunShadows(boolean value) { set(SUN_SHADOWS,value); }
+
+    public static boolean reflections() { return get(REFLECTIONS,false); }
+    public static void setReflections(boolean value) { set(REFLECTIONS,value); }
+
+    public static boolean contactAO() { return get(CONTACT_AO,false); }
+    public static void setContactAO(boolean value) { set(CONTACT_AO,value); }
+
+    public static boolean modelBloom() { return get(MODEL_BLOOM,true); }
+    public static void setModelBloom(boolean value) { set(MODEL_BLOOM,value); }
+
     public static void setCustomRendering(boolean value) {
         set(CUSTOM_RENDERING, value);
     }
+
+    public static boolean autoBudget() { return get(AUTO_BUDGET,false); }
+    public static void setAutoBudget(boolean value) { set(AUTO_BUDGET,value); }
+    public static int targetFps() { return get(TARGET_FPS,60); }
+    public static void setTargetFps(int value) { set(TARGET_FPS,Math.clamp(value,30,240)); }
+
+    public static boolean renderProfile() { return get(RENDER_PROFILE,false); }
+    public static void setRenderProfile(boolean value) { set(RENDER_PROFILE,value); }
 
     public static boolean showFps() {
         return get(SHOW_FPS, true);

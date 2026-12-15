@@ -15,6 +15,7 @@
     "SharedSuggestionProviderMixin"
   ],
   "client": [
+    "client.RenderTargetAccess",
     "client.CameraMixin",
     "client.ClientLevelMixin",
     "client.LevelRendererMixin",

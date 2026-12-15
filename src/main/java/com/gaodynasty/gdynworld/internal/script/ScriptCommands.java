@@ -22,8 +22,9 @@ public final class ScriptCommands {
         event.getDispatcher().register(Commands.literal("lordera")
                 .then(Commands.literal("scripts").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("reload").executes(ctx -> {
-                            ScriptRuntime.reload(ctx.getSource().getServer());
-                            return ScriptRuntime.types().size();
+                            var server=ctx.getSource().getServer();
+                            ScriptImports.prepare(server,java.util.List.of(),()->ScriptRuntime.reload(server));
+                            return 1;
                         }))
                         .then(Commands.literal("delivery").executes(ctx -> ClientScriptSync.delivery(ctx.getSource())))
                         .then(Commands.literal("resend").then(Commands.argument("player", net.minecraft.commands.arguments.EntityArgument.player())

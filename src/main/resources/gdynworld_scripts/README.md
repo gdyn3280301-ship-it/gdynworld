@@ -1892,7 +1892,7 @@ static final ScriptFluid OIL = ScriptFluid.define("lordera:oil")
 | `SCRIPTS` | `gdynworld/server_scripts` | `.java` |
 | `CLIENT_SCRIPTS` | `gdynworld/client_scripts` | `.java` |
 | `SHADERS` | `gdynworld/shaders` | `.fsh`、`.vsh`、`.glsl`、`.json` |
-| `ASSETS` | `gdynworld/assets` | `.png`、`.mcmeta`、`.json`、`.obj`、`.mtl`、`.ogg` |
+| `ASSETS` | `gdynworld/assets` | `.png`、`.mcmeta`、`.json`、`.obj`、`.mtl`、`.glb`、`.ogg` |
 | `LANG` | `gdynworld/server_scripts/lang` | `.json`，键值都是字符串 |
 
 ```java
@@ -2102,6 +2102,219 @@ OP 可以用脚本法杖右键玩家，潜行右键编辑自己，也可以在�
 
 ### ScriptModel 通用模型（0.2.2）
 
+#### Blender GLB 模型（0.2.7）
+
+在 Blender 中选中模型，应用缩放，把原点放到挂点，导出 glTF 2.0 的 GLB，保留默认 Y 向上，关闭 Draco 压缩。将 `crown.glb` 放进 `gdynworld/assets/models/`。联机协作时放在对应服务器镜像的 `assets/models/` 并和脚本一起推送。
+
+```java
+import com.gaodynasty.gdynworld.api.script.*;
+import java.util.List;
+
+@Script(defaultOn = false)
+public class CrownLook extends PlayerScript {
+    static final ScriptModel CROWN = ScriptModel.define("demo:crown")
+        .glb("server:models/crown").attach(ScriptModel.Bone.HEAD)
+        .offset(0, -8, 0).scale(1);
+
+    @Override public List<ScriptModel> models() { return List.of(CROWN); }
+}
+```
+
+脚本法杖开启后按 F5 查看。模型 1 单位对应 1 格，offset 仍按 16 像素一格。外置 GLB 2.0 可以包含多个节点、三角网格、浮点 UV0、法线、基础色、透明材质与内嵌 PNG/JPEG。同名外置 PNG 可以覆盖整件模型的贴图，显式 texture 优先。
+
+#### GLB 局部发光与 RGB
+
+在 Blender 给外壳、水晶、灯条分别指定材质。保留材质名并导出 GLB。发光区域与非发光区域共用材质时，将黑底白纹或彩色发光贴图接入自发光颜色，使用 UV0。导出时检查 emissiveFactor、emissiveTexture 和 KHR_materials_emissive_strength。没有脚本覆盖时使用资产自带的发光参数。
+
+```java
+static final ScriptModel ARMOR = ScriptModel.define("demo:armor")
+    .glb("server:models/armor")
+    .attach(ScriptModel.Bone.BODY)
+    .material("Shell", m -> m.tint(0x8899aa))
+    .material("Crystal", m -> m.color(0x00ffff).emissive(2.4).pulse(2.5, 0.45))
+    .material("LightStrip", m -> m.emissive(2).rainbow(8));
+```
+
+- 材质名大小写敏感，每个模型最多覆盖 16 个名称。重名部件共用覆盖，找不到的名称不影响其他部件。对同名材质再次调用 material 会替换该组设置。
+- tint 乘到基础色，color 指定发光色。rainbow 以秒为周期改变发光色。pulse 的两个参数是周期秒数和最低强度比例。周期可用 0.25 到 3600 秒，0 关闭。emissive 范围 0 到 64，0 关闭发光。使用白色发光纹理可完整保留 RGB 颜色，彩色纹理会与发光色相乘。
+- 单独的局部发光层不改变世界亮度。使用自定义渲染时可额外启用模型泛光，局部发光本身不创建动态点光源。无贴图时指定发光会覆盖整块材质。动画由客户端本地计时，不保证不同客户端同一瞬间颜色一致。
+
+#### GPU 蒙皮与距离分级
+
+只需引用主文件，例如 `.glb("server:models/aurora_wings")`。可在同一目录额外放入两个简化版，保持原点、比例、动作名和材质名一致。
+
+| 文件 | 默认距离（模型缩放 1） | 羽翼示例三角形数 |
+| --- | --- | --- |
+| aurora_wings.glb | 小于 48 格 | 2040 |
+| aurora_wings_lod1.glb | 48 到 96 格之间 | 880 |
+| aurora_wings_lod2.glb | 96 格及以上 | 256 |
+
+分级按相机与实体的距离选择，阈值读取客户端 lod.medium 和 lod.far，并乘以 ScriptModel.scale。下载首选档位时会继续使用已经就绪的其他档位。只提供主文件也可以使用。客户端主动调用 ClientModels.draw 时，可用第五个参数传相机距离的平方，省略时使用近景。
+
+开启自定义渲染且未使用光影包时，标准实体缓冲中的不透明模型可使用 GPU。每个 GLB 按文件哈希缓存网格，带法线的索引网格可复用顶点。CPU 采样动画和骨骼矩阵，GPU 对顶点蒙皮并合成发光。使用半透明混合材质、特殊缓冲、光影包或着色器不可用时走 CPU 路径。不支持自动减面，简化模型由作者导出。
+
+#### 局部体积雾与能量场
+
+使用 Shaders.billboard(radius) 传半径（格），由着色器求视线与球的交段，在第一层不透明表面处截止。可以从外面观察，也能走入内部。三维噪声跟随效果中心，在局部坐标中连续流动。与其他效果一样支持 Shaders.at / on 和 ClientShaders.at / on。两个例子任选其一。
+
+```java
+ClientShaders.at(pos, "gdynworld:volume_mist",
+    Shaders.billboard(3).color(0xBCD8F4).param(0, 3).param(1, 2.2).param(2, 0.32).seconds(12));
+ClientShaders.at(pos, "gdynworld:energy_field",
+    Shaders.billboard(2.4).color(0x65DCFF).param(0, 2.3).param(1, 2.7)
+        .param(2, 0.65).param(3, 5).seconds(12));
+```
+
+- 参数 0 是归一化密度（默认 2.2，上限 12），1 是噪声频率（默认 2.5，正数限制在 0.25 到 6），2 是流动速度（0 取默认 0.45，可用负数反向）。能量场参数 3 控制背景折射距离（0 到 12 像素）。雾只采样深度，能量场还读取当前画面快照。
+- 快速画质两类合计最多显示 1 个，每条视线最多 8 步。其他画质优先显示最近 4 个，近处 12 步、远处 20 步。光影包接管、关闭自定义渲染或画面采样不安全时跳过。只影响画面，不改变 NPC 感知和世界亮度。透明表面若未写深度，无法截断体积。
+- 试玩脚本 examples/volume-field/client_scripts/VolumeField.java 需使用包含以上着色器的新版客户端。主手拿紫水晶碎片或雪球，按一次潜行键，在视线前方最多 5 格生成 12 秒的能量场或雾，遇到方块时停在命中面外侧。再次触发会移走上一组效果。
+
+#### 接触暗部（SSAO）
+
+客户端设置中，模型泛光下方的「接触暗部（SSAO）」默认关闭，无需脚本。开启自定义渲染后可用。在墙角、台阶或模型脚下观察效果。快速画质每像素最多采样 6 次，其他画质最多 12 次。视深 18 至 36 格渐隐。只根据当前画面深度估算，屏幕外物体和不写深度的透明材质无法提供遮蔽。与景深、调色同时开启时先算接触暗部。
+
+#### 地面反射（SSR）
+
+客户端「地面反射（SSR）」默认关闭，需启用自定义渲染。为可见且朝上的水平表面添加湿润反光，所有材质统一处理，草地也会反光。快速画质最多追踪 12 步，其他画质 24 步，命中后细化 4 次。追踪距离 10 格以内，地面视深 12 到 24 格渐隐。只反射当前画面里写入深度的表面，屏幕外、被遮挡的物体和天空无法反射。与接触暗部共用一次场景快照与全屏绘制，可分别启用。外部光影包接管时两项均跳过。
+
+#### 世界 HDR、曝光和太阳阴影
+
+「世界 HDR（实验）」默认关闭。开启后，世界绘制阶段暂用 RGBA16F 颜色纹理，沿用原深度；在手持物和 HUD 前压缩高光并恢复主目标。可再单独关闭「自动曝光」。测光覆盖 12×8 个样本，曝光倍率限制在 0.72～1.55。没有改变显示器输出格式，着色器内部已截断的亮度无法恢复。外部光影、极佳画质、超过 900 万像素或不兼容帧缓冲跳过世界 HDR。
+
+「地形太阳阴影」默认关闭。使用太阳方向正交投影，快速画质 512，其他画质 1024。相机附近 17 至 23 格渐隐。只用已编译的实心和镂空地形投影，未包含实体、方块实体和半透明层。
+
+#### 客户端地形第二视图 gdynworld:world_view
+
+使用 ClientShaders.screen 注册并用返回句柄停止。每帧最多一台，最后注册者生效。使用独立视锥和方形离屏纹理，快速画质 256，其他画质 512。只画当前维度已编译的实心及镂空区块网格，采用图集和顶点颜色，背景为固定天空色。没有额外区块加载、实体、方块实体、水面、动态天气或完整光照。与太阳阴影一样，在关闭自定义渲染、开启光影包或检测到 Sodium / Embeddium / Rubidium 时停用。
+
+- ViewOrigin 为可选三分量世界坐标，省略时使用当前相机位置。
+- 参数 0、1 分别为原版偏航角和俯仰角（度），参数 2 为垂直视野（默认 60，限制 5～120）。
+- 参数 3 取 0 表示固定朝向，1 表示相对当前镜头的角度；取 -0.5 或 -1 分别对应固定或相对朝向且仅输出纹理。
+- ViewRect 为从屏幕左下角起的归一化 x、y、宽、高，省略时在右下角显示方形画中画。其他外置屏幕着色器可声明 uniform sampler2D ViewSampler 读取同一张纹理。未生成视图时跳过依赖它的绘制。
+
+#### 按需启用世界调色和景深
+
+在客户端脚本里用 ClientShaders.screen，或服务端用 Shaders.screen。两项默认关闭，世界绘制后、手持物与 HUD 之前运行。先景深再调色，同类只绘制最近启动且仍有效的一项。有限时长在末尾 20% 淡出。使用 loop 时请保留句柄，并在退出效果或脚本卸载时 stop。
+
+```java
+long grade = ClientShaders.screen("gdynworld:color_grade",
+    Shaders.screen().param(0, 0.15).param(1, 0.22).param(2, -0.08).param(3, 0.12).seconds(6));
+long focus = ClientShaders.screen("gdynworld:depth_focus",
+    Shaders.screen().param(0, 0).param(1, 1.5).param(2, 4).seconds(6));
+```
+
+- 调色参数为曝光补偿（-2 到 2 档）、冷暖、饱和度增量、对比度增量（后三项均 -1 到 1）。全零保持原色。只采样颜色，使用原版 LDR 画面。
+- 景深参数为对焦距离（格，0 跟随屏幕中心的可见深度）、清晰区域半宽（默认 1 格）、模糊半径（像素，默认 5）。快速画质 4 次邻域采样、半径上限 3，其他画质 12 次、上限 8。透明物体没有写入深度时可能按后景对焦。
+- 可用 color(0x80FFFFFF) 减半效果强度。关闭自定义渲染、第三方光影接管或非主目标时自动跳过。使用 ClientShaders.stop(grade) 或 ClientShaders.stop(focus) 可提前停止。
+
+#### 实例化粒子、时间轴和节点摆动
+
+在客户端脚本为每段表演创建一份 EffectTimeline。把 elapsedSeconds 从 0 开始按游戏时间递增传给 advance，返回 false 后可丢弃。at 只执行一次，during 收到 0 到 1 的进度，漏帧跨过终点仍补发 1。stop 取消后续回调，已创建的循环效果用 ClientShaders.stop 单独回收。
+
+```java
+var sequence = new EffectTimeline()
+    .at(0, () -> ClientShaders.at(pos, "gdynworld:swarm",
+        Shaders.billboard(2).color(0x60EFFF).param(0, 512).param(1, 0.035)
+            .param(2, 0.45).param(3, 4).seconds(3)))
+    .at(0.25, () -> ClientShaders.at(pos, "gdynworld:point_light",
+        Shaders.billboard(3).color(0x78FFFF).seconds(2)));
+```
+
+swarm 沿用 Shaders.at / on，半径为包围盒半宽。参数依次为粒子数量、半尺寸、每秒循环次数、旋转弧度。GPU 根据实例编号和时间直接计算螺旋上升轨迹。快速画质上限 4 组各 256 粒，其他画质 16 组各 2048 粒。光影包接管或关闭自定义渲染时跳过。
+
+GLB 节点的 extras.lorderaSwing 为带符号的最大摆角（度，限制 ±45）。Blender 可添加同名数值自定义属性并导出 Custom Properties。按实体竖直速度驱动局部 X 轴弹簧，适合吊坠与翼梢。每模型最多 64 个 TRS 节点，不处理 matrix 节点、布料或碰撞。未标记的模型不运行弹簧。
+
+将 swarm 参数 2 设为负值即启用下落模式，绝对值是每秒循环数，参数 3 为反弹系数（0 到 0.95）。在半径最多 3 格的圆盘随机分布，从中心高度竖直下落，按平方时间加速，一周期自由落距等于半径（最多 3 格），最多反弹 3 次。只检测附近完整碰撞方块的顶面，移动发射器会带动整个粒子群。无实体碰撞或横向运动。
+
+#### 屏幕空间光照、贴花与软粒子
+
+沿用 Shaders.at / on 或 ClientShaders.at / on，通过已有句柄 stop。以下为客户端脚本片段，pos 为世界坐标。服务端写法把 ClientShaders.at(pos, ...) 换成 Shaders.at(level, pos, ...)。
+
+```java
+ClientShaders.at(pos.add(0, 1, 0), "gdynworld:point_light",
+    Shaders.billboard(4).color(0x54CAFF).param(0, 0.7).seconds(3));
+ClientShaders.at(pos, "gdynworld:projected_decal",
+    Shaders.billboard(2).texture("Pattern", "server:textures/fx/rune")
+        .param(0, 0.6).param(1, 0.3).seconds(3));
+ClientShaders.at(pos.add(0, 0.4, 0), "gdynworld:soft_particle",
+    Shaders.billboard(0.8).color(0x77DDFF).param(0, 0.35).seconds(2));
+```
+
+- 点光使用可见表面的深度导数估算法线。半径按格，参数 0 为强度。参数 1 为局部遮挡强度（0 默认关闭，1 完全挡光）。启用后沿光源至表面逐格检测完整不透明方块，光源应放在空气中。仅作用于画面，不改变游戏亮度规则。与下落粒子共用中心附近 8×6×8 的方块缓存（X/Z 偏移 -4 至 +3，Y 偏移 -3 至 +2，每 4 刻更新），范围外、未加载区块、半砖和实体均不提供遮挡。
+- 贴花沿 Y 轴投影至朝上的可见表面。参数 0 是垂直半高，参数 1 是旋转弧度。请自备 assets/textures/fx/rune.png。深度没有实体分类，范围内的实体也可能收到投影。
+- 软粒子为径向渐隐光斑，参数 0 是与表面相交的消隐距离。透明材质未写入深度时不参与相交检测。
+- 快速画质预算为 4 个灯和 8 个贴花，其他画质为 16 和 32，均计入原有效果上限。光影包接管、关闭自定义渲染、非主目标、局部视口、启用模板测试或多重采样时跳过需要画面或深度的效果。普通着色器不依赖这些输入。
+
+#### 模型泛光与 MeshFx
+
+客户端「模型泛光」可单独关闭。只有使用自定义渲染的主世界视图才提取 GLB 自发光，光晕不照亮方块。超过 900 万像素、透明混合回退、光影包接管时跳过。第一次出现发光模型才分配缓冲。发光提取和模糊使用 RGBA16F，材质及脚本强度经脉冲调制后最多取 32，合成时按最亮通道压缩光晕并保留色相。强度超过 1 会产生更亮的光晕。关闭世界 HDR 时，仅泛光内部保留 HDR。
+
+在 ClientScript.renderWorld(WorldDraw draw) 里按帧创建批次。所有位置传世界坐标。形状顶点相对放置点，原点建议用相机位置。每批最多 16384 个三角形，超预算时 particle / frame 返回 false。不同贴图分批。
+
+```java
+var fx = new MeshFx(draw.camera(), 512);
+fx.particle(Mesh.ring(0.12, 0.2, 12), pos, 1, 0xBB88FFFF);
+fx.draw(draw);
+var atlas = new MeshFx(draw.camera(), 64);
+atlas.frame(pos, new Vec3(0.5,0,0), new Vec3(0,0.5,0), 4, 4, frameIndex, -1);
+atlas.drawAtlas(draw, "server:textures/fx/sparks");
+MeshFx.vat(draw, mesh, pos, "server:textures/fx/offsets", fractionalFrame, 2f);
+```
+
+序列图从左上角逐行排列，帧号从 0 开始，两个向量为半宽与半高。VAT 采用自定义 RGB8 PNG 位移格式，每行一帧，每列对应 Mesh 展开后的一个三角形顶点（最多 4096 列，需同时满足资产图片限制）。通道值为 round(128 + 127 * 位移 / extent)，XYZ 对应 RGB。使用线性数据图，支持小数帧插值和循环。示例中的 pos、mesh、frameIndex、fractionalFrame 由脚本提供。参考 AuroraTrails 的 Mesh.ribbon 批绘制与快速画质回退。
+
+#### GLB 金属与粗糙度材质
+
+在 Blender 使用 Principled BSDF，导出内嵌图片的 GLB，使用第一套 UV。基础色为彩色贴图，其他材质数据图选 Non-Color。金属度读 B、粗糙度读 G，遮蔽读 R，可共享同一张 ORM 图。法线贴图选切线空间、OpenGL 方向。支持 metallicFactor、roughnessFactor、normalTexture.scale 与 occlusionTexture.strength。无需额外脚本。没有 UV 的模型可直接设置金属度和粗糙度常量。
+
+GPU 路径使用双方向光、游戏光照贴图和近似天空/地面反射。法线依据变形后的三角形和 UV 求切线，退化 UV 使用几何法线，未使用导出的 TANGENT。发光独立叠加。透明混合、特殊渲染环境或 GPU 回退时保留基础色与发光，不提供上述材质光照。
+
+#### 按实体状态切换动作
+
+```java
+static final ScriptModel FLIGHT = ScriptModel.define("demo:aurora_wings")
+    .glb("server:models/aurora_wings").attach(ScriptModel.Bone.BODY)
+    .offset(0, 4, 5)
+    .animation("Soar", 0.8)
+    .when(ScriptModel.Motion.CROUCHING, "Fold")
+    .when(ScriptModel.Motion.SPRINTING, "Dash")
+    .when(ScriptModel.Motion.FALL_FLYING, "Glide")
+    .when(ScriptModel.Motion.AIRBORNE, "Soar", 1.65)
+    .transition(0.32);
+```
+
+按 FALL_FLYING（鞘翅滑翔）、SWIMMING、CROUCHING、AIRBORNE、SPRINTING、WALKING 的固定优先级匹配。只匹配已声明且 GLB 中存在的动作，没有匹配时使用 animation。每个实体和挂载 ID 独立过渡。transition 的单位为秒，默认 0.2，范围 0 到 5，0 表示直接切换。过渡被打断时从当前混合姿态衔接。动作在客户端循环播放，按同一时钟采样。手工绘制且没有绑定实体时只播放默认动作。
+
+#### 客户端特效挂点
+
+在 Blender 的骨骼或节点下添加有唯一名字的空物体，导出 GLB 时保留这些节点。每档 LOD 保留相同的挂点名。客户端脚本在 tick 或 renderWorld 中调用以下代码，第二个参数是 ScriptModel.define 声明的 ID。
+
+```java
+var tip = ClientBones.socket(player, "demo:aurora_wings", "wing_tip_r");
+if (tip != null) {
+    var p = tip.position();
+    var v = tip.forward().scale(0.025);
+    player.level().addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD,
+        p.x, p.y, p.z, v.x, v.y, v.z);
+}
+```
+
+返回世界坐标 position() 和单位方向 forward()、up()，对应节点局部 -Z、+Y。按需采集，首次查询、重复名称、节点不存在或超过两帧未绘制时可返回 null。该接口用于可视效果，不能用作服务端判定。完整示例见 examples/aurora-wings/client_scripts/AuroraTrails.java。
+
+#### 骨骼和动作
+
+```java
+static final ScriptModel WINGS = ScriptModel.define("demo:aurora_wings")
+    .glb("server:models/aurora_wings")
+    .attach(ScriptModel.Bone.BODY).offset(0, 4, 5)
+    .animation("Soar", 0.8);
+```
+
+- 省略 animation 时循环第一个可用动作。按导出的动作名精确匹配，找不到或速度为 0 时显示绑定姿态。速度范围 0 到 8。共享播放时钟，按每秒 30 个采样点计算。可在同一份模型上用不同的脚本定义选择不同动作。
+- Blender 导出时开启动画、蒙皮和 UV，烘焙约束，每顶点保留最多 4 根骨骼，使用线性或阶梯插值。三次样条按关键帧值线性近似。每套蒙皮最多 256 根骨骼。支持节点移动、旋转、缩放，不读取形态键、外部 URI、压缩扩展或完整 PBR 材质。
+- 单 GLB 最大 8 MiB，按块下载后校验哈希。单场景最多 8 万三角形、128 个图元组、8 张不超过 2048×2048 的内嵌贴图。批量 NPC 优先使用低面数模型。客户端与服务端需要相同网络协议版本。
+- 示例位于仓库 examples/aurora-wings。将 assets、server_scripts 和 client_scripts 合并到 gdynworld 目录。使用脚本法杖对自己启用 AuroraWings，按 F5 查看。
+
 使用 **脚本法杖** 给一名玩家启用「紫晶冠饰与肩甲」，按 F5 查看。示例里的冠尖来自 `assets/gdynworld/lordera_models/crystal_crown.geo.json`，金环和肩甲由客户端回调绘制。两种方式可并用。
 
 **常驻外观**。把 Blockbench 导出的 Bedrock 模型和贴图分别放在 `gdynworld/assets/models/wings.geo.json` 与 `gdynworld/assets/models/wings.png`。资源和下方 Java 文件可一起从工作区推送，无须另写客户端脚本。
@@ -2307,7 +2520,7 @@ void main() {
 }
 ```
 
-**分发和热编译**：玩家进服时收到全部源码；之后服务端每秒看一次文件，改了、加了、删了的只发那一个。客户端收到就在渲染线程编译：
+**分发和热编译**：玩家进服时收到全部源码；之后服务端每秒看一次文件，改了、加了、删了的只发那一个。首次使用时按实际用途在渲染线程编译，普通特效用 fx_quad，模型用 model_fx（自带顶点着色器时用自带版本）。后续改动只重编已使用过的类型。
 成功马上换成新版（正在放的效果下一帧就用新版），失败继续用上一版，日志里有编译错误，OP 的聊天栏也会提示。不用重启、不用资源包。
 资源包里的核心着色器（`assets/<命名空间>/shaders/core/`）照样能用，按资源 ID 引用，资源重载时重新加载。
 
@@ -2363,7 +2576,7 @@ long ring = ClientShaders.at(cursorPos, "gdynworld:shockwave", Shaders.ground(ra
 | `uniform vec3 CameraPos` | 镜头的世界坐标（`fragPos + CameraPos` 是绝对世界坐标，做世界空间噪声、扫描线） |
 | `uniform mat4 InvProjMat`、`InvViewMat` | 投影、视图的逆矩阵：屏幕坐标 + 深度还原世界位置 |
 | `uniform vec3 SunDir` | 太阳方向（单位向量，夜里朝下） |
-| `uniform sampler2D DepthSampler` | 当前画面的深度（每帧最多拷一次）：软粒子、地形扫描雷达、体积雾、贴地描边 |
+| `uniform sampler2D DepthSampler` | 当前画面的深度（同一渲染阶段按需共享，粒子阶段后刷新）：软粒子、地形扫描雷达、体积雾、贴地描边 |
 | `uniform sampler2D 任意名字` | `.texture("名字", 贴图ID)` 绑的贴图：内置 `命名空间:路径`、外置 `server:路径`（下载好才画） |
 | `uniform float/vec2/vec3/vec4 任意名字` | `.uniform("名字", 值...)` 设的 |
 

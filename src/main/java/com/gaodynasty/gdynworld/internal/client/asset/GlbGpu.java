@@ -1,0 +1,212 @@
+package com.gaodynasty.gdynworld.internal.client.asset;
+
+import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import com.gaodynasty.gdynworld.internal.client.RenderMode;
+import com.gaodynasty.gdynworld.internal.client.fx.ShaderFx;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
+import org.joml.Matrix4f;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.FloatBuffer;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.function.Function;
+
+import static org.lwjgl.opengl.GL32C.*;
+
+/** One immutable mesh per primitive and one palette buffer per skin or rigid node. Render thread only. */
+final class GlbGpu implements AutoCloseable {
+    private static final ResourceLocation PROGRAM=ResourceLocation.fromNamespaceAndPath("gdynworld","glb_skin");
+    private static final int STRIDE=16*Float.BYTES;
+    private static final int PALETTE_BYTES=256*16*Float.BYTES;
+    private final IdentityHashMap<GlbModel.Part,Mesh> meshes=new IdentityHashMap<>();
+    private final IdentityHashMap<Object,Palette> palettes=new IdentityHashMap<>();
+    private ShaderInstance shader;
+
+    static boolean enabled(MultiBufferSource buffers) {
+        return RenderSystem.isOnRenderThread() && buffers==Minecraft.getInstance().renderBuffers().bufferSource()
+                && RenderMode.custom();
+    }
+
+    static void pack(GlbModel.Part part,FloatBuffer out) {
+        var binding=part.binding();
+        var data=part.source();
+        for(int i=0;i<data.length;i+=8) {
+            out.put(data,i,8);
+            if(binding==null) {
+                out.put(0).put(0).put(0).put(0);
+                out.put(1).put(0).put(0).put(0);
+            } else {
+                for(int j=0;j<4;j++) out.put(binding.joints()[i/2+j]);
+                out.put(binding.weights(),i/2,4);
+            }
+        }
+        out.flip();
+    }
+
+    private static final class Mesh {
+        int vao,vbo,ebo;
+        void upload(GlbModel.Part part,int program) {
+            vao=glGenVertexArrays();
+            glBindVertexArray(vao);
+            vbo=glGenBuffers();
+            glBindBuffer(GL_ARRAY_BUFFER,vbo);
+            var data=MemoryUtil.memAllocFloat(part.source().length*2);
+            try {
+                pack(part,data);
+                glBufferData(GL_ARRAY_BUFFER,data,GL_STATIC_DRAW);
+            } finally { MemoryUtil.memFree(data); }
+            attribute(program,"Position",3,0);
+            attribute(program,"UV0",2,3);
+            attribute(program,"Normal",3,5);
+            attribute(program,"Joints",4,8);
+            attribute(program,"Weights",4,12);
+            if(part.indices()!=null) {
+                ebo=glGenBuffers();
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,ebo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER,part.indices(),GL_STATIC_DRAW);
+            }
+        }
+        private static void attribute(int program,String name,int size,int offset) {
+            int location=glGetAttribLocation(program,name);
+            if(location<0) throw new IllegalStateException("Missing GLB attribute "+name);
+            glEnableVertexAttribArray(location);
+            glVertexAttribPointer(location,size,GL_FLOAT,false,STRIDE,(long)offset*4);
+        }
+        void free() {
+            if(vao!=0) glDeleteVertexArrays(vao);
+            if(vbo!=0) glDeleteBuffers(vbo);
+            if(ebo!=0) glDeleteBuffers(ebo);
+        }
+    }
+
+    private static final class Palette {
+        int buffer;
+        long uploaded=-1;
+        void bind(GlbModel.Part part,long version) {
+            if(buffer==0) {
+                buffer=glGenBuffers();
+                glBindBuffer(GL_UNIFORM_BUFFER,buffer);
+                glBufferData(GL_UNIFORM_BUFFER,PALETTE_BYTES,GL_DYNAMIC_DRAW);
+            }
+            glBindBufferBase(GL_UNIFORM_BUFFER,0,buffer);
+            if(uploaded==version) return;
+            try(var stack=MemoryStack.stackPush()) {
+                Matrix4f[] bones=part.binding()==null?null:part.binding().skin().palette();
+                var matrices=stack.mallocFloat(bones==null?16:bones.length*16);
+                if(bones==null) part.node().world.get(0,matrices);
+                else for(int i=0;i<bones.length;i++) bones[i].get(i*16,matrices);
+                glBufferSubData(GL_UNIFORM_BUFFER,0,matrices);
+            }
+            uploaded=version;
+        }
+    }
+
+    boolean draw(List<GlbModel.Part> parts,PoseStack.Pose pose,long version,int light,ResourceLocation override,
+                 ScriptModel def,double seconds,Function<byte[],ResourceLocation> texture) {
+        // Keep translucent sorting and special buffer providers on Minecraft's normal path.
+        for(var part:parts) if(part.material().translucent()) return false;
+        var program=ShaderFx.modelShader(PROGRAM);
+        if(program==null) return false;
+        if(shader!=program) {
+            close();
+            int block=glGetUniformBlockIndex(program.getId(),"Bones");
+            if(block==GL_INVALID_INDEX || glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE)<PALETTE_BYTES) return false;
+            glUniformBlockBinding(program.getId(),block,0);
+            shader=program;
+        }
+
+        int vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),array=glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        int uniform=glGetInteger(GL_UNIFORM_BUFFER_BINDING);
+        int slot=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,0);
+        long start=slot==0?0:glGetInteger64i(GL_UNIFORM_BUFFER_START,0);
+        long size=slot==0?0:glGetInteger64i(GL_UNIFORM_BUFFER_SIZE,0);
+        try {
+            for(var part:parts) {
+                var mesh=meshes.computeIfAbsent(part,k->new Mesh());
+                if(mesh.vao==0) mesh.upload(part,shader.getId());
+            }
+            Palette previous=null;
+            for(var part:parts) {
+                Object key=part.binding()==null?part.node():part.binding().skin();
+                var palette=palettes.computeIfAbsent(key,k->new Palette());
+                if(previous!=palette) palette.bind(part,version);
+                previous=palette;
+                var material=part.material();
+                var style=def.materials().get(material.name());
+                var base=override==null?texture.apply(material.diffuse()):override;
+                double amount=material.intensity(style,seconds);
+                int glow=material.lightColor(style,seconds,amount);
+                var mask=glow==0?base:texture.apply(material.mask());
+                var surface=material.surface();
+                var mr=surface==null || surface.metallicRoughness()==null?base:texture.apply(surface.metallicRoughness());
+                var normal=surface==null || surface.normal()==null?base:texture.apply(surface.normal());
+                var ao=surface==null || surface.occlusion()==null?base:texture.apply(surface.occlusion());
+                var layer=RenderType.entityCutoutNoCull(base);
+                layer.setupRenderState();
+                try {
+                    var mc=Minecraft.getInstance();
+                    shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES,RenderSystem.getModelViewMatrix(),
+                            RenderSystem.getProjectionMatrix(),mc.getWindow());
+                    shader.setSampler("Sampler1",mc.getTextureManager().getTexture(mask));
+                    var textures=mc.getTextureManager();
+                    shader.setSampler("Sampler3",textures.getTexture(mr));
+                    shader.setSampler("Sampler4",textures.getTexture(normal));
+                    shader.setSampler("Sampler5",textures.getTexture(ao));
+                    if(surface==null) shader.safeGetUniform("Surface").set(-1f,1f,0f,0f);
+                    else shader.safeGetUniform("Surface").set(surface.metal(),surface.rough(),
+                            surface.normal()==null?0f:surface.normalScale(),
+                            surface.occlusion()==null?0f:surface.aoStrength());
+                    shader.safeGetUniform("HasMetalMap").set(surface!=null && surface.metallicRoughness()!=null?1:0);
+                    shader.safeGetUniform("Pose").set(pose.pose());
+                    shader.safeGetUniform("PoseNormal").set(pose.normal());
+                    shader.safeGetUniform("PackedLight").set(light&65535,light>>>16);
+                    color("BaseColor",material.baseColor(style));
+                    // RGB is display-referred for the base pass. W restores emission energy for bloom.
+                    float gain=glow==0?0:(float)(amount/-Math.expm1(-amount));
+                    shader.safeGetUniform("Emission").set((glow>>16&255)/255f,(glow>>8&255)/255f,(glow&255)/255f,gain);
+                    shader.apply();
+                    glBindVertexArray(meshes.get(part).vao);
+                    drawMesh(part);
+                    if(glow!=0) GlbBloom.capture(shader.getId(),part);
+                } finally {
+                    shader.clear();
+                    layer.clearRenderState();
+                }
+            }
+            return true;
+        } finally {
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER,array);
+            if(size>0) glBindBufferRange(GL_UNIFORM_BUFFER,0,slot,start,size);
+            else glBindBufferBase(GL_UNIFORM_BUFFER,0,slot);
+            glBindBuffer(GL_UNIFORM_BUFFER,uniform);
+        }
+    }
+
+    static void drawMesh(GlbModel.Part part) {
+        com.gaodynasty.gdynworld.internal.client.fx.RenderProfile.draw();
+        if(part.indices()==null) glDrawArrays(GL_TRIANGLES,0,part.source().length/8);
+        else glDrawElements(GL_TRIANGLES,part.indices().length,GL_UNSIGNED_INT,0L);
+    }
+
+    private void color(String name,int color) {
+        shader.safeGetUniform(name).set((color>>16&255)/255f,(color>>8&255)/255f,(color&255)/255f,(color>>>24)/255f);
+    }
+
+    @Override public void close() {
+        meshes.values().forEach(Mesh::free);
+        palettes.values().forEach(p->{ if(p.buffer!=0) glDeleteBuffers(p.buffer); });
+        meshes.clear();
+        palettes.clear();
+        shader=null;
+    }
+}

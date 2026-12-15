@@ -367,6 +367,26 @@ public final class OpSyncNetwork {
         var tx = OpSyncJournal.push(player.getUUID(), req.transferId(), req.force(), changes);
         if (answered(player, req, tx)) return;
         announce(player, "start", ChatFormatting.YELLOW, false, author, changes.size());
+        var server=player.server;
+        var scripts=changes.stream().filter(c->c.key().root()==Root.SCRIPTS)
+                .map(c->new com.gaodynasty.gdynworld.api.script.ScriptImport.Entry(Root.SCRIPTS,c.key().path(),c.content())).toList();
+        if (scripts.isEmpty()) {
+            commitPush(player,req,changes,author,tx);
+            return;
+        }
+        com.gaodynasty.gdynworld.api.script.ScriptImport.prepare(server,scripts,()->{
+            if (server.getPlayerList().getPlayer(player.getUUID())!=player) return;
+            if (!player.hasPermissions(2)) { reply(player,req,Outcome.error(0,"denied")); return; }
+            try {
+                if (!answered(player,req,tx)) commitPush(player,req,changes,author,tx);
+            } catch (IOException | RuntimeException e) {
+                LogUtils.getLogger().warn("Failed to commit prepared scripts",e);
+                reply(player,req,Outcome.error(0,"uncertain"));
+            }
+        });
+    }
+
+    private static void commitPush(ServerPlayer player,PushReq req,List<PushChange> changes,String author,OpSyncJournal.Tx tx) throws IOException {
         Outcome result = published(player, () -> OpSyncHistory.push(player.server, changes, author, tx));
         for (var change : changes) MANIFEST_HASHES.invalidate(OpSyncFiles.file(OpSyncFiles.gameRoot(), change.key()));
         reply(player, req, result);

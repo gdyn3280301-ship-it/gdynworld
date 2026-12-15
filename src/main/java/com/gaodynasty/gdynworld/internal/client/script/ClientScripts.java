@@ -13,6 +13,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import com.gaodynasty.gdynworld.internal.client.fx.RenderProfile;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.slf4j.Logger;
 
@@ -392,12 +393,13 @@ public final class ClientScripts {
                     draw = new WorldDraw(event.getPoseStack(), mc.renderBuffers().bufferSource(), event.getCamera().getPosition(),
                             event.getPartialTick().getGameTimeDeltaPartialTick(false), stage);
                 }
+                long started=RenderProfile.scriptStart();
                 try {
                     e.loaded.script().renderStage(stage, draw);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderStage; turned off", e.loaded.id(), t);
                     e.stages = false;
-                }
+                } finally { RenderProfile.scriptEnd(e.loaded.id(),started); }
             }
         }
         if (draw != null) {
@@ -412,12 +414,13 @@ public final class ClientScripts {
         for (Entry e : scripts) {
             if (e.world) {
                 profiler.push(e.loaded.id());   // 每个客户端脚本一段（工地标记、虚影……）
+                long started=RenderProfile.scriptStart();
                 try {
                     e.loaded.script().renderWorld(draw);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderWorld; turned off", e.loaded.id(), t);
                     e.world = false;
-                }
+                } finally { RenderProfile.scriptEnd(e.loaded.id(),started); }
                 profiler.pop();
             }
         }
@@ -435,12 +438,13 @@ public final class ClientScripts {
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         for (Entry e : scripts) {
             if (e.hud) {
+                long started=RenderProfile.scriptStart();
                 try {
                     e.loaded.script().renderHud(event.getGuiGraphics(), partial);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderHud; turned off", e.loaded.id(), t);
                     e.hud = false;
-                }
+                } finally { RenderProfile.scriptEnd(e.loaded.id(),started); }
             }
         }
     }
