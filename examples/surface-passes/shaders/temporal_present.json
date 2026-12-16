@@ -1,0 +1,15 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:temporal_present",
+  "attributes": [
+    "Position",
+    "UV0",
+    "Color"
+  ],
+  "samplers": [
+    {
+      "name": "Resolved"
+    }
+  ],
+  "uniforms": []
+}

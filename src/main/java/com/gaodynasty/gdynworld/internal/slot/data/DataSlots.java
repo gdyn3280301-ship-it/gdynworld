@@ -5,7 +5,7 @@ import com.gaodynasty.gdynworld.api.script.Hit;
 import com.gaodynasty.gdynworld.api.script.ScriptDamage;
 import com.gaodynasty.gdynworld.api.script.ScriptEnchant;
 import com.gaodynasty.gdynworld.api.script.TagEdits;
-import com.gaodynasty.gdynworld.api.script.TagSet;
+import com.gaodynasty.gdynworld.api.script.PartSet;
 import com.gaodynasty.gdynworld.internal.slot.Givables;
 import com.gaodynasty.gdynworld.internal.slot.MemoryPack;
 import com.gaodynasty.gdynworld.internal.slot.SlotAssignments;
@@ -73,7 +73,7 @@ public final class DataSlots {
     /** 绑定后：ID → 原版条目；伤害类型条目 → 语义标签。 */
     private static final Map<String, Holder<Enchantment>> ENCHANT_HOLDERS = new HashMap<>();
     private static final Map<String, Holder<DamageType>> DAMAGE_HOLDERS = new HashMap<>();
-    private static final Map<ResourceKey<DamageType>, TagSet> SEMANTIC = new HashMap<>();
+    private static final Map<ResourceKey<DamageType>, PartSet> SEMANTIC = new HashMap<>();
     /** 绑定时记下的空位号（算标签时用，那时手上没有服务器）。 */
     private static final Map<String, Integer> ENCHANT_INDEX = new HashMap<>();
     private static final Map<String, Integer> DAMAGE_INDEX = new HashMap<>();
@@ -281,12 +281,12 @@ public final class DataSlots {
     }
 
     /** 这种伤害类型自带的语义标签（{@code Damage.tagsOf} 用）。 */
-    public static TagSet semantic(DamageSource source) {
+    public static PartSet semantic(DamageSource source) {
         if (SEMANTIC.isEmpty()) {
-            return TagSet.EMPTY;
+            return PartSet.EMPTY;
         }
-        TagSet t = source.typeHolder().unwrapKey().map(SEMANTIC::get).orElse(null);
-        return t != null ? t : TagSet.EMPTY;
+        PartSet t = source.typeHolder().unwrapKey().map(SEMANTIC::get).orElse(null);
+        return t != null ? t : PartSet.EMPTY;
     }
 
     // ---- 附魔效果 ----

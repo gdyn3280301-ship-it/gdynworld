@@ -67,7 +67,7 @@
 | 请求 | 说明 |
 |---|---|
 | 同机位第二视图 · 独立世界视口的首轮验收 | Claude 优先核对[同机位第二视图方案](docs/same-camera-view.md)。仅同维度中心窄投影，先验证地形和状态恢复，再接实体与 NPC。无需先建通用原版钩子或实现跨维度传送门。 |
-| P1 · 缩小脚本重载范围（待 Claude 核心评估） | 缓存源文件解析与符号反向依赖，保留增删改的传递依赖，区分钩子目标字符串与类型引用。实测只在注释提到 Widget 也会重编。已有同点第二个 @Before 只重编新脚本，保留此行为。语言变化独立同步。ScriptRuntime、ClientScripts 按受影响的类加载器依赖组替换，保留无关挂载与监听，避免跨代类混用，失败整组回滚。 |
+| P1 · 缩小脚本重载范围（服务端第六十六批、客户端第七十一批已做；剩源文件级的解析缓存、只改注释也重编） | 缓存源文件解析与符号反向依赖，保留增删改的传递依赖，区分钩子目标字符串与类型引用。实测只在注释提到 Widget 也会重编。已有同点第二个 @Before 只重编新脚本，保留此行为。语言变化独立同步。ScriptRuntime、ClientScripts 按受影响的类加载器依赖组替换，保留无关挂载与监听，避免跨代类混用，失败整组回滚。 |
 | 创造脚本 · 独立世界视口（Codex 提交，2026-12-13，待 Claude 核心评估） | 供 `PrismClient` 将当前世界以单独 FOV、宽高比和分辨率渲染到镜片纹理。需要由核心管理渲染阶段、相机和深度状态恢复、禁止递归渲染手部与 HUD、切世界与重载释放。验收为镜外 FOV 不变、镜内有独立远景细节、关闭后无额外渲染。当前保留中空 3D 模型与 1× 视野。 |
 | I 详情统一方形布局、按需同步需求和预约进度 | P1 |
 | 法阵这类地图共享设施按实例 ID 预约 | P0 剩余 |
@@ -216,6 +216,14 @@
 
 ### 接口请求
 
+**Codex · 渲染第三阶段（2026-12-16，用户授权渲染核心）** api/render、internal/client/fx、已有 LevelRendererMixin 世界投影挂点、examples/surface-passes、examples/temporal、test/model 和双手册。核心保存相机历史并开放投影偏移，外置脚本定义时域重投影、运动、遮挡拒绝、层级深度和合成。默认不启用，不打包。Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、AdaptiveBudgetCheck 和 Iris Xe 离屏 SceneCheck（56 项 PASS）、FeedbackCheck、RenderTimersCheck、GlbGpuCheck 通过。待实机检查世界偏移恢复、动态物体拖影、低画质和帧耗。全屏速度图仅估算静态世界，已知挂点可选 MotionTrack，详见 examples/temporal/README.md。
+
+**Codex · 渲染第二阶段（2026-12-16，用户授权渲染核心）** internal/client/fx 的 ShaderFx、RenderFrame、WorldPass、WorldExposure、TerrainViews、PostTargets 和阶段调度，examples/surface-passes、外部场景示例、双手册、test/model。复用现有场景、阴影和副视图，阶段间传图，默认不启用新效果。本轮不打包。新增 api/render/SceneFrame、独立定向深度图及其性能面板计时和中英键。Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、AdaptiveBudgetCheck 及 Iris Xe 离屏 SceneCheck、FeedbackCheck、RenderTimersCheck、GlbGpuCheck 通过。实机待验事件顺序、跨模组目标、热重载与帧耗，见 examples/scene-inputs/README.md。
+
+| 负责人 | 范围 | 验收 |
+|---|---|---|
+| Codex · 2026-12-16 用户授权本阶段小范围修改渲染核心 | internal/client/fx 的 PostTargets、ShaderFx、RenderTimers、RenderProfile，只读 api/render/RenderMetrics，性能面板新增语言键，examples/surface-passes、examples/adaptive-glow、双手册与 test/model。按需尺寸、格式、缓冲复用及通道计时。具体组合留在外部脚本。 | Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、Iris Xe SceneCheck 和 RenderTimersCheck 通过。临时目标按末次读取复用，保留历史。已独立打包到 build/phase1-dist，待实机验收重载、帧耗和多模组。未部署。 |
+
 **Codex · 创造附属双向 MCP。** 新增 `McpConfig`、`McpSettingsPage`、`LocalMcpServer`、`McpTools`、`McpFiles`、`McpGame`、`McpBridge`、`McpText`、`McpClientManager`，本体未改。工具为 `lordera_status`、`lordera_list_scripts`、`lordera_read_script`、`lordera_import_files`、`lordera_list_slots`、`lordera_recent_logs`、`lordera_run_command`。已离线验证鉴权、路径限制和 JSON/SSE 调用。待实机验证开关启停及端口释放、错误 Token 返回 401、`tools/list`、`lordera_status`、`lordera_recent_logs`、`lordera_import_files` 原子导入与诊断、联机 OP 校验、空位与命令反馈、外部客户端刷新和调用。
 
 **Codex · 外置脚本目录与同步清理（用户授权核心修改）。** 服务端目录已改为 `gdynworld/server_scripts/`，语言文件放在其 `lang/` 下。核心只保留 `/lordera scripts list` 和 `reload`，已删除旧 `get/put/delete` 及专用网络包。创造附属通过 `/lordera_creation sync` 管理外置文件，沿用核心原子导入。核心、游戏脚本和创造附属编译通过，已离线验证命令注册和同步目录扫描。游戏内待验证 `/lordera scripts reload`、语言加载及创造附属 `sync init/pull/push`。
@@ -300,7 +308,7 @@
    - 复现：热重载脚本新增带 `.tool("pickaxe")` 的 `ScriptBlock`（触发 `editTags` 返回 `true`）时，`DataEdits.java:188` 发出 `TagsUpdatedEvent(access, false, false)`（`SERVER_DATA_LOAD`），触发 `NeoForgeEventHandler.tagsUpdated -> DataMapLoader.apply`，因非完整数据包重载期间 `DataMapLoader.results == null` 直接服务端崩溃。建议改为避免在热重载时用 `SERVER_DATA_LOAD` 触发 `DataMapLoader`，或安全隔离发事件。
 12. **补全实体脚本顶层：`EntityScript<E extends Entity>`**：
    - 将现有实体脚本继承链往上扩一层：`EntityScript<E>` → `LivingScript<E>` → `MobScript<E>` → `NpcScript`（及 `PlayerScript`），使非活体原版实体（闪电 `LightningBolt`、掉落物 `ItemEntity`、TNT、矿车、船、经验球、弹射物等）也能挂载脚本、使用 `@Update` 与 `Entity` 层原版钩子。
-13. **`ScriptBlock` 自定义 `BlockState` 属性支持**：
+13. **`ScriptBlock` 自定义 `BlockState` 属性支持**（第七十批已做：`stage` 属性 0～15、每状态外观 / 亮度 / 形状 / 信号、`onNeighbor`）：
    - 为 `ScriptBlock` 增加可切换状态与红石能力（建议通过紧凑专用状态空位池，如 `state (0..15)` + `facing` + `active` + 可选红石输出 `getSignal`，避免原版状态组合爆炸；客户端支持按 `state` 切换模型/贴图），原生支持多阶段作物、红石开关/传感器、多形态机关方块等。
 14. **原版物理算法覆写钩子（核心 Mixin 预留）**：
    - 在关键原版物理方法上预留脚本可介入的钩子/修改点（如 `FlowingFluid` 扩散与重力方向、`AbstractArrow` 碰撞弹跳/穿透、`Entity` 重力与流体浮力等），让脚本无需继承原版类即可直接通过原版物理引擎实现“向上流的流体”等非常规物理机制。
@@ -314,14 +322,14 @@
 16. **存档级脚本与素材层（`world:` 来源）**：
    - 在现有「模组内置 → 全局 `gdynworld/`」之上增加第三层「当前存档 `<存档目录>/gdynworld/`（`server_scripts/`、`client_scripts/`、`shaders/`、`assets/`）」，类似原版 `datapacks/` 三层优先级叠加；切换存档时增量库自动移除旧存档 `world:` 条目、只编译新存档专属脚本，实现地图专属玩法与素材随存档打包带走。
    - 顺手完善 `ScriptLibrary.reload`：当仅有独立脚本被删除且无其他引用者时，也让客户端增量重载能同步移除该脚本实例。
-17. **客户端脚本能力边界补齐（实测 FPS 狙击镜暴露出的 5 处缺口）**：
+17. **客户端脚本能力边界补齐（实测 FPS 狙击镜暴露出的 5 处缺口）**（第七十一批已全做：`fovScale`、`onScroll`、`ClientHud.hide`、强制姿势改为通用的 `Actions`）：
    - **持久视野缩放 `ClientCamera.fovScale(double multiplier)`**：目前只有衰减脉冲 `fovPulse`，无法实现平滑无抽搐的持续开镜/疾跑低 FOV。
    - **原生滚轮拦截 `ClientInputs.onScroll(DoublePredicate)`**：支持开镜调倍/切技能模式等滚轮交互并自动拦截快捷栏切换，且随客户端脚本重载自动清理（无需手挂 NeoForge `MouseScrollingEvent`）。
    - **双向通用事件 `ScriptEvents` C2S（客户端 → 服务端）**：目前 `ScriptEvents` 仅支持 S2C，客户端按键/滚轮状态无法直接通知服务端更新逻辑或着色器 `Params`。
    - **原版 HUD 要素隐藏入口（如 `HudDraw.hideCrosshair()` / 隐藏第一人称手模）**：避免每个客户端脚本手写 `RenderGuiLayerEvent.Pre` 拦截 `VanillaGuiLayers.CROSSHAIR`。
    - **外置 `client_scripts/` 热重载命令**：~~目前 `/lordera reload` 仅重载服务端脚本~~ → 已在 `ScriptRuntime.reload` 补上 `ClientScriptSync.broadcast(server)`，`/lordera scripts reload` 现可同步触发客户端增量热重载。
    - **双端同步强制姿态（如趴下 `Pose.SWIMMING`）**：提供服务端一键设置并同步到该玩家客户端的 `setForcedPose(ServerPlayer, @Nullable Pose)`，配合 `ClientKeys` + C2S 事件即可原生实现按热键趴下、战术翻滚等动作。
-18. **物品语义与 AI 描述接口（供 Claude 后续实现，不急）**：
+18. **物品语义与 AI 描述接口**（2026-12-16 用户决定不做：物品的语义由组件 ID 表达，`Parts.has / of(物品堆)` 两端可查，AI 上下文按组件 ID 和它的语言键收集）：
    - 让 `ScriptItem`（以及原版物品扩展注册表）支持声明语义文本（例如 `ScriptItem.describe(...)` / `AiContext.describeItem(ItemStack)`），描述物品的外貌、材质、来历、强度特征与用途；
    - `AiContext` 自动收集 NPC 手持/穿戴或玩家展示的物品语义喂给 AI，让 AI 能自然识别并评价、赞美或吐槽具体装备与神兵。
    - 后续官网示范脚本池计划收录 `ShadowSniperItem` + `SniperScopeClient` + `sniper_scope.fsh` 作为高阶 FPS 脚本范例。
@@ -1069,6 +1077,96 @@
 - **附魔、伤害类型空位。** `SlotPool.data`（只记数量）+ 内存数据包（`MemoryPack`，客户端资源包也改用它，删了 `SlotPack`）生成 `gdynworld:enchant_slot_N` / `damage_slot_N`。`DataSlots` 收集 `ScriptEnchant` / `ScriptDamage` 句柄、占位、绑定；能附的物品、附魔标签、伤害类型标签走 `DataEdits` 的标签；附魔效果接受伤事件（`onDeal` / `onDamaged`）和挖方块事件；伤害类型的语义标签进 `Damage.tagsOf`。客户端按 `DataSlots.Names` 改名字和死亡信息。
 - **没做。** 附魔最高级定死 5；已放的方块改成要方块实体不会补建；数据空位扩容要重启服务器。
 
+**Claude 交接 · 第六十批（核对 Codex 0.2.1–0.2.8 的核心改动）**。`compileJava` 和 `compileGameScriptsJava` 通过，游戏内待验证。
+
+- 客户端脚本回执成功（就绪、仅本地）只记进 `/lordera scripts delivery`，失败、无效、超时才提醒 OP，不再每次热重载、登录都刷屏。
+- 实体附加模型改走独立网络包 `ModelSync.Payload`（`gdynworld:entity_models`），`ScriptEvents` 里写死的 `gdynworld:player_models` 特判删掉；快照内容没变不再重发。网络协议版本升到 5，双端要一起更新。
+- 删掉 `Factions.setDirty` 里多余的 `TargetWatch.wakeAll()`（寻敌本来就比 `Factions.version`）。
+
+**Claude 交接 · 第六十一批（脚本继承）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck` 通过，游戏内待验证。
+
+- 脚本类可以继承别的脚本文件里的抽象基类（`internal/script/ScriptInherit`）：技能内部类、`@Update`、四种钩子和编译期改写、`@Button`、`Param`、`@Script` 标签都沿继承链读。方法注解跟着签名走，子类普通重写不写注解也生效；同名内部类顶掉基类技能。
+- 参数：一个脚本家族共用一张槽位表（`Param.Slots.add`），子类参数往后加列；同一 id 在链上重复声明报错。参数、按钮的语言键按声明它的类找，技能语言键子类没写时用基类的（`ScriptLang.inherit`）。
+- 抽象脚本基类不再报「不是脚本」。示例 `demo/inherit/`（`Volley`、`SnowVolley`、`ArrowVolley`），两份 README 新增「脚本继承」一节。客户端脚本的参数还没走这套。
+
+**Claude 交接 · 第六十二批（组件）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck` 通过，游戏内待验证。
+
+- 技能标签并进组件 ID：`SkillTags` → `Parts`、`TagSet` → `PartSet`，语言键 `skill_tag.*` → `part.*`，同步包 `gdynworld:skill_tags` → `gdynworld:parts`（双端一起更新）。核心、内置脚本、运行目录和创造附属的外置脚本已一起改；暂存区迁回时照改。
+- 组件 `ScriptPart`：脚本的实例字段，自带技能、`Param`、`@Button`、`@Update`、四种钩子和编译期改写、`onAttach` / `onDetach`，回调发给组件对象（`ScriptInherit.PartRef` 按字段路径取）。参数名前带组件名，存档在挂载实例 params 下按组件名分子表，同一组件类多份各自独立。组件可嵌套。
+- 组件 ID `@Part(value, implies, lang)` 写在组件类上，加载时登记进 `Parts`；`Parts.has / of / part / parts` 按实体读挂着的脚本标签和组件 ID（查询时现算，不缓存）。
+- 示例 `demo/parts/`（`Magazine` 组件、`Musketeer`），两份 README 新增「组件：用字段拼脚本」一节。
+
+**Claude 交接 · 第六十三批（参数存放位置、所有脚本的继承和组件、手持物品动作、客户端 → 服务端事件）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck` 通过，游戏内待验证。网络协议升到 6，双端一起更新。
+
+- **参数存放位置。** `Param` 链上 `.perPlayer()` / `.onItem()` / `.global()`，读写 `get(player)` / `get(stack)` / `get()`（以及 `set`）。存档键 `声明它的类名.id`：玩家存 `getPersistentData` 的 `lordera_params`（死亡重生抄过去），物品存 `CUSTOM_DATA` 的 `lordera_params`，全服存 `ScriptState` 的 `GlobalParams`。每个玩家一份的出现在单位面板上，看的人看到、改的都是自己的值；全服的进服务端设置页「外置脚本」（`ScriptParams.collectGlobalSettings`）。
+- **物品、方块脚本。** 抽象基类本来就跳过；`@Before` 等钩子改沿继承链读（`ScriptInherit.methods`）；组件字段接上脚本（`ScriptInherit.bindParts`），`@Part` 进物品的组件 ID。`Parts.has / of(物品堆)` 两端可用（`IntentNet.Tags` 带物品 → 组件 ID、物品 → 动作名，重载时广播），`Parts.part / script(物品堆)` 只在服务端。
+- **手持物品动作。** `@Action("名")` 方法收 `(ServerPlayer, ItemStack)`，写在物品脚本或组件里；客户端 `ClientKeys.define(...).heldItemAction("名")`，主手有用主手、否则副手。走新的通用频道 `ScriptEvents.ToServer`（`gdynworld:script_event_c2s`）：客户端脚本 `ClientEvents.toServer(...)`，服务端 `ScriptEvents.onClient(频道, (玩家, 数据) -> ...)`，重载脚本时清，每个玩家每刻最多 32 包。枪械模板只是例子，没做；用户定的换弹默认键是 G（避开 R）。
+- **客户端脚本。** `ClientPart`（同一套回调和参数），引擎经 `ClientScript.engineInit / engineTick / engineRender*` 先调脚本再调组件；参数沿继承链读，同一家族共用槽位表，组件参数键 `组件名.id`，本机按组件名分开存。
+- **NPC 只能组合。** 实体类定死，行为全靠挂脚本和组件；README 写明。
+- **没做。** 组件直接挂在实体上（不经脚本）；客户端脚本的组件 ID 查询；`.perPlayer()` 参数在玩家自己的脚本面板之外（比如 Esc 设置）显示。
+
+**Claude 交接 · 第六十四批（供需做成组件）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck` 通过，游戏内待验证。
+
+- `ScriptPart.processes(Object owner, Processes out)`：建筑脚本和 NPC 脚本的组件都能声明转换，`ScriptRuntime.buildingProcesses / npcProcesses` 在脚本自己的之后问写了它的组件（`ScriptType.processParts`，加载时定）。转换 ID 自动加组件名（`Processes.engineScope`），同类组件放两份不撞。
+- 面板上改参数后对这个建筑或 NPC 调 `SupplyDemand.touch`，供需马上重算（原来改参数不会重算）。
+- 示例 `demo/parts/Kitchen.java`（组件）、`demo/parts/Bakery.java`（两份厨房）。下一步：技能也做成组件（技能 ID 用字段名，内部类写法保留为简写）。
+
+**Claude 交接 · 第六十五批（技能做成组件、组件不用声明、组件参数初始值）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck` 通过，游戏内待验证。
+
+- **技能是组件。** `Skill<O> extends ScriptPart`。技能字段（`final Volley wide = new Volley(60);`）就是一个技能，ID 是字段名，`EffectDef.field` 直接用字段里那份；同一类放好几份各自独立。内部类 `@Effect` 写法保留为简写（ID 是类名），和字段重名报错。语言键 `effect.<脚本>.<字段>` 没写时用 `effect.<技能类>`（`ScriptLang.alias`）。冷却存档键随技能 ID（`cd.<字段名>`）。
+- **组件不用声明。** `internal/script/Components`：脚本类加载器里的类，有参数句柄、`@Update` / 钩子 / `@Action` / `@Button`、`@Effect` 内部类、`@Part`、生命周期方法（`onAttach` `onDetach` `processes`，客户端 `init` `tick` `render*` `close`）或含组件字段的，放进字段就是组件；只有数据的不算。没继承 `ScriptPart` / `ClientPart` 的：所在脚本和名字记旁表（`Parts.scriptOf / nameOf`），参数槽位记在槽位表的旁表里（多一次查表），生命周期按签名找并缓存。`ScriptPart` / `ClientPart` 变成可选基类。
+- **参数初始值。** `ParamHolder.with(参数, 值)`、`Parts.with(组件, 参数, 值)`：没有存档值时用它。
+- **其余脚本种类的组合。** 物品、方块挂到已有 ID 时，组件里的 `@Before` 等钩子也挂；九类内容脚本（流体、附魔……）接上组件，脚本回调里直接调组件方法。`ScriptDef`（函数式定义）没有类，不适用继承和组合。
+- 示例：`demo/parts/Volley.java`（字段技能）、`demo/parts/Archer.java`（同类两份），`Kitchen` 改成不继承任何东西的组件。
+
+**Claude 交接 · 第六十六批（热重载卡顿：计时、后台预加载类、配方标签没变不重发）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。
+
+- **分段计时。** 每次重载在日志写一行 `Script reload on the server thread: N ms (scan …, load classes …, detach …, slots …, attach …, lang …, broadcast …, data slots …, recipes+tags …, settings …)`，`/lordera scripts reload` 另有 `Client script release after reload`。编译在后台，不算在里面。
+- **类加载挪到后台。** 走 `ScriptImports.prepare` 的重载（命令、推送），后台编完接着建新一代类加载器，把所有类定义好并经反射链接（`ScriptLibrary.preload`），不初始化类（静态初始化留在主线程）。主线程 `newGeneration` 直接拿这份，日志里显示 `load classes (preloaded)`。
+- **配方、标签没变不重发。** `DataEdits` 记住上次换上去的配方表和每个注册表绑上去的标签，算出来一样就不换表、不 `bindTags`、不发配方包和标签包（客户端也不重建配方书、标签缓存）。配方按引用比，脚本加的按编码比。数据包重载照旧全换。
+- **只换受影响的脚本（P1「缩小脚本重载范围」的服务端部分）。** `ScriptLibrary.build`：按字节码表的引用判断谁变了（编译成功才换表），删掉的也算，再用 ASM 读常量池里引用的类（缓存）一层层加上依赖它们的。新一代加载器只装这些脚本的字节码，别的类名交给原来那一代（`ScriptClassLoader.others`），没改的脚本还是同一个类。后台预加载按副本的分代状态建，主线程接过来（`epoch` 防换存档后误用）。
+- **宿主就地更新。** `ScriptRuntime.updateHosts`：规则、维度、区块、建筑、NPC、玩家和原版生物的宿主按挂载列表对一遍（`reconcile`），类型换了的、不该挂的按实例摘掉（`detachInstance`），缺的挂上，按列表排序后重绑（`rebindHost`）；没动的宿主不碰，规则或维度动了才全部重绑回调链。没改的脚本复用上次的 `ScriptType`（`ENTRY_TYPES`，按主类引用核对）。`FxLibrary.clearCustom` 和 `ScriptEvents` 的客户端事件只清被换掉的脚本登记的（`ScriptLibrary.stale`，lambda 按所在类算）。服务器第一次加载或换存档时照旧全建。
+- **行为变化。** 没改的脚本重载后静态字段、普通字段都还在，不再调 `onDetach` / `onAttach`。两份 README 已写明。客户端脚本仍整套重新 init（客户端库每次全换）。
+- **测试。** `clientSyncCheck` 新增 `generations`：改 A 只换 A 和引用它的 B，C 还是同一个类且静态值保留；没改时什么都不换；删 C 时 C 算受影响；`forgetLoaded` 后全换。
+
+**Claude 交接 · 第六十七批（开服不卡、进服不读目录）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。
+
+- **开服。** `ScriptRuntime.onServerStarted` 原来在主线程同步 `reload`：要等启动预编译放锁，再补编改过的、加载全部类、建宿主，期间服务器不走刻。改为等预编译（`PREWARM`）做完后走 `ScriptImports.prepare`：补编和预加载类在后台，主线程只挂载。挂上之前 NPC 没有脚本（宿主本来就按 `generation` 惰性建），默认规则晚几秒开始。
+- **编辑器保存世界脚本**（`ScriptNet`）也改走 `ScriptImports.prepare`，不在主线程扫目录。
+- **进服。** `ClientScriptSync` 每个玩家登录都在主线程遍历 `client_scripts/`、读全部源码、算 SHA-256 清单。现在登录和重发直接用缓存的发布；目录变了由已有的文件监听（每秒看一次）发现并重新发布。每次重载后的 `broadcast` 先比目录修改时间戳，没变不读文件、不重算清单。
+- **README** 补了开服时脚本晚几秒生效的说明。
+
+**Claude 交接 · 第六十八批（组件按实际类型、共享、冲突报错）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。
+
+- **按实际类型。** `ScriptInherit.parts` 建一个原型对象读字段里实际放的对象：`Volley wide = new SnowVolley()`、匿名子类新加的钩子、参数、按钮都能读到；技能的 `@Effect` 沿继承链找（`ScriptInherit.annotated`）。抽象类、没有无参构造的照旧按声明类型。
+- **共享。** 同一个对象放进几个字段只算一个组件（第一次出现的路径），其余是引用。`ScriptInherit.attachParts` 统一绑定（宿主、客户端脚本、物品方块），每个对象核对布局和原型一致：类型不同、共享关系不同都报错（存档键和回调按布局定）。
+- **冲突。** 同一脚本里同一点、同优先级的两个 `@Replace`：外层（脚本自己、外层组件）盖里层，并列的（两个兄弟组件、同一个类两个方法）加载时报错。物品的 `@Action` 同名同理，原来是静默取第一个。
+- `InheritCheck` 新增 `actualTypes`（子类、匿名子类、共享、布局不一致报错）。`@Replace` 冲突检查没写单元测试。README 新增「覆写组件里的方法」「共享和冲突」两节。
+
+**Claude 交接 · 第六十九批（换世界不重载资源）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。
+
+- **原因。** 客户端内存资源包按空位编号命名（`item_slot_N`、`textures/item/slot/N/...`），不同存档的空位分配不同，内容就不同，每进一个新世界都要 `reloadResourcePacks`。
+- **按内容 ID 生成。** `SlotAssets`：外置贴图按文件路径（`gdynworld:item/ext/<路径>`，仍在方块图集里），外置模型 `models/ext/<路径>`，物品 `item/script/item/<ns>/<路径>`（带特效的另有 `item/script_fx/...`），方块 `block/script/<ns>/<路径>`，专用物品 `item/script/<种类>/<ns>/<路径>`。空位自己的模型、方块状态是固定占位；`sounds.json` 列整个池子；盔甲贴图 `ArmorSlots.textureId(ref)` 按路径；液体贴图 `SlotAssets.extSprite`。
+- **转发。** `SlotModels`：`RegisterAdditional` 登记包里所有按 ID 的模型；`ModifyBakingResult` 把空位物品和方块的模型换成转发层。物品在 `getOverrides().resolve` 里换成绑定的那份（拉弓等覆盖接着套），方块在 `getQuads` 里转发，朝向在转发层里按北面模型旋转（每种朝向、每面的结果缓存）。目标按代数缓存，绑定一变就作废。方块绑定变了且没重载时 `allChanged()` 重建区块网格。
+- **并集。** 每次生成的盖在上次的上面（上限 4096 条），存进 `slot_pack_cache.bin`（版本 2，旧缓存作废）。只有出现新 ID、模型 JSON 变了才重载；只改像素原地写图集，盔甲贴图改了从 `TextureManager` 放掉重读。
+- **代价。** 第一次见到的 ID 仍要重载一次（图集要拼新贴图）；转发每次画物品多一次代数比较，方块只在区块编译时转发，旋转后的面缓存，绑定不变时没有额外分配。
+
+**Claude 交接 · 第七十批（空位池按已用加余量、脚本方块多状态）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。网络协议升到 7，双端一起更新。
+
+- **空位池不再翻倍。** `SlotAssignments.assign`：已用 + 预留空位超过现有数量时，下次启动按「已用 + 预留」注册；用完时这一个也算进去。预留数是服务端设置「空位池 → 预留空位」（`slots.spare`，默认 16，设置页可改）。脚本按键池同理，预留数在 `config/gdynworld-keys.json` 的 `spare`（默认 4）。池子只会变大，缩小直接改 `config/gdynworld-slots.json`。
+- **脚本方块多状态（接口请求 #13）。** 所有方块空位加原版属性 `SlotBlock.STAGE`（0～15）。`ScriptBlock.stage(i, s -> …)` 给某个状态改外观（`cube` / `model` / `obj` / `geo`）、`emissive`、`light`、`signal`、`shape`，没写的跟状态 0 一样；`ContentSpec` 多了 `signal` 和 `stages`（每个状态一份完整描述，`stage(i)` 取）。`stageOf` / `withStage` / `setStage`，`signal(强度)` 输出红石信号，`onNeighbor` 在周围方块或红石变了时调。`SlotBlock` 的亮度、形状、信号、渲染方式都按状态读，方块实体和渲染器按状态取描述。
+- **客户端。** 空位的方块状态 JSON 改成一个 `""` 变体（所有朝向、状态共用一份占位，只烘焙一次）；每个状态一份按 ID 的模型（状态 0 `block/script/<ns>/<路径>`，其余 `block/script_stage/<i>/<ns>/<路径>`），`SlotModels` 按状态选、按朝向转，旋转结果按状态、朝向、面缓存。
+- **代价。** 方块状态数从每个空位 4 个变成 64 个（默认 320 个方块空位，共约 2 万个状态）；模型只按占位烘焙一份，不随状态数增加。
+- **示例。** `demo/StageBlockDemo.java`：开关灯（右键或红石点亮，亮时输出 15 级信号）、水晶芽（随机刻长到晶簇，越大越亮）。
+
+**Claude 交接 · 第七十一批（客户端脚本只换受影响的、客户端缺口、玩家自定义动作）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过（分代加载服务端、客户端各测一遍），游戏内待验证。协议仍是 7（第七十批已升），双端一起更新。
+
+- **客户端热重载只换受影响的。** `ScriptLibrary.build` 客户端也按字节码依赖分代（删掉了「客户端每次全换」）；`ClientScriptLoader` 按类名记上次的脚本对象，类没换就复用同一个对象。`ClientScripts.install`：留下的不 close、不 init；被换掉和删掉的 close，再 `purge` 它们登记的，然后只 init 新的；第一次、开关、上次 init 出错仍整套重来，失败照旧整套回滚。
+- **注册表记登记者。** `internal/client/script/ScriptOwner`：`caller()` 用 `StackWalker` 找最近一层脚本类（nest host），`Tags` 记「键 → 登记者」。`ClientInputs`、`ClientKeys`、`ClientAnimations`、`ClientUi`（按钮、界面、面板、工具栏、命令格）、`ClientChoices`、`NpcBadges`、`ClientEvents`、`ClientPlayerModels`、`ClientEnv`、`ClientCamera`、`ClientHud` 加了 `purge`；`RenderHooks` 的绑定、`TerrainTints`、`FeedbackStream` 记 owner 字段；`ShaderFx` 按客户端句柄记（到期的不经过 stop，记录多了按还在的清一次）。判断「被顶掉」用 `ScriptLibrary.stale`（同服务端）。镜头脉冲、骨骼缓存、徽章闪烁这类自己会过期的不撤。
+- **客户端缺口（接口请求 #17）。** `ClientCamera.fovScale(来源, 倍数, 秒)` 持续缩放（只缩世界、按时间常数平滑、回 1 自动撤）；`ClientInputs.onScroll(DoublePredicate)`（`MouseScrollingEvent`，倒序问、true 取消）；新类 `ClientHud.hide / show`（原版 GUI 层 + `RenderHandEvent`）。C2S 事件和客户端重载命令之前已有。
+- **玩家自定义动作（取代原计划的 `setForcedPose`）。** `NpcAnimation` 收任何活体（NPC 用原字段，其余存 `WeakHashMap`），`AnimPayload` 发给跟踪者和自己；`PlayerModelMixin` 在原版 `setupAnim` 末尾套关键帧动作并对齐外层（NPC 跳过，NPC 模型自己套）。新 `Actions`：`pose`（玩家两端 `setForcedPose`，新包 `PosePayload`，换维度补发）和行为树节点 `act(姿势, 动画, 刻数, 部位)`，部位走现有仲裁（玩家占腿断键盘移动）。语言键 `phase.gdynworld.acting`。
+- **没做。** 第一人称手臂不套动作动画；玩家不支持程序动画和默认姿势；`NpcAnimation` 名字没改（现在也给玩家用）。
+
 **脚本改写操作**。Before 在目标执行前运行，可调整输入。After 在目标正常完成后运行，可读取或改写返回值。Replace 用签名兼容的新实现替代目标。Around 包围目标，通过 `orig` 调用下一层，允许改参数或跳过原逻辑。Remove 跳过目标语句和它的参数求值，首版只接受能独立移除的语句，若调用位置需要返回值则用 Replace 提供。相同锚点上的 Replace 与 Remove 按脚本优先级选一个生效。已编译的改写仅在对应脚本已绑定时生效，启停只更新绑定。
 
 **Claude 核心交接 · 整方法 Before / After。** 编译阶段识别哪些目标方法声明了整方法 `@Before` 或 `@After`，在入口、正常返回处各生成对应的回调入口。运行时参照原版 NPC 钩子，在脚本挂载、启停、卸载或重载时按宿主和目标方法签名预绑定有序回调。调用时只取已绑定的回调，池为空直接执行原路径。每个回调绑定到自己的脚本对象，以挂载实例 ID 和处理方法标识区分。同一个脚本多开两次就有两个绑定，各读自己的参数和状态，停用一份只移除对应绑定。同优先级按稳定挂载顺序。首版范围为整个方法的 Before / After，方法内部 AST 锚点及其他改写操作沿用现有入口。验收覆盖两份同类脚本各执行一次、禁用一份以及重载后无重复绑定。
@@ -1549,3 +1647,53 @@ RenderHooks 增加天体、落地粒子、生物图层和双手共十个通道�
 ### 2026-12-15 命名目标和历史帧
 
 PostTargets 负责同尺寸离屏颜色缓冲、按需双缓冲、128 MiB 上限与生命周期。外部 SurfacePass 提供 output、input、previous、capture、blend。Gradle、ECJ EchoFrame、Iris Xe 连续像素读回、尺寸和 HDR 切换、世界隔离及异常恢复通过。单人开发实例已同步。待实机验证 F3+T、切维度、长时间显存与第三方光影切换。
+
+**Codex 交接 · 脚本分层约定（2026-12-15）**。在 AGENTS 和两份手册补充分层原则、组件字段存档边界与面包房示例，修正技能仅限内部类的旧说明。当前工作树的 compileJava、compileGameScriptsJava、inheritCheck、clientSyncCheck 通过。待实机检查两份厨房参数的存取和重载。继承与组件改动在 0.2.8 提交之后，联机需使用相同协议的双端构建。
+
+### 2026-12-15 · 0.3.0 外部特效组件
+
+本体、创造附属及其本体最低依赖升为 0.3.0。examples/scene-sequence 的 visuals.EffectTrack 复用 ClientPart 和 EffectTimeline，管理独立轨道、延迟触发及逆序回收。荧石粉示例已迁移。未改渲染核心、开发实例或服务器。Gradle 双端编译、inheritCheck、clientSyncCheck、EffectTrackCheck、ECJ 双文件试编及组件装配通过。待 0.3.0 实机验证暂停、切维度、热重载和后处理恢复。
+
+### 2026-12-15 · 0.3.0 外部特效曲线和发射器
+
+examples/scene-sequence 新增 FxCurve、FxPattern、FxPreset。EffectTrack 增加逐帧图层，荧石粉示例组合倾斜光环和球面扩散。仅外部脚本，沿用 MeshFx 批绘制。EffectTrackCheck、五文件 ECJ 试编和 ClientPart 绑定通过。实机待验证暂停恢复、光环遮挡、远近切档和帧耗。旧开发实例未替换。
+
+### 2026-12-15 · GPU 粒子预设和拖尾
+
+外部 FxSwarm 复用 gdynworld:swarm 的实例化、下落反弹和预算。FxTrail 复用 ClientBones 和 Mesh.ribbon，荧石粉和极光羽翼共用。安装羽翼要带上 examples/scene-sequence/client_scripts/visuals/FxTrail.java。EffectTrackCheck、八文件 ECJ、组件绑定和 GlbGpuCheck 离屏测试通过。待实机验证切换视角、翼尖轨迹、瞬移及提前关闭。未修改核心或运行实例。
+
+### 2026-12-15 · 0.3.0 GPU 跨帧状态
+
+api.render.GpuStream、internal.client.fx.FeedbackStream 以 OpenGL 3.2 Transform Feedback 保存每条记录的两个 vec4。复用 PassState、RenderFrame 与 RenderHooks.clearAll。具体力场、寿命、局部反弹、着色在 examples/persistent-particles，依赖外部 EffectTrack。未改 swarm、脚本运行时或开发实例。compileJava、compileGameScriptsJava、九文件 ECJ、EffectTrackCheck、Iris Xe FeedbackCheck 与 GlbGpuCheck 通过。实机待验荧光墨囊触发、暂停与维度切换、热重载、光影包与多发射器帧耗。
+
+### 2026-12-15 · GpuStream 地形和液体采样
+
+复用 EffectBlocks 的 8×6×8 方块缓存，FeedbackStream 按更新代码中的导入标记加载 stream_environment.glsl。外部 PersistentParticles 决定反弹、浮力、阻力和熔岩响应。双手册同步。本体编译、九文件 ECJ、Iris Xe 合成网格 384 格及五种响应、原 swarm 和 GLB 回归通过。实机待验证区块边界、方块增删、含水方块与实际液面。未部署或打包。
+
+### 2026-12-15 · 实体扰动与外部力场
+
+GpuStream.inputs 给更新阶段传入最多 48 个 vec4。外部 FxFields 负责实体筛选、扰动、径向力、旋涡和移动球壳，PersistentParticles 按刻上传。示例依赖 FxFields 和 EffectTrack。核心编译、十文件 ECJ、Iris Xe 合力方向、范围、缩容和清空断言通过。待实机验证多人经过、隐身与旁观过滤、密集 NPC 帧耗。未打包或部署。
+
+### 2026-12-15 · GpuStream 可选深度采样
+
+FeedbackStream 从现有 SceneSnapshot 按需读取主画面深度，每个渲染阶段重新判定快照有效性。stream_depth.glsl 提供可见表面查询和片元间距，反弹和软交界在外部 PersistentParticles。Gradle 编译、十文件 ECJ、Iris Xe FeedbackCheck、SceneCheck、GlbGpuCheck 通过。实机待验台阶、模型遮挡、视角切换、透明表面和光影包兼容性。未打包或部署。
+
+### 2026-12-15 · GPU 跨记录信号和子发射器
+
+FeedbackStream 按需将上一模拟步缓冲绑定为只读纹理。stream_history.glsl 提供上一步记录及单步信号，外部 FxEvents 定义三种事件和固定子槽。普通流布局不变。编译、11 个外部脚本 ECJ、Iris Xe 事件时序与轨迹、子槽回收及纹理绑定恢复验证通过。待实机观察碰撞火花、低画质和重载。未打包或部署。
+
+### 2026-12-16 · GPU 粒子贴图与脚本材质
+
+GpuStream.texture 复用 ClientAssets，绘制阶段开放 ViewSize、StreamTexture 和 HasTexture。外置 FxMaterial 负责序列帧、插值和屏幕速度拉伸。Gradle 编译、12 份外置源码 ECJ、Iris Xe 离屏像素与状态恢复测试通过。待实机验证资源延迟到达、热重载和低画质。未打包或部署。
+
+### 2026-12-16 · 粒子环境光和场景采样
+
+FeedbackStream 按导入启用 stream_light.glsl 和 stream_scene.glsl。EffectBlocks 缓存方块光与天空光，RenderFrame 合并场景颜色与深度复制，PassState 按需恢复第三个纹理单元。外置 FxMaterial 实现环境配色、自发光和带前景深度判断的热浪。Gradle、12 份外置源码 ECJ、Iris Xe 离屏验证通过。待实机检查夜间火把、墙角遮挡、多流画面复制成本与脚本重载。未部署。
+
+### 2026-12-16 · GPU 网格粒子
+
+GpuStream.mesh 复用 FeedbackStream，StreamMesh 负责静态模板和实例绘制。历史采样和网格状态共用纹理缓冲单元 3。外置 FxMaterial 提供水晶模板和切面着色，主手荧光墨囊、副手紫水晶碎片、按潜行触发。Gradle、12 份脚本 ECJ、Iris Xe 离屏模板快照、两种记录布局、深度和混合测试通过。待实机检查多模组环境、低画质和重载。未打包或部署。
+
+### 2026-12-16 · GPU 多步历史与光带
+
+GpuStream.samples 在首次绘制前配置，StreamSamples 通过 GPU 环形缓冲按固定模拟步保存记录。外置 FxRibbon 复用网格实例绘制，主手荧光墨囊、副手羽毛、按潜行触发。Gradle、13 份脚本 ECJ、Iris Xe 离屏回绕、补步、重生、瞬移、状态恢复及涡流测试通过。待实机验证墙角、低画质、热重载和帧耗。未打包或部署。

@@ -573,7 +573,7 @@ final class CommandPanel implements ControlWindow {
                     if (i > 0) {
                         tags.append(" · ");
                     }
-                    tags.append(com.gaodynasty.gdynworld.api.script.SkillTags.name(s.tags().get(i)));
+                    tags.append(com.gaodynasty.gdynworld.api.script.Parts.name(s.tags().get(i)));
                 }
                 lines.add(tags.withStyle(net.minecraft.ChatFormatting.DARK_AQUA));
             }

@@ -21,6 +21,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue CHUNK_LOADING, CHUNK_RANDOM_TICKS;
     private static final ModConfigSpec.IntValue CHUNK_BUDGET, CHUNK_MARGIN;
     private static final ModConfigSpec.IntValue PUSH_CROWD;
+    private static final ModConfigSpec.IntValue SLOT_SPARE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -50,6 +51,10 @@ public final class GdynServerConfig {
         CHUNK_MARGIN = b.comment("Within this many blocks of a chunk edge, the neighbouring chunk is loaded too").defineInRange("margin", 4, 0, 8);
         CHUNK_RANDOM_TICKS = b.comment("Loaded chunks also get random ticks (crop growth etc.), like chunks near a player").define("randomTicks", false);
         b.pop();
+        b.push("slots");
+        SLOT_SPARE = b.comment("Free slots kept in every slot pool (script items, blocks, effects...): when a world uses more, the next start registers used + this many. Pools never shrink by themselves; sizes are in config/gdynworld-slots.json")
+                .defineInRange("spare", 16, 0, 4096);
+        b.pop();
         b.push("balance");
         TNT_POWER = b.comment("Explosion power of vanilla TNT (vanilla is 4.0)").defineInRange("tntPower", 3.0, 0.0, 16.0);
         b.pop();
@@ -74,6 +79,7 @@ public final class GdynServerConfig {
             integer(page, "chunkLoading.budget", CHUNK_BUDGET, 0, 65536, 16);
             integer(page, "chunkLoading.margin", CHUNK_MARGIN, 0, 8, 1);
             bool(page, "chunkLoading.randomTicks", CHUNK_RANDOM_TICKS);
+            integer(page, "slots.spare", SLOT_SPARE, 0, 4096, 4);
             String path = "balance.tntPower";
             page.doubleField("gdynworld:" + path, section(path), label(path), hint(path),
                     0, 16, 0.25, false, server -> TNT_POWER.get(), (server, value) -> TNT_POWER.set(value));
@@ -156,6 +162,11 @@ public final class GdynServerConfig {
 
     public static int pushCrowd() {
         return get(PUSH_CROWD, 6);
+    }
+
+    /** 每个空位池在已用之外留几个空的（下次启动按 已用 + 它 注册）。 */
+    public static int slotSpare() {
+        return get(SLOT_SPARE, 16);
     }
 
     public static int lodHighMultiplier() {

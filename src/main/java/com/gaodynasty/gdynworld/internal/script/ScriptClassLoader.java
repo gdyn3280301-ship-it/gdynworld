@@ -3,14 +3,38 @@ package com.gaodynasty.gdynworld.internal.script;
 import java.util.Map;
 
 /**
- * 保存本次编译出的脚本类。重载时创建新的类加载器，旧加载器和它的类在失去引用后可被回收。
+ * 一代脚本类加载器：只装这一代要换的脚本的字节码，别的脚本类名交给原来加载它的那一代（{@code others}），
+ * 所以没改的脚本还是同一个类、同一份静态状态。旧加载器没有类被引用了就能回收。
  */
 final class ScriptClassLoader extends ClassLoader {
     private final Map<String, byte[]> classes;
+    private volatile boolean preloaded;
+
+    /** 后台已经把类定义、链接好了。 */
+    void markPreloaded() {
+        preloaded = true;
+    }
+
+    boolean preloaded() {
+        return preloaded;
+    }
+
+    /** 不归这一代的脚本类：类名 → 加载它的那一代。 */
+    private final Map<String, ScriptClassLoader> others;
 
     ScriptClassLoader(Map<String, byte[]> classes, ClassLoader parent) {
+        this(classes, Map.of(), parent);
+    }
+
+    ScriptClassLoader(Map<String, byte[]> classes, Map<String, ScriptClassLoader> others, ClassLoader parent) {
         super("gdynworld-scripts", parent);
         this.classes = classes;
+        this.others = others;
+    }
+
+    /** 这一代自己装的类名。 */
+    java.util.Set<String> ownNames() {
+        return classes.keySet();
     }
 
     /** 这一轮编出来的某个类的字节码（没有是 null）。 */
@@ -33,6 +57,10 @@ final class ScriptClassLoader extends ClassLoader {
             Class<?> found = findLoadedClass(name);
             if (found == null && classes.containsKey(name)) {
                 found = findClass(name); // 优先从本轮脚本字节码加载，避免解析到旧版本的脚本类。
+            }
+            if (found == null) {
+                ScriptClassLoader other = others.get(name);
+                if (other != null) found = other.loadClass(name);   // 没改的脚本：还是原来那一代的类
             }
             if (found == null) {
                 found = super.loadClass(name, false);

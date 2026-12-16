@@ -1,6 +1,5 @@
 package com.gaodynasty.gdynworld.internal.client.slot;
 
-import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.RenderMode;
 import com.gaodynasty.gdynworld.internal.client.asset.ClientAssets;
 import com.gaodynasty.gdynworld.internal.client.asset.GeoModel;
@@ -21,7 +20,6 @@ import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.entity.ItemRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
@@ -42,10 +40,6 @@ final class SlotItemRenderer extends BlockEntityWithoutLevelRenderer {
 
     SlotItemRenderer() {
         super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels());
-    }
-
-    static ModelResourceLocation baseModel(int index) {
-        return ModelResourceLocation.standalone(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "item/slot_base/" + index));
     }
 
     @Override
@@ -80,7 +74,10 @@ final class SlotItemRenderer extends BlockEntityWithoutLevelRenderer {
             }
             return;
         }
-        BakedModel base = Minecraft.getInstance().getModelManager().getModel(baseModel(item.index));
+        BakedModel base = SlotModels.itemBaseModel(item);
+        if (base == null) {
+            return;   // 这个 ID 的模型还没烘焙（资源重载前）
+        }
         Minecraft.getInstance().getItemRenderer().renderModelLists(base, stack, light, overlay, pose,
                 ItemRenderer.getFoilBufferDirect(buffers, Sheets.translucentItemSheet(), true, stack.hasFoil()));
         if (fx) {

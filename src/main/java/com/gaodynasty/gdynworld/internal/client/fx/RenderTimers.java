@@ -6,11 +6,49 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** Render thread only. Timestamp pairs can overlap without owning GL_TIME_ELAPSED. */
 final class RenderTimers implements AutoCloseable {
-    enum Stage { WORLD, BLOOM, EFFECTS, HDR, VIEW, SHADOW, SURFACE, POST }
+    enum Stage { WORLD, BLOOM, EFFECTS, HDR, VIEW, SHADOW, SURFACE, POST, DIRECTIONAL }
     static final Stage[] STAGES=Stage.values();
     static final int N=STAGES.length;
     private static final int RING=4;
+    private static final int PASSES = 12;
     private final int[] queries;
+    private int[] passQueries;
+    private final String[] names = new String[RING * PASSES];
+    private final int[] counts = new int[RING];
+    final java.util.Map<String,long[]> passes = new java.util.HashMap<>();
+
+    // Only enabled with the profiler. The world end timestamp fences the same ring slot.
+    boolean beginPass(String name) {
+        if (!recording || !gpu() || counts[slot] == PASSES) return false;
+        if (passQueries == null) {
+            passQueries = new int[RING * PASSES * 2];
+            glGenQueries(passQueries);
+        }
+        int i = slot * PASSES + counts[slot]++;
+        names[i] = name;
+        glQueryCounter(passQueries[2*i], GL_TIMESTAMP);
+        return true;
+    }
+
+    void endPass() {
+        glQueryCounter(passQueries[2*(slot * PASSES + counts[slot])-1], GL_TIMESTAMP);
+    }
+
+    private void collectPasses(int ring) {
+        for (int j = 0; j < counts[ring]; j++) {
+            int i = ring * PASSES + j;
+            long ns = glGetQueryObjectui64(passQueries[2*i+1], GL_QUERY_RESULT)
+                    - glGetQueryObjectui64(passQueries[2*i], GL_QUERY_RESULT);
+            if (ns >= 0 && ns <= 60_000_000_000L) {
+                long[] values = passes.computeIfAbsent(names[i], k -> new long[3]);
+                values[0] += ns;
+                values[1] = Math.max(values[1], ns);
+                values[2]++;
+            }
+            names[i] = null;
+        }
+        counts[ring] = 0;
+    }
     private final int[] pending=new int[RING],last=new int[RING];
     private final long[] start=new long[N];
     final long[] sum=new long[N],peak=new long[N];
@@ -41,6 +79,7 @@ final class RenderTimers implements AutoCloseable {
                     int k=(i*N+j)*2;
                     add(j,glGetQueryObjectui64(queries[k+1],GL_QUERY_RESULT)-glGetQueryObjectui64(queries[k],GL_QUERY_RESULT));
                 }
+                collectPasses(i);
                 pending[i]=0;
                 samples++;
             }
@@ -87,12 +126,14 @@ final class RenderTimers implements AutoCloseable {
     }
 
     void reset() {
+        passes.clear();
         samples=skipped=0;
         Arrays.fill(sum,0);
         Arrays.fill(peak,0);
     }
 
     @Override public void close() {
+        if(passQueries!=null) glDeleteQueries(passQueries);
         if(gpu()) glDeleteQueries(queries);
     }
 }

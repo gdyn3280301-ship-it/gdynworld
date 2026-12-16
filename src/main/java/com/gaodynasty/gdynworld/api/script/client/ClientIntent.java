@@ -1,7 +1,7 @@
 package com.gaodynasty.gdynworld.api.script.client;
 
 import com.gaodynasty.gdynworld.api.script.IntentShapes;
-import com.gaodynasty.gdynworld.api.script.TagSet;
+import com.gaodynasty.gdynworld.api.script.PartSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -42,7 +42,7 @@ public final class ClientIntent {
         return spec.shape();
     }
 
-    public TagSet tags() {
+    public PartSet tags() {
         return spec.tags();
     }
 

@@ -49,6 +49,49 @@ public final class ScriptLang {
         loaded = Map.copyOf(all);
     }
 
+    /**
+     * 脚本继承：子类没写的技能语言键（{@code effect.子类.技能}、{@code .desc} 等）用最近的基类的
+     * （{@code effect.基类.技能}）。子类写了的不动。参数、按钮的键本来就按声明它的类找，不用补。
+     */
+    static void inherit(Map<String, java.util.List<String>> ancestry) {
+        if (ancestry.isEmpty()) return;
+        Map<String, Map<String, String>> all = new HashMap<>();
+        loaded.forEach((locale, map) -> {
+            Map<String, String> next = new HashMap<>(map);
+            ancestry.forEach((name, bases) -> {
+                for (String base : bases) {
+                    String from = "effect." + base + ".", to = "effect." + name + ".";
+                    map.forEach((k, v) -> {
+                        if (k.startsWith(from)) next.putIfAbsent(to + k.substring(from.length()), v);
+                    });
+                }
+            });
+            all.put(locale, Map.copyOf(next));
+        });
+        loaded = Map.copyOf(all);
+    }
+
+    /**
+     * 字段技能：{@code effect.脚本.字段}（和它的 {@code .desc} 等）没写时用技能类的 {@code effect.技能类}（按列表顺序，先到先得）。
+     */
+    static void alias(Map<String, java.util.List<String>> aliases) {
+        if (aliases.isEmpty()) return;
+        Map<String, Map<String, String>> all = new HashMap<>();
+        loaded.forEach((locale, map) -> {
+            Map<String, String> next = new HashMap<>(map);
+            aliases.forEach((to, froms) -> {
+                for (String from : froms) {
+                    map.forEach((k, v) -> {
+                        if (k.equals(from)) next.putIfAbsent(to, v);
+                        else if (k.startsWith(from + ".")) next.putIfAbsent(to + k.substring(from.length()), v);
+                    });
+                }
+            });
+            all.put(locale, Map.copyOf(next));
+        });
+        loaded = Map.copyOf(all);
+    }
+
     static Map<String, Map<String, String>> loaded() {
         return loaded;
     }

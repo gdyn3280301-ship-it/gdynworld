@@ -34,7 +34,7 @@ public final class ClientUi {
     private ClientUi() {}
 
     public static void button(String id, Component label, BooleanSupplier visible, Runnable onClick) {
-        BUTTONS.put(id, new Button(label, visible, onClick));
+        BUTTONS.put(BUTTON_OWNERS.tag(id), new Button(label, visible, onClick));
     }
 
     public static void removeButton(String id) {
@@ -43,7 +43,7 @@ public final class ClientUi {
 
     /** 替换内核的界面（{@code parent} 是打开它之前的界面）。 */
     public static void replaceScreen(String screenId, Function<Screen, Screen> factory) {
-        SCREENS.put(screenId, factory);
+        SCREENS.put(SCREEN_OWNERS.tag(screenId), factory);
     }
 
     /** 引擎用：打开一个界面，有脚本替换就用脚本的。 */
@@ -78,7 +78,7 @@ public final class ClientUi {
      * {@code lordera:manual} 说明书……）按 ID 画它；{@code needsData} 时显示期间按间隔向服务端要这个视图的数据。
      */
     public static void panel(String viewId, boolean needsData, Panel panel) {
-        PANELS.put(viewId, new PanelDef(panel, needsData));
+        PANELS.put(PANEL_OWNERS.tag(viewId), new PanelDef(panel, needsData));
     }
 
     /** 引擎用：这个视图有没有面板。 */
@@ -144,13 +144,13 @@ public final class ClientUi {
 
     /** 工具栏上加一个绑到界面动作的按钮，图标用内置像素图标 ID。 */
     public static void toolbar(String id, Side side, int order, String icon, Component label, String actionId) {
-        TOOLS.put(id, new Tool(id, side, order, icon, ItemStack.EMPTY, label, actionId, null, null));
+        TOOLS.put(TOOL_OWNERS.tag(id), new Tool(id, side, order, icon, ItemStack.EMPTY, label, actionId, null, null));
         toolsVersion++;
     }
 
     /** 工具栏上加一个自己写点击的按钮，图标是一个物品。 */
     public static void toolbar(String id, Side side, int order, ItemStack icon, Component label, Runnable onClick, BooleanSupplier on) {
-        TOOLS.put(id, new Tool(id, side, order, "", icon.copy(), label, null, onClick, on));
+        TOOLS.put(TOOL_OWNERS.tag(id), new Tool(id, side, order, "", icon.copy(), label, null, onClick, on));
         toolsVersion++;
     }
 
@@ -176,13 +176,13 @@ public final class ClientUi {
 
     /** 命令格里加一个绑到界面动作的按钮，图标用内置像素图标 ID。 */
     public static void command(String id, For when, int order, String icon, Component label, String actionId) {
-        COMMANDS.put(id, new Command(id, when, order, icon, ItemStack.EMPTY, label, actionId, null, null));
+        COMMANDS.put(COMMAND_OWNERS.tag(id), new Command(id, when, order, icon, ItemStack.EMPTY, label, actionId, null, null));
         toolsVersion++;
     }
 
     /** 命令格里加一个自己写点击的按钮，图标是一个物品。 */
     public static void command(String id, For when, int order, ItemStack icon, Component label, Runnable onClick, BooleanSupplier on) {
-        COMMANDS.put(id, new Command(id, when, order, "", icon.copy(), label, null, onClick, on));
+        COMMANDS.put(COMMAND_OWNERS.tag(id), new Command(id, when, order, "", icon.copy(), label, null, onClick, on));
         toolsVersion++;
     }
 
@@ -257,8 +257,26 @@ public final class ClientUi {
         COMMANDS.clear();
         PANELS.clear();
         ClientViews.clear();
+        BUTTON_OWNERS.clear();
+        SCREEN_OWNERS.clear();
+        PANEL_OWNERS.clear();
+        TOOL_OWNERS.clear();
+        COMMAND_OWNERS.clear();
         toolsVersion++;
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        BUTTON_OWNERS.purge(stale, BUTTONS::remove);
+        SCREEN_OWNERS.purge(stale, SCREENS::remove);
+        PANEL_OWNERS.purge(stale, PANELS::remove);
+        TOOL_OWNERS.purge(stale, TOOLS::remove);
+        COMMAND_OWNERS.purge(stale, COMMANDS::remove);
+        toolsVersion++;
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> BUTTON_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey(), SCREEN_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey(), PANEL_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey(),
+            TOOL_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey(), COMMAND_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
 
     // ---- 控制模式里的按钮条（引擎画、引擎转发点击） ----
 

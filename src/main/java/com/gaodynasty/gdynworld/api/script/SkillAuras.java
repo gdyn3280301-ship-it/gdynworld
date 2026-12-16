@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 /**
- * 限时的技能修饰（光环、药水、阵地加成）：给一个实体身上某类技能（{@link SkillTags}）的某个属性加一条来源独立的修饰，
+ * 限时的技能修饰（光环、药水、阵地加成）：给一个实体身上某类技能（{@link Parts}）的某个属性加一条来源独立的修饰，
  * {@code ticks} 刻后自动撤掉。同一来源再施加只更新数值和截止时间（不叠加）；不动基础值和别的来源。
  * 施加时实体身上已经没有的技能会撤掉这条，新挂上的技能下次施加时补上。
  * <pre>{@code
@@ -26,7 +26,7 @@ import java.util.function.Predicate;
  * @Update(interval = 20)
  * public void aura(GdynNpc self) {
  *     SkillAuras.around((ServerLevel) self.level(), self.position(), 12, e -> Sides.relation(self, e) == Relation.SELF || Sides.relation(self, e) == Relation.ALLY, "mymod:banner",
- *             SkillTags.ATTACK, SkillAttributes.RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0, 30);
+ *             Parts.ATTACK, SkillAttributes.RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0, 30);
  * }
  * }</pre>
  * 冷却上限（{@link SkillAttributes#COOLDOWN}）的修饰从下一轮冷却开始算，正在倒数的这一轮不变。

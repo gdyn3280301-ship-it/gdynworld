@@ -23,10 +23,10 @@ import java.util.function.BiConsumer;
  * </ol>
  * 原版算完护甲、抗性、吸收、真的扣了血以后，{@link #onDealt} 的监听者拿到这一下和实际扣了多少（吸血就是这样做的，见内置 {@code core:BasicLifesteal}）。
  * <pre>{@code
- * Damage.hurt(target, npc.damageSources().mobAttack(npc), 6, TagSet.of(SkillTags.MAGIC, SkillTags.LIFESTEAL));
+ * Damage.hurt(target, npc.damageSources().mobAttack(npc), 6, PartSet.of(Parts.MAGIC, Parts.LIFESTEAL));
  *
  * @Override public void onDeal(LivingEntity self, Hit hit) {          // 效果脚本「嗜血」：近战都吸血
- *     if (hit.has(SkillTags.MELEE)) hit.tag(SkillTags.LIFESTEAL);
+ *     if (hit.has(Parts.MELEE)) hit.tag(Parts.LIFESTEAL);
  * }
  * Damage.onDealt("mymod:thorns", (hit, dealt) -> { ... });             // 实际扣血以后
  * }</pre>
@@ -41,52 +41,52 @@ public final class Damage {
     private Damage() {}
 
     /** 脚本给这一次伤害带的标签（按伤害来源对象记，用完就没）。 */
-    private static final Map<DamageSource, TagSet> EXTRA = new WeakHashMap<>();
+    private static final Map<DamageSource, PartSet> EXTRA = new WeakHashMap<>();
     /** 正在执行的技能的标签（技能树每次推进时压栈）。 */
-    private static final Deque<TagSet> CONTEXT = new ArrayDeque<>();
+    private static final Deque<PartSet> CONTEXT = new ArrayDeque<>();
 
     /** 打一下并带上语义标签。返回原版 {@code hurt} 的结果。 */
-    public static boolean hurt(LivingEntity victim, DamageSource source, float amount, TagSet tags) {
+    public static boolean hurt(LivingEntity victim, DamageSource source, float amount, PartSet tags) {
         if (!tags.isEmpty()) {
-            EXTRA.merge(source, tags, TagSet::with);
+            EXTRA.merge(source, tags, PartSet::with);
         }
         return victim.hurt(source, amount);
     }
 
     /** 这个来源上脚本带的标签（引擎用）。 */
-    public static TagSet extra(DamageSource source) {
-        TagSet t = EXTRA.get(source);
-        return t != null ? t : TagSet.EMPTY;
+    public static PartSet extra(DamageSource source) {
+        PartSet t = EXTRA.get(source);
+        return t != null ? t : PartSet.EMPTY;
     }
 
     /** 原版伤害类型翻译过来的标签，加上脚本带的、正在执行的技能的。 */
-    public static TagSet tagsOf(DamageSource source) {
+    public static PartSet tagsOf(DamageSource source) {
         java.util.List<String> out = new java.util.ArrayList<>(4);
         boolean projectile = source.is(DamageTypeTags.IS_PROJECTILE);
         if (projectile) {
-            out.add(SkillTags.PROJECTILE);
-            out.add(SkillTags.RANGED);
+            out.add(Parts.PROJECTILE);
+            out.add(Parts.RANGED);
         } else if (source.getEntity() instanceof LivingEntity && source.getDirectEntity() == source.getEntity()) {
-            out.add(SkillTags.MELEE);
+            out.add(Parts.MELEE);
         }
         if (source.is(DamageTypeTags.IS_FIRE)) {
-            out.add(SkillTags.FIRE);
+            out.add(Parts.FIRE);
         }
         if (source.is(DamageTypeTags.IS_EXPLOSION)) {
-            out.add(SkillTags.EXPLOSION);
-            out.add(SkillTags.AREA);
+            out.add(Parts.EXPLOSION);
+            out.add(Parts.AREA);
         }
         if (source.is(DamageTypes.MAGIC) || source.is(DamageTypes.INDIRECT_MAGIC)) {
-            out.add(SkillTags.MAGIC);
+            out.add(Parts.MAGIC);
         }
-        TagSet t = TagSet.of(out.toArray(String[]::new)).with(extra(source))
+        PartSet t = PartSet.of(out.toArray(String[]::new)).with(extra(source))
                 .with(com.gaodynasty.gdynworld.internal.slot.data.DataSlots.semantic(source));   // 脚本伤害类型自带的
-        TagSet ctx = CONTEXT.peek();
+        PartSet ctx = CONTEXT.peek();
         return ctx != null ? t.with(ctx) : t;
     }
 
     /** 引擎用：技能树推进期间打出的伤害带这些标签。 */
-    public static void pushContext(TagSet tags) {
+    public static void pushContext(PartSet tags) {
         CONTEXT.push(tags);
     }
 

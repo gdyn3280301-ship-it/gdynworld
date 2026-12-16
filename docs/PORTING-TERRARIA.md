@@ -117,7 +117,7 @@
 | 机制 | 源码 | 说明 |
 |---|---|---|
 | NPC 数据表（SoA） | `核心/internal/npc/data/NpcTable.java`、`核心/api/script/NpcData.java` | 按 UUID 和稳定字段 ID 定位，在场、住在屋里、未加载时都能读写，跟着存档。附属注册自己的数据列。 |
-| 标签位掩码 | `核心/api/script/SkillTags.java`、`TagSet.java` | 第一次出现分位号，上级关系算成位闭包，判断是一次按位与。 |
+| 标签位掩码 | `核心/api/script/Parts.java`、`PartSet.java` | 第一次出现分位号，上级关系算成位闭包，判断是一次按位与。 |
 | 时间轮 | `核心/internal/script/TimeWheel.java` | 冷却、到期、预告落地都挂这里。 |
 | 区块普查 | `核心/api/script/ChunkCensus.java` | 按实体进出区块的事件维护，查询直接读。 |
 | 通知式寻敌 | `核心/internal/npc/ai/TargetWatch.java`、`核心/api/script/Targeting.java` | 闲着的 NPC 登记在射程覆盖的区块上，有活体进来才叫醒；寻敌策略五个函数（`range`、`candidate`、`visible`、`score`、`keep`）。 |

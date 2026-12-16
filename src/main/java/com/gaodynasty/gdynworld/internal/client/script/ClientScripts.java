@@ -39,14 +39,17 @@ public final class ClientScripts {
 
         Entry(ClientScriptLoader.Loaded loaded) {
             this.loaded = loaded;
-            boolean o;
-            try {
-                o = loaded.script().getClass().getMethod("renderStage", WorldDraw.Stage.class, WorldDraw.class).getDeclaringClass()
-                        != com.gaodynasty.gdynworld.api.script.client.ClientScript.class;
-            } catch (NoSuchMethodException e) {
-                o = false;
-            }
+            boolean o = overrides(loaded.script().getClass(), com.gaodynasty.gdynworld.api.script.client.ClientScript.class);
+            o |= loaded.script().engineStagesInParts();
             this.overridesStages = o;
+        }
+
+        private static boolean overrides(Class<?> cls, Class<?> base) {
+            try {
+                return cls.getMethod("renderStage", WorldDraw.Stage.class, WorldDraw.class).getDeclaringClass() != base;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
         }
     }
 
@@ -140,6 +143,8 @@ public final class ClientScripts {
     private static void initAll(List<Entry> list) {
         initErrors = 0;
         closeAll(scripts);
+        com.gaodynasty.gdynworld.api.script.client.ClientCamera.clearScripted();
+        com.gaodynasty.gdynworld.api.script.client.ClientHud.clear();
         com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.clearClient();
         com.gaodynasty.gdynworld.api.script.client.ClientCamera.reset();
         com.gaodynasty.gdynworld.api.script.client.ClientBones.clear();
@@ -154,19 +159,41 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
         com.gaodynasty.gdynworld.api.render.RenderHooks.clearAll();
         for (Entry e : list) {
-            boolean on = !OFF.contains(e.loaded.id());
-            e.world = e.hud = e.tick = on;
-            e.stages = on && e.overridesStages;
-            if (!on) {
-                continue;
-            }
-            try {
-                e.loaded.script().init();
-            } catch (Throwable t) {
-                initErrors++;
-                LOGGER.error("Client script {} failed in init", e.loaded.id(), t);
-            }
+            start(e);
         }
+    }
+
+    /** 按开关设好回调标记，开着的 init。 */
+    private static void start(Entry e) {
+        boolean on = !OFF.contains(e.loaded.id());
+        e.world = e.hud = e.tick = on;
+        e.stages = on && e.overridesStages;
+        if (!on) {
+            return;
+        }
+        try {
+            e.loaded.script().engineInit();
+        } catch (Throwable t) {
+            initErrors++;
+            LOGGER.error("Client script {} failed in init", e.loaded.id(), t);
+        }
+    }
+
+    /** 撤掉被顶掉的脚本类登记的东西（没改的脚本登记的留着）。 */
+    private static void purge(java.util.function.Predicate<Class<?>> stale) {
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.purgeClient(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientCamera.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientHud.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientInputs.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientKeys.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientAnimations.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientUi.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientChoices.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.NpcBadges.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientEvents.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.purge(stale);
+        com.gaodynasty.gdynworld.api.script.client.ClientEnv.purge(stale);
+        com.gaodynasty.gdynworld.api.render.RenderHooks.purge(stale);
     }
 
     private static void closeAll(@org.jetbrains.annotations.Nullable List<Entry> list) {
@@ -175,7 +202,7 @@ public final class ClientScripts {
         }
         for (Entry e : list) {
             try {
-                e.loaded.script().close();
+                e.loaded.script().engineClose();
             } catch (Throwable t) {
                 LOGGER.error("Client script {} failed in close", e.loaded.id(), t);
             }
@@ -280,7 +307,7 @@ public final class ClientScripts {
                     return;
                 }
                 try {
-                    if (batch.scripts() != null) install(batch.scripts());
+                    if (batch.scripts() != null) install(batch.scripts(), candidate);
                     loader = candidate;
                     usedRemote = !localOnly;
                     activeFiles = sources;
@@ -303,14 +330,37 @@ public final class ClientScripts {
         });
     }
 
-    private static void install(List<ClientScriptLoader.Loaded> loaded) {
-        var next = new ArrayList<Entry>();
-        loaded.forEach(l -> next.add(new Entry(l)));
+    /**
+     * 换上新一批脚本。类没换的脚本（没改、也不依赖改了的）是同一个对象：不 close、不重新 init，它登记的东西也留着；
+     * 只 close 被换掉和删掉的，撤掉它们登记的，再 init 新的。一个都没留下（第一次、整套重来）就全部重新 init。
+     */
+    private static void install(List<ClientScriptLoader.Loaded> loaded, ClientScriptLoader candidate) {
         var previous = scripts == null ? List.<Entry>of() : scripts;
+        java.util.Map<ClientScriptLoader.Loaded, Entry> old = new java.util.IdentityHashMap<>();
+        previous.forEach(e -> old.put(e.loaded, e));
+        var next = new ArrayList<Entry>();
+        var fresh = new ArrayList<Entry>();
+        for (var l : loaded) {
+            Entry e = old.remove(l);
+            if (e == null) {
+                e = new Entry(l);
+                fresh.add(e);
+            }
+            next.add(e);
+        }
         OFF.addAll(loadOff());
         try {
             ClientScriptParams.bind(loaded);
-            initAll(next);
+            if (fresh.size() == next.size() || initErrors != 0) {
+                initAll(next);
+            } else {
+                initErrors = 0;
+                closeAll(new ArrayList<>(old.values()));   // 被换掉、删掉的
+                purge(candidate::stale);
+                scripts = next;
+                fresh.forEach(ClientScripts::start);
+                LOGGER.info("Client scripts: kept {}, replaced {}, removed {}", next.size() - fresh.size(), fresh.size(), old.size());
+            }
             if (initErrors > 0) throw new IllegalStateException("Client script init errors: " + initErrors);
             scripts = next;
             pending = null;
@@ -397,7 +447,7 @@ public final class ClientScripts {
                 }
                 long started=RenderProfile.scriptStart();
                 try {
-                    e.loaded.script().renderStage(stage, draw);
+                    e.loaded.script().engineRenderStage(stage, draw);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderStage; turned off", e.loaded.id(), t);
                     e.stages = false;
@@ -418,7 +468,7 @@ public final class ClientScripts {
                 profiler.push(e.loaded.id());   // 每个客户端脚本一段（工地标记、虚影……）
                 long started=RenderProfile.scriptStart();
                 try {
-                    e.loaded.script().renderWorld(draw);
+                    e.loaded.script().engineRenderWorld(draw);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderWorld; turned off", e.loaded.id(), t);
                     e.world = false;
@@ -442,7 +492,7 @@ public final class ClientScripts {
             if (e.hud) {
                 long started=RenderProfile.scriptStart();
                 try {
-                    e.loaded.script().renderHud(event.getGuiGraphics(), partial);
+                    e.loaded.script().engineRenderHud(event.getGuiGraphics(), partial);
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in renderHud; turned off", e.loaded.id(), t);
                     e.hud = false;
@@ -462,7 +512,7 @@ public final class ClientScripts {
         for (Entry e : scripts) {
             if (e.tick) {
                 try {
-                    e.loaded.script().tick();
+                    e.loaded.script().engineTick();
                 } catch (Throwable t) {
                     LOGGER.error("Client script {} failed in tick; turned off", e.loaded.id(), t);
                     e.tick = false;

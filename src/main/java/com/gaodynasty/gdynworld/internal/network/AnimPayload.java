@@ -2,7 +2,6 @@ package com.gaodynasty.gdynworld.internal.network;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.NpcAnimation;
-import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -18,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 服务端 → 客户端：一个 NPC 正在放的动作动画（整份列表，只在变化时发）。玩家开始看见这个 NPC 时补发一次。
+ * 服务端 → 客户端：一个实体（NPC、玩家……）正在放的动作动画（整份列表，只在变化时发）。玩家开始看见它时补发一次。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public record AnimPayload(int npcId, List<NpcAnimation.Playing> playing) implements CustomPacketPayload {
@@ -50,16 +49,17 @@ public record AnimPayload(int npcId, List<NpcAnimation.Playing> playing) impleme
         return TYPE;
     }
 
-    /** 服务端：发给正在看这个 NPC 的玩家。 */
-    public static void send(GdynNpc npc) {
-        PacketDistributor.sendToPlayersTrackingEntity(npc, new AnimPayload(npc.getId(), npc.playingAnimations));
+    /** 服务端：发给正在看这个实体的玩家（玩家自己也发）。 */
+    public static void send(net.minecraft.world.entity.LivingEntity e) {
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(e, new AnimPayload(e.getId(), NpcAnimation.of(e)));
     }
 
     /** 玩家开始看见一个 NPC：补发它正在放的动作。 */
     @SubscribeEvent
     static void onStartTracking(PlayerEvent.StartTracking event) {
-        if (event.getTarget() instanceof GdynNpc npc && !npc.playingAnimations.isEmpty() && event.getEntity() instanceof ServerPlayer player) {
-            PacketDistributor.sendToPlayer(player, new AnimPayload(npc.getId(), npc.playingAnimations));
+        if (event.getTarget() instanceof net.minecraft.world.entity.LivingEntity e && !NpcAnimation.of(e).isEmpty()
+                && event.getEntity() instanceof ServerPlayer player) {
+            PacketDistributor.sendToPlayer(player, new AnimPayload(e.getId(), NpcAnimation.of(e)));
         }
     }
 

@@ -28,10 +28,10 @@ public final class ClientScriptParams {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new Gson();
 
-    /** 一个参数：哪个脚本、哪个句柄。 */
-    public record Def(String scriptId, Object script, Param<?> param) {
+    /** 一个参数：哪个脚本、存在哪个对象上（脚本或组件）、哪个句柄、键（组件里的是 {@code 组件名.id}）。 */
+    public record Def(String scriptId, Object script, Param<?> param, String key) {
         public String id() {
-            return param.id();
+            return key;
         }
 
         public boolean isBoolean() {
@@ -69,39 +69,58 @@ public final class ClientScriptParams {
             if (!(l.script() instanceof com.gaodynasty.gdynworld.api.script.ParamHolder holder)) {
                 continue;
             }
-            Class<?> cls = l.script().getClass();
-            List<Param<?>> handles = new ArrayList<>();
-            for (Field f : cls.getDeclaredFields()) {
-                if (!Param.class.isAssignableFrom(f.getType()) || !Modifier.isStatic(f.getModifiers())) {
-                    continue;
-                }
-                try {
-                    f.setAccessible(true);
-                    if (f.get(null) instanceof Param<?> p) {
-                        handles.add(p);
-                    }
-                } catch (IllegalAccessException e) {
-                    LOGGER.warn("Client script param {} could not be read", f.getName(), e);
-                }
+            l.script().engineBindParts();
+            Map<String, String> mine = saved.getOrDefault(l.id(), Map.of());
+            bindHolder(l, holder, l.script().getClass(), "", mine, tables);
+            for (var part : l.script().parts()) {
+                bindHolder(l, part, part.getClass(), com.gaodynasty.gdynworld.internal.script.Components.nameOf(part) + ".", mine, tables);
             }
-            if (handles.isEmpty()) {
+        }
+    }
+
+    /** 一个参数持有者（脚本本身或一个组件）：沿继承链收静态句柄，按类分槽位，恢复本机存的值。 */
+    private static void bindHolder(ClientScriptLoader.Loaded l, Object holder, Class<?> cls, String prefix,
+                                   Map<String, String> mine, Map<Class<?>, Param.Slots> tables) {
+        List<Param<?>> handles = new ArrayList<>();
+        for (Field f : com.gaodynasty.gdynworld.internal.script.ScriptInherit.fieldsBaseFirst(cls)) {
+            if (!Param.class.isAssignableFrom(f.getType()) || !Modifier.isStatic(f.getModifiers())) {
                 continue;
             }
-            Param.Slots slots = tables.computeIfAbsent(cls, c -> handles.get(0).slotTable() != null
-                    ? handles.get(0).slotTable() : new Param.Slots(handles.toArray(new Param<?>[0])));
-            CompoundTag values = new CompoundTag();
-            saved.getOrDefault(l.id(), Map.of()).forEach((k, v) -> {
-                try {
-                    values.putDouble(k, Double.parseDouble(v));
-                } catch (NumberFormatException ignored) {
-                    // 坏值：用默认
+            try {
+                f.setAccessible(true);
+                if (f.get(null) instanceof Param<?> p && !handles.contains(p)) {
+                    handles.add(p);
                 }
-            });
-            slots.attach(holder, values, null);
-            handles.sort(java.util.Comparator.comparingInt(Param::sortOrder));
-            for (Param<?> p : handles) {
-                DEFS.add(new Def(l.id(), l.script(), p));
+            } catch (IllegalAccessException e) {
+                LOGGER.warn("Client script param {} could not be read", f.getName(), e);
             }
+        }
+        if (handles.isEmpty()) {
+            return;
+        }
+        Param.Slots slots = tables.computeIfAbsent(cls, c -> {
+            for (Param<?> p : handles) {   // 家族里先建过表（基类、兄弟子类）就接着用，缺的列补上
+                if (p.slotTable() != null) {
+                    Param.Slots t = p.slotTable();
+                    handles.forEach(t::add);
+                    return t;
+                }
+            }
+            return new Param.Slots(handles.toArray(new Param<?>[0]));
+        });
+        CompoundTag values = new CompoundTag();
+        mine.forEach((k, v) -> {
+            if (!k.startsWith(prefix) || k.indexOf('.', prefix.length()) >= 0) return;   // 只要这一层的
+            try {
+                values.putDouble(k.substring(prefix.length()), Double.parseDouble(v));
+            } catch (NumberFormatException ignored) {
+                // 坏值：用默认
+            }
+        });
+        slots.attach(holder, values, null);
+        handles.sort(java.util.Comparator.comparingInt(Param::sortOrder));
+        for (Param<?> p : handles) {
+            DEFS.add(new Def(l.id(), holder, p, prefix + p.id()));
         }
     }
 

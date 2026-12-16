@@ -106,7 +106,7 @@ LivingScript<E>      任何 LivingEntity
 
 **挂载实例**
 
-- 每份挂载有**持久 ID**，自己存参数（`Param`）和状态（技能冷却），重载、入住、读档都不丢。脚本对象的普通字段重载后回到初始值。
+- 每份挂载有**持久 ID**，自己存参数（`Param`）和状态（技能冷却），重载、入住、读档都不丢。改过的脚本（和依赖它的）重载后换新对象，普通字段回到初始值；没改的脚本对象原样留着。
 - `@Script(defaultOn = true)`：默认启用。规则 / 维度脚本第一次出现时自动挂上一份；NPC / 建筑脚本自动挂到每个 NPC / 每座建筑上。被 OP 关掉以后不会再自动挂回来。默认是不启用。
 - `@Script(multi = true)`：允许同一个宿主挂多份，技能用 `挂载ID:技能` 区分。默认单开（再挂一次还是原来那份）。
 - **NPC 有两种状态**：在世界里是实体（`GdynNpc`）；住进建筑后没有实体，但它在**数据表**里的那一行还在（第 16 节），`@Update(state = DATA / BOTH)` 照样对它运行。
@@ -225,9 +225,9 @@ NPC、建筑、规则脚本的技能都用 `@Effect`。技能显示在单位面�
 
 根节点筛完没人时，`cast` 收到空名单直接返回：不建任务、不扣消耗、不进冷却。
 
-### 写法：技能只有类这一种
+### 写法：技能字段和内部类
 
-技能是脚本里继承 `Skill` 的内部类，标上 `@Effect`。方法上标 `@Effect` 会直接报错。
+可复用的技能类可以直接放在实例字段上，字段名就是技能 ID。参见 `demo/parts/Archer.java`。只在一个脚本里使用时，也可以像下面这样写一个标有 `@Effect` 的 `Skill` 内部类，类名就是技能 ID。方法上标 `@Effect` 会直接报错。
 
 ```java
 @Effect(interval = 100)                         // 被动：每 5 秒，受伤时回 1 血
@@ -481,7 +481,7 @@ public static class Execute extends Skill<GdynNpc> {
 每个技能实例有自己的属性（`skill.attributes()`）：基础值加来源独立的修饰（算法和原版属性一样），有效值只在变了时重算。存储是 SoA（每个属性一列，技能实例按槽位取，摘掉时槽位放回）。`@Effect(range = 8)` 填射程的基础值；选择节点没写 `.within(...)` 时，**不走过去的技能**（`walkTo = false`）默认按射程筛，走过去的技能射程外的目标照样能选（先走过去再放）。一个技能要用几处范围时，多的几处也存成属性（自己的 ID），外部修饰照样生效。
 
 ```java
-for (Skill<?> s : Skills.withTag(ally, SkillTags.ATTACK)) {   // 附近友方的攻击类技能（含近战、远程）射程 ×2
+for (Skill<?> s : Skills.withTag(ally, Parts.ATTACK)) {   // 附近友方的攻击类技能（含近战、远程）射程 ×2
     s.attributes().modify(SkillAttributes.RANGE, "mymod:aura", AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0);
 }
 // 撤掉：s.attributes().removeSource("mymod:aura")，别的来源和基础值都留着
@@ -489,10 +489,10 @@ for (Skill<?> s : Skills.withTag(ally, SkillTags.ATTACK)) {   // 附近友方的
 
 ### 技能语义：标签、查询、光环、事件
 
-- **标签 `SkillTags`**：`@Effect(tags = {SkillTags.RANGED, SkillTags.AREA})`。标签有上级：近战、远程算攻击，控制算减益，
-  所以 `hasTag(SkillTags.ATTACK)` 也认近战技能。核心标准标签：`attack` `melee` `ranged` `heal` `buff` `debuff` `control` `defense`
+- **标签 `Parts`**：`@Effect(tags = {Parts.RANGED, Parts.AREA})`。标签有上级：近战、远程算攻击，控制算减益，
+  所以 `hasTag(Parts.ATTACK)` 也认近战技能。核心标准标签：`attack` `melee` `ranged` `heal` `buff` `debuff` `control` `defense`
   `mobility` `summon` `magic` `area` `projectile` `utility` `unavoidable`（不带命名空间，直接写字符串也行）。附属登记自己的：
-  `SkillTags.register("mymod:fire", "skill_tag.mymod.fire", SkillTags.MAGIC)`（火系算魔法）。按钮悬停提示会列出标签名。
+  `Parts.register("mymod:fire", "part.mymod.fire", Parts.MAGIC)`（火系算魔法）。按钮悬停提示会列出标签名。
   内置的移动是 `mobility`，攻击是 `attack`，挖掘和快速建造是 `utility`。
 - **查**：`Skills.of(实体)` / `withTag(实体, 标签)` / `has(实体, 标签)` 收 NPC、玩家、挂了脚本的原版生物；
   `Skills.near(level, 中心, 半径, 实体筛选, 标签)` 查范围里谁带着哪类技能（查一次区域实体，按间隔调）。
@@ -501,15 +501,15 @@ for (Skill<?> s : Skills.withTag(ally, SkillTags.ATTACK)) {   // 附近友方的
   同一来源再施加只更新数值和截止时间，到期自动撤（按到期队列，每刻只看队首），提前撤用 `remove`。
   冷却上限的修饰从下一轮冷却开始算，正在倒数的这一轮不变。
 - **事件**：`Skills.onUsed(id, u -> ...)`：技能**生效**（扣消耗、开始冷却）那一刻发，`u.owner()` 是 NPC / 玩家 / 原版生物 / 建筑，
-  `u.hasTag(SkillTags.HEAL)` 判断类型。没人听时不花开销。「要打过来了」不在这里，见下一节「预告」。
-- **标签按位判断**：标签第一次出现时分一个位号，上级关系算成位，`hasTag` 是一次按位与。一组标签用 `TagSet`
-  （`TagSet.of(...)`、`has`、`any`、`all`、`with`、`without`），技能的是 `skill.spec().tagSet()`。标准标签还有 `unavoidable`（必中）。
+  `u.hasTag(Parts.HEAL)` 判断类型。没人听时不花开销。「要打过来了」不在这里，见下一节「预告」。
+- **标签按位判断**：标签第一次出现时分一个位号，上级关系算成位，`hasTag` 是一次按位与。一组标签用 `PartSet`
+  （`PartSet.of(...)`、`has`、`any`、`all`、`with`、`without`），技能的是 `skill.spec().tagSet()`。标准标签还有 `unavoidable`（必中）。
 
 ```java
 @Update(interval = 20)   // 军旗：12 格内友方的攻击技能射程 ×2，离开 30 刻后失效
 public void banner(GdynNpc self) {
     SkillAuras.around((ServerLevel) self.level(), self.position(), 12, e -> Sides.relation(self, e) == Relation.ALLY,
-            "mymod:banner", SkillTags.ATTACK, SkillAttributes.RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0, 30);
+            "mymod:banner", Parts.ATTACK, SkillAttributes.RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0, 30);
 }
 ```
 
@@ -523,7 +523,7 @@ public void banner(GdynNpc self) {
 ```java
 static final IntentSpec SLAM = IntentSpec.of("mymod:slam")
         .shape(IntentShapes.circle(4))                       // 形状：unit / circle / ring / line / cone，或者自己实现 IntentShape
-        .tags(SkillTags.AREA, SkillTags.UNAVOIDABLE)         // 这一段的标签（必中：躲闪默认不躲）
+        .tags(Parts.AREA, Parts.UNAVOIDABLE)         // 这一段的标签（必中：躲闪默认不躲）
         .color(0xFFFF4020);                                  // 默认外观的颜色
 // 外观可选：.look("server:my_warn", Shaders.ground(4))   自己的着色器（Progress = 预告进度）
 //          .look("mymod:glyph")                         客户端脚本 ClientIntents.look 登记的画法
@@ -553,7 +553,7 @@ Intents.announce(BOLT, npc, enemy, 16);           // 冲着一个目标：跟着
 ```java
 @Override
 public void onThreat(GdynNpc me, Intent i) {
-    if (i.hasTag(SkillTags.UNAVOIDABLE) || !i.hasTag(SkillTags.ATTACK)) return;
+    if (i.hasTag(Parts.UNAVOIDABLE) || !i.hasTag(Parts.ATTACK)) return;
     i.react(me, 4, () -> { if (i.covers(me)) sidestep(me, i); });   // 落地前 4 刻；同一个人再约是替换
 }
 ```
@@ -624,7 +624,7 @@ public void onThreat(GdynNpc me, Intent i) {
 | `color` | 0 | 技能颜色（ARGB）；0 = 默认紫色 |
 | `modes` | {} | 技能的模式 |
 | `reticle` / `castFx` | 见上 | 准星、生效效果 |
-| `tags` | {} | 语义标签（`SkillTags`，带上级；`Skills.withTag`、`SkillAuras`、`Skills.onUsed` 按它找） |
+| `tags` | {} | 语义标签（`Parts`，带上级；`Skills.withTag`、`SkillAuras`、`Skills.onUsed` 按它找） |
 | `manual` | false | 被动技能也能手动点 |
 | `walkTo` | true | 目标在射程外先走过去；false 时射程外的目标选不了 |
 | `whileObeying` | false | 听令（H）时也自动触发 |
@@ -1124,6 +1124,10 @@ public class BasicCommands extends NpcScript {
   - 骨骼：`head` `eyes` `body` `right_hand` `left_hand` `right_tip` `left_tip` `right_foot` `left_foot`。
   - 第一次问之后才开始记，所以第一帧可能是 null。
 - **镜头 `ClientCamera`**：`fovPulse(量, 秒)`、`shake(度, 秒)`、`roll(度)`、`hitstop(毫秒)`。顿帧只停客户端的实体动画和插值。
+  - 持续缩放 `fovScale(来源, 倍数, 秒)`：开镜、疾跑这类一直保持的视野，平滑过去不抽搐；几个来源相乘，回到 1 倍自动撤掉。只缩世界，手不跟着缩。
+- **滚轮 `ClientInputs.onScroll(dy -> 吃不吃)`**：没开界面时滚一下先问脚本（后登记的先问），返回 true 就吃掉，快捷栏不切。开镜调倍率、切模式用。
+- **藏原版画面 `ClientHud.hide(来源, 元素...)`**：`CROSSHAIR` `HOTBAR` `HEALTH` `ARMOR` `FOOD` `AIR` `EXPERIENCE` `EFFECTS` `CHAT` `HAND`（第一人称的手和手持物）；`show(来源)` 撤掉，几个来源取并集。
+- 上面这些持续的东西（缩放、滚轮、隐藏）脚本被热重载换掉时自动撤掉。
 - **氛围 `ClientEnv`**：`set(id, Look.of().fog(色).sky(色).fogRange(近, 远), 强度0~1)` 改雾色、天空色、雾距离，只改显示；`clear(id)`。
 - **背景音乐 `ClientMusic`**：`play(id, 音量, 淡入刻)`、`stop(淡出刻)`。放的时候原版音乐不插进来。
 - **头顶 HUD `HudDraw`**：`above(实体, partial, 往上几格, 范围)` 投到屏幕，带距离淡出和缩放；`text` `bar` `segment` `box`。在 `renderHud` 里用。
@@ -1414,7 +1418,19 @@ ClientAnimations.register(ResourceLocation.parse("mymod:npc/cast"), def, 15);
 ClientAnimations.setDefault("walk", null);    // 停用默认走路动画，回到原版玩家模型
 ```
 
-服务端用 `NpcAnimation.play(npc, id, 刻数)` 播动作，用 `stop` 停。同步只发动画 ID、起始刻和实例号，只在变化时发；玩家开始看见这个 NPC 时补发一次。
+服务端用 `NpcAnimation.play(实体, id, 刻数)` 播动作，用 `stop` 停。同步只发动画 ID、起始刻和实例号，只在变化时发；玩家开始看见这个实体时补发一次。NPC 和玩家都行：玩家套在原版人形模型上（同样的骨骼名，帽子、袖子、裤子跟着动），只套关键帧动作，原版的走路、挥手照旧在下面；程序动画、默认姿势只给 NPC。
+
+**自定义动作 `Actions`（原版姿势 + 动画 + 身体部位）**：`Actions.act(姿势, 动画, 刻数, 占的部位)` 是一个行为树节点，NPC、玩家、原版生物共用。姿势是原版的 `Pose`：`SWIMMING` 就是原版的趴下爬行（碰撞箱变矮、能钻一格高的洞、爬行速度），还有 `CROUCHING`、`SLEEPING`、`FALL_FLYING`、`SPIN_ATTACK`……玩家两端一起设原版强制姿势，原版照常按姿势算碰撞箱、速度和视角高度，头顶挤不下就站不起来。占的部位走统一仲裁：占着腿时玩家的键盘移动被断开、NPC 的移动等着，占着手时不能用物品；不占就填 0。结束、被顶掉、被撤都恢复原来的姿势、停掉动画。
+
+```java
+// 玩家技能：趴下 3 秒（能爬着走）
+return Actions.act(Pose.SWIMMING, null, 60, 0);
+// 翻滚：蹲姿 + 自己的动画，12 刻里断开移动和用物品
+return Actions.act(Pose.CROUCHING, ResourceLocation.parse("mypack:roll"), 12, BodyParts.LEGS.bit() | BodyParts.HANDS.bit());
+// 按键切换：一直趴着，再按一次 Orders.stop
+Orders.order(player, Actions.act(Pose.SWIMMING, null, 0, 0));
+```
+`Actions.pose(实体, 姿势)` 直接设、不自动放开（`null` 放开）。
 
 客户端按骨骼混合：同一骨骼冲突时高优先级赢，没被任何动作写到的骨骼照常走路。默认姿势（空闲、走路）由内置 `core:NpcAnimations` 声明。
 
@@ -1578,7 +1594,7 @@ public class MyPack extends RuleScript {
 每一次伤害（原版的、别的模组的、脚本的）在原版算护甲之前，先过我们自己的受伤事件，带一组语义标签（和技能标签同一套，认上级）：
 
 1. 从原版伤害类型翻译：投射物 → `projectile`、`ranged`；直接动手 → `melee`；火 → `fire`；爆炸 → `explosion`、`area`；魔法 → `magic`。
-2. 脚本打的自己带：`Damage.hurt(目标, 来源, 6, TagSet.of(SkillTags.LIFESTEAL))`；技能执行中打出的伤害自动带这个技能的标签。
+2. 脚本打的自己带：`Damage.hurt(目标, 来源, 6, PartSet.of(Parts.LIFESTEAL))`；技能执行中打出的伤害自动带这个技能的标签。
 3. 依次交给：攻击者身上脚本的 `onDeal(self, hit)` → 被打的 `onDamaged(self, hit)` → 规则 / 维度脚本的修改点 `@Around("tree:lordera:combat/damage")`。都可以改 `hit.amount`、`hit.tag(...)` / `untag(...)`、`hit.cancelled = true`。
 
 原版真的扣了血以后，`Damage.onDealt(id, (hit, 扣了多少) -> ...)` 的监听者拿到这一下。
@@ -1589,7 +1605,7 @@ public class MyPack extends RuleScript {
 @Script(tags = "buff")
 public class Bloodlust extends EffectScript<LivingEntity> {
     @Override public void onDeal(LivingEntity self, Hit hit) {
-        if (hit.has(SkillTags.MELEE)) hit.tag(SkillTags.LIFESTEAL);   // 这段时间近战都吸血
+        if (hit.has(Parts.MELEE)) hit.tag(Parts.LIFESTEAL);   // 这段时间近战都吸血
     }
 }
 ```
@@ -1598,7 +1614,7 @@ public class Bloodlust extends EffectScript<LivingEntity> {
 
 ### 独立内容脚本与已有注册对象
 
-每个文件放一个同名、非抽象、有无参构造的顶层类。直接继承 `BlockScript` 或 `ItemScript`，无需 `@Script` 和世界规则挂载。每次加载每个类只创建一个共享实例。不要把单个方块或物品堆的状态放在实例字段里。
+每个具体内容入口使用与文件同名、非抽象、有无参构造的顶层类。可以通过自定义抽象基类间接继承，也可以直接继承 `BlockScript` 或 `ItemScript`，无需 `@Script` 和世界规则挂载。每次加载每个类只创建一个共享实例。不要把单个方块或物品堆的状态放在实例字段里。
 
 **示例一**　保存为 `LampBlock.java`。在脚本 `lang/zh_cn.json` 和 `lang/en_us.json` 分别追加 `"block.example.lamp": "晶灯"` 和 `"block.example.lamp": "Crystal Lamp"`。重载后用 `/lordera give @s example:lamp` 测试。
 
@@ -1660,9 +1676,10 @@ static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
 - **外观**：物品有平面 `texture`（多层）、`handheld`、Java 模型 `model`（Blockbench 导出的 json，或内置模型 ID）、`obj`、3D 几何体 `geo`；方块有 `cube`（1 张或顶、侧、底 3 张）、`model`、`obj`。加 `emissive` 自发光，`.png.mcmeta` 动画贴图原样生效，物品还能 `shader` 叠一层模型着色器（开光影包时不画）。
 - **文件**：外置放服务端 `gdynworld/assets/items/`、`blocks/`，写 `server:items/名字`；模型 json、mtl 里引用的 `server:` 贴图和父模型一起下发。内置的直接写 ID。
 - **方块的四个池子**：原版启动时按方块定死碰撞、遮挡，所以按声明自动选实心（默认）、透明（`cutout` / `translucent`）、无碰撞（`noCollision`）、自定义形状（`shape`）。硬度、亮度、声音、掉落、挖掘工具（自动进 `mineable/` 标签）、行为随时可改。
+- **方块的多个状态**：所有脚本方块都有原版方块属性 `stage`（0～15）。上面写的外观、亮度、形状、信号是状态 0；`.stage(1, s -> s.cube(...).emissive().light(15).signal(15))` 给状态 1 改其中几项，没写的跟状态 0 一样。`ScriptBlock.stageOf(state)` 读，`ScriptBlock.setStage(level, pos, n)` 换（通知周围，亮度、红石跟着变），`withStage(state, n)` 只算不放。状态存在方块本身（区块存档、`/setblock 方块[stage=2]` 都认），不用方块实体。红石：`.signal(强度)` 输出信号，`.onNeighbor((state, level, pos, power) -> ...)` 周围方块或红石变了时调，`power` 是收到的最强信号。形状只在自定义形状池生效（任一状态写了 `shape` 就进这个池）。示例：`demo/StageBlockDemo.java`（开关灯、会长大的水晶芽）。
 - **名字**：脚本语言表 `item.命名空间.名字`、`block.命名空间.名字`。
 - **拿到**：`WAND.stack(n)`、`ScriptItem.stackOf("mypack:frost_wand", n)`、`/lordera give @s mypack:frost_wand`、创造栏「脚本物品和方块」。
-- **热改**：服务端改了文件或脚本，客户端先把要用的外置文件下齐（按哈希缓存在本机）。只改了贴图像素（尺寸、透明轮廓、是否动画都没变）时直接写进方块图集，不卡；换模型、新物品等重载一次资源（像 F3+T）。物品性质改了以后，世界里已有的物品马上按新的算。
+- **热改**：服务端改了文件或脚本，客户端先把要用的外置文件下齐（按哈希缓存在本机）。只改了贴图像素（尺寸、透明轮廓、是否动画都没变）时直接写进方块图集，不卡；换模型、出现没见过的物品或方块 ID 时重载一次资源（像 F3+T）。资源按内容 ID 和外置文件路径生成，和占哪个空位无关：换世界、空位重新分配都不重载，回到去过的世界也不重载。物品性质改了以后，世界里已有的物品马上按新的算。
 - **脚本之间怎么对上**：都按 ID。物品、方块用 `define` 的 ID（`ScriptItem.stackOf` / `idOf`、`ScriptBlock.blockOf` / `idOf`），效果用效果脚本的 ID（`EffectScript.of(level, "Chill", ticks)`）。示例：`demo/SlotContentDemo.java`、`demo/Chill.java`。
 
 ## 方块实体、按键、附魔、伤害类型
@@ -1679,9 +1696,9 @@ static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
 
 **脚本附魔**：`ScriptEnchant.define("mypack:vampiric").items("#minecraft:swords").inTable().onDeal((等级, 攻击者, hit) -> ...)`。附魔台、铁砧、附魔书、`/enchant` 都按原版走，效果写在 `onDeal`（主手）、`onDamaged`（身上最高）、`onMine`（挖掉方块）。名字 `enchantment.命名空间.名字`，最高 5 级。`/lordera give @s enchanted_book/mypack:vampiric` 给一本书。
 
-**脚本伤害类型**：`ScriptDamage.define("mypack:frost").tags(SkillTags.MAGIC).vanilla("minecraft:bypasses_armor")`，打人用 `target.hurt(FROST.source(level, 凶手), 6)`。用它打的伤害自带这些语义标签，原版标签（无视护甲、算火焰……）也生效。死亡信息 `death.attack.命名空间.名字`（`.player` 是被谁打死）。
+**脚本伤害类型**：`ScriptDamage.define("mypack:frost").tags(Parts.MAGIC).vanilla("minecraft:bypasses_armor")`，打人用 `target.hurt(FROST.source(level, 凶手), 6)`。用它打的伤害自带这些语义标签，原版标签（无视护甲、算火焰……）也生效。死亡信息 `death.attack.命名空间.名字`（`.player` 是被谁打死）。
 
-附魔、伤害类型原版进世界时就读死了，所以用的是内置数据包里预留的空位（各 64 个，数量在 `config/gdynworld-slots.json`，不够时重启服务器翻倍；客户端跟着服务器走，不用重启）。示例：`demo/SlotContentDemo.java`、客户端 `client_scripts/demo/KeyDemo.java`。
+附魔、伤害类型原版进世界时就读死了，所以用的是内置数据包里预留的空位（各 64 个，数量在 `config/gdynworld-slots.json`，不够时重启服务器按「已用 + 预留空位」扩；客户端跟着服务器走，不用重启）。示例：`demo/SlotContentDemo.java`、客户端 `client_scripts/demo/KeyDemo.java`。
 
 ## 界面视图：服务端给数据，客户端脚本排版
 
@@ -1713,6 +1730,281 @@ ClientUi.panel("lordera:npc_detail", true, (data, out) -> {
 ```
 
 物品格子、按钮的点击和悬停说明由引擎处理。窗口框、背包和仓储的物品格（原版容器同步）还在核心里。
+
+## 脚本可以自己提供抽象层
+
+用面包房举例。先看 `demo/parts/Bakery.java` 和 `demo/parts/Kitchen.java`。面包房只负责装配，厨房负责配方和供需。要让旅馆也会做面包，给旅馆加一个厨房字段即可。等多种建筑都需要同一套生产周期，再把公共流程提到抽象基类里。
+
+| 放在哪里 | 适合放什么 |
+|---|---|
+| 外部脚本的公共类型和方法 | 配方接口、计算方法和数据结构。其他脚本可以直接调用，纯数据对象不需要注册。 |
+| 抽象脚本基类 | 同一类脚本共用的生命周期、参数、钩子和默认流程。只挂具体子类。 |
+| 实例字段组件 | 可独立复用的能力。同一脚本能放多份，也能嵌套。服务端的 `ScriptPart` 和客户端的 `ClientPart` 都是可选基类。 |
+| 具体脚本 | 选择组件、传初值、决定触发时机和表现。用到哪个能力就装哪个。 |
+
+例如下面是已有示例的两个字段。它们属于同一座建筑，生产参数分别是 `fast.runs` 和 `slow.runs`。
+
+```java
+final Kitchen fast = new Kitchen(200);
+final Kitchen slow = new Kitchen(600);
+```
+
+- 公共层尽量只依赖引擎 API 和更基础的脚本类型。需要由具体玩法决定的规则，用接口或可重写方法传入，避免公共层反过来引用具体玩法。
+- 组件字段名会进入参数存档路径，字段技能的名字还决定技能 ID 和冷却键。发布后改名要考虑已有存档。每份有状态的组件单独创建。
+- 服务端按依赖关系重载，未变的实例可能保留。避免长期缓存其他脚本的实例，在卸载时解除自己建立的订阅。客户端脚本目前仍整套重新初始化。
+- 简单脚本直接写即可。函数式 `ScriptDef` 没有脚本类可继承，需要组件树时选类式脚本。
+
+## 脚本继承：写一个基类，别的脚本继承它
+
+脚本类可以继承别的脚本文件里的**抽象基类**。基类本身不挂（也不会报「不是脚本」），子类挂上时基类里的东西都算它的：
+
+| 写在基类里的 | 子类怎么得到 | 子类怎么改 |
+|---|---|---|
+| 技能（内部 `@Effect` 类） | 直接有，技能 id 还是类名 | 写一个**同名**内部类就顶掉基类的 |
+| `@Update`、`@Before` / `@After` / `@Around` / `@Replace`、`@Button` 方法 | 直接生效 | 普通 `@Override` 重写方法、**不用再写注解**，基类的间隔 / 目标照样生效，调的是子类的实现；要改间隔、目标就在重写的方法上再写一遍注解 |
+| `Param` 参数 | 直接有，基类代码里 `SHOTS.get(this)` 对子类实例照样是一次数组读 | 不能用同一个 id 再声明一遍（报错）；每个子类不一样的值写成可重写的方法 |
+| `@Script(tags, cancels)` | 整条继承链合起来 | 子类再写 `@Script` 追加；`defaultOn`、`multi` 用最近那一层写的 |
+| 语言键 | 技能名 `effect.基类.技能` 子类没写时自动用；参数、按钮按声明它的类找 | 写 `effect.子类.技能` 就用子类自己的 |
+
+```java
+// demo/inherit/Volley.java：基类，只写一次技能、参数、定时逻辑
+public abstract class Volley extends NpcScript {
+    static final Param.Int SHOTS = Param.integer("shots", 3).range(1, 10);
+    protected abstract void shoot(GdynNpc npc, int index);   // 子类必须填
+    @Update(interval = 40) public void idle(GdynNpc npc) {}  // 子类可以改
+
+    @Effect(cooldown = 100)
+    public class Fire extends Skill<GdynNpc> {               // 非静态内部类：直接调外面的 shoot
+        @Override public Node task(SkillTarget t) {
+            GdynNpc npc = t.actor(GdynNpc.class);
+            for (int i = 0; i < SHOTS.get(Volley.this); i++) shoot(npc, i);
+            return null;
+        }
+    }
+}
+
+// demo/inherit/ArrowVolley.java：子类，只写不一样的
+public class ArrowVolley extends Volley {
+    @Override protected void shoot(GdynNpc npc, int index) { /* 射箭 */ }
+    @Override public void idle(GdynNpc npc) { /* 不用写 @Update，每 40 刻照样调这里 */ }
+}
+```
+
+- 写法建议：**每个子类不一样的常量**（伤害、射速、弹匣）写成基类里可重写的方法或一个 `spec()` 记录；**玩家要在面板里调的值**才用 `Param`。
+- 基类和子类可以在不同文件、不同文件夹；改了基类，继承它的脚本自动一起重编。
+- 继承链只算脚本自己写的那几层，到 `NpcScript`、`LivingScript`、`BuildingScript` 这些引擎基类为止。
+
+## 组件：用字段拼脚本
+
+**组件**是放进脚本字段里的对象，挂脚本时跟着一起挂。**组件不用声明自己是组件**（就像基类不用声明自己能被继承）：脚本文件里写的类，只要里面有脚本的东西（`Param` 句柄、`@Update`、钩子、`@Action`、`@Button`、技能内部类、`@Part`、`onAttach` / `onDetach` / `processes` 这类方法），放进字段就是组件；只有数据的类不算。继承 `ScriptPart` 是可选的，多几个现成方法（`script()`、`name()`、`with(...)`），参数读法少一次查表。组件也能继承别的组件、组件里再放组件。脚本能写的东西组件都能写：技能（内部 `@Effect` 类）、`Param`、`@Button`、`@Update`、`@Before` / `@After` / `@Around` / `@Replace` 钩子，还有 `onAttach` / `onDetach`。回调发给组件自己，组件里直接用自己的字段。
+
+```java
+// demo/parts/Magazine.java：组件
+@Part(value = "demo:magazine", implies = Parts.RANGED)    // 组件 ID：挂着它的实体就「有弹匣」，也算远程
+public class Magazine extends ScriptPart {
+    static final Param.Int SIZE = Param.integer("size", 8).range(1, 64);
+    private final int reloadTicks;
+    public Magazine(int reloadTicks) { this.reloadTicks = reloadTicks; }   // 构造参数 = 每个脚本不一样的常量
+
+    @Update(interval = 5) public void tick(GdynNpc npc) { ... }           // 空仓自动换弹
+    @Effect(cooldown = 20) public class Reload extends Skill<GdynNpc> { ... }
+}
+
+// demo/parts/Musketeer.java：脚本只写自己的事，弹匣整套拿来用
+public class Musketeer extends NpcScript {
+    final Magazine mag = new Magazine(60);
+    @Effect public class Shoot extends Skill<GdynNpc> {
+        @Override public Node task(SkillTarget t) { if (mag.take()) { /* 射 */ } return null; }
+    }
+}
+```
+
+- **组件名就是字段名**：面板上的参数是 `mag.size`，存档按组件名分开。同一个组件类可以放好几份（`final Magazine left = ..., right = ...;`），各是各的参数和状态。组件里还能再放组件，名字是 `外层.里层`。
+- 字段要在声明处给值（`final X x = new X(...)`）。组件按**字段里实际放的对象**定类型：`final Volley wide = new SnowVolley();` 读的是 `SnowVolley` 的注解，匿名子类新加的钩子也算。同一个脚本类每次建出来的对象，各字段的组件类型要一样（不能按条件一会儿放这个一会儿放那个），不然挂载时报错。
+- 组件里的技能 id 还是类名，脚本自己有同名技能时用脚本的。语言键写在组件类上（`effect.Magazine.Reload`、`param.Magazine.size`），哪个脚本用它都通用，也可以按脚本名另写一份覆盖。
+- 组件里用 `script()` / `script(Musketeer.class)` 拿所在的脚本，`name()` 拿组件名；没继承 `ScriptPart` 的用 `Parts.scriptOf(this)`、`Parts.nameOf(this)`。
+- 参数初始值：`new Magazine(60).with(Magazine.SIZE, 12)`（没继承基类的写 `Parts.with(new X(), X.P, 值)`）。玩家在面板上改过的存档值照样优先。
+- 组件文件本身不挂，也不会报「不是脚本」。改了组件，用它的脚本自动一起重编。
+
+**组件声明供需**：组件写 `processes(Object owner, Processes out)`，调度和脚本自己的 `processes` 一起收（建筑脚本里 `owner` 是建筑，NPC 脚本里是 NPC）。转换 ID 自动加组件名，同一个组件类放两份也不会撞：
+
+```java
+// demo/parts/Kitchen.java：任何建筑放一个就能做饭（不用继承什么）
+@Part("demo:kitchen")
+public class Kitchen {
+    static final Param.Int RUNS = Param.integer("runs", 4).range(0, 16);   // 每座建筑、每份组件各自调
+    private final int ticks;
+    public Kitchen(int ticks) { this.ticks = ticks; }
+
+    public void processes(Object owner, Processes out) {
+        out.add("bread").in(Res.item(Items.WHEAT), 3).out(Res.item(Items.BREAD), 1)
+           .runs(RUNS.get(this)).ticks(ticks).role(Role.RESIDENT).work(Work.PRODUCE);
+    }
+}
+
+// demo/parts/Bakery.java：两条转换 fast.bread、slow.bread
+public class Bakery extends BuildingScript {
+    final Kitchen fast = new Kitchen(200);
+    final Kitchen slow = new Kitchen(600);
+    @Effect(interval = 20, button = false) public static class Bake extends ProductionSkill {}
+}
+```
+
+饥饿、精力这类 NPC 属性也照这样写成组件（饿了声明一条只有输入的转换），谁要谁放一个。面板上改了参数，这个来源的供需马上重算。
+
+**技能也是组件**：技能类（继承 `Skill`）放进字段就是一个技能，**字段名就是技能 ID**。技能类写在哪个文件都行，哪个脚本都能拿来用；同一个类放好几份就是好几个技能，冷却、参数、按钮各是各的：
+
+```java
+// demo/parts/Volley.java
+@Effect(cooldown = 60, tags = Parts.RANGED)
+public class Volley extends Skill<GdynNpc> {
+    static final Param.Int ARROWS = Param.integer("arrows", 3).range(1, 12);   // 面板上调，每份各自
+    private final float spread;                                                 // 构造参数：每份不一样的常量
+    public Volley(float spread) { this.spread = spread; }
+    @Override public Node task(SkillTarget t) { ... ARROWS.get(this) ... spread ... }
+}
+
+// demo/parts/Archer.java
+public class Archer extends NpcScript {
+    final Volley narrow = new Volley(10);                          // 技能 narrow
+    final Volley wide = new Volley(60).with(Volley.ARROWS, 7);     // 技能 wide，箭数初始 7
+}
+```
+
+- 给值的三种方式：**构造参数**（写死的常量，比如扇面角度）、**`.with(参数, 值)`**（参数的初始值，玩家还能在面板上改，面板上叫 `wide.arrows`）、**重写声明方法**（`@Effect` 没写的项按方法取，比如构造时传进冷却、`cooldown()` 返回它，每份不一样）。
+- 语言键先找 `effect.<脚本>.<字段>`（比如 `effect.Archer.wide`），没写用技能类的 `effect.Volley`（再往基类找），`.desc` 等一样。参数键还是 `param.Volley.arrows`。
+- 内部类写法照旧能用，是简写：脚本里标 `@Effect` 的内部类，技能 ID 是类名，引擎替你建一份。和字段技能重名会报错。
+- 技能里也能放组件、写 `@Update` 和钩子；别的脚本用 `Parts.part(npc, Volley.class)` 找到它直接改。
+
+**组件 ID**（`Parts`）就是原来的技能标签：标签就是不带行为的组件。技能（`@Effect(tags)`）、脚本（`@Script(tags)`）、组件类（`@Part`）共用一套，上级关系一样（近战算攻击）：
+
+| 写法 | 作用 |
+|---|---|
+| `Parts.has(实体, Parts.RANGED)` | 实体有没有这个组件 ID（或它的下级），读挂着的脚本和它们的组件 |
+| `Parts.of(实体)` | 实体全部组件 ID（`PartSet`） |
+| `Parts.part(实体, Magazine.class)` | 实体身上第一个这种组件（子类也算），拿到以后直接调它的方法 |
+| `Parts.parts(实体, Magazine.class)` | 全部这种组件 |
+| `Parts.register(id, 语言键, 上级...)` | 手动登记组件 ID（`@Part` 第一次加载时自动登记） |
+| `Parts.has(物品堆, id)` / `Parts.of(物品堆)` | 物品有没有这个组件 ID（两端都能用，物品脚本里声明的） |
+| `Parts.part(物品堆, Magazine.class)` / `Parts.script(物品堆)` | 物品脚本里的组件、物品脚本对象（只在服务端） |
+
+继承还是组合：**「是一种」用继承**（步枪是一种枪，共用整套技能），**「有一个」用组件**（枪有弹匣、有瞄具，别的武器也能有）。两者可以一起用：基类里放组件，子类就都有。
+
+### 覆写组件里的方法
+
+组件里的方法想换个做法，**在用它的地方写一个子类重写那个方法**，注解不用再写（注解跟着方法签名走）。三种写法，效果一样：
+
+```java
+// 组件：空仓时调 onEmpty，默认什么都不做
+public class Magazine extends ScriptPart {
+    @Update(interval = 5) public void tick(GdynNpc npc) { if (left == 0) onEmpty(npc); }
+    protected void onEmpty(GdynNpc npc) {}
+}
+
+// 写法一：就地写匿名子类，只这一个脚本用
+public class Musketeer extends NpcScript {
+    final Magazine mag = new Magazine(60) {
+        @Override protected void onEmpty(GdynNpc npc) { Gdyn.say(npc, Component.literal("没子弹了！")); }
+    };
+}
+
+// 写法二：单独写一个子类文件，好几个脚本都用
+public class LoudMagazine extends Magazine {
+    public LoudMagazine() { super(60); }
+    @Override protected void onEmpty(GdynNpc npc) { ... }
+    @Update(interval = 20) public void echo(GdynNpc npc) { ... }   // 子类还能加新的回调
+}
+public class Grenadier extends NpcScript {
+    final Magazine mag = new LoudMagazine();   // 字段写成 Magazine 也行，按实际对象读
+}
+
+// 写法三：组件留一个函数字段，用的地方传进去（不想写子类时）
+public class Magazine2 extends ScriptPart {
+    private final java.util.function.Consumer<GdynNpc> onEmpty;
+    public Magazine2(java.util.function.Consumer<GdynNpc> onEmpty) { this.onEmpty = onEmpty; }
+}
+final Magazine2 mag = new Magazine2(npc -> Gdyn.say(npc, Component.literal("没子弹了！")));
+```
+
+- 写组件的人决定哪里能改：想让人改的做成 `protected` 方法（或函数字段），不想让人改的写 `private` / `final`。
+- 改的是**行为**用上面的写法；改的是**数值**用 `Param` 和 `.with(参数, 值)`，玩家还能在面板上调。
+- 组件里的 `@Action`、`@Replace` 被外层盖住也算覆写：脚本自己（或外层组件）写同名的 `@Action("reload")`，组件里的就不生效。
+
+### 共享和冲突
+
+- **共享一个组件**：同一个对象放进两个字段，就是同一份（只挂一次、回调只调一次，参数和名字跟第一次出现的字段）。想让两个组件共用一个弹匣，就在脚本里建一个，分别传给它们：
+
+  ```java
+  public class Gunner extends NpcScript {
+      final Magazine mag = new Magazine(60);
+      final Rifle rifle = new Rifle(mag);     // Rifle 里 final Magazine mag; 构造时赋值
+      final Pistol pistol = new Pistol(mag);  // 和 rifle 用的是同一个弹匣
+  }
+  ```
+
+  `new` 两个就是两份，各是各的。这就是组合里的「菱形」怎么处理：共享还是各一份，由放进去的是不是同一个对象决定。同一个脚本类每次建出来的对象要一致（这次共享、下次不共享会报错）。
+- **同一个点上好几个钩子**：`@Before` / `@After` / `@Around` 都执行，先按优先级，同优先级外层在前（脚本自己 → 组件按字段顺序，基类的字段在前 → 组件里的组件）。
+- **两个 `@Replace` 抢同一点**：只有一个生效。一个是另一个的外层时外层生效；两个并列的组件（或同一个类里两个方法）优先级又一样，说不清谁生效，加载时报错，给其中一个写更高的 `priority`，或者在脚本自己身上写一个盖住它们。
+- **两个组件有同名的 `@Action`**：同理，并列的报错；在脚本自己身上写同名的动作选一个。
+- **继承没有菱形**：Java 只能单继承，基类链是一条线；同一个方法签名取最派生的那处。
+
+**NPC 本身只能组合**：实体类（`GdynNpc`、原版生物、玩家）是定死的，不能继承出新的实体类型。给 NPC 加行为就是挂脚本，脚本里放组件。
+
+### 每种脚本都能继承、组合
+
+| 脚本 | 继承 | 组件 |
+|---|---|---|
+| 挂在东西上的（NPC、玩家、生物、建筑、规则、维度、区块） | 抽象基类放在别的文件里，子类继承 | `ScriptPart` 字段：技能、参数、`@Update`、钩子、`onAttach` / `onDetach` |
+| 物品、方块（`ItemScript` / `BlockScript`） | 同上，`@Override` 的回调和 `@Before` 等钩子沿继承链读 | `ScriptPart` 字段：`@Action`、组件 ID（`Parts.has(物品堆, id)`）、`Param` 静态句柄（多半用 `.onItem()`） |
+| 客户端脚本（`ClientScript`） | 同上，回调照 Java 重写，参数沿继承链读 | `ClientPart` 字段：同一套回调（`init` `tick` `renderWorld` `renderHud` `renderStage` `close`）和参数，在脚本自己的之后调 |
+
+客户端组件的参数在设置页显示成 `组件名.id`，本机按组件名分开存：
+
+```java
+public class Crosshair extends ClientPart {
+    static final Param.Dbl SIZE = Param.decimal("size", 4).range(1, 16);
+    @Override public void renderHud(GuiGraphics g, float pt) { ... SIZE.getDouble(this) ... }
+}
+
+public class GunHud extends ClientScript {
+    final Crosshair cross = new Crosshair();   // 设置页里是 cross.size
+}
+```
+
+### 手持物品的动作 `@Action`
+
+物品脚本（或它的组件）里写 `@Action("动作名")` 方法，客户端脚本把一个键绑到动作名，玩家按键时手里的物品有这个动作才发给服务端。同一个键对不同物品做不同的事：
+
+```java
+// 组件：任何物品脚本放一个就能换弹
+public class Reloadable extends ScriptPart {
+    static final Param.Int AMMO = Param.integer("ammo", 30).range(0, 30).onItem();   // 每把枪自己的余弹
+
+    @Action("reload")
+    public void reload(ServerPlayer player, ItemStack stack) {
+        AMMO.set(stack, 30);
+    }
+}
+
+public class Rifle extends ItemScript {
+    @Override public String id() { return "mypack:rifle"; }
+    final Reloadable mag = new Reloadable();
+}
+
+// 客户端脚本：键默认 G（避开 E、R），玩家可以在按键设置里改
+ClientKeys.define("mypack:reload", GLFW.GLFW_KEY_G).heldItemAction("reload");
+```
+
+- 主手有这个动作用主手，否则副手，都没有就不发。方法收 `(ServerPlayer, ItemStack)`。
+- 「右键开镜」这种按住的事用原版的使用物品（`useDuration`、`onUse`），不用动作。
+- 要别的手感（按住、松开、带数据），自己写 `onPress` 加客户端发往服务端的事件：
+
+| 写法 | 作用 |
+|---|---|
+| `ClientEvents.toServer(ScriptEvents.of("mypack:dash").num("power", 2))` | 客户端脚本发给服务端 |
+| `ScriptEvents.onClient("mypack:dash", (player, data) -> ...)` | 服务端脚本接（在 `onAttach` 或静态初始化里登记；重载时只清掉被换掉的脚本登记的） |
+
+客户端发来的东西不可信：自己查距离、冷却、权限。每个玩家每刻最多 32 包，超出的丢掉。
 
 ## 匿名挂载定义 `ScriptDef`
 
@@ -1822,7 +2114,7 @@ public class Bleed extends EffectScript<LivingEntity> {
 - 进哪个池子看 `@Script(tags)`：`debuff` 和它的下级（`control`）是减益，`buff` 是增益，其余中性。原版效果的好坏注册时就定了，已经占了位的改标签不换池子。
 - 名字是脚本语言表里的 `script.类名`。图标：物品 ID、内置贴图（`minecraft:textures/mob_effect/poison.png`）、外置贴图（`server:路径`，放在 `gdynworld/assets/` 下，进服自动下载），什么都不写画一个颜色块。颜色、图标、名字改了重载脚本就生效。
 - 命令：`/lordera effect give <实体> <脚本ID> [秒] [等级]`、`clear <实体> [脚本ID]`；`/lordera slots` 看所有空位池用了多少。原版 `/effect` 也能用，要写空位名。
-- **空位。** 原版效果只能在启动时注册，所以启动时先注册一批通用效果（增益、减益、中性各 64 个，`gdynworld:effect_debuff_3` 这样），脚本第一次用时占一个，跟着存档记住哪个脚本占了哪个位。用到四分之三时下次启动自动翻倍；用完了这次加不上，聊天栏红字提示 OP，下次启动翻倍。数量存在 `config/gdynworld-slots.json`。客户端连上空位更多的服务器会断开，同时记下服务器的数量，重启客户端就能进。
+- **空位。** 原版效果只能在启动时注册，所以启动时先注册一批通用效果（增益、减益、中性各 64 个，`gdynworld:effect_debuff_3` 这样），脚本第一次用时占一个，跟着存档记住哪个脚本占了哪个位。已用加上预留的空位（服务端设置「空位池 → 预留空位」，默认 16）超过现有数量时，下次启动按这个数注册；用完了这次加不上，聊天栏红字提示 OP。数量存在 `config/gdynworld-slots.json`，只会变多，想缩小直接改文件。客户端连上空位更多的服务器会断开，同时记下服务器的数量，重启客户端就能进。
 
 ## 九类独立内容脚本
 
@@ -1965,7 +2257,7 @@ Targeting.onTargetChanged("mymod:aggro", (mob, from, to) -> {   // 规则脚本 
 **吸血 `Lifesteal`**：吸血都调 `Lifesteal.of(攻击者, 受害者, 回多少)`（返回实际回了多少），回血走原版 `heal`。装备、Buff、Boss 机制在修改点
 `lordera:combat/lifesteal` 统一改：规则脚本 `@Around("tree:lordera:combat/lifesteal")` 拿到 `Lifesteal.Heal`，改 `multiplier`（翻倍、减疗）、
 `cancelled`（禁疗）、`overflowToAbsorption`（回满后多出来的转金心，上限 `absorptionCap`）。
-带来源标签：`Lifesteal.of(攻击者, 受害者, 量, TagSet.of(SkillTags.MELEE))`，改写方用 `h.tags.has(...)` 区分「近战吸血翻倍、法术不变」。
+带来源标签：`Lifesteal.of(攻击者, 受害者, 量, PartSet.of(Parts.MELEE))`，改写方用 `h.tags.has(...)` 区分「近战吸血翻倍、法术不变」。
 查询只读这个目标自己的桶。内置的 A 点地就是用 `Targets.groups` 找落点附近现成的战斗加入。区块战斗也按寻敌策略的 `candidate` 判断打不打；被打还手（`lordera:retaliate`）按策略的 `retaliate`。
 
 **谁算敌人（`Sides`）。** NPC、玩家、原版和模组生物统一一个入口：`Sides.key(实体)` 是它属于哪一方，`Sides.relation(a, b)` 是两方的关系。NPC 按归属，玩家按加入的阵营（没加入就是自己一方），原版和模组生物用脚本设的（`Sides.set(e, "f:red")`），被驯服的跟主人，其余无主。默认：
@@ -2312,7 +2604,112 @@ public final class EchoFrame extends ClientScript {
 - SurfacePass.capture(order, name) 在该顺序位置保存画面。SurfacePass.blend(order, name, previous, weight) 以 0 到 1 的权重混入目标，previous 为 true 时取上一帧。返回的每个通道均应在 close 中释放。
 - 自定义着色器用 SurfacePass.output(look, name) 指定输出，input(look, sampler, name) 读本帧，previous(look, sampler, name) 读上一帧。先绑定，再 open。JSON 必须声明自定义 sampler2D。可额外声明一个 float，名称为采样器名后接 Valid，如 LayerSamplerValid，读取历史时 0 表示首帧用当前场景代替，1 表示历史有效。
 - 目标名用 namespace:path。每个目标每帧仅接受按绘制顺序最先声明的写入者。没有生产者或本帧读取早于写入时跳过该读者。反馈循环请用 previous。切换世界、尺寸、HDR 格式、更新脚本或生产者时会重置历史。
-- 输出是和主画面同尺寸的颜色贴图，普通模式 RGBA8，HDR 模式 RGBA16F。深度仍来自原场景。每个普通目标一张贴图，读取历史时两张交替使用。命名目标的颜色贴图合计上限 128 MiB，超出时跳过分配。1080p 普通历史目标约 15.8 MiB。每个通道多一次全屏绘制。此示例使用固定的每帧权重，没有运动矢量重投影，转动相机也会留下残影。
+- 默认输出是和主画面同尺寸的颜色贴图，普通模式 RGBA8，HDR 模式 RGBA16F。深度仍来自原场景。每个普通目标一张贴图，读取历史时两张交替使用。命名目标的颜色贴图合计上限 128 MiB，超出时跳过分配。1080p 普通历史目标约 15.8 MiB。每个通道多一次目标范围绘制。此示例使用固定的每帧权重，没有运动矢量重投影，转动相机也会留下残影。
+
+##### 自定义离屏目标与通道计时
+
+外部脚本 examples/surface-passes/client_scripts/visuals 下的 TargetSpec 负责输出布局，PassGroup 管理一组常驻通道。二者依赖 SurfacePass。按实例持有 PassGroup，替换时先释放旧组，装配异常时撤销已打开的通道。客户端脚本的 close 中调用 group.close()。客户端重载可复用未修改的编译结果，但类加载器会更新，不要跨代保留旧实例。
+
+```java
+var layout = TargetSpec.scale(.5f, TargetSpec.Format.RGBA16F);
+var copy = layout.temporary(Shaders.screen().loop(), "sample:half");
+group.open(30, "server:surface_copy", copy);
+var mix = SurfacePass.input(Shaders.screen().loop(), "LayerSampler", "sample:half");
+group.open(31, "server:surface_blend", mix.param(0,.25));
+```
+
+- scale 接受大于 0 且不超过 1 的比例，各轴向上取整。pixels(w,h,format) 指定 1～16384 的固定像素尺寸，实际受设备和总预算限制。SCENE 跟随主画面，另有 R8、RG8、RGBA8、R16F、RG16F、RGBA16F、R32F、RG32F。bytes(w,h,hdr,history) 估算单个目标的颜色存储字节数。
+- layout.output 保留到目标不再声明。layout.temporary 允许最后一次本帧读取完成后复用同尺寸同格式纹理。previous 读取自动保护历史双缓冲。空闲池最多 8 张，计入 128 MiB 总预算，压力下优先淘汰，闲置超过 30 个路由帧后释放。停止整个路由、切世界、改变窗口尺寸或切换 HDR 会清空池。
+- GLSL 和 JSON 声明 vec2 TargetSize，使用 gl_FragCoord.xy / TargetSize 得到归一化坐标。用 textureSize(输入采样器,0) 获取源尺寸。深度、原始场景和历史首帧回退可能与目标尺寸不同。具体采样与重建交给着色器。
+- 在客户端线程调用 com.gaodynasty.gdynworld.api.render.RenderMetrics.current()。pressure() 为 0～3，targetFps() 为自动预算目标，停用时为 0。targetBytes() 含空闲纹理，idleBytes() 为其中空闲部分。读取只返回统计信息。
+- 开启性能面板且设备支持时间戳时，gpuTiming() 为真。passes() 每约半秒更新，按目标名或主画面着色器 ID 汇总平均毫秒、峰值毫秒和采样次数。每帧最多计前 12 个已绑定的脚本世界后处理通道，异步查询未就绪时可能缺样。统计范围从绑定后到提交结束，包含离屏准备，不含之前的场景快照和脚本 CPU 时间。面板显示其中平均耗时最高的三项。
+- 参见 examples/adaptive-glow。默认不安装，主手拿荧石方块按潜行切换。
+
+##### 分阶段后处理与场景输入
+
+公共脚本 SceneInputs、PassGroup、TargetSpec、SurfacePass 位于 examples/surface-passes/client_scripts/visuals。调用端在 init 或效果触发时注册，close 时调用 group.close()。脚本方法 renderStage 仍适合即时绘制几何体。持续运行的屏幕通道只需注册一次。
+
+```java
+// 字段为 private final PassGroup group = new PassGroup();
+group.replace(g -> {
+    SceneInputs.depth(g, SceneInputs.Stage.SOLID, 90, "sample:opaque");
+    var layer = SceneInputs.at(SceneInputs.Stage.BLOCK_ENTITIES);
+    SurfacePass.input(layer, "OpaqueDepth", "sample:opaque");
+    g.open(-10, "server:study_rim", layer.param(0,.8));
+});
+```
+
+这段示例还需要 surface-passes/shaders 下的 scene_depth.json、scene_depth.fsh、scene_surface.glsl 和 scene-inputs/shaders 下的 study_rim.json、study_rim.fsh。脚本库不自动安装。SceneInputs.depth 保存设备深度到全尺寸 R32F，读取时建议 texelFetch。scene_surface.glsl 提供考虑目标缩放的像素定位、相机相对坐标重建和屏幕空间法线估算，背景深度 1 应先跳过。
+
+| 编号 | SceneInputs.Stage | 执行点 |
+|---|---|---|
+| 1 | SKY | 天空完成 |
+| 2 | SOLID | 实心与镂空地形完成 |
+| 3 | ENTITIES | 实体阶段事件末尾 |
+| 4 | BLOCK_ENTITIES | 方块实体阶段事件末尾 |
+| 5 | TRANSLUCENT | 半透明地形阶段事件末尾 |
+| 6 | PARTICLES | 粒子阶段事件末尾，GLB 材质和模型泛光已收尾 |
+| 7 | WEATHER | 天气阶段事件末尾 |
+| 8 | BEFORE_TONE | 世界绘制返回前，处于 HDR 映射之前，关闭 HDR 时也会运行 |
+| 9 | FINAL | 世界 HDR 映射后，内置表面合成后，与景深和调色按顺序混排，手持物与 HUD 之前 |
+
+先按阶段执行，再按 PostOrder 升序，同序保持注册顺序。不声明阶段默认 FINAL。有早期通道时在天空阶段建立本帧计划，之后新增的通道等下一帧，已停止的通道从待执行列表移除。只在安全的主画面执行，缺失阶段不会补画。本帧的命名目标可跨阶段读取，每帧只交换一次历史缓冲。SCENE 格式由写入阶段决定，开启 HDR 时映射前为 RGBA16F，FINAL 为 RGBA8。临时目标在跨阶段最后一个读者完成后才可复用。
+
+###### 脚本和着色器可读数据
+
+Java 在客户端世界渲染回调内调用 com.gaodynasty.gdynworld.api.render.SceneFrame.current()，回调外可能返回 null。按需生成每帧共享快照，矩阵访问器返回副本。camera、sun、partialTick、day、rain、thunder、width、height、worldHdr 可直接读取。project(world) 返回左下角为原点的归一化 UV 和 0～1 设备深度，背后点返回 null，视锥外可越界。unproject(u,v,depth) 使用调用方提供的深度，非法输入可能返回 null。均不从 GPU 回读画面。
+
+GLSL 和 JSON 只声明实际使用的数据。vec2 SceneSize 是主画面尺寸，TargetSize 是当前输出尺寸。mat4 SceneViewMat 和 SceneViewProjMat 用相机相对世界坐标，配合 SceneProjMat、InvProjMat 和 InvViewMat。vec4 FrameInfo 依次给出阶段编号、partialTick、预算压力和当前是否处于 HDR。vec4 EnvironmentInfo 给出原版 getTimeOfDay、雨强、雷强和本帧世界是否启用 HDR。SceneSampler 和 DepthSampler 根据着色器描述按需采样。跨阶段重新判定快照，单阶段内沿用未变化的附件。
+
+| 请求 | 最早阶段 | 着色器输入与限制 |
+|---|---|---|
+| SceneInputs.Input.MATERIAL | PARTICLES | MaterialSampler、MaterialDepth、int UseMaterial。覆盖可用 GLB 材质，UseMaterial 为 0 时不要采样。 |
+| SceneInputs.Input.SUN_SHADOW | PARTICLES | sampler2D ShadowMap、mat4 ShadowMatrix、vec3 ShadowDirection。复用本帧太阳投影，遵循客户端太阳阴影开关和日照条件。 |
+| SceneInputs.Input.SECONDARY | FINAL | sampler2D ViewSampler、ViewDepth、mat4 ViewMatrix 和 vec3 ViewOffset。需另行注册 world_view。将相机相对位置减去副视点偏移后使用 ViewMatrix。 |
+| SceneInputs.Input.EXPOSURE | FINAL | sampler2D ExposureSampler 的像素 (0,0) 红通道是当前 HDR 曝光倍率。无 HDR 时跳过。 |
+
+用 SceneInputs.at(stage, input...) 请求以上数据。缺少阴影、曝光或副视图时跳过依赖通道。额外的独立方向用 SceneInputs.directional(stage, toward, extent) 注册，最早 PARTICLES，输入仍为 ShadowMap、ShadowMatrix、ShadowDirection。toward 指向光源，允许朝下和反向。正交图以主相机为中心，extent 为半边长 1～48 格，沿光轴正负各两倍半边长。ShadowMatrix 乘相机相对位置，结果从 [-1,1] 转换为 [0,1] 后与深度比较。偏移、过滤、颜色和衰减均由外部 GLSL 决定。
+
+每帧第一份有效的独立投影请求占用唯一额外视图，同方向同范围复用，冲突请求跳过。普通档 1024，快速画质或压力 1 使用 512，压力 2 使用 256，压力 3 跳过。沿用地形缓存、模型预算和渲染器兼容限制，未使用两秒后回收。默认不申请，不改变内置太阳和地面反射开关。完整示例见 examples/scene-inputs。
+
+##### 时域历史、运动和 Hi-Z
+
+以下公共组件均在 examples/surface-passes。基本安装和四种模式见 examples/temporal。没有注册时域通道或投影偏移时，核心不会为它创建历史纹理或改变原版投影。
+
+```java
+// 每份效果用独立的字段和命名空间。卸载或更换时调用 temporal.close()。
+private final TemporalPass temporal = new TemporalPass();
+
+// 在触发点调用一次，后三项是起始顺序、60 Hz 参考历史权重和是否开启子像素偏移。
+temporal.open("sample:resolve", SceneInputs.Stage.FINAL, 300, .88f, false);
+```
+
+TemporalPass 依赖 SceneInputs、SurfacePass、PassGroup、TargetSpec 和 scene_depth、temporal_resolve、temporal_present、temporal_common.glsl。使用三个连续顺序，先存深度，再合成到独立颜色目标，最后写回场景。首帧、镜头历史无效、纹理历史无效、遮挡变化、越界和快速运动时降低历史权重或回退当前帧。算法与权重在外部 GLSL。若在较早阶段开启世界投影偏移，要考虑之后绘制的内容也会使用偏移投影。
+
+###### 相机历史契约
+
+在世界渲染回调每帧调用 SceneFrame.previous() 以订阅上一帧。首次、漏帧和切镜头时返回 null。SceneFrame.current() 是当前快照。只有完整结束的帧可作为下次历史。脚本的普通 tick 不适合采集渲染帧。分辨率、维度、HDR、视角、相机实体改变，帧间隔超过 500 ms，单帧位移超过 16 格，朝向变化达到约 60 度，或投影比例明显突变时，核心使相机历史失效。渲染线程可在切镜头时调用 SceneFrame.cut() 主动作废全局相机历史。单个效果只需关闭并重新注册自己的生产者。命名目标的历史有效性与相机有效性分开，采样前同时检查。
+
+脚本用 SceneInputs.at(stage, SceneInputs.Input.TEMPORAL) 或给世界着色器的 Look 设置 uniform("TemporalInput",1)。GLSL 与 JSON 声明实际使用的 uniform。核心只在请求时绑定，上一帧不可用时矩阵为单位矩阵。
+
+| 变量 | 内容 |
+|---|---|
+| vec4 TemporalInfo | x 为相机历史有效位，y 为帧间秒数，z 为连续帧号对 4096 取余，w 为连续帧龄 |
+| vec4 FrameJitter | xy 为本帧世界投影偏移，zw 为上帧偏移，单位是物理像素，正 Y 向上 |
+| mat4 ClipToPrevious | 当前裁剪坐标到上帧裁剪坐标，含相机平移和两帧实际投影，使用后除以 w |
+| vec3 PrevCameraDelta | 当前相机减上一帧相机，先用双精度相减，再转 float |
+| mat4 PrevProjMat、PrevViewMat、PrevViewProjMat | 上一帧投影、视图和组合矩阵，世界坐标须相对上一帧相机 |
+| mat4 PrevInvProjMat、PrevInvViewMat | 以上投影、视图的逆矩阵 |
+
+RenderHooks.PROJECTION_OFFSET 接受 PixelShift(x,y,requireOutput)，两轴各限正负 1 像素。第三项可为 null，或指定上一帧成功写入且尺寸和世界仍匹配的命名目标。只影响主世界，在手持物和 HUD 之前恢复。裁剪视锥仍使用原始投影。关闭时释放返回的 Binding。RenderMetrics.pressureLevel() 可无分配读取压力。WorldPost 的 MaxPressure 标记限制通道参与的最高档位。CaptureColor 让同阶段深度生产者提前一起复制颜色，供后续消费者复用。
+
+###### 运动与分层深度
+
+- temporal_common.glsl 提供 previousSurface(uv,depth,out previous)。归一化坐标以左下角为原点。已有投影偏移体现在实际矩阵中，不要重复叠加。
+- TemporalPass.motion(group,stage,order,name,scale) 需要 temporal_motion 与 temporal_common.glsl，输出可共享 RG16F 当前 UV 减上一帧 UV，(2,2) 表示无效。仅按静态表面推算。合成本身直接计算，无需额外速度目标。
+- 每个移动物体或骨骼挂点各持有一个 MotionTrack。在渲染回调调用 sample(worldPoint,maxDistance)，返回 Sample 或 null。deltaUvDepth 是两帧位置分别投影后的差值。切换跟踪对象或卸载时 reset()。WorldDraw.shaderMesh 可传 track.bind(look)，GLSL 导入 temporal_object.glsl，声明对应 JSON 的 PreviousOrigin、PrevViewProjMat 和 TemporalInfo。previousObject(oldLocal,out uvDepth) 接受以旧原点为基准、已按旧姿态变换到世界轴的顶点。脚本需自己提供旧姿态与局部形变。
+- DepthPyramid(prefix,levels) 逐级以 2×2 归约最小与最大设备深度，使用 RG32F，奇数边界向上取整。需要 hiz_first、hiz_reduce、hiz_common.glsl。build(group,stage,order) 注册 1～12 级，首级为半宽半高。消费者用 input(look,sampler,index) 指定层级，索引从 1 开始，原始像素坐标除以 2 的 index 次方后向下取整。先注册所有通道，未继续使用的层级在末次读取后可复用。通过 group.close() 撤销。
+
 
 
 #### 定向体积光与吸光
@@ -2451,6 +2848,8 @@ long focus = ClientShaders.screen("gdynworld:depth_focus",
 
 #### 实例化粒子、时间轴和节点摆动
 
+从 0.3.1 起，可以在仓库的 `examples/scene-sequence/client_scripts/` 找到可选外部组件 `visuals.EffectTrack`。把它复制到实例的 `gdynworld/client_scripts/visuals/`，然后在客户端脚本里声明 `final EffectTrack scene = new EffectTrack();`。用 `scene.play(5, clip -> clip.shader(0, () -> ClientShaders.screen("gdynworld:color_grade", Shaders.screen().param(0, .1).seconds(5))))` 播放五秒。再次播放、调用 `scene.close()` 或脚本卸载时自动回收句柄。多条独立轨道用多个字段。
+
 在客户端脚本为每段表演创建一份 EffectTimeline。把 elapsedSeconds 从 0 开始按游戏时间递增传给 advance，返回 false 后可丢弃。at 只执行一次，during 收到 0 到 1 的进度，漏帧跨过终点仍补发 1。stop 取消后续回调，已创建的循环效果用 ClientShaders.stop 单独回收。
 
 ```java
@@ -2467,6 +2866,34 @@ swarm 沿用 Shaders.at / on，半径为包围盒半宽。参数依次为粒子�
 GLB 节点的 extras.lorderaSwing 为带符号的最大摆角（度，限制 ±45）。Blender 可添加同名数值自定义属性并导出 Custom Properties。按实体竖直速度驱动局部 X 轴弹簧，适合吊坠与翼梢。每模型最多 64 个 TRS 节点，不处理 matrix 节点、布料或碰撞。未标记的模型不运行弹簧。
 
 将 swarm 参数 2 设为负值即启用下落模式，绝对值是每秒循环数，参数 3 为反弹系数（0 到 0.95）。在半径最多 3 格的圆盘随机分布，从中心高度竖直下落，按平方时间加速，一周期自由落距等于半径（最多 3 格），最多反弹 3 次。只检测附近完整碰撞方块的顶面，移动发射器会带动整个粒子群。无实体碰撞或横向运动。
+
+#### 跨帧 GPU 状态流（0.3.1）
+
+需要粒子保留速度、年龄或其他独立状态时，使用 `com.gaodynasty.gdynworld.api.render.GpuStream`。简单周期运动继续用 swarm，连续轨迹用 FxTrail。仓库的 `examples/persistent-particles/` 提供完整涡流脚本和 GLSL 接口说明，依赖外部组件 `visuals.EffectTrack`。
+
+- 在客户端建立 `GpuStream.create(数量, 更新代码, 顶点代码, 片元代码)`。三个 GLSL 150 文本块分别实现 `void update(inout vec4 a, inout vec4 b)`、`void point(vec4 a, vec4 b)` 和 `vec4 shade(vec4 tint, vec2 uv)`。每条记录初始为零，a 和 b 的语义由脚本决定。
+- 三维粒子用 `GpuStream.mesh(数量, Mesh模板, 是否不透明, 更新代码, 顶点代码, 片元代码)`，沿用同一套粒子模拟。顶点入口改为 `void vertex(vec4 a, vec4 b, vec3 position, vec2 uv, vec4 color)`，输出 `gl_Position` 和 `Tint`。用 `gl_InstanceID` 取粒子编号，`gl_VertexID` 只表示模板内的顶点编号。color 为归一化 RGBA，shade 收到插值后的模板 UV。创建时复制模板，之后修改原 Mesh 不会改变已创建的流。
+- 单模板需 3 到 65535 个顶点且能组成完整三角形，顶点数乘记录数最多 2097152。不透明模式写入深度并关闭混合，镂空部分用 discard。透明模式测试深度但不写入，按记录顺序混合，未做逐粒子距离排序。多种形状可分别创建流。当前入口接受静态 Mesh，不直接解码 GLB 骨骼动画。
+- 世界绘制时调用 `stream.draw(draw, 世界原点, 已过游戏秒数, control)`，control 为 JOML Vector4f。用 `clip.onStop(stream::close)` 或脚本 close 释放。单组最多 16384 条记录，同时最多 8 组。按每秒 60 步更新，每次最多补 4 步，长卡顿会跳过积压时间。
+- 仅客户端视觉用途。每个粒子只写自身记录。自定义渲染关闭或主画面不兼容时跳过。热重载脚本会回收旧状态。
+
+需要跨记录通信时，在更新 GLSL 中导入 `#moj_import <gdynworld:stream_history.glsl>`。当前记录可写 `StreamSignal`，下一个模拟步用 `previousSignal(i)`、`previousA(i)`、`previousB(i)` 读取。信号每步清零。`streamCount()` 返回记录总数，越界读取为零。双缓冲每条记录从 64 增至 96 字节。外部脚本 `visuals.FxEvents` 以此实现出生、碰撞和消亡事件，每个主粒子预留两个可回收的子槽。
+
+绘制时可用 `stream.texture("server:textures/fx/render_lab_sprites")` 引用资源目录内的 PNG，传 `null` 解绑。点顶点函数可读 `vec2 ViewSize`（视口像素），片元函数可读 `sampler2D StreamTexture` 和 `bool HasTexture`。外置贴图未就绪时先检查 HasTexture 再采样。示例 `visuals.FxMaterial` 实现沿屏幕速度拉伸、序列帧插值和无贴图光点回退。
+
+粒子光照按需启用。在点顶点代码中单独写一行 `#moj_import <gdynworld:stream_light.glsl>`，调用 `streamLight(localPosition)` 可读方块光和天空光两个原始等级（0 到 15）。位置相对流原点，超出 8×6×8 网格或区块未加载时返回零。网格按方块缓存，最长复用四个游戏刻。`SkyDarken` 是当前世界的天空光衰减值。光色、环境底亮度和自发光强度由脚本决定。
+
+片元代码按需导入 `#moj_import <gdynworld:stream_scene.glsl>`，`HasScene` 为真时可用 `streamScene(vec2(dx,dy))` 读取绘制本批粒子之前的场景 RGB，偏移单位为帧缓冲像素，正 Y 向上。也可直接采样 `StreamScene`。同批粒子共享快照，分开绘制多个流可能触发多次全屏复制。需要避开前景时另导入 `stream_depth.glsl` 并检查 `HasDepth`。已有辅助库导入的片段不要重复导入。未导入光照或场景片段的流不会为此读取光照或复制场景颜色。
+
+点粒子和网格粒子都可以在第一次绘制前调用 `stream.samples(16)` 保留 2 到 64 步的 GPU 历史。显示顶点代码直接读取当前粒子的 `sampleA(age)`、`sampleB(age)`，age 为整数，0 是当前步，1 是上一步，越界返回零。`SampleCount` 是当前可用步数。采样频率为每秒 60 个模拟步，重复时间不会追加。一次跳过超过 4 步时丢弃旧历史，只保留最后 4 步补算结果。它与更新阶段的 `previousA(index)` 不同，后者按记录编号查询上一模拟步。
+
+历史在 GPU 内复制，不回读 CPU。额外显存为记录数 × 步数 × 32 字节，启用跨记录信号时每项 48 字节。每条流最多额外 16 MiB，并受设备纹理缓冲大小限制。未启用时无历史复制。对粒子拖尾可参考 `visuals.FxRibbon`，脚本自行决定断点、宽度、颜色和衰减。追踪实体骨骼等 CPU 已知的世界坐标仍可使用 `FxTrail`。
+
+传入可变长度数据时调用 `stream.inputs(data, count)`，复制 float 数组前 count × 4 项。更新 GLSL 用 `StreamSize` 和 `StreamData[i]` 读取，count 为 0 到 48，传 0 清空。输入在下一个模拟步生效，持续到下一次提交。外部 `visuals.FxFields` 用它组合引力、排斥、旋涡、球壳和实体扰动，示例安装时需一起复制 FxEvents.java、FxFields.java、FxMaterial.java、FxRibbon.java、EffectTrack.java 和 PersistentParticles.java。
+
+在更新 GLSL 中单独写一行 `#moj_import <gdynworld:stream_environment.glsl>` 可选取本地环境数据。`worldCell(p)` 返回 known、solid、opaque、medium、height，p 是相对 stream.draw 原点的坐标。`mediumAt(p)` 区分液面上下，分类为 MEDIUM_NONE、MEDIUM_WATER、MEDIUM_LAVA、MEDIUM_OTHER。仅完整碰撞方块标为 solid。与点光共用 8×6×8 缓存，每 4 刻按需刷新，范围外和未加载格为未知。反弹、阻力、浮力等策略由脚本实现，详见 `examples/persistent-particles/README.md`。
+
+在更新或片元 GLSL 中按需加入 `#moj_import <gdynworld:stream_depth.glsl>`。更新阶段用 `streamSurface(position, reach, hit, normal)` 查询可见深度表面，输入和返回的位置都相对流原点，搜索半径以格为单位。只在返回 true 时读取 hit 与朝向相机的 normal。片元阶段用 `smoothstep(0.0, .09, streamGap())` 调节交界处透明度。天空和无深度时不淡出。只检测屏幕内已写深度的表面，具体反弹与淡出策略见外部 PersistentParticles.java。
 
 #### 屏幕空间光照、贴花与软粒子
 
@@ -2875,6 +3302,17 @@ fragColor = vec4(texture(SceneSampler, screen + offset).rgb, 1.0);
 
 游戏里重载时只重编改过的脚本。内置脚本默认不重编，除非外置脚本要改它里面一个**还没生成过**的点（比如第一次对某个方法写 `@Before`）：这时只重编那个目标。已经生成过的点直接复用（函数池按编号重新绑定），改写方加、删、改方法体都不用重编目标。
 
+**只换受影响的脚本**：编译在后台，编完换代码时服务器才停一下，而且只换受影响的：
+
+- 受影响的 = 这次编译结果变了的、删掉的，再加上**用到它们的**（按字节码里引用的类一层层往外：继承、组件字段、调用静态方法、注解都算）。基类或组件改了，用它的脚本都跟着换。
+- 受影响的脚本拿到新类：宿主上它的那份挂载先 `onDetach`，再按新类建对象、`onAttach`；参数、冷却、状态在挂载实例里，不丢。
+- 没受影响的脚本**还是原来的类和对象**：不调 `onDetach` / `onAttach`，静态字段、普通字段都还在，进行中的任务不断。
+- 规则、维度脚本换了，所有 NPC 和建筑重新绑一次回调链（很快，不重建对象）。
+- 换存档（服务器重启）时全部从头建。开服时也不在主线程等编译：服务器先照常跑，后台编完、预加载完类才在主线程挂上，所以脚本会晚几秒生效（这几秒里 NPC 没有脚本，默认规则如自动调度、主动寻敌也晚几秒开始）。
+- 日志里每次重载有一行 `Script reload on the server thread: … update hosts (N scripts replaced, 动了的宿主/宿主总数)`，看卡在哪。
+
+**客户端脚本也只换受影响的**（同一套判断）：没受影响的客户端脚本还是原来的对象，不 `close`、不重新 `init`，它登记的按键、按钮、面板、监听、着色器、渲染钩子、氛围都留着；被换掉和删掉的先 `close`，再撤掉它们登记的（按登记时调用栈上的脚本类认，lambda 算它所在的类），然后 `init` 新的。日志一行 `Client scripts: kept N, replaced N, removed N`。第一次加载、开关某个客户端脚本、上次 init 出错、换服务器时照旧整套重来。脚本在别人的回调里（比如按键回调里）登记的东西也认得出是谁登记的。
+
 ## 其他
 
 - **距离 `Distance`**：`manhattan`、`chunkManhattan` 用来粗筛；`within`、`band`、`nearest` 用欧氏距离平方，不开方。默认索敌也走这里。
@@ -2988,6 +3426,26 @@ void sendOut(BuildingInstance b) {
 - **谁能改**：能指挥这个 NPC 的人；建筑是它这一方的人（或者 OP）。
 - **性能**：只有被玩家选中、正看着的单位才会算参数状态（和技能按钮一起，每几 tick 一次，内容没变就不发）。
   `when` 方法也只在那时调用，所以别在里面做重活。拖动滑动条时客户端先显示，最多每 100ms 发一次。
+
+### 参数存在别的地方
+
+默认存在挂载实例上（每个 NPC、每座建筑一份）。声明照旧，链上加一个存放位置，换一套读写：
+
+| 写法 | 存在哪 | 读写 | 在哪改 |
+|---|---|---|---|
+| 默认 | 挂载实例 | `X.get(this)` / `X.set(this, v)` | 单位面板 |
+| `.perPlayer()` | 玩家存档（死亡重生跟着走） | `X.get(player)` / `X.set(player, v)` | 单位面板：看的人看到、改的都是**自己的**值 |
+| `.onItem()` | 物品堆的自定义数据，跟着物品走 | `X.get(stack)` / `X.set(stack, v)` | 脚本自己改 |
+| `.global()` | 世界存档，全服一份 | `X.get()` / `X.set(v)` | 服务端设置页「外置脚本」（OP） |
+
+```java
+static final Param.Bool AUTO_RELOAD = Param.bool("auto_reload", true).perPlayer();   // NPC 脚本里给玩家声明的偏好
+static final Param.Int AMMO = Param.integer("ammo", 30).range(0, 30).onItem();
+static final Param.Dbl DAMAGE = Param.decimal("damage_scale", 1).range(0.1, 5).step(0.1).global();
+```
+
+- 范围、步长照样生效；存档键是 `声明它的类名.参数 ID`，改类名或 ID 就回到默认值。
+- 用错读法（比如默认存法的参数调 `get(player)`）直接报错；别用 `get(this)` 读挂载以外的参数，它读到的是默认值。
 
 ## 需求 / 供给（调度）
 
@@ -3147,7 +3605,7 @@ public class Builder extends NpcScript {
 放技能时的扩散菱形、点地标记、瞄准准星都是效果库里的「效果」。脚本可以直接播内置的，也可以自己做：
 
 ```java
-// 定义一个（比如在 onAttach 里；定义一次就会同步给所有玩家，重载脚本时清空，会再定义）
+// 定义一个（比如在 onAttach 里；定义一次就会同步给所有玩家；重载时只清掉被换掉的脚本定义的，它会再定义）
 Fx.define("Mine:shockwave", Fx.create()
         .ring().size(0.5F, 5).alpha(1, 0).time(0, 500)                  // 第一层：一圈快速扩大的环
         .diamond().size(1, 3).alpha(0.8F, 0).time(150, 600).spin(90));   // 第二层：晚一点出来、边转边变大的菱形

@@ -25,7 +25,7 @@ import java.util.Map;
 /**
  * 脚本按键空位：原版只认启动时登记的按键，所以先登记一批 {@code key.gdynworld.script_N}，客户端脚本按 ID 占一个
  * （{@code ClientKeys.define}）。占过的位记在本机 {@code config/gdynworld-keys.json}，玩家在「选项 → 按键」里改过的键原版照常存。
- * 用到四分之三下次启动翻倍；用完这次占不到。
+ * 已用加上要留的空位（同一个文件的 {@code spare}，默认 4）超过现在的数量时，下次启动按这个数登记；用完这次占不到。
  */
 public final class ScriptKeys {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -35,6 +35,8 @@ public final class ScriptKeys {
     /** 脚本按键 ID → 空位号（跟着本机存）。 */
     private static final Map<String, Integer> ASSIGNED = new HashMap<>();
     private static int size = 16;
+    /** 已用之外留几个空的。 */
+    private static int spare = 4;
 
     private ScriptKeys() {}
 
@@ -62,12 +64,13 @@ public final class ScriptKeys {
                 }
             }
             if (i == null) {
-                LOGGER.warn("Out of script key slots ({}), {} not bound; next start has {}", size, id, size * 2);
-                save(size * 2);
+                int next = ASSIGNED.size() + 1 + spare;
+                LOGGER.warn("Out of script key slots ({}), {} not bound; next start has {}", size, id, next);
+                save(next);
                 return null;
             }
             ASSIGNED.put(id, i);
-            save(ASSIGNED.size() * 4 >= size * 3 ? size * 2 : size);
+            save(ASSIGNED.size() + spare);
         }
         KeyMapping k = SLOTS.get(i);
         InputConstants.Key def = defaultKey < 0 ? InputConstants.UNKNOWN : InputConstants.Type.KEYSYM.getOrCreate(defaultKey);
@@ -98,6 +101,7 @@ public final class ScriptKeys {
             if (Files.exists(file())) {
                 JsonObject o = GSON.fromJson(Files.readString(file()), JsonObject.class);
                 size = Math.max(1, o.has("size") ? o.get("size").getAsInt() : size);
+                spare = Math.max(0, o.has("spare") ? o.get("spare").getAsInt() : spare);
                 if (o.has("ids")) {
                     o.getAsJsonObject("ids").entrySet().forEach(e -> {
                         int i = e.getValue().getAsInt();
@@ -115,6 +119,7 @@ public final class ScriptKeys {
     private static void save(int nextSize) {
         JsonObject o = new JsonObject();
         o.addProperty("size", Math.max(size, nextSize));
+        o.addProperty("spare", spare);
         JsonObject ids = new JsonObject();
         ASSIGNED.forEach(ids::addProperty);
         o.add("ids", ids);

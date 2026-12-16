@@ -57,7 +57,8 @@ final class ScriptHost {
 
     final Object owner;
     final ServerLevel level;
-    final int generation;
+    /** 建成时（或上次就地更新到）的脚本代数。 */
+    int generation;
     boolean alive = true;
     final List<Attached> attached = new ArrayList<>();
     final List<SkillEntry> skills = new ArrayList<>();
@@ -84,7 +85,7 @@ final class ScriptHost {
                     int slot = Patches.slot(d.key());
                     max = Math.max(max, slot);
                     (d.op() == Hooks.Op.REMOVE ? removes : sites).computeIfAbsent(slot, k -> new java.util.ArrayList<>())
-                            .add(new Hooks.Link(d, a.script(), Hooks.kindRank(a.type().kind), Hooks.originRank(a.type().origin), order));
+                            .add(new Hooks.Link(d, ScriptInherit.target(a.script(), d.path()), Hooks.kindRank(a.type().kind), Hooks.originRank(a.type().origin), order));
                 }
             }
         }

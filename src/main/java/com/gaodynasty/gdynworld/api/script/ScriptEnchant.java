@@ -23,7 +23,7 @@ import java.util.List;
  * <pre>{@code
  * static final ScriptEnchant VAMPIRIC = ScriptEnchant.define("mypack:vampiric")
  *         .items("#minecraft:enchantable/weapon").inTable()
- *         .onDeal((level, attacker, hit) -> hit.tag(SkillTags.LIFESTEAL));      // 带它的武器打人都吸血
+ *         .onDeal((level, attacker, hit) -> hit.tag(Parts.LIFESTEAL));      // 带它的武器打人都吸血
  * }</pre>
  * 名字在脚本语言表 {@code enchantment.命名空间.名字}。最高 {@value DataSlots#ENCHANT_MAX_LEVEL} 级（空位在数据包里定死的；
  * 回调拿到的等级可以自己再封顶）。

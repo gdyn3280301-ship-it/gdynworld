@@ -1,9 +1,10 @@
 #version 150
 uniform sampler2D SceneSampler;
+uniform vec2 TargetSize;
 in float strength;
 out vec4 fragColor;
 
 void main() {
-    fragColor=texelFetch(SceneSampler,ivec2(gl_FragCoord.xy),0);
+    fragColor=texture(SceneSampler,gl_FragCoord.xy / TargetSize);
     fragColor.a*=strength;
 }

@@ -15,7 +15,7 @@ import java.util.List;
  * 脚本伤害类型：占一个伤害类型空位，给一种伤害原版身份（死亡信息、原版伤害标签），同时自带语义标签（{@link Damage}）。
  * <pre>{@code
  * static final ScriptDamage DRAIN = ScriptDamage.define("mypack:drain")
- *         .tags(SkillTags.MAGIC, SkillTags.LIFESTEAL)          // 我们的语义：用这种伤害打的一律带上
+ *         .tags(Parts.MAGIC, Parts.LIFESTEAL)          // 我们的语义：用这种伤害打的一律带上
  *         .vanilla("minecraft:bypasses_armor");                 // 原版伤害标签：无视护甲
  * target.hurt(DRAIN.source(level, caster), 6);
  * }</pre>
@@ -24,7 +24,7 @@ import java.util.List;
  */
 public final class ScriptDamage {
     final String id;
-    TagSet tags = TagSet.EMPTY;
+    PartSet tags = PartSet.EMPTY;
     final List<String> vanilla = new ArrayList<>();
 
     private ScriptDamage(String id) {
@@ -72,7 +72,7 @@ public final class ScriptDamage {
     }
 
     /** 引擎用。 */
-    public TagSet semantic() {
+    public PartSet semantic() {
         return tags;
     }
 

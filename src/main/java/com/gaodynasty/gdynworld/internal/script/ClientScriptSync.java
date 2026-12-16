@@ -32,6 +32,8 @@ public final class ClientScriptSync {
     @org.jetbrains.annotations.Nullable
     private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
     private static long lastStamp;
+    /** {@link #current} 是按哪个目录时间戳读的。 */
+    private static long releaseStamp;
     private static int sequence;
     private static final int RETRIES = 2, TIMEOUT_TICKS = 20 * 45;
     record Release(Map<String, String> files, ClientManifest manifest) {}
@@ -86,9 +88,17 @@ public final class ClientScriptSync {
         }
     }
 
+    /** 进服、重发用：目录变了由 {@link #onServerTick} 的文件监听发现并重新发布，这里不读目录。 */
     private static Release readRelease() {
+        return current != null ? current : readRelease(ScriptFiles.stamp(ClientScriptLoader.root()));
+    }
+
+    /** 按修改时间戳判断：没变就复用上次的清单，不读文件、不算哈希。 */
+    private static Release readRelease(long stamp) {
+        if (current != null && stamp == releaseStamp) return current;
         var files = Map.copyOf(snapshot());
         if (current == null || !current.files.equals(files)) current = new Release(files, ClientManifest.of(files));
+        releaseStamp = stamp;
         return current;
     }
 
@@ -131,8 +141,8 @@ public final class ClientScriptSync {
     }
 
     public static void broadcast(MinecraftServer server) {
-        Release release = readRelease();
         lastStamp = ScriptFiles.stamp(ClientScriptLoader.root());
+        Release release = readRelease(lastStamp);
         for (var player : server.getPlayerList().getPlayers()) send(player, release, 0);
     }
 
@@ -192,6 +202,7 @@ public final class ClientScriptSync {
                 player.getScoreboardName(), shortId(target), shortId(active), count, errors)
                 .withStyle(errors > 0 ? net.minecraft.ChatFormatting.RED : net.minecraft.ChatFormatting.GRAY);
         reports.put(player.getUUID(), message);
+        if (errors == 0) return;   // 成功只记进 /lordera scripts delivery，失败和超时才提醒
         for (var op : player.server.getPlayerList().getPlayers()) {
             if (op == player || op.hasPermissions(2)) op.sendSystemMessage(message);
         }

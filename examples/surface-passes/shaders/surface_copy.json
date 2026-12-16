@@ -3,5 +3,5 @@
   "fragment": "server:surface_copy",
   "attributes": ["Position","UV0","Color"],
   "samplers": [{"name":"SceneSampler"}],
-  "uniforms": []
+  "uniforms": [{"name":"TargetSize","type":"float","count":2,"values":[1,1]}]
 }

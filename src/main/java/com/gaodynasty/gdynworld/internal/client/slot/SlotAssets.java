@@ -6,6 +6,9 @@ import com.gaodynasty.gdynworld.internal.slot.content.ContentSlots;
 import com.gaodynasty.gdynworld.internal.slot.content.ContentSpec;
 import com.gaodynasty.gdynworld.internal.slot.content.SlotBlock;
 import com.gaodynasty.gdynworld.internal.slot.content.SlotItem;
+import com.gaodynasty.gdynworld.internal.slot.content.SpecialItems;
+import com.gaodynasty.gdynworld.internal.slot.content.ArmorSlots;
+import com.gaodynasty.gdynworld.internal.slot.AdditionalSlots;
 import com.gaodynasty.gdynworld.internal.slot.fluid.FluidSlots;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -48,6 +51,9 @@ import java.util.Map;
  *       （新贴图连同各级 mipmap 直接写进方块图集里那一格，不重载、不卡）；其余（新绑定、换模型、换尺寸……）重载一次资源。</li>
  * </ol>
  * 物品平面贴图的厚度边是原版烘焙时按透明轮廓生成的，所以轮廓变了也得重载。3D 几何体物品和着色器特效不进图集，贴图直接换（不重载）。
+ * <p>包里的东西按<b>内容 ID 和外置文件路径</b>命名，不按空位：空位的模型和方块状态是固定占位，画的时候由 {@link SlotModels}
+ * 按绑定转发。所以换世界、空位重新分配只换转发目标，不重载。生成的内容和上次的取并集（上限 {@value #UNION_LIMIT} 条），
+ * 回到去过的世界也不用重载；只有出现没见过的 ID、贴图或模型改了才重载一次。
  */
 public final class SlotAssets {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -58,12 +64,16 @@ public final class SlotAssets {
     private static final int WAIT_LIMIT = 200;
 
     private static final int CACHE_MAGIC = 0x4C455343; // "LESC"
-    private static final int CACHE_VERSION = 1;
+    private static final int CACHE_VERSION = 2;
+    /** 并集最多留这么多条，超了只留这次的。 */
+    private static final int UNION_LIMIT = 4096;
     private static volatile Map<ResourceLocation, byte[]> content;
     private static boolean dirty;
     private static int quietTicks, waitedTicks;
     /** 上次因为没下完而先用了占位的：文件到了再算一次。 */
     private static boolean incomplete;
+    /** 上次画区块时方块空位的绑定（ID 和朝向）；变了要重建区块网格。 */
+    private static String blockSignature = "";
 
     private SlotAssets() {}
 
@@ -85,6 +95,7 @@ public final class SlotAssets {
         Minecraft.getInstance().execute(() -> {
             dirty = true;
             quietTicks = 0;
+            SlotModels.invalidate();   // 物品马上按新绑定找模型
         });
     }
 
@@ -117,29 +128,55 @@ public final class SlotAssets {
         incomplete = missing[0];
         waitedTicks = 0;
         dirty = false;
-        apply(next);
+        boolean reloaded = apply(merge(content(), next));
+        SlotModels.invalidate();
+        String signature = blockSignature();
+        if (!signature.equals(blockSignature)) {
+            blockSignature = signature;
+            if (!reloaded) {
+                mc.levelRenderer.allChanged();   // 区块网格里是旧绑定的面
+            }
+        }
+    }
+
+    /** 这次生成的盖在上次的上面；太多了只留这次的。 */
+    private static Map<ResourceLocation, byte[]> merge(Map<ResourceLocation, byte[]> now, Map<ResourceLocation, byte[]> next) {
+        Map<ResourceLocation, byte[]> m = new HashMap<>(now);
+        m.putAll(next);
+        return m.size() > UNION_LIMIT ? next : Map.copyOf(m);
+    }
+
+    private static String blockSignature() {
+        StringBuilder sb = new StringBuilder();
+        for (SlotBlock b : ContentSlots.blocks()) {
+            if (b.boundId != null) {
+                sb.append(b.pool.prefix()).append(b.index).append('=').append(b.boundId)
+                        .append(b.spec != null && b.spec.facing() ? "^" : "")
+                        .append(b.spec != null ? b.spec.stages().size() : 0).append(';');
+            }
+        }
+        return sb.toString();
     }
 
     // ---- 生效 ----
 
-    private static void apply(Map<ResourceLocation, byte[]> next) {
+    /** 让 {@code next} 生效；重载了资源返回 true。 */
+    private static boolean apply(Map<ResourceLocation, byte[]> next) {
         Map<ResourceLocation, byte[]> now = content();
         if (sameContent(now, next)) {
-            return;
+            return false;
         }
-        if (tryPatchAtlas(now, next)) {
-            content = next;
-            if (!incomplete) {
-                saveCache(next);
-            }
-            return;
-        }
+        boolean patched = tryPatchAtlas(now, next);
         content = next;
         if (!incomplete) {
             saveCache(next);
         }
-        LOGGER.info("Script items / blocks changed: reloading resources");
+        if (patched) {
+            return false;
+        }
+        LOGGER.info("New script item / block resources: reloading resources");
         Minecraft.getInstance().reloadResourcePacks();
+        return true;
     }
 
     private static Path cacheFile() {
@@ -244,6 +281,7 @@ public final class SlotAssets {
             return false;
         }
         Map<TextureAtlasSprite, NativeImage> uploads = new HashMap<>();
+        List<ResourceLocation> released = new java.util.ArrayList<>();
         try {
             for (var e : next.entrySet()) {
                 ResourceLocation key = e.getKey();
@@ -252,6 +290,10 @@ public final class SlotAssets {
                     continue;
                 }
                 String path = key.getPath();
+                if (path.startsWith("textures/models/armor/") && path.endsWith(".png")) {
+                    released.add(key);   // 不进图集：放掉，下次画时重读
+                    continue;
+                }
                 if (!path.startsWith("textures/") || !path.endsWith(".png")) {
                     return false;   // 模型、方块状态、动画描述变了
                 }
@@ -281,7 +323,8 @@ public final class SlotAssets {
                     m.close();
                 }
             }
-            LOGGER.info("Script textures patched in place: {}", uploads.size());
+            released.forEach(mc.getTextureManager()::release);
+            LOGGER.info("Script textures patched in place: {}", uploads.size() + released.size());
             uploads.clear();
             return true;
         } catch (IOException ex) {
@@ -319,7 +362,12 @@ public final class SlotAssets {
         for (SlotItem item : ContentSlots.items()) {
             b.item(item);
         }
-        for (var item : com.gaodynasty.gdynworld.internal.slot.content.SpecialItems.bindings()) {
+        for (var kind : SpecialItems.Kind.values()) {
+            for (int i = 0; i < kind.pool.size(); i++) {
+                b.putJson("models/item/" + kind.pool.prefix + i + ".json", PLACEHOLDER_ITEM);
+            }
+        }
+        for (var item : SpecialItems.bindings()) {
             b.specialItem(item);
         }
         b.armorTextures();
@@ -331,6 +379,11 @@ public final class SlotAssets {
         return Map.copyOf(out);
     }
 
+    /** 外置贴图在方块图集里的名字（按文件路径，哪个空位、什么种类都一样）。 */
+    static ResourceLocation extSprite(String path) {
+        return rl("item/ext/" + path);
+    }
+
     private static ResourceLocation rl(String path) {
         return ResourceLocation.fromNamespaceAndPath(NS, path);
     }
@@ -340,6 +393,9 @@ public final class SlotAssets {
     }
 
     private static final byte[] EMPTY_PNG;
+    /** 空位物品自己的模型：没绑定或 ID 的模型还没烘焙时画这个。 */
+    private static final String PLACEHOLDER_ITEM = """
+            {"parent":"minecraft:item/generated","textures":{"layer0":"gdynworld:item/slot_empty"}}""";
 
     static {
         byte[] png;
@@ -365,8 +421,8 @@ public final class SlotAssets {
             return d;
         }
 
-        /** 贴图引用：外置的拷进包里（{@code textures/类/slot/位/路径.png}，有动画描述一起），返回包里的 ID；内置原样。 */
-        String texture(String ref, String kind, String slot) {
+        /** 贴图引用：外置的拷进包里（{@code textures/item/ext/路径.png}，有动画描述一起），返回包里的 ID；内置原样。 */
+        String texture(String ref) {
             if (!ref.startsWith("server:")) {
                 return ref;
             }
@@ -375,18 +431,18 @@ public final class SlotAssets {
             if (png == null) {
                 return NS + ":item/slot_empty";
             }
-            String id = kind + "/slot/" + slot + "/" + path;
-            out.put(rl("textures/" + id + ".png"), png);
+            ResourceLocation id = extSprite(path);
+            out.put(rl("textures/" + id.getPath() + ".png"), png);
             byte[] meta = ext(path + ".png.mcmeta");
             if (meta != null) {
-                out.put(rl("textures/" + id + ".png.mcmeta"), meta);
+                out.put(rl("textures/" + id.getPath() + ".png.mcmeta"), meta);
             }
-            return NS + ":" + id;
+            return id.toString();
         }
 
-        /** 外置 Java 模型 json：改写里面的外置贴图和父模型后拷进包里，返回包里的模型 ID；读不到返回 null。 */
+        /** 外置 Java 模型 json：改写里面的外置贴图和父模型后拷进包里（{@code models/ext/路径.json}），返回模型 ID；读不到返回 null。 */
         @Nullable
-        String model(String ref, String kind, String slot, int depth) {
+        String model(String ref, int depth) {
             String path = ref.substring("server:".length());
             byte[] data = ext(path + ".json");
             if (data == null || depth > 8) {
@@ -399,15 +455,15 @@ public final class SlotAssets {
                     for (String k : List.copyOf(tex.keySet())) {
                         JsonElement v = tex.get(k);
                         if (v.isJsonPrimitive() && v.getAsString().startsWith("server:")) {
-                            tex.addProperty(k, texture(v.getAsString(), kind, slot));
+                            tex.addProperty(k, texture(v.getAsString()));
                         }
                     }
                 }
                 if (o.has("parent") && o.get("parent").getAsString().startsWith("server:")) {
-                    String parent = model(o.get("parent").getAsString(), kind, slot, depth + 1);
+                    String parent = model(o.get("parent").getAsString(), depth + 1);
                     o.addProperty("parent", parent != null ? parent : "minecraft:item/generated");
                 }
-                String id = kind + "/slot/" + slot + "/" + path;
+                String id = "ext/" + path;
                 out.put(rl("models/" + id + ".json"), json(o));
                 return NS + ":" + id;
             } catch (RuntimeException e) {
@@ -417,7 +473,7 @@ public final class SlotAssets {
         }
 
         /** OBJ：拷 .obj 和它引用的 .mtl（mtl 里的 {@code server:} 贴图改写），返回 OBJ 加载器的模型 json。 */
-        JsonObject obj(String ref, String kind, String slot) {
+        JsonObject obj(String ref) {
             JsonObject o = new JsonObject();
             String path = ref.substring(ref.indexOf(':') + 1);
             if (!ref.startsWith("server:")) {
@@ -426,7 +482,7 @@ public final class SlotAssets {
                 return o;
             }
             String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
-            String base = "models/" + kind + "/slot/" + slot + "/" + dir;
+            String base = "models/ext/" + dir;
             byte[] objData = ext(path + ".obj");
             if (objData == null) {
                 o.addProperty("parent", "minecraft:item/generated");
@@ -443,7 +499,7 @@ public final class SlotAssets {
                         StringBuilder sb = new StringBuilder();
                         for (String m : new String(mtl, StandardCharsets.UTF_8).split("\\R")) {
                             int at = m.indexOf("server:");
-                            sb.append(at >= 0 ? m.substring(0, at) + texture(m.substring(at).trim(), kind, slot) : m).append('\n');
+                            sb.append(at >= 0 ? m.substring(0, at) + texture(m.substring(at).trim()) : m).append('\n');
                         }
                         out.put(rl(base + lib), sb.toString().getBytes(StandardCharsets.UTF_8));
                     }
@@ -459,70 +515,75 @@ public final class SlotAssets {
         // ---- 物品 ----
 
         void item(SlotItem item) {
-            String slot = Integer.toString(item.index);
+            putJson("models/item/item_slot_" + item.index + ".json", PLACEHOLDER_ITEM);
+            String p = SlotModels.idPath(item.boundId);
             ContentSpec s = item.spec;
-            JsonObject base = s == null ? flat(List.of(NS + ":item/slot_empty"), false, false, "", slot) : itemBase(s, slot);
-            out.put(rl("models/item/slot_base/" + slot + ".json"), json(base));
-            boolean custom = s != null && (s.look() == ContentSpec.GEO || !s.shader().isEmpty());
-            JsonObject model = custom ? builtin(s) : base;
-            out.put(rl("models/item/item_slot_" + slot + ".json"), json(model));
+            if (p == null || s == null) {
+                return;
+            }
+            out.put(rl("models/" + SlotModels.itemBase(p) + ".json"), json(itemBase(s)));
+            if (SlotModels.custom(s)) {
+                out.put(rl("models/" + SlotModels.itemFx(p) + ".json"), json(builtin(s)));
+            }
         }
 
-        void specialItem(com.gaodynasty.gdynworld.internal.slot.content.SpecialItems.Binding item) {
-            String slot = item.registryPath();
+        void specialItem(SpecialItems.Binding item) {
+            String p = SlotModels.idPath(item.id());
+            if (p == null) {
+                return;
+            }
+            String name = SlotModels.special(item.kind(), p);
             var kind = item.kind();
             ContentSpec spec = item.spec();
             JsonObject model = spec == null || spec.textures().isEmpty() && spec.look() == ContentSpec.FLAT
-                    ? flat(List.of(NS + ":item/slot_empty"), false, false, "", slot) : itemBase(spec, slot);
+                    ? flat(List.of(NS + ":item/slot_empty"), false, false, "") : itemBase(spec);
             var overrides = new JsonArray();
             var frames = item.data().getList("frames", net.minecraft.nbt.Tag.TAG_STRING);
-            if (item.id() != null) {
-                switch (kind) {
-                    case BOW, CROSSBOW -> {
-                        boolean bow = kind == com.gaodynasty.gdynworld.internal.slot.content.SpecialItems.Kind.BOW;
-                        for (int i = 0; i < 3; i++) {
-                            String fallback = "minecraft:item/" + (bow ? "bow" : "crossbow") + "_pulling_" + i;
-                            if (i < frames.size()) {
-                                String frame = slot + "_pulling_" + i;
-                                out.put(rl("models/item/" + frame + ".json"),
-                                        json(flat(List.of(texture(frames.getString(i), "item", slot)), false, false, "", frame)));
-                                fallback = NS + ":item/" + frame;
-                            }
-                            JsonObject predicate = new JsonObject();
-                            predicate.addProperty("pulling", 1);
-                            if (i > 0) predicate.addProperty("pull", bow ? (i == 1 ? 0.65 : 0.9) : (i == 1 ? 0.58 : 1.0));
-                            addOverride(overrides, predicate, fallback);
+            switch (kind) {
+                case BOW, CROSSBOW -> {
+                    boolean bow = kind == SpecialItems.Kind.BOW;
+                    for (int i = 0; i < 3; i++) {
+                        String fallback = "minecraft:item/" + (bow ? "bow" : "crossbow") + "_pulling_" + i;
+                        if (i < frames.size()) {
+                            String frame = name + "_pulling_" + i;
+                            out.put(rl("models/" + frame + ".json"),
+                                    json(flat(List.of(texture(frames.getString(i))), false, false, "")));
+                            fallback = NS + ":" + frame;
                         }
-                        if (!bow) {
-                            JsonObject charged = new JsonObject();
-                            charged.addProperty("charged", 1);
-                            addOverride(overrides, charged, "minecraft:item/crossbow_arrow");
-                            JsonObject firework = charged.deepCopy();
-                            firework.addProperty("firework", 1);
-                            addOverride(overrides, firework, "minecraft:item/crossbow_firework");
-                        }
+                        JsonObject predicate = new JsonObject();
+                        predicate.addProperty("pulling", 1);
+                        if (i > 0) predicate.addProperty("pull", bow ? (i == 1 ? 0.65 : 0.9) : (i == 1 ? 0.58 : 1.0));
+                        addOverride(overrides, predicate, fallback);
                     }
-                    case SHIELD -> {
-                        if (!frames.isEmpty()) {
-                            JsonObject blocking = new JsonObject();
-                            blocking.addProperty("blocking", 1);
-                            String frame = slot + "_blocking";
-                            out.put(rl("models/item/" + frame + ".json"),
-                                    json(flat(List.of(texture(frames.getString(0), "item", slot)), false, false, "", frame)));
-                            addOverride(overrides, blocking, NS + ":item/" + frame);
-                        }
+                    if (!bow) {
+                        JsonObject charged = new JsonObject();
+                        charged.addProperty("charged", 1);
+                        addOverride(overrides, charged, "minecraft:item/crossbow_arrow");
+                        JsonObject firework = charged.deepCopy();
+                        firework.addProperty("firework", 1);
+                        addOverride(overrides, firework, "minecraft:item/crossbow_firework");
                     }
-                    case SPAWN_EGG -> {
-                        if (spec == null || spec.textures().isEmpty() && spec.look() == ContentSpec.FLAT) {
-                            model = new JsonObject();
-                            model.addProperty("parent", "minecraft:item/template_spawn_egg");
-                        }
-                    }
-                    default -> {}
                 }
+                case SHIELD -> {
+                    if (!frames.isEmpty()) {
+                        JsonObject blocking = new JsonObject();
+                        blocking.addProperty("blocking", 1);
+                        String frame = name + "_blocking";
+                        out.put(rl("models/" + frame + ".json"),
+                                json(flat(List.of(texture(frames.getString(0))), false, false, "")));
+                        addOverride(overrides, blocking, NS + ":" + frame);
+                    }
+                }
+                case SPAWN_EGG -> {
+                    if (spec == null || spec.textures().isEmpty() && spec.look() == ContentSpec.FLAT) {
+                        model = new JsonObject();
+                        model.addProperty("parent", "minecraft:item/template_spawn_egg");
+                    }
+                }
+                default -> {}
             }
             if (!overrides.isEmpty()) model.add("overrides", overrides);
-            out.put(rl("models/item/" + slot + ".json"), json(model));
+            out.put(rl("models/" + name + ".json"), json(model));
         }
 
         private void addOverride(JsonArray overrides, JsonObject predicate, String model) {
@@ -535,8 +596,9 @@ public final class SlotAssets {
         void fluid(int slot) {
             String name = FluidSlots.name(slot);
             var settings = FluidSlots.settings(slot);
-            fluidTexture(settings.still(), FluidSlotClient.serverSprite(slot, false));
-            fluidTexture(settings.flowing(), FluidSlotClient.serverSprite(slot, true));
+            for (ResourceLocation ref : List.of(settings.still(), settings.flowing())) {
+                if (ref.getNamespace().equals("server")) texture(ref.toString());
+            }
             // 独立的液面蒙版，颜色由物品染色回调逐次读取，换色不重新烘焙桶模型。
             putJson("models/item/" + name + "_bucket.json", """
                     {"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/bucket",
@@ -550,30 +612,19 @@ public final class SlotAssets {
                     """);
         }
 
-        private void fluidTexture(ResourceLocation ref, ResourceLocation sprite) {
-            if (!ref.getNamespace().equals("server")) return;
-            String asset = ref.getPath() + ".png";
-            byte[] png = ext(asset);
-            if (png == null) return;
-            String path = "textures/" + sprite.getPath() + ".png";
-            out.put(rl(path), png);
-            byte[] meta = ext(asset + ".mcmeta");
-            if (meta != null) out.put(rl(path + ".mcmeta"), meta);
-        }
-
         private void putJson(String path, String value) {
             out.put(rl(path), value.getBytes(StandardCharsets.UTF_8));
         }
 
+        /** 盔甲穿在身上的贴图不进图集（原版按需读），按外置路径命名（{@link ArmorSlots#textureId}）。 */
         void armorTextures() {
-            var kind = com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.Kind.ARMOR;
-            for (int i = 0; i < com.gaodynasty.gdynworld.internal.slot.content.ArmorSlots.POOL.size(); i++) {
-                var layers = com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.data(kind, i)
-                        .getList("layers", net.minecraft.nbt.Tag.TAG_STRING);
+            var kind = AdditionalSlots.Kind.ARMOR;
+            for (int i = 0; i < ArmorSlots.POOL.size(); i++) {
+                var layers = AdditionalSlots.data(kind, i).getList("layers", net.minecraft.nbt.Tag.TAG_STRING);
                 for (int j = 0; j < layers.size(); j++) {
                     String ref = layers.getString(j);
                     if (!ref.startsWith("server:")) continue;
-                    String model = com.gaodynasty.gdynworld.internal.slot.content.ArmorSlots.textureId(ref, i, j).getPath();
+                    String model = ArmorSlots.textureId(ref).getPath();
                     for (int layer = 1; layer <= 2; layer++) {
                         byte[] png = ext(ref.substring("server:".length()) + "_layer_" + layer + ".png");
                         if (png != null) out.put(rl("textures/models/armor/" + model + "_layer_" + layer + ".png"), png);
@@ -582,27 +633,25 @@ public final class SlotAssets {
             }
         }
 
+        /** 声音名按整个池子列（固定内容，换绑定不重载）。 */
         void soundNames() {
             var pool = com.gaodynasty.gdynworld.internal.slot.sound.SoundSlots.POOL;
-            var kind = com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.Kind.SOUND;
             var names = new JsonObject();
             for (int i = 0; i < pool.size(); i++) {
-                if (com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.data(kind, i).contains("id")) {
-                    var entry = new JsonObject();
-                    // Native command completion reads the sound-manager index; audio comes from ClientSounds.
-                    entry.add("sounds", new JsonArray());
-                    names.add(pool.prefix + i, entry);
-                }
+                var entry = new JsonObject();
+                // Native command completion reads the sound-manager index; audio comes from ClientSounds.
+                entry.add("sounds", new JsonArray());
+                names.add(pool.prefix + i, entry);
             }
             if (!names.isEmpty()) out.put(rl("sounds.json"), json(names));
         }
 
-        private JsonObject itemBase(ContentSpec s, String slot) {
+        private JsonObject itemBase(ContentSpec s) {
             return switch (s.look()) {
-                case ContentSpec.FLAT, ContentSpec.HANDHELD -> flat(s.textures().stream().map(t -> texture(t, "item", slot)).toList(),
-                        s.look() == ContentSpec.HANDHELD, s.emissive(), s.renderType(), slot);
+                case ContentSpec.FLAT, ContentSpec.HANDHELD -> flat(s.textures().stream().map(this::texture).toList(),
+                        s.look() == ContentSpec.HANDHELD, s.emissive(), s.renderType());
                 case ContentSpec.MODEL -> {
-                    String parent = s.model().startsWith("server:") ? model(s.model(), "item", slot, 0) : s.model();
+                    String parent = s.model().startsWith("server:") ? model(s.model(), 0) : s.model();
                     JsonObject o = new JsonObject();
                     o.addProperty("parent", parent != null ? parent : "minecraft:item/generated");
                     if (parent == null) {
@@ -610,12 +659,12 @@ public final class SlotAssets {
                     }
                     yield o;
                 }
-                case ContentSpec.OBJ -> obj(s.model(), "item", slot);
-                default -> flat(List.of(NS + ":item/slot_empty"), false, false, "", slot);   // 几何体：普通模型用不上
+                case ContentSpec.OBJ -> obj(s.model());
+                default -> flat(List.of(NS + ":item/slot_empty"), false, false, "");   // 几何体：普通模型用不上
             };
         }
 
-        private JsonObject flat(List<String> layers, boolean handheld, boolean emissive, String renderType, String slot) {
+        private JsonObject flat(List<String> layers, boolean handheld, boolean emissive, String renderType) {
             JsonObject o = new JsonObject();
             o.addProperty("parent", handheld ? "minecraft:item/handheld" : "minecraft:item/generated");
             JsonObject t = new JsonObject();
@@ -681,60 +730,52 @@ public final class SlotAssets {
 
         void block(SlotBlock block) {
             String name = block.pool.prefix() + block.index;
+            // 空位自己的：固定占位（朝向由 SlotModels 在转发时转）
+            putJson("models/block/" + name + ".json", """
+                    {"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/stone"}}""");
+            // 所有朝向、状态共用一份（只烘焙一次）；按状态、朝向选哪份模型在 SlotModels 里
+            putJson("blockstates/" + name + ".json", "{\"variants\":{\"\":{\"model\":\"" + NS + ":block/" + name + "\"}}}");
+            putJson("models/item/" + name + ".json", "{\"parent\":\"" + NS + ":block/" + name + "\"}");
+            String p = SlotModels.idPath(block.boundId);
             ContentSpec s = block.spec;
-            JsonObject model;
-            if (s == null) {
-                model = new JsonObject();
-                model.addProperty("parent", "minecraft:block/cube_all");
-                model.add("textures", tex("all", "minecraft:block/stone"));
-            } else {
-                model = switch (s.look()) {
-                    case ContentSpec.MODEL -> {
-                        String parent = s.model().startsWith("server:") ? model(s.model(), "block", name, 0) : s.model();
-                        JsonObject o = new JsonObject();
-                        o.addProperty("parent", parent != null ? parent : "minecraft:block/stone");
-                        yield o;
-                    }
-                    case ContentSpec.OBJ -> obj(s.model(), "block", name);
-                    case ContentSpec.GEO -> {   // 方块实体画；方块模型只留破坏粒子
-                        JsonObject o = new JsonObject();
-                        o.add("textures", tex("particle", texture(s.textures().size() > 1 ? s.textures().get(1) : "minecraft:block/stone", "block", name)));
-                        yield o;
-                    }
-                    default -> cube(s, name);
-                };
-                String rt = !s.renderType().isEmpty() ? s.renderType()
-                        : block.pool == ContentSlots.BlockPool.SOLID ? "" : "cutout";
-                if (!rt.isEmpty()) {
-                    model.addProperty("render_type", "minecraft:" + rt);
-                }
+            if (p == null || s == null) {
+                return;
             }
-            out.put(rl("models/block/" + name + ".json"), json(model));
-            JsonObject variants = new JsonObject();
-            boolean facing = s != null && s.facing();
-            for (String[] f : new String[][] {{"north", "0"}, {"east", "90"}, {"south", "180"}, {"west", "270"}}) {
-                JsonObject v = new JsonObject();
-                v.addProperty("model", NS + ":block/" + name);
-                if (facing && !f[1].equals("0")) {
-                    v.addProperty("y", Integer.parseInt(f[1]));
-                }
-                variants.add("facing=" + f[0], v);
+            int stages = Math.max(1, s.stages().size());
+            for (int i = 0; i < stages; i++) {
+                out.put(rl("models/" + SlotModels.blockModel(p, i) + ".json"), json(blockModel(block, s.stage(i))));
             }
-            JsonObject state = new JsonObject();
-            state.add("variants", variants);
-            out.put(rl("blockstates/" + name + ".json"), json(state));
-            JsonObject itemModel;
-            if (s != null && (s.look() == ContentSpec.GEO || !s.shader().isEmpty())) {
-                itemModel = builtin(s);   // 3D、特效交给 SlotItemRenderer
-            } else {
-                itemModel = new JsonObject();
-                itemModel.addProperty("parent", NS + ":block/" + name);
+            if (SlotModels.custom(s)) {
+                out.put(rl("models/" + SlotModels.blockItemFx(p) + ".json"), json(builtin(s)));   // 3D、特效交给 SlotItemRenderer
             }
-            out.put(rl("models/item/" + name + ".json"), json(itemModel));
         }
 
-        private JsonObject cube(ContentSpec s, String name) {
-            List<String> t = s.textures().stream().map(x -> texture(x, "block", name)).toList();
+        private JsonObject blockModel(SlotBlock block, ContentSpec s) {
+            JsonObject model = switch (s.look()) {
+                case ContentSpec.MODEL -> {
+                    String parent = s.model().startsWith("server:") ? model(s.model(), 0) : s.model();
+                    JsonObject o = new JsonObject();
+                    o.addProperty("parent", parent != null ? parent : "minecraft:block/stone");
+                    yield o;
+                }
+                case ContentSpec.OBJ -> obj(s.model());
+                case ContentSpec.GEO -> {   // 方块实体画；方块模型只留破坏粒子
+                    JsonObject o = new JsonObject();
+                    o.add("textures", tex("particle", texture(s.textures().size() > 1 ? s.textures().get(1) : "minecraft:block/stone")));
+                    yield o;
+                }
+                default -> cube(s);
+            };
+            String rt = !s.renderType().isEmpty() ? s.renderType()
+                    : block.pool == ContentSlots.BlockPool.SOLID ? "" : "cutout";
+            if (!rt.isEmpty()) {
+                model.addProperty("render_type", "minecraft:" + rt);
+            }
+            return model;
+        }
+
+        private JsonObject cube(ContentSpec s) {
+            List<String> t = s.textures().stream().map(this::texture).toList();
             String top = t.get(0), side = t.size() == 3 ? t.get(1) : t.get(0), bottom = t.size() == 3 ? t.get(2) : t.get(0);
             JsonObject o = new JsonObject();
             JsonObject textures = new JsonObject();

@@ -2,7 +2,14 @@ package com.gaodynasty.gdynworld.internal.script;
 
 import com.gaodynasty.gdynworld.api.script.LivingScript;
 import com.gaodynasty.gdynworld.api.script.PlayerScript;
-import com.gaodynasty.gdynworld.api.script.ScriptEvents;
+import com.gaodynasty.gdynworld.GdynWorld;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.ResourceLocation;
@@ -24,6 +31,8 @@ public final class ModelSync {
         final Set<String> callbacks = new LinkedHashSet<>();
         final Map<String, ScriptModel> mounted = new LinkedHashMap<>();
         final Map<String, ScriptModel> temporary = new LinkedHashMap<>();
+        /** 上次发给跟踪者的快照，内容没变就不再发。 */
+        CompoundTag sent;
         boolean empty() { return callbacks.isEmpty() && mounted.isEmpty() && temporary.isEmpty(); }
     }
 
@@ -64,47 +73,70 @@ public final class ModelSync {
     private static void publish(LivingEntity entity, State state) {
         if (state.empty()) active.remove(entity);
         else active.put(entity, state);
+        var tag = snapshot(entity, state.empty() ? null : state);
+        if (tag.equals(state.sent)) return;
+        boolean first = state.sent == null;
+        state.sent = tag;
+        if (first && state.empty()) return;   // 从没发过、现在也没有：不用发撤销
         if (!entity.isRemoved() && (!(entity instanceof ServerPlayer p) || p.connection != null))
-            snapshot(entity, state).tracking(entity);
+            PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, new Payload(tag));
     }
 
-    private static ScriptEvents.Data snapshot(LivingEntity entity, State state) {
-        var data = ScriptEvents.of("gdynworld:player_models");
-        data.tag().putUUID("player", entity.getUUID());
+    private static CompoundTag snapshot(LivingEntity entity, State state) {
+        var tag = new CompoundTag();
+        tag.putUUID("player", entity.getUUID());
         if (state != null) {
             var all = new LinkedHashMap<>(state.mounted);
             all.putAll(state.temporary);
             var models = new ListTag();
             all.values().stream().limit(32).forEach(model -> models.add(model.save()));
-            data.tag().put("geometry", models);
-            data.str("models", String.join(",", state.callbacks.stream().limit(32).toList()));
+            tag.put("geometry", models);
+            tag.putString("models", String.join(",", state.callbacks.stream().limit(32).toList()));
         }
-        return data;
+        return tag;
+    }
+
+    private static void send(ServerPlayer to, CompoundTag tag) {
+        PacketDistributor.sendToPlayer(to, new Payload(tag));
+    }
+
+    /** 实体附加模型的快照（常驻 + 临时）。不走脚本事件频道，脚本看不到也占不了这个名字。 */
+    public record Payload(CompoundTag tag) implements CustomPacketPayload {
+        public static final Type<Payload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "entity_models"));
+        public static final StreamCodec<FriendlyByteBuf, Payload> CODEC = ByteBufCodecs.COMPOUND_TAG
+                .<FriendlyByteBuf>cast().map(Payload::new, Payload::tag);
+
+        @Override public Type<Payload> type() { return TYPE; }
+
+        public static void handle(Payload p, IPayloadContext context) {
+            context.enqueueWork(() -> com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.receive(p.tag));
+        }
     }
 
     @SubscribeEvent
     static void track(PlayerEvent.StartTracking event) {
         if (event.getTarget() instanceof LivingEntity target && event.getEntity() instanceof ServerPlayer viewer) {
             var state = active.get(target);
-            if (state != null) snapshot(target, state).to(viewer);
+            if (state != null) send(viewer, snapshot(target, state));
         }
     }
 
     @SubscribeEvent
     static void login(PlayerEvent.PlayerLoggedInEvent event) {
-        if (event.getEntity() instanceof ServerPlayer p && active.containsKey(p)) snapshot(p, active.get(p)).to(p);
+        if (event.getEntity() instanceof ServerPlayer p && active.containsKey(p)) send(p, snapshot(p, active.get(p)));
     }
 
     @SubscribeEvent
     static void untrack(PlayerEvent.StopTracking event) {
         if (event.getTarget() instanceof LivingEntity target && event.getEntity() instanceof ServerPlayer viewer
-                && active.containsKey(target) && !viewer.hasDisconnected()) snapshot(target, null).to(viewer);
+                && active.containsKey(target) && !viewer.hasDisconnected()) send(viewer, snapshot(target, null));
     }
 
     @SubscribeEvent
     static void death(LivingDeathEvent event) {
         var entity = event.getEntity();
-        if (!entity.level().isClientSide && active.remove(entity) != null) snapshot(entity, null).tracking(entity);
+        if (!entity.level().isClientSide && active.remove(entity) != null)
+            PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, new Payload(snapshot(entity, null)));
     }
 
     @SubscribeEvent

@@ -8,7 +8,7 @@ import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Select;
 import com.gaodynasty.gdynworld.api.script.SelectionSpec;
 import com.gaodynasty.gdynworld.api.script.Skill;
-import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Parts;
 import com.gaodynasty.gdynworld.api.script.Work;
 import com.gaodynasty.gdynworld.api.script.SkillTarget;
 import com.gaodynasty.gdynworld.api.script.TargetType;
@@ -74,7 +74,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 移动 ----
 
-    @Effect(button = false, tags = SkillTags.MOBILITY)
+    @Effect(button = false, tags = Parts.MOBILITY)
     public static class Move extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {
@@ -110,7 +110,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 攻击 ----
 
-    @Effect(button = false, work = Work.COMBAT, tags = SkillTags.ATTACK)
+    @Effect(button = false, work = Work.COMBAT, tags = Parts.ATTACK)
     public static class Attack extends Skill<GdynNpc> {
         private static final double CLICK_SEARCH_RANGE = 10.0;
 
@@ -221,7 +221,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 挖掘：两个方块坐标（单击时两个相同） ----
 
-    @Effect(button = false, work = Work.MINE, tags = SkillTags.UTILITY)
+    @Effect(button = false, work = Work.MINE, tags = Parts.UTILITY)
     public static class Dig extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {
@@ -292,7 +292,7 @@ public class BasicCommands extends NpcScript {
 
     // ---- 快速建造：形状 + 两个点 + 高度 + 材料（不填就用这批人背包里最多的方块） ----
 
-    @Effect(button = false, work = Work.BUILD, tags = SkillTags.UTILITY)
+    @Effect(button = false, work = Work.BUILD, tags = Parts.UTILITY)
     public static class QuickBuild extends Skill<GdynNpc> {
         @Override
         public SelectionSpec selection() {

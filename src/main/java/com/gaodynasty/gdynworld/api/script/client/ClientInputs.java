@@ -16,6 +16,44 @@ import java.util.Map;
  * }</pre>
  */
 public final class ClientInputs {
+    /** 一个滚轮处理（记着登记它的脚本，热重载换掉时撤）。 */
+    record Scroll(java.util.function.DoublePredicate handler, @Nullable Class<?> owner) {}
+
+    static final java.util.List<Scroll> scrollHandlers = new java.util.ArrayList<>();
+
+    /**
+     * 滚轮：没开界面时每滚一下按登记的倒序问（后登记的先问），{@code handler} 收到竖向滚动量（向上为正），
+     * 返回 true 就吃掉这一下（快捷栏不切、后面的不再问）。比如开镜时调倍率：
+     * <pre>{@code ClientInputs.onScroll(dy -> scoped && (zoom = clamp(zoom + dy, 1, 8)) > 0);}</pre>
+     * 脚本被热重载换掉、整套重载时自动撤掉。
+     */
+    public static void onScroll(java.util.function.DoublePredicate handler) {
+        scrollHandlers.add(new Scroll(java.util.Objects.requireNonNull(handler),
+                com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller()));
+    }
+
+    @net.neoforged.fml.common.EventBusSubscriber(modid = com.gaodynasty.gdynworld.GdynWorld.MOD_ID, value = net.neoforged.api.distmarker.Dist.CLIENT)
+    static final class ScrollEvents {
+        @net.neoforged.bus.api.SubscribeEvent
+        static void onScroll(net.neoforged.neoforge.client.event.InputEvent.MouseScrollingEvent event) {
+            if (scrollHandlers.isEmpty() || net.minecraft.client.Minecraft.getInstance().screen != null) {
+                return;
+            }
+            for (int i = scrollHandlers.size() - 1; i >= 0; i--) {
+                Scroll s = scrollHandlers.get(i);
+                try {
+                    if (s.handler().test(event.getScrollDeltaY())) {
+                        event.setCanceled(true);
+                        return;
+                    }
+                } catch (Throwable t) {
+                    com.mojang.logging.LogUtils.getLogger().error("Script scroll handler failed; removed", t);
+                    scrollHandlers.remove(i);
+                }
+            }
+        }
+    }
+
     /** 内核提供的手势。 */
     public enum Gesture {
         /** 右键地面：一个点。 */
@@ -68,7 +106,7 @@ public final class ClientInputs {
     /** 命令修饰槽 {@code slot}（0 起）按下时给命令带上修饰 {@code id}。短按给下一个命令，长按期间一直有，可以组合。 */
     public static void modifier(int slot, String id) {
         if (slot >= 0 && slot < SLOTS) {
-            MODIFIERS[slot] = id;
+            MODIFIERS[MODIFIER_OWNERS.tag(slot)] = id;
         }
     }
 
@@ -79,6 +117,7 @@ public final class ClientInputs {
 
     public static void enqueueRule(EnqueueRule rule) {
         enqueueRule = rule;
+        enqueueOwner = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller();
     }
 
     /** 引擎用：按现在的输入算入队方式（没有规则就替换）。 */
@@ -103,7 +142,7 @@ public final class ClientInputs {
      * 几个修饰同时有时，先登记的优先。没登记的修饰不改样式（普通移动是方框）。
      */
     public static void marker(String modifierId, MarkerShape shape, int rgb) {
-        MARKERS.put(modifierId, new Marker(shape, rgb));
+        MARKERS.put(MARKER_OWNERS.tag(modifierId), new Marker(shape, rgb));
     }
 
     /** 引擎用：这些修饰对应的样式，没有就是 null。 */
@@ -122,12 +161,12 @@ public final class ClientInputs {
 
     /** 把手势绑到一个技能（后注册的覆盖前面的）。 */
     public static void bind(Gesture gesture, String skillKey, String... nodes) {
-        BINDINGS.put(gesture, new Binding(skillKey, nodes.clone(), new String[0]));
+        BINDINGS.put(BINDING_OWNERS.tag(gesture), new Binding(skillKey, nodes.clone(), new String[0]));
     }
 
     /** 同上，这个手势提交时还带上这些命令修饰（比如清路移动 = 移动技能 + {@code lordera:clear}）。 */
     public static void bindWith(Gesture gesture, String[] modifiers, String skillKey, String... nodes) {
-        BINDINGS.put(gesture, new Binding(skillKey, nodes.clone(), modifiers.clone()));
+        BINDINGS.put(BINDING_OWNERS.tag(gesture), new Binding(skillKey, nodes.clone(), modifiers.clone()));
     }
 
     public static void unbind(Gesture gesture) {
@@ -139,12 +178,12 @@ public final class ClientInputs {
      * 修饰键使用 GLFW_MOD_* 位，必须与按下时匹配。同一组合后注册的覆盖先注册的。
      */
     public static void bindBlockKey(int key, int modifiers, String skillKey, String node) {
-        SHORTCUTS.put(new KeyChord(key, modifiers), new Shortcut(new Binding(skillKey, new String[]{node}, new String[0]), true));
+        SHORTCUTS.put(SHORTCUT_OWNERS.tag(new KeyChord(key, modifiers)), new Shortcut(new Binding(skillKey, new String[]{node}, new String[0]), true));
     }
 
     /** 绑定控制模式组合键，提交无需鼠标目标的技能。 */
     public static void bindKey(int key, int modifiers, String skillKey) {
-        SHORTCUTS.put(new KeyChord(key, modifiers), new Shortcut(new Binding(skillKey, new String[0], new String[0]), false));
+        SHORTCUTS.put(SHORTCUT_OWNERS.tag(new KeyChord(key, modifiers)), new Shortcut(new Binding(skillKey, new String[0], new String[0]), false));
     }
 
     @Nullable
@@ -165,5 +204,30 @@ public final class ClientInputs {
         java.util.Arrays.fill(MODIFIERS, null);
         enqueueRule = null;
         MARKERS.clear();
+        BINDING_OWNERS.clear();
+        SHORTCUT_OWNERS.clear();
+        MODIFIER_OWNERS.clear();
+        MARKER_OWNERS.clear();
+        enqueueOwner = null;
+        scrollHandlers.clear();
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        BINDING_OWNERS.purge(stale, BINDINGS::remove);
+        SHORTCUT_OWNERS.purge(stale, SHORTCUTS::remove);
+        MODIFIER_OWNERS.purge(stale, slot -> MODIFIERS[slot] = null);
+        MARKER_OWNERS.purge(stale, MARKERS::remove);
+        if (com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, enqueueOwner)) {
+            enqueueRule = null;
+            enqueueOwner = null;
+        }
+        scrollHandlers.removeIf(h -> com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, h.owner()));
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Gesture> BINDING_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<KeyChord> SHORTCUT_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Integer> MODIFIER_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> MARKER_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static Class<?> enqueueOwner;
 }

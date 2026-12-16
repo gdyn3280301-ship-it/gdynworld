@@ -27,7 +27,7 @@ public final class ClientEvents {
     private ClientEvents() {}
 
     public static void on(String channel, Consumer<ScriptEvents.Data> handler) {
-        HANDLERS.computeIfAbsent(channel, k -> new ArrayList<>()).add(handler);
+        HANDLERS.computeIfAbsent(channel, k -> new ArrayList<>()).add(OWNERS.tag(handler));
     }
 
     /** 交给这个频道的处理（服务端来的和客户端自己发的走同一条路）。 */
@@ -46,9 +46,24 @@ public final class ClientEvents {
         }
     }
 
+    /** 发给服务端（服务端脚本用 {@code ScriptEvents.onClient(频道, ...)} 接）。 */
+    public static void toServer(ScriptEvents.Data data) {
+        if (Minecraft.getInstance().getConnection() == null) return;
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new ScriptEvents.ToServer(data.channel(), data.tag()));
+    }
+
     /** 引擎用：重新加载客户端脚本前清空。 */
     public static void clear() {
         HANDLERS.clear();
+        OWNERS.clear();
         ScriptEvents.clientSink = ClientEvents::emit;
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        OWNERS.purge(stale, h -> HANDLERS.values().forEach(list -> list.removeIf(x -> x == h)));
+        HANDLERS.values().removeIf(List::isEmpty);
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Consumer<ScriptEvents.Data>> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byIdentity();
 }

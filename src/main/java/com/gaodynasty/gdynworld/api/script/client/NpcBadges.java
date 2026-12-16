@@ -49,7 +49,7 @@ public final class NpcBadges {
 
     /** 登记一个持续状态（同 ID 再登记就替换）。判断返回 null 表示没有这个状态。 */
     public static void status(String id, Function<GdynNpc, Icon> test) {
-        STATUS.put(id, test);
+        STATUS.put(OWNERS.tag(id), test);
     }
 
     public static void removeStatus(String id) {
@@ -70,7 +70,15 @@ public final class NpcBadges {
     }
 
     /** 引擎用：重新加载客户端脚本前清空。 */
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        OWNERS.purge(stale, STATUS::remove);
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+
     public static void clear() {
+        OWNERS.clear();
         STATUS.clear();
         FLASHES.clear();
     }

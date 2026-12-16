@@ -90,13 +90,28 @@ public final class FxLibrary {
             throw new IllegalArgumentException("Fx id " + id + " is built in; pick another id");
         }
         CUSTOM.put(id, def);
+        OWNERS.put(id, StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                .walk(s -> s.map(StackWalker.StackFrame::getDeclaringClass).filter(com.gaodynasty.gdynworld.internal.script.Components::isScriptClass).findFirst().orElse(null)));
         dirty = true;
     }
+
+    /** 每个脚本定义的效果是哪个脚本类定义的（重载时只清被换掉的脚本定义的）。 */
+    private static final Map<String, Class<?>> OWNERS = new HashMap<>();
 
     /** 重载脚本时清掉脚本定义的（脚本会重新定义）。 */
     public static void clearCustom() {
         CUSTOM.clear();
+        OWNERS.clear();
         dirty = true;
+    }
+
+    /** 只清被换掉的脚本（{@code stale}）定义的；没改的脚本不会重新定义，留着。 */
+    public static void clearCustom(java.util.function.Predicate<Class<?>> stale) {
+        if (CUSTOM.keySet().removeIf(id -> {
+            Class<?> owner = OWNERS.get(id);
+            return owner == null || stale.test(owner);
+        })) dirty = true;
+        OWNERS.keySet().retainAll(CUSTOM.keySet());
     }
 
     // ---- 同步 ----

@@ -41,7 +41,8 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
         try {
             gdynworld$frame = owner && RenderHooks.enabled()
                     ? new RenderHooks.Frame(camera.getPosition(), delta.getGameTimeDeltaPartialTick(false)) : null;
-            original.call(delta,outline,camera,game,light,view,projection);
+            Matrix4f renderProjection=owner ? WorldPass.projection(gdynworld$frame,projection) : projection;
+            original.call(delta,outline,camera,game,light,view,renderProjection);
             completed=true;
         } finally {
             gdynworld$frame = previous;

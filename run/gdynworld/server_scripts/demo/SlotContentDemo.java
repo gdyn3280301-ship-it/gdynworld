@@ -6,7 +6,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptBlock;
 import com.gaodynasty.gdynworld.api.script.ScriptItem;
 import com.gaodynasty.gdynworld.api.script.ScriptDamage;
 import com.gaodynasty.gdynworld.api.script.ScriptEnchant;
-import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Parts;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Rarity;
@@ -60,10 +60,10 @@ public class SlotContentDemo extends RuleScript {
     /** 附魔「吸血」：附在剑上，打人带吸血语义（默认吸血脚本按实际伤害回血）。附魔台能出。 */
     static final ScriptEnchant VAMPIRIC = ScriptEnchant.define("demo:vampiric")
             .items("#minecraft:swords").inTable()
-            .onDeal((level, attacker, hit) -> hit.tag(SkillTags.LIFESTEAL));
+            .onDeal((level, attacker, hit) -> hit.tag(Parts.LIFESTEAL));
 
     /** 伤害类型「寒霜」：无视护甲，自带魔法语义，有自己的死亡信息。法杖打出的就是它。 */
-    static final ScriptDamage FROST = ScriptDamage.define("demo:frost").tags(SkillTags.MAGIC).vanilla("minecraft:bypasses_armor");
+    static final ScriptDamage FROST = ScriptDamage.define("demo:frost").tags(Parts.MAGIC).vanilla("minecraft:bypasses_armor");
 
     /** 会计数的方块：每秒 +1，存在这一格自己的数据里；叠一层冰冻特效。右键看数。 */
     static final ScriptBlock COUNTER = ScriptBlock.define("demo:counter")

@@ -2,7 +2,7 @@ package com.gaodynasty.gdynworld.api.script.client;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.Shaders;
-import com.gaodynasty.gdynworld.api.script.TagSet;
+import com.gaodynasty.gdynworld.api.script.PartSet;
 import com.gaodynasty.gdynworld.internal.script.IntentNet;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -46,7 +46,7 @@ public final class ClientIntents {
     }
 
     /** 声明（服务端每种发一次）。 */
-    public record SpecDef(String id, String kind, float[] shape, TagSet tags, int color, String clientLook,
+    public record SpecDef(String id, String kind, float[] shape, PartSet tags, int color, String clientLook,
                           @Nullable ResourceLocation shader, @Nullable Shaders.Look look) {}
 
     private static final Map<Integer, SpecDef> SPECS = new HashMap<>();
@@ -92,7 +92,7 @@ public final class ClientIntents {
     // ---- 引擎用 ----
 
     public static void engineSpec(IntentNet.Spec p) {
-        SPECS.put(p.index(), new SpecDef(p.id(), p.kind(), p.shape(), TagSet.of(p.tags().toArray(String[]::new)), p.color(), p.clientLook(),
+        SPECS.put(p.index(), new SpecDef(p.id(), p.kind(), p.shape(), PartSet.of(p.tags().toArray(String[]::new)), p.color(), p.clientLook(),
                 p.shader(), p.look()));
     }
 

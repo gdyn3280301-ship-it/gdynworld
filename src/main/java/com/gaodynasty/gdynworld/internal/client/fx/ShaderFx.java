@@ -76,13 +76,20 @@ public final class ShaderFx {
                             @Nullable com.gaodynasty.gdynworld.api.script.client.Mesh mesh, float reach) {}
 
     private static boolean modelLightLastFrame;
+    private static final PostStages<Instance> stages = new PostStages<>();
+    private static boolean earlyRegistered, frameReady;
+    private static double postTime;
+    private static int shadowTexture;
+    private static boolean shadowAttempted;
 
     private static boolean worldPass(Instance effect) {
         return effect.shape==Shaders.Shape.SCREEN && effect.uniforms.containsKey("WorldPost");
     }
 
     private static boolean allowedPost(Instance effect) {
-        return worldPass(effect) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom()
+        var limit=effect.uniforms.get("MaxPressure");
+        return worldPass(effect) && (limit==null || limit.length==1 && RenderProfile.budget.level()<=limit[0])
+                && com.gaodynasty.gdynworld.internal.client.RenderMode.custom()
                 && (!effect.uniforms.containsKey("RequiresReflections")
                 || com.gaodynasty.gdynworld.internal.config.GdynClientConfig.reflections());
     }
@@ -364,6 +371,21 @@ public final class ShaderFx {
                 Shaders.colorOf(look), Shaders.paramsOf(look).clone(), pos, entity, pos2, entity2, start,
                 h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), Map.copyOf(Shaders.uniformsOf(look)), mesh, reach);
         register(effect);
+        if (handle > 0) {
+            CLIENT_OWNERS.tag(handle);
+            if (CLIENT_OWNERS.size() > 256 + 2 * ACTIVE.size()) {   // 到期的特效不经过 stop：记录攒多了按还在的清一次
+                java.util.Set<Long> live = new java.util.HashSet<>();
+                for (Instance i : ACTIVE) live.add(i.handle());
+                CLIENT_OWNERS.retain(live::contains);
+            }
+        }
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Long> CLIENT_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+
+    /** 引擎用：热重载只换了几个脚本时，停掉被换掉的脚本放的特效。 */
+    public static void purgeClient(java.util.function.Predicate<Class<?>> stale) {
+        CLIENT_OWNERS.purge(stale, ShaderFx::stop);
     }
 
     private static void register(Instance effect) {
@@ -380,6 +402,8 @@ public final class ShaderFx {
             }
         }
         ACTIVE.add(at, effect);
+        if (worldPass(effect) && PostStages.stage(effect.uniforms.get("PostStage"))<PostStages.FINAL)
+            earlyRegistered=true;
     }
 
     private static int postRank(Instance effect) {
@@ -425,11 +449,14 @@ public final class ShaderFx {
 
     public static void stop(long handle) {
         ACTIVE.removeIf(i -> i.handle == handle);
+        if (stages.planned) stages.removeIf(i -> i.handle == handle);
     }
 
     /** 清掉所有客户端脚本创建的着色器（正句柄），保留服务端发来的（负句柄）。客户端脚本重载/卸载时调用。 */
     public static void clearClient() {
+        CLIENT_OWNERS.clear();
         ACTIVE.removeIf(i -> i.handle > 0);
+        stages.removeIf(i -> i.handle > 0);
         RenderFrame.targets.invalidate();
     }
 
@@ -468,7 +495,7 @@ public final class ShaderFx {
     }
 
     private static void clearCache() {
-        viewTexture=0;
+        beginWorld();
         RenderFrame.release();
         if (swarmVao!=0) org.lwjgl.opengl.GL30C.glDeleteVertexArrays(swarmVao);
         swarmVao=0;
@@ -492,6 +519,8 @@ public final class ShaderFx {
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         ACTIVE.clear();
+        earlyRegistered=false;
+        beginWorld();
         modelLightLastFrame=false;
         Runnable cleanup = () -> {
             viewTexture=0;
@@ -548,6 +577,8 @@ public final class ShaderFx {
             if(viewTexture==0) return false;
             s.setSampler("ViewSampler",viewTexture);
         }
+        if (uniforms.containsKey("CaptureColor") && uniforms.containsKey("WorldPost")
+                && !RenderFrame.captureStream(true,NEEDS_DEPTH.contains(id))) return false;
         if (!RenderFrame.bind(s,NEEDS_SCENE.contains(id),NEEDS_DEPTH.contains(id))) return false;
         if (LIGHT.equals(id) || uniforms.containsKey("MaterialInput")) PbrBuffer.bind(s);
         for (var e : textures.entrySet()) {
@@ -584,6 +615,10 @@ public final class ShaderFx {
                     default -> u.set(v);
                 }
             }
+        }
+        if (uniforms.containsKey("TemporalInput")) {
+            if (!frameReady) return false;
+            RenderFrame.bindHistory(s);
         }
         RenderSystem.setShader(() -> s);
         return true;
@@ -659,9 +694,13 @@ public final class ShaderFx {
 
     @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.HIGHEST)
     static void onCapture(RenderLevelStageEvent event) {
+        // Terrain and entities can change both attachments between script stages.
+        RenderFrame.invalidate();
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             viewTexture=0;
             RenderFrame.begin(event);
+            frameReady=true;
+            if (earlyRegistered) plan(event);
         }
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) RenderFrame.finishParticles();
     }
@@ -893,10 +932,26 @@ public final class ShaderFx {
     // World depth is cleared for the hand immediately after AFTER_LEVEL. Keep HUD effects separate.
     @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.LOWEST)
     static void finishWorld(RenderLevelStageEvent event) {
-        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
-        try { worldPost(event); }
+        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            if (!stages.planned) return;
+            var stage = event.getStage();
+            if (stage==RenderLevelStageEvent.Stage.AFTER_SKY) early(PostStages.SKY);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) early(PostStages.SOLID);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES) early(PostStages.ENTITIES);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) early(PostStages.BLOCK_ENTITIES);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) early(PostStages.TRANSLUCENT);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES) early(PostStages.PARTICLES);
+            else if (stage==RenderLevelStageEvent.Stage.AFTER_WEATHER) early(PostStages.WEATHER);
+            return;
+        }
+        boolean completed=false;
+        try { worldPost(event); completed=true; }
         finally {
+            RenderFrame.finishHistory(completed && frameReady);
+            if (!completed || !frameReady) RenderFrame.targets.invalidate();
             RenderFrame.targets.finish();
+            stages.clear();
+            frameReady=false;
             RenderFrame.invalidate();
             RenderProfile.finish();
         }
@@ -907,44 +962,97 @@ public final class ShaderFx {
         RenderProfile.hud(event.getGuiGraphics());
     }
 
+    @Nullable public static com.gaodynasty.gdynworld.api.render.SceneFrame sceneFrame() {
+        return RenderSystem.isOnRenderThread() && frameReady ? RenderFrame.publish() : null;
+    }
+
+    public static void cameraCut() {
+        RenderSystem.assertOnRenderThread();
+        RenderFrame.history.cut();
+    }
+
+    @Nullable public static com.gaodynasty.gdynworld.api.render.SceneFrame previousFrame() {
+        return RenderSystem.isOnRenderThread() && frameReady ? RenderFrame.history.previous() : null;
+    }
+
+    static void beginWorld() {
+        if (frameReady || stages.planned) {
+            RenderFrame.history.clear();
+            RenderFrame.targets.invalidate();
+        }
+        stages.clear();
+        frameReady=false;
+        shadowTexture=viewTexture=0;
+        shadowAttempted=false;
+    }
+
+    private static void plan(RenderLevelStageEvent event) {
+        postTime=now(event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        earlyRegistered=false;
+        stages.planned=true;
+        for (var effect:ACTIVE) {
+            if (effect.shape!=Shaders.Shape.SCREEN) continue;
+            if (worldPass(effect)) {
+                int phase=PostStages.stage(effect.uniforms.get("PostStage"));
+                if (phase>0 && phase<PostStages.FINAL) earlyRegistered=true;
+                if (allowedPost(effect)) stages.add(phase,effect);
+            } else if (FOCUS.equals(effect.shader) || GRADE.equals(effect.shader) || VIEW.equals(effect.shader)) {
+                stages.add(PostStages.FINAL,effect);
+            }
+        }
+        boolean routing=false;
+        var targets=RenderFrame.targets;
+        for (int phase=1;phase<=PostStages.FINAL;phase++) {
+            if (!stages.has(phase)) continue;
+            for (var effect:stages.at(phase)) {
+                if (effect.textures.isEmpty() || !worldPass(effect)) continue;
+                if (!routing) {
+                    var mc=Minecraft.getInstance();
+                    var main=mc.getMainRenderTarget();
+                    targets.begin(mc.level,main.width,main.height,RenderFrame.worldHdr());
+                    routing=true;
+                }
+                targets.declare(effect.handle,effect.textures,effect.uniforms.get("TargetSpec"),
+                        phase!=PostStages.FINAL && RenderFrame.worldHdr());
+            }
+        }
+        if (routing) targets.prepare();
+        else targets.close();
+    }
+
+    static void beforeTone() { early(PostStages.BEFORE_TONE); }
+
+    private static void early(int phase) {
+        if (!frameReady || !stages.take(phase) || stages.at(phase).isEmpty()) return;
+        boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
+        drawGroup(phase,fast,false,false,0,null,null);
+    }
+
+    private static int shadow(boolean fast) {
+        if (!shadowAttempted && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows()) {
+            shadowAttempted=true;
+            RenderProfile.begin(RenderTimers.Stage.SHADOW);
+            try { shadowTexture=RenderFrame.shadow(fast); }
+            finally { RenderProfile.end(RenderTimers.Stage.SHADOW); }
+        }
+        return TerrainViews.available() ? shadowTexture : 0;
+    }
+
     private static void worldPost(RenderLevelStageEvent event) {
         RenderFrame.invalidate();
+        if (ACTIVE.isEmpty() && !stages.planned) RenderFrame.targets.close();
+        else if (!stages.planned) plan(event);
         boolean ao=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.contactAO();
         boolean scripted=false;
-        viewTexture=0;
         boolean shadows=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows();
         boolean surface=(ao || shadows) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
-        var targets = RenderFrame.targets;
-        if(!surface && ACTIVE.isEmpty()) {
-            targets.close();
-            return;
-        }
-        boolean routing = false;
-        double time=now(event.getPartialTick().getGameTimeDeltaPartialTick(false));
         Instance focus=null,grade=null,view=null;
-        for(Instance i:ACTIVE) {
-            if(i.shape!=Shaders.Shape.SCREEN) continue;
-            if(worldPass(i)) {
-                if(allowedPost(i)) {
-                    scripted=true;
-                    if(!i.textures.isEmpty()) {
-                        if(!routing) {
-                            var mc = Minecraft.getInstance();
-                            var main = mc.getMainRenderTarget();
-                            targets.begin(mc.level, main.width, main.height, WorldPass.hdr());
-                            routing=true;
-                        }
-                        targets.declare(i.handle, i.textures);
-                    }
-                }
-                continue;
-            }
-            if(VIEW.equals(i.shader)) view=i;
-            if(FOCUS.equals(i.shader)) focus=i;
-            if(GRADE.equals(i.shader)) grade=i;
+        for (var i:stages.at(PostStages.FINAL)) {
+            if (worldPass(i)) scripted=true;
+            else if (VIEW.equals(i.shader)) view=i;
+            else if (FOCUS.equals(i.shader)) focus=i;
+            else if (GRADE.equals(i.shader)) grade=i;
         }
-        if(routing) targets.prepare();
-        else targets.close();
         if(!surface && !scripted && focus==null && grade==null && view==null) return;
         boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
         if(view!=null) {
@@ -953,14 +1061,23 @@ public final class ShaderFx {
             try { viewTexture=RenderFrame.view(view.uniforms.get("ViewOrigin"),view.params,fast); }
             finally { RenderProfile.end(RenderTimers.Stage.VIEW); }
         }
-        int shadow=0;
-        if(surface && shadows) {
-            RenderProfile.begin(RenderTimers.Stage.SHADOW);
-            try { shadow=RenderFrame.shadow(fast); }
-            finally { RenderProfile.end(RenderTimers.Stage.SHADOW); }
-        }
+        int shadow=surface && shadows ? shadow(fast) : 0;
+        if (!TerrainViews.available()) viewTexture=0;
         surface=surface && (ao || shadow!=0);
         if(!surface && !scripted && focus==null && grade==null) return;
+        drawGroup(PostStages.FINAL,fast,surface,ao,shadow,focus,grade);
+    }
+
+    private static void drawGroup(int phase,boolean fast,boolean surface,boolean ao,int shadow,
+                                  Instance focus,Instance grade) {
+        if (!RenderFrame.beginGroup()) return;
+        try {
+            drawChecked(phase,fast,surface,ao,shadow,focus,grade);
+        } finally { RenderFrame.endGroup(); }
+    }
+
+    private static void drawChecked(int phase,boolean fast,boolean surface,boolean ao,int shadow,
+                                    Instance focus,Instance grade) {
         boolean depth=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
         boolean blend=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
         boolean cull=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
@@ -981,29 +1098,75 @@ public final class ShaderFx {
                     }
                 } finally { RenderProfile.end(RenderTimers.Stage.SURFACE); }
             }
-            if(scripted || focus!=null || grade!=null) {
-                RenderProfile.begin(RenderTimers.Stage.POST);
-                try {
-                    for(var effect:ACTIVE) {
-                        if(effect==focus || effect==grade) {
-                            post(effect,time);
-                            continue;
-                        }
-                        if(!allowedPost(effect) || !bind(effect,time,Vec3.ZERO)) continue;
-                        CACHE.get(effect.shader).safeGetUniform("TapCount").set(RenderProfile.budget.taps(fast?6:12));
-                        String output = effect.textures.get(PostTargets.OUTPUT);
-                        if (output == null) drawPost(effect.shader,effect.color);
-                        else if (RenderFrame.canRoute()) {
-                            targets.draw(output, effect.handle, () -> quad(IDENTITY,1,1,effect.color));
-                        }
-                    }
-                } finally { RenderProfile.end(RenderTimers.Stage.POST); }
+            if (stages.at(phase).isEmpty()) return;
+            boolean finalGroup=phase==PostStages.FINAL;
+            if (finalGroup) RenderProfile.begin(RenderTimers.Stage.POST);
+            try {
+                for (var effect:stages.at(phase)) {
+                    if (effect==focus || effect==grade) post(effect,postTime);
+                    else if (worldPass(effect)) scriptedPass(effect,phase,fast);
+                }
+            } finally {
+                if (finalGroup) RenderProfile.end(RenderTimers.Stage.POST);
             }
         } finally {
             RenderSystem.setShader(()->before);
             if(cull) RenderSystem.enableCull();
             if(depth) RenderSystem.enableDepthTest();
             if(blend) RenderSystem.enableBlend();
+        }
+    }
+
+    private static void scriptedPass(Instance effect,int phase,boolean fast) {
+        if (!frameReady || !RenderFrame.canRoute()) return;
+        if (phase<PostStages.PARTICLES && effect.uniforms.containsKey("MaterialInput")) return;
+        boolean wantsShadow=effect.uniforms.containsKey("ShadowInput");
+        var direction=effect.uniforms.get("ShadowVector");
+        if ((wantsShadow || direction!=null) && phase<PostStages.PARTICLES) return;
+        if (wantsShadow && direction!=null) return;
+        boolean exposure=effect.uniforms.containsKey("ExposureInput");
+        if (exposure && (phase!=PostStages.FINAL || !RenderFrame.worldHdr() || WorldExposure.meterTexture()==0)) return;
+        boolean secondary=effect.uniforms.containsKey("SecondaryInput");
+        if (secondary && (phase!=PostStages.FINAL || viewTexture==0)) return;
+        int depthMap=0;
+        if (direction!=null || wantsShadow) {
+            if (shader(effect.shader)==null) return;
+            depthMap=direction==null ? shadow(fast) : RenderFrame.directional(direction,fast);
+            if (!TerrainViews.available()) viewTexture=0;
+            if (depthMap==0) return;
+        }
+        if (!bind(effect,postTime,Vec3.ZERO)) return;
+        var shader=CACHE.get(effect.shader);
+        RenderFrame.bindPost(shader,phase);
+        if (depthMap!=0) {
+            shader.setSampler("ShadowMap",depthMap);
+            if (wantsShadow) shader.safeGetUniform("SunMatrix").set(TerrainViews.lightMatrix());
+            shader.safeGetUniform("ShadowMatrix").set(wantsShadow?TerrainViews.lightMatrix():TerrainViews.directionMatrix());
+            var light=wantsShadow?RenderFrame.sunlight():TerrainViews.direction();
+            shader.safeGetUniform("ShadowDirection").set(light.x,light.y,light.z);
+        }
+        if (exposure) shader.setSampler("ExposureSampler",WorldExposure.meterTexture());
+        if (secondary) {
+            shader.setSampler("ViewDepth",TerrainViews.viewDepth());
+            shader.safeGetUniform("ViewMatrix").set(TerrainViews.viewMatrix());
+            RenderFrame.bindViewOffset(shader);
+        }
+        var targets=RenderFrame.targets;
+        shader.safeGetUniform("TapCount").set(RenderProfile.budget.taps(fast?6:12));
+        String output = effect.textures.get(PostTargets.OUTPUT);
+        var size = shader.getUniform("TargetSize");
+        if (size != null) {
+            var main = Minecraft.getInstance().getMainRenderTarget();
+            size.set((float)(output == null ? main.width : targets.width(output)),
+                    (float)(output == null ? main.height : targets.height(output)));
+        }
+        boolean timing = RenderProfile.beginPass(output, effect.shader);
+        try {
+            if (output == null) drawPost(effect.shader,effect.color);
+            else targets.draw(output, effect.handle, () -> quad(IDENTITY,1,1,effect.color));
+        } finally {
+            if (timing) RenderProfile.endPass();
+            if (!effect.textures.isEmpty()) targets.consumed(effect.handle,effect.textures);
         }
     }
 

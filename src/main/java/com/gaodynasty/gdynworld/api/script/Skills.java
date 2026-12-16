@@ -17,12 +17,12 @@ import java.util.function.Predicate;
 
 /**
  * 查一个实体（NPC、玩家、挂了脚本的原版生物）现在有的技能实例（每份挂载各自一份），给外部效果用：
- * 按语义标签筛（{@link SkillTags}，带上级：按「攻击」筛也能筛到近战），读或改技能属性（射程、冷却上限……，见 {@link SkillAttributes}）。
+ * 按语义标签筛（{@link Parts}，带上级：按「攻击」筛也能筛到近战），读或改技能属性（射程、冷却上限……，见 {@link SkillAttributes}）。
  * <pre>{@code
- * for (Skill<?> s : Skills.withTag(ally, SkillTags.ATTACK)) {
+ * for (Skill<?> s : Skills.withTag(ally, Parts.ATTACK)) {
  *     s.attributes().modify(SkillAttributes.RANGE, "mymod:aura", AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0);   // 射程 ×2
  * }
- * Skills.onUsed("mymod:echo", u -> { if (u.hasTag(SkillTags.HEAL)) ... });            // 谁放了治疗技能（生效时）
+ * Skills.onUsed("mymod:echo", u -> { if (u.hasTag(Parts.HEAL)) ... });            // 谁放了治疗技能（生效时）
  * // 「要打过来了」不在这里：技能的子行为发预告（Intents），被打的一方在 onThreat 里收到
  * }</pre>
  * 光环这种「在范围里就有、离开或到期就撤」的修饰用 {@link SkillAuras}。

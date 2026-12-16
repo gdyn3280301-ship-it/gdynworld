@@ -30,9 +30,9 @@ public record Intent(long handle) {
         return IntentTable.spec(handle);
     }
 
-    public TagSet tags() {
+    public PartSet tags() {
         IntentSpec s = spec();
-        return s != null ? s.tags() : TagSet.EMPTY;
+        return s != null ? s.tags() : PartSet.EMPTY;
     }
 
     public boolean hasTag(String tag) {

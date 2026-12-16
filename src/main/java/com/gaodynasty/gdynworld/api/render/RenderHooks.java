@@ -41,6 +41,13 @@ public final class RenderHooks {
     private static final List<Channel<?, ?>> channels = new ArrayList<>();
     private static int listeners;
 
+    /** Pixel offset for the main world projection. Optionally gate on a successful named output last frame. */
+    public record PixelShift(float x,float y,String requireOutput) {
+        public static final PixelShift ZERO=new PixelShift(0,0,null);
+    }
+    public static final Channel<Frame,PixelShift> PROJECTION_OFFSET=new Channel<>("projectionOffset",
+            v -> Math.abs(v.x)<=1 && Math.abs(v.y)<=1);
+
     public static final Channel<Frame, Boolean> SKY = new Channel<>("sky", Objects::nonNull);
     public static final Channel<Frame, Vec3> SKY_COLOR = new Channel<>("skyColor", RenderHooks::color);
     public static final Channel<Frame, Boolean> CLOUDS = new Channel<>("clouds", Objects::nonNull);
@@ -92,6 +99,7 @@ public final class RenderHooks {
         private final class Entry implements Binding {
             final BiFunction<C,T,T> fn;
             boolean closed;
+            final Class<?> owner = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller();
             Entry(BiFunction<C,T,T> fn) { this.fn = fn; }
             @Override public void close() {
                 if (closed) return;
@@ -144,6 +152,10 @@ public final class RenderHooks {
             for (var entry : entries) entry.closed = true;
             entries = List.of();
         }
+
+        private void purge(java.util.function.Predicate<Class<?>> stale) {
+            for (var entry : entries) if (com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, entry.owner)) entry.close();
+        }
     }
 
     /** Engine lifecycle. Old bindings cannot unregister listeners from a new script generation. */
@@ -151,6 +163,14 @@ public final class RenderHooks {
         for (var channel : channels) channel.clear();
         listeners = 0;
         TerrainTints.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.clearAll();
+    }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        for (var channel : channels) channel.purge(stale);
+        TerrainTints.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.purge(stale);
     }
 
     public static boolean enabled() { return listeners != 0 && RenderMode.custom(); }

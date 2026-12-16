@@ -34,11 +34,11 @@ final class SlotBlockRenderer implements BlockEntityRenderer<SlotBlockEntity> {
 
     @Override
     public void render(SlotBlockEntity be, float partialTick, PoseStack pose, MultiBufferSource buffers, int light, int overlay) {
-        if (!(be.getBlockState().getBlock() instanceof SlotBlock block) || block.spec == null) {
+        if (!(be.getBlockState().getBlock() instanceof SlotBlock block) || block.spec(be.getBlockState()) == null) {
             return;
         }
         pose.pushPose();
-        if (block.spec.look() == ContentSpec.GEO) {
+        if (block.spec(be.getBlockState()).look() == ContentSpec.GEO) {
             pose.translate(0.5, 0, 0.5);
             Direction facing = be.getBlockState().getValue(SlotBlock.FACING);
             pose.mulPose(Axis.YP.rotationDegrees(-facing.toYRot() + 180));
@@ -49,7 +49,7 @@ final class SlotBlockRenderer implements BlockEntityRenderer<SlotBlockEntity> {
 
     /** 画一个：几何体在原点（脚下中心），方块模型在 0～1。 */
     static void draw(SlotBlock block, BlockState state, PoseStack pose, MultiBufferSource buffers, int light, int overlay, boolean foil) {
-        ContentSpec s = block.spec;
+        ContentSpec s = block.spec(state);
         boolean fx = !s.shader().isEmpty() && RenderMode.custom() && ShaderFx.modelShader(ResourceLocation.parse(s.shader())) != null;
         int fxOverlay = OverlayTexture.pack(SlotItemRenderer.progress(), 1000);
         int lit = s.emissive() ? 0xF000F0 : light;

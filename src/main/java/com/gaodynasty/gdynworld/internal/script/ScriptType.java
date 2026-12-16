@@ -20,6 +20,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -63,7 +64,15 @@ final class ScriptType {
 
     /** 一个技能定义，可以是脚本方法或 {@link Skill} 内部类。 */
     /** {@code written}：注解里真的写了的项（类文件里只存写了的，没写的是读取时补的默认值；写成和默认值一样的也算写了）。 */
-    record EffectDef(String id, Effect effect, java.util.Set<String> written, Constructor<?> skillConstructor, boolean needsOuter) {}
+    /** 一个技能：内部类（{@code skillConstructor} 建一份）或字段（{@code field}：就用字段里那份，ID 是字段名）。 */
+    record EffectDef(String id, Effect effect, java.util.Set<String> written, @Nullable Constructor<?> skillConstructor, boolean needsOuter,
+                     java.lang.reflect.Field @Nullable [] path, @Nullable ScriptInherit.PartRef field) {}
+
+    /** 技能类没写 {@code @Effect} 时的默认声明。 */
+    @Effect
+    private static final class NoEffect {}
+
+    private static final Effect DEFAULT_EFFECT = NoEffect.class.getAnnotation(Effect.class);
 
     /** 从类文件读这个类上 {@code @Effect} 写了哪几项。读不到字节码（不该发生）时按「和默认值不同算写了」。 */
     static java.util.Set<String> writtenMembers(Class<?> c, Effect e) {
@@ -133,6 +142,15 @@ final class ScriptType {
     final boolean defaultOn, multi;
     /** @Script 的类型标签、抵消的标签。 */
     Set<String> tags = Set.of(), cancels = Set.of();
+    /** 脚本基类的简单名（最近的在前）：技能的语言键子类没写时用基类的。 */
+    List<String> ancestors = List.of();
+    /** 组件（{@link com.gaodynasty.gdynworld.api.script.ScriptPart} 字段，展开过的）和它们带的特征。 */
+    List<ScriptInherit.PartRef> parts = List.of();
+    Set<String> partIds = Set.of();
+    /** 字段技能的语言键：{@code effect.脚本.字段} 没写时用技能类的（{@code effect.技能类}，再往基类找）。 */
+    Map<String, List<String>> skillLang = Map.of();
+    /** 写了 {@code processes} 的组件（调度收集供需时只问它们）。 */
+    List<ScriptInherit.PartRef> processParts = List.of();
     /** 效果脚本（{@code EffectScript}）的颜色和图标，加载时读一次。 */
     int color;
     String icon = "";
@@ -145,7 +163,8 @@ final class ScriptType {
     final List<EffectDef> effects;
 
     /** 一个 {@link com.gaodynasty.gdynworld.api.script.Update} 方法。{@code elem} 是方法拿到的东西的种类。 */
-    record UpdateDef(String id, com.gaodynasty.gdynworld.api.script.Update annotation, Method method, Elem elem, int interval) {
+    record UpdateDef(String id, com.gaodynasty.gdynworld.api.script.Update annotation, Method method, Elem elem, int interval,
+                     java.lang.reflect.Field @Nullable [] path) {
         /** GLOBAL：规则 / 维度脚本，参数是服务器 / 维度。 */
         enum Elem { ENTITY, DATA_ONLY, DATA_OR_ENTITY, BUILDING, GLOBAL, CHUNK, SELF }
     }
@@ -159,13 +178,26 @@ final class ScriptType {
     final List<ScriptParams.Def> params;
 
     private ScriptType(String name, String id, String origin, boolean defaultOn, boolean multi, Kind kind, Class<? extends ScriptBase> type, int hooks, List<EffectDef> effects,
-                       List<UpdateDef> updates, List<ScriptParams.Def> params) {
+                       List<UpdateDef> updates, List<ScriptParams.Def> params, List<ScriptInherit.PartRef> parts) {
         this.definition = null;
         this.sourceId = id;
         this.updates = updates;
         boolean content = kind.content();
-        this.patchDefs = content ? List.of() : List.copyOf(Hooks.parsePatches(type));
-        this.hookDefs = content || kind == Kind.BUILDING || kind == Kind.CHUNK ? List.of() : List.copyOf(Hooks.parse(type, kind));
+        List<Hooks.Def> patches = new ArrayList<>(), hookList = new ArrayList<>();
+        if (!content) {
+            patches.addAll(Hooks.parsePatches(type));
+            for (ScriptInherit.PartRef part : parts) Hooks.parsePatches(part.type()).forEach(d -> patches.add(d.in(part)));
+            if (kind != Kind.BUILDING && kind != Kind.CHUNK) {
+                hookList.addAll(Hooks.parse(type, kind));
+                for (ScriptInherit.PartRef part : parts) Hooks.parse(part.type(), kind).forEach(d -> hookList.add(d.in(part)));
+            }
+        }
+        checkReplaces(type, patches);
+        checkReplaces(type, hookList);
+        this.patchDefs = List.copyOf(patches);
+        this.hookDefs = List.copyOf(hookList);
+        this.parts = List.copyOf(parts);
+        this.processParts = parts.stream().filter(p -> declaresProcesses(p.type())).toList();
         this.params = params;
         this.name = name;
         this.id = id;
@@ -201,12 +233,25 @@ final class ScriptType {
         } else {
             Method m = type.getDeclaredMethod("update", rule ? net.minecraft.server.MinecraftServer.class : LivingEntity.class);
             updates = List.of(new UpdateDef(id + ".update", m.getAnnotation(com.gaodynasty.gdynworld.api.script.Update.class),
-                    m, rule ? UpdateDef.Elem.GLOBAL : UpdateDef.Elem.SELF, def.interval()));
+                    m, rule ? UpdateDef.Elem.GLOBAL : UpdateDef.Elem.SELF, def.interval(), null));
         }
     }
 
+    /** 脚本自己的参数和按钮，加上每个组件的（名字前面带组件名）。 */
+    private static List<ScriptParams.Def> paramsOf(Class<?> cls, List<ScriptInherit.PartRef> parts, Class<?> owner) throws ReflectiveOperationException {
+        List<ScriptParams.Def> out = new ArrayList<>(ScriptParams.parse(cls, owner));
+        for (ScriptInherit.PartRef part : parts) {
+            for (ScriptParams.Def d : ScriptParams.parse(part.type(), owner)) out.add(d.in(part));
+        }
+        return List.copyOf(out);
+    }
+
     ScriptBase instantiate() throws ReflectiveOperationException {
-        if (definition == null) return type.getDeclaredConstructor().newInstance();
+        if (definition == null) {
+            ScriptBase script = type.getDeclaredConstructor().newInstance();
+            ScriptInherit.attachParts(type, script);
+            return script;
+        }
         return kind == Kind.RULE ? new DefinedScripts.RuleInstance(definition) : new DefinedScripts.EntityInstance(definition);
     }
 
@@ -282,9 +327,18 @@ final class ScriptType {
         if (kind.content()) {
             cls.getDeclaredConstructor();
             return new ScriptType(cls.getSimpleName(), id, origin, false, false, kind,
-                    cls.asSubclass(ScriptBase.class), 0, List.of(), List.of(), List.of());
+                    cls.asSubclass(ScriptBase.class), 0, List.of(), List.of(), List.of(), List.of());
         }
-        var decl = cls.getAnnotation(com.gaodynasty.gdynworld.api.script.Script.class);
+        // @Script：最近一层写了的决定默认启用和多开；标签、抵消整条链合起来
+        com.gaodynasty.gdynworld.api.script.Script decl = null;
+        Set<String> tags = new java.util.LinkedHashSet<>(), cancels = new java.util.LinkedHashSet<>();
+        for (Class<?> c : ScriptInherit.chain(cls)) {
+            var d = c.getAnnotation(com.gaodynasty.gdynworld.api.script.Script.class);
+            if (d == null) continue;
+            if (decl == null) decl = d;
+            tags.addAll(List.of(d.tags()));
+            cancels.addAll(List.of(d.cancels()));
+        }
         boolean defaultOn = decl != null && decl.defaultOn(), multi = decl != null && decl.multi();
         Class<?> owner = switch (kind) {
             case NPC -> GdynNpc.class;
@@ -298,12 +352,18 @@ final class ScriptType {
             case BLOCK, ITEM, CONTENT -> throw new AssertionError(kind);
         };
         List<EffectDef> effects = new ArrayList<>();
-        for (Method m : cls.getDeclaredMethods()) {
-            if (m.isAnnotationPresent(Effect.class)) {
-                throw new IllegalArgumentException("@Effect on method " + m.getName() + ": skills are classes now (an inner class extending Skill)");
-            }
+        for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Effect.class))) {
+            throw new IllegalArgumentException("@Effect on method " + m.getName() + ": skills are classes now (an inner class extending Skill)");
         }
-        for (Class<?> inner : cls.getDeclaredClasses()) {
+        // 脚本自己和它的每个组件：技能、@Update 都按同样的规则读，回调发给各自的对象
+        List<ScriptInherit.PartRef> parts = ScriptInherit.parts(cls);
+        List<ScriptInherit.PartRef> sources = new ArrayList<>();
+        sources.add(new ScriptInherit.PartRef(new java.lang.reflect.Field[0], "", cls));
+        sources.addAll(parts);
+        if (!parts.isEmpty()) hooks |= ATTACH | DETACH;   // 组件的 onAttach / onDetach
+        Set<String> skillIds = new java.util.HashSet<>();
+        for (ScriptInherit.PartRef src : sources)
+        for (Class<?> inner : ScriptInherit.innerClasses(src.type())) {
             Effect effect = inner.getAnnotation(Effect.class);
             if (effect == null) {
                 continue;
@@ -315,13 +375,34 @@ final class ScriptType {
                 throw new IllegalArgumentException("@Effect class " + inner.getSimpleName() + " must extend Skill");
             }
             boolean needsOuter = !Modifier.isStatic(inner.getModifiers());
-            Constructor<?> ctor = needsOuter ? inner.getDeclaredConstructor(cls) : inner.getDeclaredConstructor();
+            Constructor<?> ctor = needsOuter ? inner.getDeclaredConstructor(inner.getEnclosingClass()) : inner.getDeclaredConstructor();
             ctor.setAccessible(true);
-            effects.add(new EffectDef(inner.getSimpleName(), effect, writtenMembers(inner, effect), ctor, needsOuter));
+            if (skillIds.add(inner.getSimpleName())) {   // 脚本自己的同名技能优先，其次先写的组件
+                effects.add(new EffectDef(inner.getSimpleName(), effect, writtenMembers(inner, effect), ctor, needsOuter, src.path(), null));
+            }
+        }
+        // 字段技能：技能也是组件，字段名就是技能 ID
+        Map<String, List<String>> skillLang = new java.util.HashMap<>();
+        for (ScriptInherit.PartRef part : parts) {
+            if (!Skill.class.isAssignableFrom(part.type())) continue;
+            Class<?> declared = ScriptInherit.annotated(part.type(), Effect.class);   // 匿名子类、没写注解的子类用基类的 @Effect
+            Effect effect = declared != null ? declared.getAnnotation(Effect.class) : null;
+            if (effect != null && effect.interact() && kind != Kind.BUILDING && kind != Kind.NPC) {
+                throw new IllegalArgumentException("@Effect(interact = true) skill " + part.name() + " must be in a BuildingScript or NpcScript");
+            }
+            if (!skillIds.add(part.name())) {
+                throw new IllegalArgumentException("skill id " + part.name() + " is used twice (an inner skill class has the same name)");
+            }
+            effects.add(new EffectDef(part.name(), effect != null ? effect : DEFAULT_EFFECT,
+                    effect != null ? writtenMembers(declared, effect) : Set.of(), null, false, part.path(), part));
+            List<String> from = new ArrayList<>();
+            for (Class<?> c : ScriptInherit.chain(part.type())) if (!c.isAnonymousClass()) from.add("effect." + c.getSimpleName());
+            skillLang.put("effect." + cls.getSimpleName() + "." + part.name(), List.copyOf(from));
         }
         effects.sort(java.util.Comparator.comparing(EffectDef::id));
         List<UpdateDef> updates = new ArrayList<>();
-        for (Method m : cls.getDeclaredMethods()) {
+        for (ScriptInherit.PartRef src : sources)
+        for (Method m : ScriptInherit.methods(src.type(), mm -> mm.isAnnotationPresent(com.gaodynasty.gdynworld.api.script.Update.class))) {
             var up = m.getAnnotation(com.gaodynasty.gdynworld.api.script.Update.class);
             if (up == null) {
                 continue;
@@ -359,14 +440,24 @@ final class ScriptType {
                 throw new IllegalArgumentException("@Update method " + m.getName() + ": interval must be > 0");
             }
             m.setAccessible(true);
-            updates.add(new UpdateDef(cls.getSimpleName() + "." + m.getName(), up, m, elem, up.interval()));
+            updates.add(new UpdateDef(cls.getSimpleName() + "." + (src.name().isEmpty() ? "" : src.name() + ".") + m.getName(), up, m, elem,
+                    up.interval(), src.path()));
         }
         ScriptType t = new ScriptType(cls.getSimpleName(), id, origin, defaultOn, multi, kind, (Class<? extends ScriptBase>) cls, hooks, effects,
-                List.copyOf(updates), ScriptParams.parse(cls, owner));
-        if (decl != null) {
-            t.tags = Set.of(decl.tags());
-            t.cancels = Set.of(decl.cancels());
+                List.copyOf(updates), paramsOf(cls, parts, owner), parts);
+        t.tags = Set.copyOf(tags);
+        t.cancels = Set.copyOf(cancels);
+        List<String> lookups = new ArrayList<>(ScriptInherit.ancestors(cls));   // 技能语言键：基类、组件类写的子类没写时用
+        Set<String> partIds = new java.util.LinkedHashSet<>();
+        for (ScriptInherit.PartRef part : parts) {
+            for (Class<?> c : ScriptInherit.chain(part.type())) {
+                if (!lookups.contains(c.getSimpleName())) lookups.add(c.getSimpleName());
+            }
+            ScriptInherit.partIds(part.type(), partIds);
         }
+        t.ancestors = List.copyOf(lookups);
+        t.partIds = Set.copyOf(partIds);
+        t.skillLang = Map.copyOf(skillLang);
         t.effectTarget = effectTarget;
         if (effectTarget != null) {
             try {
@@ -386,5 +477,44 @@ final class ScriptType {
         } catch (NoSuchMethodException e) {
             return 0;
         }
+    }
+
+    /**
+     * 同一个脚本里同一点、同一优先级的两个 {@code @Replace}：只有一个是另一个的外层（脚本自己、外层组件）时外层生效，
+     * 否则谁生效说不清（两个并列的组件、同一个类里两个方法），报错。
+     */
+    private static void checkReplaces(Class<?> type, List<Hooks.Def> defs) {
+        Map<String, Hooks.Def> seen = new java.util.HashMap<>();
+        for (Hooks.Def d : defs) {
+            if (d.op() != Hooks.Op.REPLACE) continue;
+            String at = (d.target() != null ? "hook " + d.target().id() : "point " + d.key()) + "@" + d.priority();
+            Hooks.Def first = seen.putIfAbsent(at, d);
+            if (first == null) continue;
+            String outer = pathName(first.path()), inner = pathName(d.path());
+            if (!outer.equals(inner) && (outer.isEmpty() || inner.startsWith(outer + "."))) continue;
+            throw new IllegalArgumentException("two @Replace on the same " + (d.target() != null ? "hook " + d.target().name() : "point " + d.key())
+                    + " with priority " + d.priority() + " in " + type.getSimpleName() + " (" + describe(first) + ", " + describe(d)
+                    + "): give one a higher priority, or replace it on the script itself");
+        }
+    }
+
+    private static String pathName(java.lang.reflect.Field @Nullable [] path) {
+        if (path == null || path.length == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        for (java.lang.reflect.Field f : path) {
+            if (sb.length() > 0) sb.append('.');
+            sb.append(f.getName());
+        }
+        return sb.toString();
+    }
+
+    private static String describe(Hooks.Def d) {
+        String where = pathName(d.path());
+        String method = d.method() != null ? d.method().getName() : "?";
+        return where.isEmpty() ? method : where + "." + method;
+    }
+
+    private static boolean declaresProcesses(Class<?> part) {
+        return Components.declaresProcesses(part);
     }
 }

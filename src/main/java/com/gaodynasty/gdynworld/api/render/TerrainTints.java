@@ -27,6 +27,7 @@ public final class TerrainTints {
     private static final class Rule implements RenderHooks.Binding {
         final Object key;
         final int rgb;
+        final Class<?> owner = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller();
         Rule(Object key, int rgb) {
             this.key = Objects.requireNonNull(key);
             this.rgb = rgb & 0xffffff;
@@ -41,6 +42,10 @@ public final class TerrainTints {
     /** Applies to quads with a tint index, not arbitrary uncolored textures. */
     public static RenderHooks.Binding block(Block block, int rgb) { return new Rule(block, rgb); }
     public static RenderHooks.Binding fluid(Fluid fluid, int rgb) { return new Rule(fluid, rgb); }
+
+    static void purge(java.util.function.Predicate<Class<?>> stale) {
+        if (rules.removeIf(r -> com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, r.owner))) dirty = true;
+    }
 
     static void clear() {
         rules.clear();

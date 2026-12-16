@@ -1,0 +1,31 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:study_view",
+  "attributes": [
+    "Position",
+    "UV0",
+    "Color"
+  ],
+  "samplers": [
+    {
+      "name": "SceneSampler"
+    },
+    {
+      "name": "ViewSampler"
+    },
+    {
+      "name": "ViewDepth"
+    }
+  ],
+  "uniforms": [
+    {
+      "name": "TargetSize",
+      "type": "float",
+      "count": 2,
+      "values": [
+        0,
+        0
+      ]
+    }
+  ]
+}

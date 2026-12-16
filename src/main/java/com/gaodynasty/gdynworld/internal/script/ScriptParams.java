@@ -25,17 +25,35 @@ import java.util.List;
  */
 public final class ScriptParams {
     /** 一个参数或按钮。{@code kind}：0 数值，1 开关，2 选项（枚举），3 按钮。 */
+    /** {@code path}：写在组件里的（{@link ScriptInherit.PartRef}），名字前面带组件名（{@code ammo.mag}）。 */
     record Def(String name, int kind, @Nullable Param<?> param, @Nullable Method button, String label, double min, double max,
-               double step, int order) {}
+               double step, int order, Field @Nullable [] path) {
+        Def(String name, int kind, @Nullable Param<?> param, @Nullable Method button, String label, double min, double max, double step, int order) {
+            this(name, kind, param, button, label, min, max, step, order, null);
+        }
+
+        Def in(ScriptInherit.PartRef part) {
+            return new Def(part.name() + "." + name, kind, param, button, label, min, max, step, order, part.path());
+        }
+    }
+
+    /** 这一项实际读写的对象：脚本本身，或者它所在的组件。 */
+    private static Object holder(ScriptHost.Attached a, Def d) {
+        return ScriptInherit.target(a.script(), d.path());
+    }
 
     private ScriptParams() {}
 
-    /** 读一个脚本类里的参数和按钮。 */
+    /**
+     * 读一个脚本类里的参数和按钮，基类（见 {@link ScriptInherit}）里的也算。
+     * 一个脚本家族（基类和它的所有子类）共用一张槽位表：基类代码里的句柄对任何子类实例都是一次数组读，
+     * 子类自己的参数在后面加列。参数的显示名按声明它的那个类找语言键，基类写一次所有子类通用。
+     */
     static List<Def> parse(Class<?> cls, Class<?> owner) throws ReflectiveOperationException {
         List<Def> out = new ArrayList<>();
-        String script = cls.getSimpleName();
         List<Param<?>> handles = new ArrayList<>();
-        for (Field f : cls.getDeclaredFields()) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (Field f : ScriptInherit.fieldsBaseFirst(cls)) {
             if (!Param.class.isAssignableFrom(f.getType())) {
                 continue;
             }
@@ -47,22 +65,33 @@ public final class ScriptParams {
             if (p == null || p.definitionOwned()) {
                 continue;
             }
+            if (!ids.add(p.id())) {
+                throw new IllegalArgumentException("Param id \"" + p.id() + "\" is declared twice in " + cls.getSimpleName()
+                        + " or its base classes (a subclass cannot redeclare a base parameter; override a method for per-subclass values)");
+            }
             handles.add(p);
+            String script = f.getDeclaringClass().getSimpleName();
+            p.bindStoreKey(script);
             out.add(new Def(p.id(), p.kind(), p, null, label(p.label(), script, p.id()), p.min(), p.max(), p.stepSize(), p.sortOrder()));
         }
-        if (!handles.isEmpty() && handles.get(0).slotTable() == null) {   // 同一个类再解析一次时沿用原来的表
-            new Param.Slots(handles.toArray(new Param<?>[0]));   // 这个脚本类的槽位表（句柄接上它）
-        }
-        for (Method m : cls.getDeclaredMethods()) {
-            Button b = m.getAnnotation(Button.class);
-            if (b == null) {
-                continue;
+        if (!handles.isEmpty()) {
+            Param.Slots table = null;   // 家族里先解析的那个类已经建过表就接着用
+            for (Param<?> p : handles) {
+                if (p.slotTable() != null) { table = p.slotTable(); break; }
             }
+            if (table == null) {
+                new Param.Slots(handles.toArray(new Param<?>[0]));
+            } else {
+                for (Param<?> p : handles) table.add(p);
+            }
+        }
+        for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Button.class))) {
+            Button b = m.getAnnotation(Button.class);
             if (m.getParameterCount() != 1 || !m.getParameterTypes()[0].isAssignableFrom(owner)) {
                 throw new IllegalArgumentException("@Button method " + m.getName() + " must take one " + owner.getSimpleName());
             }
             m.setAccessible(true);
-            out.add(new Def(m.getName(), 3, null, m, label(b.label(), script, m.getName()), 0, 0, 1, b.order()));
+            out.add(new Def(m.getName(), 3, null, m, label(b.label(), m.getDeclaringClass().getSimpleName(), m.getName()), 0, 0, 1, b.order()));
         }
         out.sort(Comparator.comparingInt(Def::order).thenComparing(Def::name));
         return List.copyOf(out);
@@ -87,31 +116,31 @@ public final class ScriptParams {
         return a.rec().id + "." + d.name();
     }
 
-    @Nullable
-    private static Param.Slots slots(ScriptHost.Attached a) {
-        for (Def d : a.type().params) {
-            if (d.param() != null) {
-                return d.param().slotTable();
-            }
-        }
-        return null;
-    }
-
-    /** 挂上时：给这份脚本分一个槽位，填默认值，再用存档里的值覆盖。 */
+    /** 挂上时：脚本和它的每个组件各分一个槽位，填默认值，再用存档里的值覆盖（组件的存档在 params 里按组件名分开）。 */
     static void restore(ScriptHost.Attached a, Object owner) {
-        Param.Slots slots = slots(a);
-        if (slots != null) {
-            Runnable dirty = owner instanceof net.minecraft.server.MinecraftServer server
-                    ? ScriptState.get(server)::setDirty : null;
-            slots.attach(a.script(), a.rec().params, dirty);
+        Runnable dirty = owner instanceof net.minecraft.server.MinecraftServer server ? ScriptState.get(server)::setDirty : null;
+        java.util.Set<Object> done = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Def d : a.type().params) {
+            if (d.param() == null || d.param().slotTable() == null) continue;
+            Object h = holder(a, d);
+            if (!done.add(h)) continue;
+            net.minecraft.nbt.CompoundTag save = a.rec().params;
+            if (d.path() != null && d.path().length > 0) {
+                String part = d.name().substring(0, d.name().lastIndexOf('.'));
+                net.minecraft.nbt.CompoundTag sub = save.getCompound(part);
+                save.put(part, sub);
+                save = sub;
+            }
+            d.param().slotTable().attach(h, save, dirty);
         }
     }
 
     /** 摘掉时：槽位空出来。 */
     static void release(ScriptHost.Attached a) {
-        Param.Slots slots = slots(a);
-        if (slots != null) {
-            slots.release(a.script());
+        for (Def d : a.type().params) {
+            if (d.param() != null && d.param().slotTable() != null) {
+                d.param().slotTable().release(holder(a, d));
+            }
         }
     }
 
@@ -126,7 +155,7 @@ public final class ScriptParams {
                 section = Component.translatable("config.gdynworld.server.backend.script_instance", section, attached.rec().id);
             }
             for (Def definition : type.params) {
-                if (definition.param() == null) continue;
+                if (definition.param() == null || definition.param().scope() != Param.Scope.MOUNT) continue;
                 try {
                     expose(page, attached, section, definition);
                 } catch (RuntimeException e) {
@@ -136,8 +165,39 @@ public final class ScriptParams {
         }
     }
 
+    /** 全服参数（{@link Param#global}）：所有加载了的脚本里声明的，每个一项，按脚本分节。 */
+    static void collectGlobalSettings(ServerSettings.PageBuilder page, java.util.Collection<ScriptType> types) {
+        java.util.Set<Param<?>> done = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (ScriptType type : types) {
+            Component section = Component.translatableWithFallback("script." + type.name, type.name);
+            for (Def def : type.params) {
+                Param<?> param = def.param();
+                if (param == null || param.scope() != Param.Scope.GLOBAL || !done.add(param)) continue;
+                String key = "gdynworld:script_global/" + param.storeKey();
+                Component label = Component.translatableWithFallback(def.label(), def.name());
+                try {
+                    switch (param) {
+                        case Param.Bool p -> page.boolField(key, section, label, null, false, server -> p.get(), (server, v) -> p.set(v));
+                        case Param.Int p -> page.intField(key, section, label, null, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
+                                Math.max(1, (int) def.step()), false, server -> p.get(), (server, v) -> p.set(v));
+                        case Param.Dbl p -> page.doubleField(key, section, label, null, def.min(), def.max(), def.step(), false,
+                                server -> p.get(), (server, v) -> p.set(v));
+                        case Param.Choice<?> p -> {
+                            var options = java.util.Arrays.stream(p.get().getDeclaringClass().getEnumConstants()).map(Enum::name).toList();
+                            page.enumField(key, section, label, null, options, false, server -> p.get().name(),
+                                    (server, v) -> p.setGlobalNumber(options.indexOf(v)));
+                        }
+                        default -> { }
+                    }
+                } catch (RuntimeException e) {
+                    ScriptRuntime.LOGGER.warn("Could not expose global script parameter {}", param.storeKey(), e);
+                }
+            }
+        }
+    }
+
     private static void expose(ServerSettings.PageBuilder page, ScriptHost.Attached attached, Component section, Def def) {
-        var script = attached.script();
+        var script = holder(attached, def);
         String key = "gdynworld:script/" + attached.rec().id + "/" + def.name();
         Component label = Component.translatableWithFallback(def.label(), def.name());
         switch (def.param()) {
@@ -179,17 +239,23 @@ public final class ScriptParams {
                         buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readByte(), buf.readUtf(256)));
     }
 
-    static List<State> states(ScriptHost host) {
+    /** 面板上显示的：挂载实例的参数、按钮，和看的人自己的（{@link Param#perPlayer}）。物品上的、全服的不在这里。 */
+    static List<State> states(ScriptHost host, @Nullable net.minecraft.world.entity.player.Player viewer) {
         List<State> out = new ArrayList<>();
         for (ScriptHost.Attached a : host.attached) {
             for (Def d : a.type().params) {
+                Param.Scope scope = d.param() != null ? d.param().scope() : Param.Scope.MOUNT;
+                if (scope == Param.Scope.ITEM || scope == Param.Scope.GLOBAL || scope == Param.Scope.PLAYER && viewer == null) {
+                    continue;
+                }
                 try {
-                    Usable u = d.param() != null ? d.param().usable(a.script(), host.owner) : Usable.READY;
+                    Usable u = d.param() != null ? d.param().usable(holder(a, d), host.owner) : Usable.READY;
                     if (u == null || u.isHidden()) {
                         continue;
                     }
-                    double v = d.param() != null ? d.param().number(a.script()) : 0;
-                    String text = d.param() != null ? d.param().text(a.script()) : "";
+                    double v = d.param() == null ? 0 : scope == Param.Scope.PLAYER ? d.param().numberFor(viewer) : d.param().number(holder(a, d));
+                    String text = d.param() == null ? "" : scope == Param.Scope.PLAYER
+                            ? (d.param().get(viewer) instanceof Enum<?> en ? en.name() : "") : d.param().text(holder(a, d));
                     out.add(new State(key(a, d), d.kind(), d.label(), v, text, d.min(), d.max(), d.step(),
                             u.isReady() ? 0 : 1, u.reason()));
                 } catch (Throwable t) {
@@ -203,15 +269,25 @@ public final class ScriptParams {
     // ---- 玩家改值 / 按按钮 ----
 
     /** 改一个参数（按 key 找），会按范围和步长修正，并存档。返回改没改成。 */
-    static boolean set(ScriptHost host, String key, double value) {
+    static boolean set(ScriptHost host, String key, double value, @Nullable net.minecraft.world.entity.player.Player player) {
         for (ScriptHost.Attached a : host.attached) {
             for (Def d : a.type().params) {
                 if (!key(a, d).equals(key) || d.param() == null || !usable(a, d, host.owner)) {
                     continue;
                 }
-                d.param().setNumber(a.script(), value);   // 写这一列，并写回挂载实例的存档
+                switch (d.param().scope()) {
+                    case MOUNT -> d.param().setNumber(holder(a, d), value);   // 写这一列，并写回挂载实例的存档
+                    case PLAYER -> {
+                        if (player == null) return false;
+                        d.param().setNumberFor(player, value);                // 改的是改的人自己的
+                    }
+                    default -> { return false; }
+                }
                 if (host.owner instanceof BuildingInstance b && b.level() != null) {
                     com.gaodynasty.gdynworld.internal.building.BuildingManager.get(b.level()).setDirty();
+                    com.gaodynasty.gdynworld.api.script.SupplyDemand.touch(b);   // 参数可能改了转换（想做几次、开没开）
+                } else if (host.owner instanceof com.gaodynasty.gdynworld.internal.npc.GdynNpc npc) {
+                    com.gaodynasty.gdynworld.api.script.SupplyDemand.touch(npc);
                 }
                 return true;
             }
@@ -225,7 +301,7 @@ public final class ScriptParams {
             for (Def d : a.type().params) {
                 if (key(a, d).equals(key) && d.button() != null && usable(a, d, host.owner)) {
                     try {
-                        d.button().invoke(a.script(), host.owner);
+                        d.button().invoke(holder(a, d), host.owner);
                         return true;
                     } catch (Throwable t) {
                         return false;
@@ -239,7 +315,7 @@ public final class ScriptParams {
     private static boolean usable(ScriptHost.Attached a, Def d, Object owner) {
         try {
             if (d.param() != null) {
-                return d.param().usable(a.script(), owner).isReady();
+                return d.param().usable(holder(a, d), owner).isReady();
             }
             return true;   // 按钮：点了由方法自己判断
         } catch (Throwable t) {

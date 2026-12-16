@@ -3,7 +3,7 @@ package demo.slots;
 import com.gaodynasty.gdynworld.api.script.Hit;
 import com.gaodynasty.gdynworld.api.script.LivingScript;
 import com.gaodynasty.gdynworld.api.script.ScriptAttribute;
-import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Parts;
 import net.minecraft.world.entity.LivingEntity;
 
 /** 挂给活体后，近战按属性值决定暴击。 */
@@ -12,7 +12,7 @@ public final class CriticalAttributeDemo extends LivingScript<LivingEntity> {
 
     @Override
     public void onDeal(LivingEntity attacker, Hit hit) {
-        if (hit.has(SkillTags.MELEE) && attacker.getRandom().nextDouble() < CRIT.value(attacker)) {
+        if (hit.has(Parts.MELEE) && attacker.getRandom().nextDouble() < CRIT.value(attacker)) {
             hit.amount *= 2;
         }
     }

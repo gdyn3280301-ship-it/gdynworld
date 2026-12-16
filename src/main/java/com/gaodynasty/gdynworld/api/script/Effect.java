@@ -68,7 +68,7 @@ public @interface Effect {
     /** 显示在技能栏里。基础命令（移动、攻击、挖掘……）由快捷键和右键触发，写 false。 */
     boolean button() default true;
 
-    /** 语义标签（{@link SkillTags}：攻击、近战、治疗、控制……，附属可以登记自己的、带上级），给外部修饰（{@code Skills.withTag}、{@code SkillAuras}）、技能事件和选招判断用。 */
+    /** 语义标签（{@link Parts}：攻击、近战、治疗、控制……，附属可以登记自己的、带上级），给外部修饰（{@code Skills.withTag}、{@code SkillAuras}）、技能事件和选招判断用。 */
     String[] tags() default {};
 
     /** 任务类型（{@link Work}，比如 {@code lordera:combat}）：任务结束事件、职业按它算。不写就是没有。 */

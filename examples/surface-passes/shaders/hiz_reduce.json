@@ -1,0 +1,15 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:hiz_reduce",
+  "attributes": [
+    "Position",
+    "UV0",
+    "Color"
+  ],
+  "samplers": [
+    {
+      "name": "SourceDepth"
+    }
+  ],
+  "uniforms": []
+}

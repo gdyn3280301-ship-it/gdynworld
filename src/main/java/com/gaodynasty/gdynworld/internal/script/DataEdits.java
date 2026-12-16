@@ -65,6 +65,8 @@ public final class DataEdits {
 
     private static List<RecipeHolder<?>> baseRecipes;
     private static boolean recipesEdited;
+    /** 上次换上去的配方表（脚本重载时和它比，没变就不换、不发包）。 */
+    private static List<RecipeHolder<?>> appliedRecipes;
 
     @SubscribeEvent
     static void onAddReload(AddReloadListenerEvent event) {
@@ -80,6 +82,7 @@ public final class DataEdits {
             protected void apply(Void nothing, ResourceManager resources, ProfilerFiller profiler) {
                 baseRecipes = List.copyOf(manager.getRecipes());   // 原版配方刚读完
                 recipesEdited = false;
+                appliedRecipes = null;   // 新表，必须换
                 editRecipes(manager, access);   // 第一次加载时脚本还没编译，这里什么都不做；之后的 /reload 直接改新表
             }
         });
@@ -99,8 +102,30 @@ public final class DataEdits {
                 LOGGER.error("Rule script {} failed in recipes", s.getClass().getSimpleName(), t);
             }
         }
-        manager.replaceRecipes(edits.isEmpty() ? baseRecipes : edits.result());
+        List<RecipeHolder<?>> result = edits.isEmpty() ? baseRecipes : edits.result();
         recipesEdited = !edits.isEmpty();
+        if (appliedRecipes != null && sameRecipes(appliedRecipes, result, access)) {
+            return false;   // 和上次一样：不换表、不发包（客户端也不用重建配方书）
+        }
+        manager.replaceRecipes(result);
+        appliedRecipes = List.copyOf(result);
+        return true;
+    }
+
+    /**
+     * 两张配方表一样不一样：数据包原来的配方每次都是同一个对象，比引用；脚本加的每次是新对象，按编码比。
+     */
+    private static boolean sameRecipes(List<RecipeHolder<?>> a, List<RecipeHolder<?>> b, RegistryAccess access) {
+        if (a.size() != b.size()) return false;
+        var ops = access.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        for (int i = 0; i < a.size(); i++) {
+            RecipeHolder<?> x = a.get(i), y = b.get(i);
+            if (!x.id().equals(y.id())) return false;
+            if (x.value() == y.value()) continue;
+            var ex = net.minecraft.world.item.crafting.Recipe.CODEC.encodeStart(ops, x.value()).result();
+            var ey = net.minecraft.world.item.crafting.Recipe.CODEC.encodeStart(ops, y.value()).result();
+            if (ex.isEmpty() || !ex.equals(ey)) return false;
+        }
         return true;
     }
 
@@ -109,6 +134,8 @@ public final class DataEdits {
     /** 每个改过的注册表原来的标签（数据包加载后作废）。 */
     private static final Map<ResourceKey<? extends Registry<?>>, Map<?, ?>> BASE_TAGS = new HashMap<>();
     private static final Set<ResourceKey<? extends Registry<?>>> TOUCHED = new HashSet<>();
+    /** 每个注册表上次绑上去的标签（脚本重载时和它比，没变就不绑、不发包）。 */
+    private static final Map<ResourceKey<? extends Registry<?>>, Map<?, ?>> BOUND = new HashMap<>();
     private static boolean binding;
 
     @SubscribeEvent
@@ -118,13 +145,14 @@ public final class DataEdits {
         }
         BASE_TAGS.clear();   // 刚从数据包绑好的就是原来的
         TOUCHED.clear();
+        BOUND.clear();
         if (editTags(event.getRegistryAccess())) {
             // 数据包重载：原版随后会把标签发给玩家，不用我们发
             Blocks.rebuildCache();
         }
     }
 
-    /** 按脚本改标签。返回有没有重新绑过。 */
+    /** 按脚本改标签。返回有没有重新绑过（算出来和上次绑的一样就不绑）。 */
     private static boolean editTags(RegistryAccess access) {
         List<RuleScript> scripts = ScriptRuntime.rules(ScriptType.TAGS);
         TagEdits edits = new TagEdits();
@@ -143,14 +171,15 @@ public final class DataEdits {
         Set<ResourceKey<? extends Registry<?>>> now = edits.registries();
         Set<ResourceKey<? extends Registry<?>>> all = new HashSet<>(now);
         all.addAll(TOUCHED);   // 上次改过、这次不改了的要还原
+        boolean changed = false;
         binding = true;
         try {
             for (ResourceKey<? extends Registry<?>> key : all) {
                 try {
-                    rebind(TagEdits.registry(access, key), edits);
+                    changed |= rebind(TagEdits.registry(access, key), edits);
                 } catch (Throwable t) {
                     LOGGER.error("Script tag edits for {} failed; kept the data pack tags", key.location(), t);
-                    rebind(TagEdits.registry(access, key), new TagEdits());
+                    changed |= rebind(TagEdits.registry(access, key), new TagEdits());
                 }
             }
         } finally {
@@ -158,12 +187,12 @@ public final class DataEdits {
         }
         TOUCHED.clear();
         TOUCHED.addAll(now);
-        AbstractFurnaceBlockEntity.invalidateCache();
-        return true;
+        if (changed) AbstractFurnaceBlockEntity.invalidateCache();
+        return changed;
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> void rebind(Registry<T> registry, TagEdits edits) {
+    private static <T> boolean rebind(Registry<T> registry, TagEdits edits) {
         Map<TagKey<T>, List<Holder<T>>> base = (Map<TagKey<T>, List<Holder<T>>>) BASE_TAGS.computeIfAbsent(registry.key(), k -> {
             Map<TagKey<T>, List<Holder<T>>> m = new IdentityHashMap<>();
             registry.getTags().forEach(p -> m.put(p.getFirst(), p.getSecond().stream().toList()));
@@ -171,7 +200,15 @@ public final class DataEdits {
         });
         Map<TagKey<T>, List<Holder<T>>> tags = new HashMap<>(base);
         TagEdits.apply(registry, edits.ops(), tags);
+        // 绑过一次以后，算出来一样就不绑（持有者是注册表里的同一批对象，可以直接比）
+        Map<?, ?> last = BOUND.get(registry.key());
+        if (last == null ? tags.equals(base) && !TOUCHED.contains(registry.key()) : tags.equals(last)) {
+            BOUND.put(registry.key(), tags);
+            return false;
+        }
         registry.bindTags(tags);
+        BOUND.put(registry.key(), tags);
+        return true;
     }
 
     // ---- 脚本重载 ----

@@ -101,10 +101,19 @@ public final class Hooks {
 
     /** 脚本类里的一个钩子方法。 */
     /** {@code target} 是原版回调（钩子）；{@code key} 是脚本改写的点（改写）。两者只有一个。 */
+    /** {@code path}：写在组件里的（{@link ScriptInherit.PartRef}），回调发给那个组件对象。 */
     record Def(Op op, @Nullable Spec target, String key, @Nullable Method method, int priority,
-               @Nullable ScriptDef.Hook callback) {
+               @Nullable ScriptDef.Hook callback, java.lang.reflect.Field @Nullable [] path) {
         Def(Op op, Spec target, String key, Method method, int priority) {
-            this(op, target, key, method, priority, null);
+            this(op, target, key, method, priority, null, null);
+        }
+
+        Def(Op op, Spec target, String key, Method method, int priority, ScriptDef.Hook callback) {
+            this(op, target, key, method, priority, callback, null);
+        }
+
+        Def in(ScriptInherit.PartRef part) {
+            return new Def(op, target, key, method, priority, callback, part.path());
         }
     }
 
@@ -113,6 +122,11 @@ public final class Hooks {
         if (spec == null || !available(spec.id(), layer))
             throw new IllegalArgumentException("Unavailable " + layer + " hook: " + hook.name());
         return new Def(Op.valueOf(hook.op().name()), spec, "", null, hook.priority(), hook);
+    }
+
+    private static boolean annotated(Method m) {
+        return m.isAnnotationPresent(Before.class) || m.isAnnotationPresent(After.class) || m.isAnnotationPresent(Around.class)
+                || m.isAnnotationPresent(Replace.class) || m.isAnnotationPresent(com.gaodynasty.gdynworld.api.script.Remove.class);
     }
 
     /** 解析脚本类里挂原版回调的钩子方法（值里不带 # 的）。签名不对直接报错。 */
@@ -124,7 +138,7 @@ public final class Hooks {
             default -> GdynNpc.class;   // NPC 脚本，以及规则 / 维度脚本（它们的回调钩子作用在 NPC 上）
         };
         List<Def> out = new ArrayList<>();
-        for (Method m : cls.getDeclaredMethods()) {
+        for (Method m : ScriptInherit.methods(cls, Hooks::annotated)) {
             Op op;
             String value;
             Class<?>[] params;
@@ -163,7 +177,7 @@ public final class Hooks {
      */
     static List<Def> parsePatches(Class<?> cls) {
         List<Def> out = new ArrayList<>();
-        for (Method m : cls.getDeclaredMethods()) {
+        for (Method m : ScriptInherit.methods(cls, Hooks::annotated)) {
             Op op;
             String value;
             com.gaodynasty.gdynworld.api.script.At at;
@@ -343,7 +357,7 @@ public final class Hooks {
                 ScriptHost.Attached a = h.attached.get(order);
                 for (Def d : a.type().hookDefs) {
                     per.computeIfAbsent(d.target().id(), id -> new ArrayList<>())
-                            .add(new Link(d, a.script(), kindRank(a.type().kind), originRank(a.type().origin), order));
+                            .add(new Link(d, ScriptInherit.target(a.script(), d.path()), kindRank(a.type().kind), originRank(a.type().origin), order));
                 }
             }
         }

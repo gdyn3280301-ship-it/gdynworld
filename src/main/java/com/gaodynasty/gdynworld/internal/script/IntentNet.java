@@ -3,7 +3,7 @@ package com.gaodynasty.gdynworld.internal.script;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.IntentSpec;
 import com.gaodynasty.gdynworld.api.script.Shaders;
-import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Parts;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -143,22 +143,25 @@ public final class IntentNet {
         }
     }
 
-    /** 标签的登记表（显示名、上级），进服发一次。 */
-    public record Tags(List<SkillTags.Def> defs) implements CustomPacketPayload {
-        public static final Type<Tags> TYPE = new Type<>(IntentNet.rl("skill_tags"));
+    /** 组件 ID 的登记表（显示名、上级）和物品身上的组件 ID，进服和重载脚本时发。 */
+    public record Tags(List<Parts.Def> defs, java.util.Map<String, java.util.Set<String>> items, java.util.Map<String, java.util.Set<String>> actions)
+            implements CustomPacketPayload {
+        public static final Type<Tags> TYPE = new Type<>(IntentNet.rl("parts"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Tags> STREAM_CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeVarInt(p.defs.size());
-                    for (SkillTags.Def d : p.defs) {
+                    for (Parts.Def d : p.defs) {
                         buf.writeUtf(d.id(), 128);
                         buf.writeUtf(d.langKey(), 256);
                         buf.writeVarInt(d.parents().size());
                         d.parents().forEach(x -> buf.writeUtf(x, 128));
                     }
+                    writeMap(buf, p.items);
+                    writeMap(buf, p.actions);
                 },
                 buf -> {
                     int n = Math.min(4096, buf.readVarInt());
-                    List<SkillTags.Def> defs = new ArrayList<>(n);
+                    List<Parts.Def> defs = new ArrayList<>(n);
                     for (int i = 0; i < n; i++) {
                         String id = buf.readUtf(128), key = buf.readUtf(256);
                         int np = Math.min(32, buf.readVarInt());
@@ -166,10 +169,32 @@ public final class IntentNet {
                         for (int k = 0; k < np; k++) {
                             parents.add(buf.readUtf(128));
                         }
-                        defs.add(new SkillTags.Def(id, key, List.copyOf(parents)));
+                        defs.add(new Parts.Def(id, key, List.copyOf(parents)));
                     }
-                    return new Tags(defs);
+                    return new Tags(defs, readMap(buf), readMap(buf));
                 });
+
+        private static void writeMap(RegistryFriendlyByteBuf buf, java.util.Map<String, java.util.Set<String>> map) {
+            buf.writeVarInt(map.size());
+            map.forEach((item, ids) -> {
+                buf.writeUtf(item, 256);
+                buf.writeVarInt(ids.size());
+                ids.forEach(x -> buf.writeUtf(x, 128));
+            });
+        }
+
+        private static java.util.Map<String, java.util.Set<String>> readMap(RegistryFriendlyByteBuf buf) {
+            int n = Math.min(65536, buf.readVarInt());
+            java.util.Map<String, java.util.Set<String>> out = new java.util.HashMap<>();
+            for (int i = 0; i < n; i++) {
+                String item = buf.readUtf(256);
+                int nk = Math.min(64, buf.readVarInt());
+                java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+                for (int k = 0; k < nk; k++) ids.add(buf.readUtf(128));
+                out.put(item, ids);
+            }
+            return out;
+        }
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -177,14 +202,25 @@ public final class IntentNet {
         }
 
         public static void handle(Tags p, IPayloadContext context) {
-            context.enqueueWork(() -> p.defs.forEach(d -> SkillTags.register(d.id(), d.langKey(), d.parents().toArray(String[]::new))));
+            context.enqueueWork(() -> {
+                p.defs.forEach(d -> Parts.register(d.id(), d.langKey(), d.parents().toArray(String[]::new)));
+                if (net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer() == null) {   // 单人和服务端共用一份
+                    Parts.engineItems(p.items, null);
+                    Parts.engineActions(p.actions, null);
+                }
+            });
         }
     }
 
     @SubscribeEvent
     static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer p) {
-            PacketDistributor.sendToPlayer(p, new Tags(SkillTags.defs()));
+            PacketDistributor.sendToPlayer(p, new Tags(Parts.defs(), Parts.engineItemIds(), Parts.engineActionNames()));
         }
+    }
+
+    /** 重载脚本以后：组件 ID 的登记和物品身上的组件可能变了，发给所有人。 */
+    public static void broadcastParts(net.minecraft.server.MinecraftServer server) {
+        PacketDistributor.sendToAllPlayers(new Tags(Parts.defs(), Parts.engineItemIds(), Parts.engineActionNames()));
     }
 }

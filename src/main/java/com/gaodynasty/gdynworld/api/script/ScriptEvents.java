@@ -26,6 +26,9 @@ import org.jetbrains.annotations.Nullable;
  * ScriptEvents.of("mymod:combo").entity("who", npc).num("hits", 5).text("label", Component.translatable("x")).tracking(npc);
  * }</pre>
  * 内置频道的现成写法见 {@link Hud}（内置客户端脚本 {@code core:BasicHud} 接）。数据最大 32 KB。
+ * <p><b>反过来（客户端 → 服务端）</b>：客户端脚本 {@code ClientEvents.toServer(ScriptEvents.of("mymod:dash").num("power", 2))}，
+ * 服务端脚本 {@code ScriptEvents.onClient("mymod:dash", (player, data) -> ...)}（在 onAttach 里登记，重载脚本时清掉）。
+ * 客户端发来的东西不可信：自己检查距离、冷却、权限。每个玩家每刻最多 32 包，超出的丢掉。
  */
 public final class ScriptEvents {
     /** NPC 说话：{@code npc}（实体）、{@code text}（文本）。{@link Gdyn#say} 发的。 */
@@ -215,9 +218,81 @@ public final class ScriptEvents {
             context.enqueueWork(() -> {
                 Data d = new Data(p.channel, p.tag == null ? new CompoundTag() : p.tag);
                 d.registries = context.player().registryAccess();
-                if (p.channel.equals("gdynworld:player_models")) {
-                    com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.receive(d.tag());
-                } else clientSink.accept(d);
+                clientSink.accept(d);
+            });
+        }
+    }
+
+    // ---- 客户端 → 服务端 ----
+
+    /** 手持物品的动作（{@link Action}）：{@code action}、{@code hand}（0 主手、1 副手）。引擎自己接。 */
+    public static final String HELD_ACTION = "lordera:held_action";
+    private static final java.util.Map<String, java.util.List<java.util.function.BiConsumer<ServerPlayer, Data>>> FROM_CLIENT = new java.util.HashMap<>();
+    private static final java.util.Map<java.util.UUID, long[]> RATE = new java.util.HashMap<>();
+
+    /** 服务端：接客户端脚本发来的这个频道。 */
+    public static void onClient(String channel, java.util.function.BiConsumer<ServerPlayer, Data> handler) {
+        FROM_CLIENT.computeIfAbsent(channel, k -> new java.util.ArrayList<>()).add(handler);
+    }
+
+    /** 供脚本引擎内部使用：重载脚本前清掉。 */
+    public static void engineClearClientHandlers() {
+        FROM_CLIENT.clear();
+        RATE.clear();
+    }
+
+    /** 供脚本引擎内部使用：只撤被换掉的脚本登记的（没改的脚本不会重新登记，留着）。 */
+    public static void engineClearClientHandlers(java.util.function.Predicate<Class<?>> stale) {
+        FROM_CLIENT.values().forEach(list -> list.removeIf(h -> stale.test(h.getClass())));
+        FROM_CLIENT.values().removeIf(java.util.List::isEmpty);
+        RATE.clear();
+    }
+
+    public record ToServer(String channel, CompoundTag tag) implements CustomPacketPayload {
+        public static final Type<ToServer> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script_event_c2s"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ToServer> STREAM_CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUtf(p.channel, 128);
+                    buf.writeNbt(p.tag);
+                },
+                buf -> new ToServer(buf.readUtf(128), (CompoundTag) buf.readNbt(net.minecraft.nbt.NbtAccounter.create(32768))));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        public static void handle(ToServer p, IPayloadContext context) {
+            context.enqueueWork(() -> {
+                if (!(context.player() instanceof ServerPlayer player)) return;
+                long tick = player.server.getTickCount();
+                long[] r = RATE.computeIfAbsent(player.getUUID(), k -> new long[2]);
+                if (r[0] != tick) {
+                    r[0] = tick;
+                    r[1] = 0;
+                }
+                if (++r[1] > 32) return;
+                Data d = new Data(p.channel, p.tag == null ? new CompoundTag() : p.tag);
+                d.registries = player.registryAccess();
+                if (HELD_ACTION.equals(p.channel)) {
+                    var hand = d.tag().getInt("hand") == 1 ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND;
+                    try {
+                        Parts.engineRunAction(player, hand, d.tag().getString("action"));
+                    } catch (RuntimeException e) {
+                        com.mojang.logging.LogUtils.getLogger().error("Held item action {} failed", d.tag().getString("action"), e);
+                    }
+                    return;
+                }
+                var list = FROM_CLIENT.get(p.channel);
+                if (list == null) return;
+                for (var h : list.toArray(java.util.function.BiConsumer[]::new)) {
+                    try {
+                        //noinspection unchecked
+                        ((java.util.function.BiConsumer<ServerPlayer, Data>) h).accept(player, d);
+                    } catch (RuntimeException e) {
+                        com.mojang.logging.LogUtils.getLogger().error("Client event handler for {} failed", p.channel, e);
+                    }
+                }
             });
         }
     }

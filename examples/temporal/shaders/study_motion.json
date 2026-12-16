@@ -1,0 +1,28 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:study_motion",
+  "attributes": [
+    "Position",
+    "UV0",
+    "Color"
+  ],
+  "samplers": [
+    {
+      "name": "SceneSampler"
+    },
+    {
+      "name": "Velocity"
+    }
+  ],
+  "uniforms": [
+    {
+      "name": "TargetSize",
+      "type": "float",
+      "count": 2,
+      "values": [
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 package com.gaodynasty.gdynworld.internal.script;
 
 import com.gaodynasty.gdynworld.api.script.EffectScript;
-import com.gaodynasty.gdynworld.api.script.SkillTags;
+import com.gaodynasty.gdynworld.api.script.Parts;
 import com.gaodynasty.gdynworld.internal.slot.effect.EffectSlots;
 import com.gaodynasty.gdynworld.internal.slot.effect.SlotEffect;
 import net.minecraft.core.Holder;
@@ -41,12 +41,12 @@ public final class ScriptEffects {
         ScriptType t = ScriptRuntime.type(scriptId);
         if (t != null) {
             for (String tag : t.tags) {
-                if (SkillTags.is(tag, SkillTags.DEBUFF)) {
+                if (Parts.is(tag, Parts.DEBUFF)) {
                     return EffectSlots.Pool.HARMFUL;
                 }
             }
             for (String tag : t.tags) {
-                if (SkillTags.is(tag, SkillTags.BUFF)) {
+                if (Parts.is(tag, Parts.BUFF)) {
                     return EffectSlots.Pool.BENEFICIAL;
                 }
             }

@@ -29,7 +29,7 @@
 ## 阶段 3 进展
 
 - ScriptModel.when 与 transition 按实体状态选择循环动作，支持过渡打断。每个 GLB 的播放状态按实体和挂载 ID 隔离。动画时间轴保持共享，过渡期临时持有节点局部姿态快照。
-- ClientBones.socket 按需采集命名节点位置和方向。示例有四个动作和两个翼尖节点。AuroraTrails 使用客户端粒子，特效与模型分离。
+- ClientBones.socket 按需采集命名节点位置和方向。示例有四个动作和两个翼尖节点。AuroraTrails 使用客户端粒子和共享拖尾组件，特效与模型分离。安装时将 examples/scene-sequence/client_scripts/visuals/FxTrail.java 一起放入游戏的 gdynworld/client_scripts/visuals/。
 - 已测试连续切换、动作配置存取、双实例交替采样和三档 LOD 节点对齐。仍需实机验证跨 LOD 过渡、GUI 预览隔离、第三人称及联机观察者视角。当前各 LOD 单独保存过渡状态，跨档的中间帧可能出现差异。
 ## 阶段 4 进展
 

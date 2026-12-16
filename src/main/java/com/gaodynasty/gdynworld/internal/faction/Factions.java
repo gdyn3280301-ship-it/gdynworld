@@ -161,7 +161,6 @@ public final class Factions extends SavedData {
     public void setDirty() {
         super.setDirty();
         version++;
-        com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.wakeAll();
     }
 
     public DyeColor of(@Nullable UUID player) {

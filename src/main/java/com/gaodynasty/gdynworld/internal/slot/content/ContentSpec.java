@@ -15,10 +15,22 @@ import java.util.List;
  * 一张 = 全部，三张 = 顶、侧、底）。
  * <p>
  * {@code entity}：方块要不要方块实体（3D 几何体、着色器特效、定时回调、存数据要）。
+ * <p>
+ * 方块的 {@code signal} 是红石信号强度（0 = 不是信号源）；{@code stages} 是各个状态（方块的 {@code stage} 属性）各自的描述，
+ * 没声明状态时为空，用本身。每个状态的外观、亮度、形状、信号可以不同，其余跟本身一样。
  */
 public record ContentSpec(String id, int look, List<String> textures, String model, boolean emissive, String renderType,
                           String shader, int shaderColor, boolean facing, int light, float hardness, String tool, boolean needsTool,
-                          String sound, List<float[]> shape, boolean hasUse, DataComponentPatch components, boolean entity) {
+                          String sound, List<float[]> shape, boolean hasUse, DataComponentPatch components, boolean entity,
+                          int signal, List<ContentSpec> stages) {
+    /** 方块最多几个状态（{@code stage} 属性 0～15）。 */
+    public static final int MAX_STAGES = 16;
+
+    /** 第 {@code stage} 个状态的描述（没声明的用本身）。 */
+    public ContentSpec stage(int stage) {
+        return stage >= 0 && stage < stages.size() ? stages.get(stage) : this;
+    }
+
     public static final int FLAT = 0, HANDHELD = 1, MODEL = 2, OBJ = 3, GEO = 4, CUBE = 5;
 
     /** 用到的外置文件（不带扩展名的 {@code server:} 引用），客户端提前下齐。 */
@@ -31,6 +43,9 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         }
         if (model.startsWith("server:")) {
             out.add(model);
+        }
+        for (ContentSpec s : stages) {
+            out.addAll(s.externalRefs());
         }
         return out;
     }
@@ -60,6 +75,9 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         buf.writeBoolean(s.hasUse);
         DataComponentPatch.STREAM_CODEC.encode(buf, s.components);
         buf.writeBoolean(s.entity);
+        buf.writeByte(s.signal);
+        buf.writeVarInt(s.stages.size());
+        s.stages.forEach(st -> write(buf, st));
     }
 
     static ContentSpec read(RegistryFriendlyByteBuf buf) {
@@ -93,7 +111,13 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         boolean hasUse = buf.readBoolean();
         DataComponentPatch comps = DataComponentPatch.STREAM_CODEC.decode(buf);
         boolean entity = buf.readBoolean();
+        int signal = buf.readByte();
+        int count = Math.min(buf.readVarInt(), MAX_STAGES);
+        List<ContentSpec> stages = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            stages.add(read(buf));
+        }
         return new ContentSpec(id, look, List.copyOf(tex), model, emissive, rt, shader, sc, facing, light, hardness, tool, needsTool,
-                sound, List.copyOf(shape), hasUse, comps, entity);
+                sound, List.copyOf(shape), hasUse, comps, entity, signal, List.copyOf(stages));
     }
 }

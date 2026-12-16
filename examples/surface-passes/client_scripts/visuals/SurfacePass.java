@@ -64,7 +64,7 @@ public final class SurfacePass implements AutoCloseable {
         return name;
     }
 
-    /** Redirect a world pass to a private full-resolution texture. */
+    /** Redirect a world pass to a private texture. Default layout follows the current scene. */
     public static Shaders.Look output(Shaders.Look look, String name) {
         return look.texture("@output",target(name));
     }
@@ -72,6 +72,7 @@ public final class SurfacePass implements AutoCloseable {
     private static Shaders.Look connect(Shaders.Look look, String sampler, String name, boolean previous) {
         if (!sampler.matches("[a-zA-Z_][a-zA-Z0-9_]*") || sampler.equals("SceneSampler")
                 || sampler.equals("DepthSampler") || sampler.equals("ViewSampler")
+                || sampler.equals("ShadowMap") || sampler.equals("ViewDepth") || sampler.equals("ExposureSampler")
                 || sampler.equals("MaterialSampler") || sampler.equals("MaterialDepth"))
             throw new IllegalArgumentException("Expected custom sampler");
         var textures = Shaders.texturesOf(look);

@@ -146,5 +146,42 @@ public final class ClientSyncCheck {
             Files.deleteIfExists(local);
         }
         System.out.println("PASS client manifest, delta, retry, protocol, deletion and isolated compilation");
+        generations(parent, true);
+        generations(parent, false);
+        System.out.println("PASS script generations: only changed scripts and their dependents get new classes (server and client)");
+    }
+
+    /** 分代加载：只换改了的和依赖它们的，没改的还是同一个类。 */
+    private static void generations(ClassLoader parent, boolean server) throws Exception {
+        var lib = new ScriptLibrary(server);
+        String a = "public class A { public static String get(){return \"a1\";} }";
+        String b = "public class B { public static String get(){return A.get() + \"b\";} }";
+        String c = "public class C { public static int n; }";
+        lib.reload(null, parent, Map.of("A.java", a, "B.java", b, "C.java", c));
+        var l1 = lib.newGeneration(parent);
+        check(lib.lastAffected().size() == 3);
+        Class<?> a1 = l1.loadClass("A"), b1 = l1.loadClass("B"), c1 = l1.loadClass("C");
+        c1.getField("n").setInt(null, 7);
+
+        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b, "C.java", c));
+        var l2 = lib.newGeneration(parent);
+        check(lib.lastAffected().equals(java.util.Set.of("server:A", "server:B")));
+        check(l2.loadClass("C") == c1 && c1.getField("n").getInt(null) == 7);   // 没改的：同一个类，静态状态还在
+        check(l2.loadClass("A") != a1 && l2.loadClass("B") != b1);
+        check(l2.loadClass("B").getMethod("get").invoke(null).equals("a2b"));
+        check(lib.stale(a1) && lib.stale(b1) && !lib.stale(c1));
+
+        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b, "C.java", c));
+        var l3 = lib.newGeneration(parent);
+        check(lib.lastAffected().isEmpty() && l3.loadClass("A") == l2.loadClass("A"));
+
+        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b));
+        lib.newGeneration(parent);
+        check(lib.lastAffected().equals(java.util.Set.of("server:C")) && lib.stale(c1));
+
+        lib.forgetLoaded();
+        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b));
+        lib.newGeneration(parent);
+        check(lib.lastAffected().size() == 2);
     }
 }

@@ -374,6 +374,6 @@ public final class ScriptItem {
     /** 引擎用。 */
     public ContentSpec spec() {
         return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, false, 0, 0, "", false,
-                "", List.of(), onUse != null || onUseOn != null || useDuration > 0, components.build(), false);
+                "", List.of(), onUse != null || onUseOn != null || useDuration > 0, components.build(), false, 0, List.of());
     }
 }

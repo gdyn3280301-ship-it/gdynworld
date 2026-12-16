@@ -11,13 +11,13 @@ import org.jetbrains.annotations.Nullable;
  * 拿到 {@link Heal}、改完返回）。回血走原版 {@code heal}，NeoForge 的回血事件照常触发（别的模组的减疗也生效）。
  * <pre>{@code
  * float back = Lifesteal.of(boss, victim, dealt * 0.5F);           // 按实际伤害的一半吸
- * Lifesteal.of(npc, victim, 3, TagSet.of(SkillTags.MELEE));        // 带来源标签，改写方用 h.tags.has(...) 区分
+ * Lifesteal.of(npc, victim, 3, PartSet.of(Parts.MELEE));        // 带来源标签，改写方用 h.tags.has(...) 区分
  *
  * @Around("tree:lordera:combat/lifesteal")                          // 规则脚本：重伤的人吸血减半
  * Lifesteal.Heal halve(ServerLevel level, Orig<Lifesteal.Heal> orig) {
  *     Lifesteal.Heal h = orig.call();
  *     if (h.attacker.hasEffect(MyEffects.WOUND)) h.multiplier *= 0.5F;
- *     if (h.tags.has(SkillTags.MELEE) && h.attacker.hasEffect(MyEffects.BLOODLUST)) h.multiplier *= 2;
+ *     if (h.tags.has(Parts.MELEE) && h.attacker.hasEffect(MyEffects.BLOODLUST)) h.multiplier *= 2;
  *     return h;
  * }
  * }</pre>
@@ -33,7 +33,7 @@ public final class Lifesteal {
         @Nullable
         public final LivingEntity victim;
         /** 这次吸血从哪来（技能标签：{@code melee}、{@code magic}、附属自己的…），改写方按它区分「近战吸血翻倍、法术不变」。 */
-        public final TagSet tags;
+        public final PartSet tags;
         /** 基础回血量（调用方给的）。 */
         public float amount;
         /** 倍率（乘在 {@link #amount} 上）。 */
@@ -43,7 +43,7 @@ public final class Lifesteal {
         public float absorptionCap = 20.0F;
         public boolean cancelled;
 
-        Heal(LivingEntity attacker, @Nullable LivingEntity victim, float amount, TagSet tags) {
+        Heal(LivingEntity attacker, @Nullable LivingEntity victim, float amount, PartSet tags) {
             this.attacker = attacker;
             this.victim = victim;
             this.tags = tags;
@@ -53,11 +53,11 @@ public final class Lifesteal {
 
     /** 给 {@code attacker} 回 {@code amount}（经修改点调整）。返回实际回了多少（含转成吸收的）。只在服务端生效。 */
     public static float of(LivingEntity attacker, @Nullable LivingEntity victim, float amount) {
-        return of(attacker, victim, amount, TagSet.EMPTY);
+        return of(attacker, victim, amount, PartSet.EMPTY);
     }
 
-    /** 带来源标签（比如技能的 {@code spec().tagSet()}、{@code TagSet.of(SkillTags.MELEE)}）。返回实际回了多少（含转成的吸收）。 */
-    public static float of(LivingEntity attacker, @Nullable LivingEntity victim, float amount, TagSet tags) {
+    /** 带来源标签（比如技能的 {@code spec().tagSet()}、{@code PartSet.of(Parts.MELEE)}）。返回实际回了多少（含转成的吸收）。 */
+    public static float of(LivingEntity attacker, @Nullable LivingEntity victim, float amount, PartSet tags) {
         if (!(attacker.level() instanceof ServerLevel level) || !attacker.isAlive() || amount <= 0) {
             return 0;
         }

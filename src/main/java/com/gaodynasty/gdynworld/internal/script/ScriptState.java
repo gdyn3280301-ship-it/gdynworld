@@ -17,6 +17,8 @@ public final class ScriptState extends SavedData {
 
     private long nextId = 1;
     final AttachmentList rule = new AttachmentList();
+    /** 全服参数（{@code Param.global()}），按 {@code 类名.id}。 */
+    final CompoundTag globalParams = new CompoundTag();
     private final Map<String, AttachmentList> dims = new HashMap<>();
     /** 单独编辑过的区块的挂载（维度 → 区块 → 列表）；没编辑过的区块用默认启用的区块脚本，不存。 */
     private final Map<String, Map<Long, AttachmentList>> chunks = new HashMap<>();
@@ -48,6 +50,7 @@ public final class ScriptState extends SavedData {
         ScriptState s = new ScriptState();
         s.nextId = Math.max(1, tag.getLong("NextId"));
         s.rule.load(tag.getCompound("Rule"));
+        s.globalParams.merge(tag.getCompound("GlobalParams"));
         CompoundTag d = tag.getCompound("Dims");
         for (String k : d.getAllKeys()) {
             s.dimension(k).load(d.getCompound(k));
@@ -73,6 +76,7 @@ public final class ScriptState extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putLong("NextId", nextId);
         tag.put("Rule", rule.save());
+        tag.put("GlobalParams", globalParams.copy());
         CompoundTag d = new CompoundTag();
         dims.forEach((k, v) -> d.put(k, v.save()));
         tag.put("Dims", d);

@@ -8,6 +8,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptFluid;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.registries.BuiltInRegistries;
 import java.util.LinkedHashMap;
+import java.util.Optional;
 
 /** Client thread only. The last override wins until its owner removes it. */
 public final class GroundReflections extends ClientScript {
@@ -26,7 +27,8 @@ public final class GroundReflections extends ClientScript {
     private static GroundReflections active;
     private long handle;
     private Layer applied;
-    private WorldMask mask;
+    // Owned only by a filtered layer. It is not an always-bound client component.
+    private Optional<WorldMask> mask = Optional.empty();
 
     private static Layer layer() {
         return overrides.isEmpty() ? BASE : overrides.lastEntry().getValue();
@@ -72,8 +74,8 @@ public final class GroundReflections extends ClientScript {
     private void release() {
         if (handle != 0) ClientShaders.stop(handle);
         handle = 0;
-        if (mask != null) mask.close();
-        mask = null;
+        mask.ifPresent(WorldMask::close);
+        mask = Optional.empty();
         applied = null;
     }
 
@@ -89,15 +91,16 @@ public final class GroundReflections extends ClientScript {
                 .param(0, next.ground()).param(1, filtered ? 0 : next.metal())
                 .param(2, next.distance()).param(3, next.minUp());
         if (filtered) {
-            mask = new WorldMask(ResourceLocation.parse("visuals:reflection_cells.png"), layer.selector());
-            mask.bind(look);
+            var cells = new WorldMask(ResourceLocation.parse("visuals:reflection_cells.png"), layer.selector());
+            mask = Optional.of(cells);
+            cells.bind(look);
         } else look.uniform("UseCells", 0);
         handle = ClientShaders.screen("server:reflections", look);
         applied = layer;
     }
 
     @Override public void tick() {
-        if (mask != null) mask.tick();
+        mask.ifPresent(WorldMask::tick);
     }
 
     @Override public void close() {

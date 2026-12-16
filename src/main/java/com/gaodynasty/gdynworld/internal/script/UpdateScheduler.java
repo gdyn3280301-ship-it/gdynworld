@@ -303,9 +303,9 @@ final class UpdateScheduler {
                 long now = level.getGameTime();
                 Long last = LAST_RUN.put(m.clockKey(), now);
                 int delta = last != null ? (int) Math.min(Integer.MAX_VALUE, now - last) : Math.max(1, def.interval());
-                def.method().invoke(m.script(), arg, delta);
+                def.method().invoke(ScriptInherit.target(m.script(), def.path()), arg, delta);
             } else {
-                def.method().invoke(m.script(), arg);
+                def.method().invoke(ScriptInherit.target(m.script(), def.path()), arg);
             }
         } catch (Throwable t) {
             LOGGER.error("@Update {} failed; it is now off for this attachment", def.id(),

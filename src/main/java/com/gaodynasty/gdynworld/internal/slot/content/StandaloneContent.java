@@ -53,7 +53,10 @@ public final class StandaloneContent {
     private static Object instantiate(Class<?> type) throws ReflectiveOperationException {
         var constructor = type.getDeclaredConstructor();
         constructor.setAccessible(true);
-        return constructor.newInstance();
+        Object script = constructor.newInstance();
+        // 组件：接上脚本、定参数存档键，脚本自己的回调里直接用组件的方法（比如附魔脚本放一个「吸血」组件，onDeal 里调它）
+        com.gaodynasty.gdynworld.internal.script.ScriptInherit.bindParts(type, (com.gaodynasty.gdynworld.api.script.ScriptBase) script, new java.util.HashSet<>());
+        return script;
     }
 
     public static @Nullable AdditionalSlots.Definition definition(Class<?> type) {

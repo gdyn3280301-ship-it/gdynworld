@@ -32,8 +32,9 @@ public final class ArmorSlots {
         return new ArmorMaterial(defense, 0, SoundEvents.ARMOR_EQUIP_IRON, () -> Ingredient.EMPTY, layers, 0, 0);
     }
 
-    public static ResourceLocation textureId(String ref, int index, int layer) {
-        return ref.startsWith("server:") ? ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script_" + index + "_" + layer)
+    /** 穿在身上的贴图 ID：外置的按文件路径（{@code gdynworld:script/路径}），和占的哪个空位无关，换世界不用重载资源。 */
+    public static ResourceLocation textureId(String ref) {
+        return ref.startsWith("server:") ? ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script/" + ref.substring("server:".length()))
                 : ResourceLocation.parse(ref);
     }
 
@@ -56,7 +57,7 @@ public final class ArmorSlots {
             }
             var textures = row.getList("layers", net.minecraft.nbt.Tag.TAG_STRING);
             for (int layer = 0; layer < textures.size(); layer++) {
-                layers.add(new ArmorMaterial.Layer(textureId(textures.getString(layer), i, layer)));
+                layers.add(new ArmorMaterial.Layer(textureId(textures.getString(layer))));
             }
             materials.put(row.getString("id"), new ArmorMaterial(Map.copyOf(defense), 0, SoundEvents.ARMOR_EQUIP_IRON,
                     () -> Ingredient.EMPTY, List.copyOf(layers), row.getFloat("toughness"), row.getFloat("knockback")));

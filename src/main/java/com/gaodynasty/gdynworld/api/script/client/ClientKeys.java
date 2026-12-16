@@ -50,6 +50,25 @@ public final class ClientKeys {
             onPress = r;
             return this;
         }
+
+        /**
+         * 按下时让手里的物品做这个动作（物品脚本里的 {@code @Action(动作名)}）：主手有就主手，否则副手，都没有就不发。
+         * 同一个键对不同物品做不同的事；要别的手感（按住、松开）就自己写 {@link #onPress} 和 {@code ClientEvents.toServer}。
+         */
+        public Key heldItemAction(String action) {
+            onPress = () -> {
+                var player = net.minecraft.client.Minecraft.getInstance().player;
+                if (player == null) return;
+                int hand = com.gaodynasty.gdynworld.api.script.Parts.hasAction(player.getMainHandItem(), action) ? 0
+                        : com.gaodynasty.gdynworld.api.script.Parts.hasAction(player.getOffhandItem(), action) ? 1 : -1;
+                if (hand < 0) return;
+                var data = com.gaodynasty.gdynworld.api.script.ScriptEvents.of(com.gaodynasty.gdynworld.api.script.ScriptEvents.HELD_ACTION);
+                data.tag().putString("action", action);
+                data.tag().putInt("hand", hand);
+                ClientEvents.toServer(data);
+            };
+            return this;
+        }
     }
 
     /** 默认键是 GLFW 键码（{@code GLFW.GLFW_KEY_V}；-1 = 默认不绑）；游戏里（没开界面）生效。 */
@@ -68,7 +87,7 @@ public final class ClientKeys {
         };
         Key k = new Key(id, ScriptKeys.claim(id, defaultKey, context));
         KEYS.removeIf(o -> o.id.equals(id));
-        KEYS.add(k);
+        KEYS.add(OWNERS.tag(k));
         return k;
     }
 
@@ -92,5 +111,13 @@ public final class ClientKeys {
     /** 引擎用：客户端脚本重载前清掉（空位和玩家改的键保留）。 */
     public static void clear() {
         KEYS.clear();
+        OWNERS.clear();
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        OWNERS.purge(stale, k -> KEYS.remove(k));
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Key> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byIdentity();
 }

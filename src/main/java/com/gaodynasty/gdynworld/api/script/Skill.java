@@ -3,7 +3,13 @@ package com.gaodynasty.gdynworld.api.script;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 技能。写成脚本里的内部类、标上 {@link Effect}（技能只有类这一种写法）。每次脚本挂载创建一个实例，各 NPC 或建筑独立维护状态。
+ * 技能，也是组件（{@link ScriptPart}）：能带 {@code Param}、{@code @Update}、钩子和别的组件。两种放法，底层一样：
+ * <ul>
+ *   <li><b>字段</b>：{@code final Fireball meteor = new Fireball(0.4);}，技能 ID 是字段名（{@code meteor}），同一个技能类可以放好几份，
+ *       构造参数给每份不一样的常量，{@code .with(Fireball.POWER, 5.0)} 给参数初始值。技能类写在哪个文件都行，哪个脚本都能拿来用；</li>
+ *   <li><b>内部类</b>（简写）：脚本里的内部类标上 {@link Effect}，技能 ID 是类名，引擎替你建一份。</li>
+ * </ul>
+ * 每次脚本挂载各是一份，各 NPC 或建筑独立维护状态。
  * <p>
  * <b>声明</b>（冷却、射程、目标、颜色、消耗……）每一项都是一个可以重写的方法，默认实现就是注解的默认值。
  * 两种写法等价：在 {@link Effect} 里写这一项（{@code @Effect(cooldown = 300)}），或者重写同名方法（{@code protected int cooldown() { return 300; }}）。
@@ -20,7 +26,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * @param <O> 技能所属对象，{@code GdynNpc} 或 {@code BuildingInstance}。
  */
-public abstract class Skill<O> {
+public abstract class Skill<O> extends ScriptPart {
     /** 技能属性（冷却上限、射程，和脚本自己的）。 */
     private final SkillAttributes attributes = new SkillAttributes();
 
@@ -83,7 +89,7 @@ public abstract class Skill<O> {
         return java.util.Map.of();
     }
 
-    /** 语义标签（{@link SkillTags}）。 */
+    /** 语义标签（{@link Parts}）。 */
     protected String[] tags() {
         return new String[0];
     }
@@ -139,7 +145,7 @@ public abstract class Skill<O> {
         int interval;
         java.util.Map<String, Double> costs = java.util.Map.of();
         String[] tags = new String[0];
-        TagSet tagSet = TagSet.EMPTY;
+        PartSet tagSet = PartSet.EMPTY;
         String work = "";
         boolean manual, interact, button = true, isDefault, whileObeying;
         int order;
@@ -195,13 +201,13 @@ public abstract class Skill<O> {
             return work.isEmpty() ? null : work;
         }
 
-        /** 写了这个标签，或者写了它的下级（近战算攻击，见 {@link SkillTags}）。 */
+        /** 写了这个标签，或者写了它的下级（近战算攻击，见 {@link Parts}）。 */
         public boolean hasTag(String tag) {
             return tagSet.has(tag);
         }
 
-        /** 标签（按位判断，见 {@link TagSet}）。 */
-        public TagSet tagSet() {
+        /** 标签（按位判断，见 {@link PartSet}）。 */
+        public PartSet tagSet() {
             return tagSet;
         }
 
@@ -501,7 +507,7 @@ public abstract class Skill<O> {
             spec.costs = java.util.Map.copyOf(costs());
         }
         spec.tags = (has(written, "tags") ? e.tags() : tags()).clone();
-        spec.tagSet = TagSet.of(spec.tags);
+        spec.tagSet = PartSet.of(spec.tags);
         spec.work = has(written, "work") ? e.work() : work();
         spec.manual = has(written, "manual") ? e.manual() : manual();
         spec.interact = has(written, "interact") ? e.interact() : interact();

@@ -55,17 +55,17 @@ public final class ClientAnimations {
 
     /** 注册（或替换）一个关键帧动画；写哪些骨骼由动画定义自己决定。 */
     public static void register(ResourceLocation id, AnimationDefinition definition, int priority) {
-        ANIMS.put(id, new Entry(definition, null, priority, Set.copyOf(definition.boneAnimations().keySet())));
+        ANIMS.put(ANIM_OWNERS.tag(id), new Entry(definition, null, priority, Set.copyOf(definition.boneAnimations().keySet())));
     }
 
     /** 注册（或替换）一个程序动画，声明它写哪些骨骼。 */
     public static void registerProcedural(ResourceLocation id, Set<String> bones, int priority, Procedural procedural) {
-        ANIMS.put(id, new Entry(null, procedural, priority, Set.copyOf(bones)));
+        ANIMS.put(ANIM_OWNERS.tag(id), new Entry(null, procedural, priority, Set.copyOf(bones)));
     }
 
     /** 一直开着的底层（每帧都套；优先级照样按注册的算）。 */
     public static void addBase(ResourceLocation id) {
-        BASES.add(id);
+        BASES.add(BASE_OWNERS.tag(id));
     }
 
     public static void removeBase(ResourceLocation id) {
@@ -77,7 +77,7 @@ public final class ClientAnimations {
         if (id == null) {
             DEFAULTS.remove(state);
         } else {
-            DEFAULTS.put(state, id);
+            DEFAULTS.put(DEFAULT_OWNERS.tag(state), id);
         }
     }
 
@@ -86,7 +86,20 @@ public final class ClientAnimations {
         ANIMS.clear();
         DEFAULTS.clear();
         BASES.clear();
+        ANIM_OWNERS.clear();
+        BASE_OWNERS.clear();
+        DEFAULT_OWNERS.clear();
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        ANIM_OWNERS.purge(stale, ANIMS::remove);
+        BASE_OWNERS.purge(stale, BASES::remove);
+        DEFAULT_OWNERS.purge(stale, DEFAULTS::remove);
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<ResourceLocation> ANIM_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey(), BASE_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> DEFAULT_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
 
     // ---- 服务端声明的关键帧动画：按版本缓存（这次连接里），缺了只要一次 ----
 
@@ -160,10 +173,71 @@ public final class ClientAnimations {
     }
 
     /** 引擎用：收到服务端同步的动作。 */
-    public static void receive(int npcId, List<NpcAnimation.Playing> playing) {
+    public static void receive(int entityId, List<NpcAnimation.Playing> playing) {
         var level = Minecraft.getInstance().level;
-        if (level != null && level.getEntity(npcId) instanceof GdynNpc npc) {
-            npc.playingAnimations = List.copyOf(playing);
+        if (level != null && level.getEntity(entityId) instanceof net.minecraft.world.entity.LivingEntity e) {
+            NpcAnimation.set(e, List.copyOf(playing));
+        }
+    }
+
+    /**
+     * 玩家模型用（原版 {@code setupAnim} 之后）：套服务端放的关键帧动作，原版的走路、挥手照旧在下面。
+     * 套完把外层（帽子、袖子、裤子）跟着里层对齐。
+     */
+    public static void applyActions(PlayerModel<?> model, net.minecraft.world.entity.LivingEntity e, float ageInTicks) {
+        List<NpcAnimation.Playing> playing = NpcAnimation.of(e);
+        if (playing.isEmpty()) {
+            return;
+        }
+        long now = e.level().getGameTime();
+        float partial = ageInTicks - (float) Math.floor(ageInTicks);
+        List<Layer> layers = new ArrayList<>();
+        for (NpcAnimation.Playing p : playing) {
+            Entry en = p.version() > 0 ? versioned(p.id(), p.version()) : ANIMS.get(p.id());
+            if (en == null || en.keyframes() == null || p.end() >= 0 && p.end() <= now) {
+                continue;
+            }
+            float t = (now - p.start() + partial) / 20.0F;
+            if (!en.keyframes().looping() && t > en.keyframes().lengthInSeconds()) {
+                continue;
+            }
+            layers.add(new Layer(en, t));
+        }
+        if (layers.isEmpty()) {
+            return;
+        }
+        layers.sort((a, b) -> Integer.compare(a.entry().priority(), b.entry().priority()));
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Map<String, ModelPart> bones = bones((PlayerModel) model);
+        for (Layer layer : layers) {
+            sampleInto(layer, bones);
+        }
+        model.hat.copyFrom(model.head);
+        model.jacket.copyFrom(model.body);
+        model.leftSleeve.copyFrom(model.leftArm);
+        model.rightSleeve.copyFrom(model.rightArm);
+        model.leftPants.copyFrom(model.leftLeg);
+        model.rightPants.copyFrom(model.rightLeg);
+    }
+
+    private static void sampleInto(Layer layer, Map<String, ModelPart> bones) {
+        Entry e = layer.entry();
+        for (String bone : e.bones()) {
+            ModelPart part = bones.get(bone);
+            if (part != null) {
+                part.resetPose();
+            }
+        }
+        float t = elapsed(e.keyframes(), layer.seconds());
+        for (var bone : e.keyframes().boneAnimations().entrySet()) {
+            ModelPart part = bones.get(bone.getKey());
+            if (part == null) {
+                continue;
+            }
+            for (AnimationChannel channel : bone.getValue()) {
+                sample(channel, t, CACHE);
+                channel.target().apply(part, CACHE);
+            }
         }
     }
 
@@ -194,7 +268,7 @@ public final class ClientAnimations {
             GdynNpc npc = frame.npc();
             long now = npc.level().getGameTime();
             float partial = frame.ageInTicks() - (float) Math.floor(frame.ageInTicks());
-            for (NpcAnimation.Playing p : npc.playingAnimations) {
+            for (NpcAnimation.Playing p : NpcAnimation.of(npc)) {
                 Entry e = p.version() > 0 ? versioned(p.id(), p.version()) : ANIMS.get(p.id());   // 服务端声明的按版本取（没有就要一次，先不放）
                 if (e == null || p.end() >= 0 && p.end() <= now) {
                     continue;
@@ -223,17 +297,7 @@ public final class ClientAnimations {
                 e.procedural().pose(model, frame);
                 continue;
             }
-            float t = elapsed(e.keyframes(), layer.seconds());
-            for (var bone : e.keyframes().boneAnimations().entrySet()) {
-                ModelPart part = bones.get(bone.getKey());
-                if (part == null) {
-                    continue;
-                }
-                for (AnimationChannel channel : bone.getValue()) {
-                    sample(channel, t, CACHE);
-                    channel.target().apply(part, CACHE);
-                }
-            }
+            sampleInto(layer, bones);
         }
     }
 

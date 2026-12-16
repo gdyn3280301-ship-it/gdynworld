@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import java.util.*;
+import com.gaodynasty.gdynworld.api.render.RenderMetrics;
 import static com.gaodynasty.gdynworld.internal.client.fx.RenderTimers.Stage;
 
 /** Counts our own submissions only. Script times cover Java callbacks, not deferred draws. */
@@ -24,6 +25,22 @@ public final class RenderProfile {
 
     private RenderProfile() {}
 
+    private static Map<String,RenderMetrics.Timing> timings = Map.of();
+
+    public static int pressure() { return budget.level(); }
+
+    public static RenderMetrics metrics() {
+        var pool = RenderFrame.targets;
+        return new RenderMetrics(budget.level(), budget.target(), pool.bytes(), pool.idleBytes(),
+                visible && timers != null && timers.gpu(), timings);
+    }
+
+    static boolean beginPass(String output, net.minecraft.resources.ResourceLocation shader) {
+        return visible && timers.gpu() && timers.beginPass(output == null ? shader.toString() : output);
+    }
+
+    static void endPass() { timers.endPass(); }
+
     public static int lodDistance(int normal) { return budget.lod(normal); }
 
     static void next() {
@@ -38,6 +55,7 @@ public final class RenderProfile {
         var mc=Minecraft.getInstance();
         int current=System.identityHashCode(mc.level);
         if(worldId!=current || profile!=visible) {
+            timings = Map.of();
             if(worldId!=current) budget.reset();
             worldId=current;
             visible=profile;
@@ -102,6 +120,16 @@ public final class RenderProfile {
             rows.add(new Row(tr(stage.name().toLowerCase(Locale.ROOT)),
                     fmt("%.2f / %.2f",avg,timers.peak[i]/1e6),stage==Stage.WORLD?GOLD:WHITE));
         }
+        var results = new HashMap<String,RenderMetrics.Timing>();
+        timers.passes.forEach((name, v) -> results.put(name,
+                new RenderMetrics.Timing(v[0]/1e6/v[2], v[1]/1e6, (int)v[2])));
+        timings = Map.copyOf(results);
+        if (!timings.isEmpty()) {
+            rows.add(new Row(tr("passes"), tr("columns"), GOLD));
+            timings.entrySet().stream().sorted((a,b) -> Double.compare(b.getValue().averageMs(), a.getValue().averageMs()))
+                    .limit(3).forEach(e -> rows.add(new Row(e.getKey(),
+                            fmt("%.2f / %.2f", e.getValue().averageMs(), e.getValue().peakMs()), WHITE)));
+        }
         if(frames>0) {
             rows.add(new Row(tr("draws"),fmt("%.0f / %.0f",(double)draws/frames,(double)particles/frames),MUTED));
             rows.add(new Row(tr("copies"),fmt("%.1f",(double)blits/frames),MUTED));
@@ -149,6 +177,7 @@ public final class RenderProfile {
         if(timers==null) return;
         reset();
         timers.close();
+        timings = Map.of();
         timers=null;
         visible=false;
         budget.reset();

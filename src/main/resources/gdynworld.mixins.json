@@ -24,7 +24,8 @@
     "client.BlockTintMixin",
     "client.FluidTintMixin",
     "client.MinecraftMixin",
-    "client.SoundEngineMixin"
+    "client.SoundEngineMixin",
+    "client.PlayerModelMixin"
   ],
   "injectors": {
     "defaultRequire": 1

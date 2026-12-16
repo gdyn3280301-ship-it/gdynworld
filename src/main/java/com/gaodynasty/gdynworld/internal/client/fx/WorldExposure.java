@@ -62,6 +62,8 @@ final class WorldExposure {
         }
     }
 
+    static int meterTexture() { return meter; }
+
     static long bytes() { return hdr==0?0:8L*width*height+2; }
 
     static void release() {

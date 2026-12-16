@@ -72,8 +72,13 @@ final class ScriptLibrary {
     /** 服务端编译（去掉客户端部分）；客户端的库编完整的。 */
     private final boolean server;
     private long generation;
-    private record Prepared(long generation, Map<String,Found> sources, ScriptLibrary compiled, Set<String> dirty) {}
+    private record Prepared(long generation, Map<String,Found> sources, ScriptLibrary compiled, Set<String> dirty,
+                            @org.jetbrains.annotations.Nullable ScriptClassLoader loader) {}
     private Prepared prepared;
+    /** 后台已经把类定义、链接好的新一代加载器，下一次 {@link #newGeneration} 直接用。 */
+    @org.jetbrains.annotations.Nullable
+    private ScriptClassLoader preloaded;
+    private boolean lastPrepared;
 
     // Snapshot on the server thread. Only the detached copy is mutated by the worker.
     Runnable prepare(Path root, Map<String,String> edits, java.util.concurrent.Executor main, Runnable commit) {
@@ -88,7 +93,8 @@ final class ScriptLibrary {
                     if (text==null) sources.remove(id);
                     else sources.put(id,new Found(id,SERVER,SERVER+"/"+file,text));
                 });
-                result=new Prepared(version,sources,copy,copy.compileSources(sources,ScriptLibrary.class.getClassLoader()));
+                var dirty=copy.compileSources(sources,ScriptLibrary.class.getClassLoader());
+                result=new Prepared(version,sources,copy,dirty,copy.preload(ScriptLibrary.class.getClassLoader()));
             } catch (RuntimeException | LinkageError ex) {
                 LOGGER.warn("Script preparation failed, retrying during commit",ex);
             }
@@ -111,6 +117,9 @@ final class ScriptLibrary {
     /** 候选编译只改副本。类字节数组只读，复用未变化的编译结果。 */
     ScriptLibrary fork() {
         var copy = new ScriptLibrary(server);
+        copy.epoch = epoch;
+        copy.classOwner = new HashMap<>(classOwner);
+        copy.loadedClasses = new HashMap<>(loadedClasses);
         entries.forEach((id, e) -> {
             var next = new Entry(id, e.origin, e.fileName);
             next.text = e.text;
@@ -155,9 +164,17 @@ final class ScriptLibrary {
             found.put(id, new Found(id, SERVER, SERVER + "/" + file, text));
         });
         long version=generation++;
-        if (prepared!=null && prepared.generation==version && prepared.sources.equals(found)) {
+        preloaded=null;
+        lastPrepared=prepared!=null && prepared.generation==version && prepared.sources.equals(found);
+        if (lastPrepared) {
             entries.clear();
             entries.putAll(prepared.compiled.entries);
+            if (prepared.loader!=null && prepared.loader.getParent()==parent && prepared.compiled.epoch==epoch) {
+                preloaded=prepared.loader;   // 后台按副本的分代状态建好的：一起接过来
+                classOwner=prepared.compiled.classOwner;
+                loadedClasses=prepared.compiled.loadedClasses;
+                lastAffected=prepared.compiled.lastAffected;
+            }
             return prepared.dirty;
         }
         return compileSources(found,parent);
@@ -248,13 +265,154 @@ final class ScriptLibrary {
         return dirty;
     }
 
-    /** 新一代类加载器：所有脚本最后一次编译成功的字节码。 */
-    ScriptClassLoader newGeneration(ClassLoader parent) {
-        Map<String, byte[]> all = new HashMap<>();
-        for (Entry e : entries.values()) {
-            all.putAll(e.classes);
+    /** 这次 {@link #reload} 用的是后台编好的结果（主线程没编译）。 */
+    boolean lastReloadPrepared() {
+        return lastPrepared;
+    }
+
+    // ---- 分代加载：只给改了的和依赖它们的脚本新类 ----
+
+    /** 类名 → 现在加载它的那一代加载器。 */
+    private Map<String, ScriptClassLoader> classOwner = new HashMap<>();
+    /** 脚本 ID → 现在加载的那份字节码表（按引用比，编译成功换了才是新表）。 */
+    private Map<String, Map<String, byte[]>> loadedClasses = new HashMap<>();
+    /** 上一次 {@link #newGeneration} 换了新类的脚本 ID。 */
+    private Set<String> lastAffected = Set.of();
+    /** {@link #forgetLoaded} 一次加一：后台按旧状态建的加载器不能接过来。 */
+    private int epoch;
+    /** 每份字节码表引用了哪些类（内部名换成点分），按表的引用缓存。 */
+    private static final Map<Map<String, byte[]>, Set<String>> REFS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** 上一次换了新类的脚本 ID（改了的、删了的、依赖它们的，一层层往外）。没在里面的脚本类、宿主上的实例都留着。 */
+    Set<String> lastAffected() {
+        return lastAffected;
+    }
+
+    /** 这个类（lambda 按它所在的类算）已经被新一代顶掉了，或者脚本删了。 */
+    boolean stale(Class<?> c) {
+        Class<?> host = c.getNestHost();
+        return host.getClassLoader() instanceof ScriptClassLoader l && classOwner.get(host.getName()) != l;
+    }
+
+    /** 换世界（服务器停了）：下一次全换，静态状态不带到别的存档。 */
+    void forgetLoaded() {
+        epoch++;
+        classOwner = new HashMap<>();
+        loadedClasses = new HashMap<>();
+        lastAffected = Set.of();
+        preloaded = null;
+    }
+
+    /**
+     * 后台线程上：建新一代加载器，把新类定义好并链接（反射会触发校验，还把反射数据缓存下来）。
+     * 不初始化类（静态初始化可能碰游戏状态，留给主线程）。出错的类留给主线程照常报错。
+     */
+    ScriptClassLoader preload(ClassLoader parent) {
+        ScriptClassLoader loader = build(parent);
+        for (String name : loader.ownNames()) {
+            try {
+                Class<?> c = Class.forName(name, false, loader);
+                c.getDeclaredFields();
+                c.getDeclaredMethods();
+                c.getDeclaredConstructors();
+                c.getDeclaredClasses();
+                c.getDeclaredAnnotations();
+            } catch (Throwable ignored) {
+                // 主线程加载时照常报出来
+            }
         }
-        return new ScriptClassLoader(all, parent);
+        loader.markPreloaded();
+        return loader;
+    }
+
+    /** 新一代类加载器（后台预加载过的直接用）。 */
+    ScriptClassLoader newGeneration(ClassLoader parent) {
+        ScriptClassLoader ready = preloaded;
+        preloaded = null;
+        return ready != null && ready.getParent() == parent ? ready : build(parent);
+    }
+
+    /**
+     * 算出这一代要换的脚本，建只装它们字节码的加载器；别的脚本类名交给原来加载它的那一代。
+     * 要换的：字节码表换了的、删了的，再按字节码里引用的类一层层加上依赖它们的（继承、组件字段、调用、注解……都在常量池里）。
+     * 第一次（或 {@link #forgetLoaded} 以后）全换。
+     */
+    private ScriptClassLoader build(ClassLoader parent) {
+        Map<String, Map<String, byte[]>> now = new LinkedHashMap<>();
+        for (Entry e : entries.values()) if (!e.classes.isEmpty()) now.put(e.id, e.classes);
+        Set<String> affected = new HashSet<>();
+        if (loadedClasses.isEmpty()) {
+            affected.addAll(now.keySet());
+        } else {
+            Map<String, String> classToEntry = new HashMap<>();
+            for (var x : loadedClasses.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
+            for (var x : now.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
+            java.util.ArrayDeque<String> work = new java.util.ArrayDeque<>();
+            for (var x : now.entrySet()) if (loadedClasses.get(x.getKey()) != x.getValue()) work.add(x.getKey());
+            for (String id : loadedClasses.keySet()) if (!now.containsKey(id)) work.add(id);
+            // 反向依赖：被谁引用
+            Map<String, Set<String>> users = new HashMap<>();
+            for (var x : now.entrySet()) {
+                Set<String> rs = refs(x.getValue());
+                if (rs.contains("*")) {   // 读不出引用：当它依赖所有脚本
+                    for (String other : now.keySet()) if (!other.equals(x.getKey())) users.computeIfAbsent(other, k -> new HashSet<>()).add(x.getKey());
+                }
+                for (String ref : rs) {
+                    String owner = classToEntry.get(ref);
+                    if (owner != null && !owner.equals(x.getKey())) users.computeIfAbsent(owner, k -> new HashSet<>()).add(x.getKey());
+                }
+            }
+            while (!work.isEmpty()) {
+                String id = work.poll();
+                if (!affected.add(id)) continue;
+                work.addAll(users.getOrDefault(id, Set.of()));
+            }
+            affected.retainAll(now.keySet());
+            for (String id : loadedClasses.keySet()) if (!now.containsKey(id)) affected.add(id);   // 删了的也算（给运行时摘实例）
+        }
+        Map<String, byte[]> own = new HashMap<>();
+        Map<String, ScriptClassLoader> others = new HashMap<>();
+        for (var x : now.entrySet()) {
+            if (affected.contains(x.getKey())) own.putAll(x.getValue());
+            else for (String n : x.getValue().keySet()) {
+                ScriptClassLoader l = classOwner.get(n);
+                if (l != null) others.put(n, l);
+                else own.put(n, x.getValue().get(n));   // 没加载过（不该发生）：当新的
+            }
+        }
+        ScriptClassLoader loader = new ScriptClassLoader(own, others, parent);
+        Map<String, ScriptClassLoader> owners = new HashMap<>(others);
+        for (String n : own.keySet()) owners.put(n, loader);
+        classOwner = owners;
+        loadedClasses = new HashMap<>(now);
+        lastAffected = Set.copyOf(affected);
+        return loader;
+    }
+
+    /** 这份字节码表引用的所有类名（点分），读常量池里的类、描述符、签名、注解。 */
+    private static Set<String> refs(Map<String, byte[]> classes) {
+        Set<String> cached = REFS.get(classes);
+        if (cached != null) return cached;
+        Set<String> out = new HashSet<>();
+        org.objectweb.asm.commons.Remapper collect = new org.objectweb.asm.commons.Remapper() {
+            @Override
+            public String map(String internalName) {
+                out.add(internalName.replace('/', '.'));
+                return internalName;
+            }
+        };
+        for (byte[] bytes : classes.values()) {
+            try {
+                new org.objectweb.asm.ClassReader(bytes).accept(new org.objectweb.asm.commons.ClassRemapper(
+                        new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {}, collect), 0);
+            } catch (RuntimeException ex) {
+                LOGGER.warn("Could not read class references; treating every script as dependent", ex);
+                out.add("*");
+            }
+        }
+        Set<String> result = Set.copyOf(out);
+        REFS.put(classes, result);
+        return result;
     }
 
     // ---- 扫描 ----

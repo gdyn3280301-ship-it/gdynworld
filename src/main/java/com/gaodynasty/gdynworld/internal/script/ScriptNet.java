@@ -295,7 +295,7 @@ public final class ScriptNet {
                         // 别的方的单位：只发允许这个玩家用的技能；参数只给自己这一方调。
                         Relation rel = viewerRelation(player, npc.ownerKey());
                         list.add(new NpcSkills(id, rel == Relation.SELF || rel == Relation.NONE
-                                ? ScriptParams.states(host) : List.of()));
+                                ? ScriptParams.states(host, player) : List.of()));
                     }
                 }
             }
@@ -307,7 +307,7 @@ public final class ScriptNet {
                 if (host != null) {
                     Relation rel = viewerRelation(player, b.ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions.get(server)));
                     buildings.add(new BuildingSkills(id, bars(host, b), rings(host, b),
-                            rel == Relation.SELF || rel == Relation.NONE ? ScriptParams.states(host) : List.of()));
+                            rel == Relation.SELF || rel == Relation.NONE ? ScriptParams.states(host, player) : List.of()));
                 }
             }
             List<BuildingInstance> selectedBuildings = e.getValue().selectedBuildings().stream()
@@ -575,7 +575,7 @@ public final class ScriptNet {
         if (payload.press()) {
             ScriptParams.press(host, payload.key());
         } else {
-            ScriptParams.set(host, payload.key(), payload.value());
+            ScriptParams.set(host, payload.key(), payload.value(), player);
         }
         LAST_SENT.remove(player.getUUID()); // 马上把新状态发回去（按钮可能让别的控件变灰 / 消失）
     }
@@ -1107,7 +1107,8 @@ public final class ScriptNet {
             ScriptState state = ScriptState.get(player.server);
             ScriptRuntime.applyEditor(player, null, payload.scripts());
             state.setDirty();
-            ScriptRuntime.reload(player.server);
+            var server = player.server;
+            ScriptImports.prepare(server, java.util.List.of(), () -> ScriptRuntime.reload(server));
         } else {
             ResourceLocation type = ResourceLocation.tryParse(payload.buildingType());
             if (type != null) {

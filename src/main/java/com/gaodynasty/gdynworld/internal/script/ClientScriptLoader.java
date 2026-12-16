@@ -22,8 +22,20 @@ public final class ClientScriptLoader {
     /** 复用同一套增量库：保留源码哈希与改写锚点集合（@Before/@After 注入点未变时不重编目标文件）。 */
     private final ScriptLibrary library;
     private boolean initialized;
+    /** 类名 → 上次建的脚本对象：类没换（没改、也不依赖改了的）就接着用同一个对象。 */
+    private Map<String, Loaded> instances = Map.of();
 
     public ClientScriptLoader() { this(new ScriptLibrary(false)); }
+
+    /** 这个类是脚本类（任何一代）。 */
+    public static boolean isScript(Class<?> c) {
+        return c.getClassLoader() instanceof ScriptClassLoader;
+    }
+
+    /** 这个脚本类（lambda 按所在类）被这一代顶掉了，或者脚本删了。 */
+    public synchronized boolean stale(Class<?> c) {
+        return library.stale(c);
+    }
 
     private ClientScriptLoader(ScriptLibrary library) { this.library = library; }
 
@@ -31,6 +43,7 @@ public final class ClientScriptLoader {
         var copy = new ClientScriptLoader(library.fork());
         copy.initialized = initialized;
         copy.lastErrors = lastErrors;
+        copy.instances = instances;
         return copy;
     }
 
@@ -61,10 +74,14 @@ public final class ClientScriptLoader {
         if (!force && initialized && dirty.isEmpty() && library.entries().size() == prevCount) {
             return new Batch(null, lastErrors);
         }
+        if (force) {
+            library.forgetLoaded();   // 整套重来：不留旧对象、静态状态
+        }
         initialized = false;
         int errors = 0;
         ScriptClassLoader loader = library.newGeneration(parent);
         List<Loaded> out = new ArrayList<>();
+        Map<String, Loaded> made = new java.util.HashMap<>();
         Map<String, ScriptLibrary.Entry> sorted = new TreeMap<>(library.entries());
         for (ScriptLibrary.Entry e : sorted.values()) {
             errors += e.errors.size();
@@ -84,8 +101,11 @@ public final class ClientScriptLoader {
                             || (c.isMemberClass() && !Modifier.isStatic(c.getModifiers()))) {
                         continue;
                     }
-                    ClientScript script = (ClientScript) c.getDeclaredConstructor().newInstance();
-                    out.add(new Loaded(e.id + "/" + c.getSimpleName(), script));
+                    Loaded prev = instances.get(name);
+                    Loaded l = prev != null && prev.script().getClass() == c ? prev
+                            : new Loaded(e.id + "/" + c.getSimpleName(), (ClientScript) c.getDeclaredConstructor().newInstance());
+                    out.add(l);
+                    made.put(name, l);
                 } catch (Throwable t) {
                     errors++;
                     LOGGER.warn("Client script {} could not be loaded", name, t);
@@ -93,6 +113,7 @@ public final class ClientScriptLoader {
             }
         }
         lastErrors = errors;
+        instances = Map.copyOf(made);
         initialized = true;
         LOGGER.info("Loaded {} client scripts, {} errors, {} remote sources", out.size(), errors, remote.size());
         return new Batch(out, errors);

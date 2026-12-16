@@ -20,11 +20,17 @@ public final class Processes {
     public record Node(String source, @Nullable BuildingInstance building, @Nullable GdynNpc npc, Process process) {}
 
     private final List<Process> list = new ArrayList<>();
+    private String prefix = "";
 
     public Process add(String id) {
-        Process p = Process.of(id);
+        Process p = Process.of(prefix + id);
         list.add(p);
         return p;
+    }
+
+    /** 供脚本引擎内部使用：接下来加的转换 ID 前面带上组件名（空 = 脚本自己的）。 */
+    public void engineScope(String component) {
+        prefix = component.isEmpty() ? "" : component + ".";
     }
 
     public List<Process> list() {

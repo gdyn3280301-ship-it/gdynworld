@@ -36,6 +36,20 @@ import java.util.Locale;
  * 实心（默认）、透明（{@link #cutout} / {@link #translucent}，玻璃、树叶）、无碰撞（{@link #noCollision}，可以走进去）、
  * 自定义形状（{@link #shape}，台子、半砖）。硬度、亮度、声音、掉落、挖掘工具、行为随时可改。
  * 名字在脚本语言表 {@code block.命名空间.名字}。
+ * <p>
+ * <b>多个状态</b>（火苗大小、作物阶段、开关的开和关）：所有脚本方块都有原版方块属性 {@code stage}（0～15）。
+ * 上面写的外观、亮度、形状、信号是状态 0，{@link #stage} 给别的状态改其中几项，没改的跟状态 0 一样：
+ * <pre>{@code
+ * static final ScriptBlock LAMP = ScriptBlock.define("mypack:lamp")
+ *         .cube("server:blocks/lamp_off")
+ *         .stage(1, s -> s.cube("server:blocks/lamp_on").emissive().light(15).signal(15))
+ *         .onUse((state, level, pos, player, hit) -> {
+ *             ScriptBlock.setStage(level, pos, 1 - ScriptBlock.stageOf(state));   // 开关
+ *             return InteractionResult.SUCCESS;
+ *         });
+ * }</pre>
+ * 状态存在方块本身里（区块存档、{@code /setblock 方块[stage=2]} 都认），不用方块实体。红石信号用 {@link #signal}，
+ * 周围红石变了用 {@link #onNeighbor}。
  */
 public final class ScriptBlock {
     @FunctionalInterface public interface Use { InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit); }
@@ -46,6 +60,65 @@ public final class ScriptBlock {
     @FunctionalInterface public interface Drops { List<ItemStack> drops(BlockState state); }
     /** 定时回调：{@code data} 是这一格自己存的数据（跟着存档，改了自动存）。 */
     @FunctionalInterface public interface Ticker { void tick(BlockState state, ServerLevel level, BlockPos pos, CompoundTag data); }
+    /** 周围方块变了（红石、被放被挖）；{@code power} 是这一格收到的最强红石信号。 */
+    @FunctionalInterface public interface Neighbor { void changed(BlockState state, Level level, BlockPos pos, int power); }
+
+    /** 一个状态和状态 0 不同的地方（没写的跟状态 0 一样）。 */
+    public static final class Stage {
+        Integer look, light, signal;
+        List<String> textures;
+        String model;
+        Boolean emissive;
+        List<float[]> shape;
+
+        private Stage() {}
+
+        /** 六面贴图：一张 = 全部，三张 = 顶、侧、底。 */
+        public Stage cube(String... faces) {
+            if (faces.length != 1 && faces.length != 3) throw new IllegalArgumentException("cube takes 1 or 3 textures");
+            look = ContentSpec.CUBE;
+            textures = List.of(faces);
+            return this;
+        }
+
+        /** Java 版方块模型 json。 */
+        public Stage model(String ref) {
+            look = ContentSpec.MODEL;
+            model = ref;
+            return this;
+        }
+
+        /** OBJ 模型。 */
+        public Stage obj(String ref) {
+            look = ContentSpec.OBJ;
+            model = ref;
+            return this;
+        }
+
+        /** 3D 几何体（要状态 0 也是几何体，方块实体才会建）。 */
+        public Stage geo(String ref, String particle) {
+            look = ContentSpec.GEO;
+            model = ref;
+            textures = List.of(ref, particle);
+            return this;
+        }
+
+        public Stage emissive() { emissive = true; return this; }
+        public Stage emissive(boolean on) { emissive = on; return this; }
+
+        /** 亮度 0～15。 */
+        public Stage light(int level) { light = Math.max(0, Math.min(15, level)); return this; }
+
+        /** 红石信号 0～15。 */
+        public Stage signal(int power) { signal = Math.max(0, Math.min(15, power)); return this; }
+
+        /** 这个状态的形状换成这些盒子（像素 0～16；要进自定义形状池，状态 0 或别的状态写过 {@link ScriptBlock#shape}）。 */
+        public Stage shape(float x1, float y1, float z1, float x2, float y2, float z2) {
+            if (shape == null) shape = new ArrayList<>();
+            shape.add(new float[] {x1, y1, z1, x2, y2, z2});
+            return this;
+        }
+    }
 
     final String id;
     int look = ContentSpec.CUBE;
@@ -61,6 +134,10 @@ public final class ScriptBlock {
     int shaderColor = 0xFFFFFFFF;
     boolean keepsData;
     int tickInterval;
+    int signal;
+    /** 各状态改的地方；下标就是状态号，没有的是 null。 */
+    final List<Stage> stages = new ArrayList<>();
+    @Nullable public Neighbor onNeighbor;
     @Nullable public Ticker onTick;
     @Nullable public Use onUse;
     @Nullable public Touch onInside, onStep;
@@ -173,6 +250,27 @@ public final class ScriptBlock {
         return this;
     }
 
+    /**
+     * 第 {@code index} 个状态（0～15）和状态 0 不同的地方。用到的最大状态号决定方块有几个状态，
+     * 比它大的 {@code stage} 值按状态 0 显示。
+     */
+    public ScriptBlock stage(int index, java.util.function.Consumer<Stage> f) {
+        if (index < 0 || index >= ContentSpec.MAX_STAGES) {
+            throw new IllegalArgumentException("stage must be 0.." + (ContentSpec.MAX_STAGES - 1) + ": " + index);
+        }
+        while (stages.size() <= index) stages.add(null);
+        Stage s = stages.get(index) != null ? stages.get(index) : new Stage();
+        f.accept(s);
+        stages.set(index, s);
+        return this;
+    }
+
+    /** 红石信号 0～15（状态 0；别的状态用 {@link Stage#signal}）。0 = 不是信号源。 */
+    public ScriptBlock signal(int power) {
+        signal = Math.max(0, Math.min(15, power));
+        return this;
+    }
+
     /** 放下时朝向玩家（模型和形状绕竖轴转）。 */
     public ScriptBlock facing() {
         facing = true;
@@ -260,6 +358,12 @@ public final class ScriptBlock {
         return this;
     }
 
+    /** 周围方块或红石变了。 */
+    public ScriptBlock onNeighbor(Neighbor f) {
+        onNeighbor = f;
+        return this;
+    }
+
     /** 引擎用：定时的间隔（0 = 不定时）。 */
     public int tickInterval() {
         return onTick != null ? tickInterval : 0;
@@ -301,6 +405,27 @@ public final class ScriptBlock {
         return ContentSlots.blockOf(id);
     }
 
+    /** 这一格的状态号（不是脚本方块返回 0）。 */
+    public static int stageOf(BlockState state) {
+        return state.hasProperty(com.gaodynasty.gdynworld.internal.slot.content.SlotBlock.STAGE)
+                ? state.getValue(com.gaodynasty.gdynworld.internal.slot.content.SlotBlock.STAGE) : 0;
+    }
+
+    /** 换成第 {@code stage} 个状态（不是脚本方块原样返回）。 */
+    public static BlockState withStage(BlockState state, int stage) {
+        var p = com.gaodynasty.gdynworld.internal.slot.content.SlotBlock.STAGE;
+        return state.hasProperty(p) ? state.setValue(p, Math.max(0, Math.min(ContentSpec.MAX_STAGES - 1, stage))) : state;
+    }
+
+    /** 把这一格换成第 {@code stage} 个状态（通知周围，红石、亮度跟着变）；不是脚本方块什么都不做。 */
+    public static void setStage(Level level, BlockPos pos, int stage) {
+        BlockState now = level.getBlockState(pos);
+        BlockState next = withStage(now, stage);
+        if (next != now) {
+            level.setBlock(pos, next, Block.UPDATE_ALL);
+        }
+    }
+
     /** 这个方块是哪个脚本方块（不是返回 null）。 */
     @Nullable
     public static String idOf(BlockState state) {
@@ -309,13 +434,30 @@ public final class ScriptBlock {
 
     /** 引擎用：该进哪个池子（0 实心、1 透明、2 无碰撞、3 自定义形状）。 */
     public int pool() {
-        return noCollision ? 2 : !shape.isEmpty() ? 3 : !renderType.isEmpty() ? 1 : 0;
+        boolean shaped = !shape.isEmpty() || stages.stream().anyMatch(s -> s != null && s.shape != null);
+        return noCollision ? 2 : shaped ? 3 : !renderType.isEmpty() ? 1 : 0;
     }
 
     /** 引擎用。 */
     public ContentSpec spec() {
-        return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, facing, light, hardness, tool,
-                needsTool, sound, List.copyOf(shape), onUse != null, DataComponentPatch.EMPTY,
-                look == ContentSpec.GEO || !shader.isEmpty() || keepsData || onTick != null);
+        List<ContentSpec> list = new ArrayList<>();
+        if (stages.size() > 1 || stages.size() == 1 && stages.get(0) != null) {
+            for (Stage s : stages) {
+                list.add(stageSpec(s, List.of()));
+            }
+        }
+        return stageSpec(stages.isEmpty() ? null : stages.get(0), List.copyOf(list));
+    }
+
+    private ContentSpec stageSpec(@Nullable Stage s, List<ContentSpec> all) {
+        boolean entity = look == ContentSpec.GEO || !shader.isEmpty() || keepsData || onTick != null;
+        if (s == null) {
+            return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, facing, light, hardness,
+                    tool, needsTool, sound, List.copyOf(shape), onUse != null, DataComponentPatch.EMPTY, entity, signal, all);
+        }
+        return new ContentSpec(id, s.look != null ? s.look : look, s.textures != null ? s.textures : List.copyOf(textures),
+                s.model != null ? s.model : model, s.emissive != null ? s.emissive : emissive, renderType, shader, shaderColor, facing,
+                s.light != null ? s.light : light, hardness, tool, needsTool, sound, s.shape != null ? List.copyOf(s.shape) : List.copyOf(shape),
+                onUse != null, DataComponentPatch.EMPTY, entity, s.signal != null ? s.signal : signal, all);
     }
 }

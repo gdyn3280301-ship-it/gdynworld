@@ -16,6 +16,14 @@ import static org.lwjgl.opengl.GL32C.*;
 final class TerrainViews {
     private static final Target shadow=new Target(), camera=new Target();
     private static final Matrix4f sunMatrix=new Matrix4f();
+    private static final Target directional=new Target();
+    private static final Matrix4f directionMatrix=new Matrix4f();
+    private static final Vector3f direction=new Vector3f();
+    private static float radius;
+    private static int directionDepth;
+    private static boolean requested;
+    private static final Matrix4f secondaryMatrix = new Matrix4f();
+    private static int secondaryDepth;
     private static int program;
     private static ViewActors actors;
     private static boolean actorsFailed;
@@ -80,22 +88,61 @@ final class TerrainViews {
     static void begin(boolean enabled,long now) {
         if(camera.id!=0 && (!enabled || now-camera.used>=2_000_000_000L)) camera.close();
         if(shadow.id!=0 && (!enabled || now-shadow.used>=2_000_000_000L)) shadow.close();
-        if(camera.id==0 && shadow.id==0 && actors!=null) { actors.close(); actors=null; }
+        requested=false;
+        directionDepth=secondaryDepth=0;
+        if(directional.id!=0 && (!enabled || now-directional.used>=2_000_000_000L)) directional.close();
+        if(camera.id==0 && shadow.id==0 && directional.id==0 && actors!=null) { actors.close(); actors=null; }
     }
 
     static int sun(Vec3 eye,Vector3f sun,boolean fast) {
         if(sun.y<.10f || !Minecraft.getInstance().level.dimensionType().hasSkyLight()) return 0;
         int size=fast?512:1024;
-        // Snap the orthographic grid in light space to avoid shimmer on camera motion.
-        var rotation=new Matrix4f().lookAt(0,0,0,-sun.x,-sun.y,-sun.z,0,0,1);
-        double texel=48.0/size;
-        double x=eye.x*rotation.m00()+eye.y*rotation.m10()+eye.z*rotation.m20();
-        double y=eye.x*rotation.m01()+eye.y*rotation.m11()+eye.z*rotation.m21();
-        sunMatrix.setOrtho(-24,24,-24,24,-48,48)
-                .translate((float)(x-Math.rint(x/texel)*texel),(float)(y-Math.rint(y/texel)*texel),0).mul(rotation);
+        orthographic(sunMatrix,eye,sun,24,size);
         if(!draw(shadow,eye,sunMatrix,size,sun)) return 0;
         return dynamic(shadow,eye,sunMatrix,true,fast).depth;
     }
+
+    // Keep the original sun convention, switching up axis near the two singular directions.
+    static void orthographic(Matrix4f matrix,Vec3 eye,Vector3f dir,float extent,int size) {
+        boolean pole=Math.abs(dir.z)>.999f;
+        var rotation=new Matrix4f().lookAt(0,0,0,-dir.x,-dir.y,-dir.z,0,pole?1:0,pole?0:1);
+        double texel=2.0*extent/size;
+        double x=eye.x*rotation.m00()+eye.y*rotation.m10()+eye.z*rotation.m20();
+        double y=eye.x*rotation.m01()+eye.y*rotation.m11()+eye.z*rotation.m21();
+        matrix.setOrtho(-extent,extent,-extent,extent,-2*extent,2*extent)
+                .translate((float)(x-Math.rint(x/texel)*texel),(float)(y-Math.rint(y/texel)*texel),0).mul(rotation);
+    }
+
+    static boolean validDirection(float[] spec) {
+        if (spec.length!=4 || !(spec[3]>=1 && spec[3]<=48)) return false;
+        float length=spec[0]*spec[0]+spec[1]*spec[1]+spec[2]*spec[2];
+        return Float.isFinite(length) && length>1e-10f;
+    }
+
+    static int directional(Vec3 eye,float[] spec,boolean fast) {
+        int pressure=RenderProfile.budget.level();
+        if (failed || pressure>=3 || !validDirection(spec)) return 0;
+        float k=org.joml.Math.invsqrt(spec[0]*spec[0]+spec[1]*spec[1]+spec[2]*spec[2]);
+        float x=spec[0]*k,y=spec[1]*k,z=spec[2]*k;
+        if (requested) return radius==spec[3] && direction.distanceSquared(x,y,z)<1e-10f ? directionDepth : 0;
+        requested=true;
+        if (radius!=spec[3]) directional.cache.clear();
+        radius=spec[3];
+        direction.set(x,y,z);
+        boolean reduced=fast || pressure>=1;
+        int size=pressure==2 ? 256 : reduced ? 512 : 1024;
+        RenderProfile.begin(RenderTimers.Stage.DIRECTIONAL);
+        try {
+            orthographic(directionMatrix,eye,direction,radius,size);
+            if (draw(directional,eye,directionMatrix,size,direction))
+                directionDepth=dynamic(directional,eye,directionMatrix,true,reduced).depth;
+            return directionDepth;
+        } finally { RenderProfile.end(RenderTimers.Stage.DIRECTIONAL); }
+    }
+
+    static Matrix4f directionMatrix() { return directionMatrix; }
+    static Vector3f direction() { return direction; }
+    static boolean available() { return !failed; }
 
     static Matrix4f lightMatrix() { return sunMatrix; }
 
@@ -103,8 +150,14 @@ final class TerrainViews {
         if(!Double.isFinite(origin.lengthSqr()) || !Float.isFinite(yaw+pitch+fov)) return 0;
         var matrix=cameraMatrix(yaw,pitch,fov);
         if(!draw(camera,origin,matrix,fast?256:512,null)) return 0;
-        return dynamic(camera,origin,matrix,false,fast).color;
+        Target result = dynamic(camera,origin,matrix,false,fast);
+        secondaryMatrix.set(matrix);
+        secondaryDepth = result.depth;
+        return result.color;
     }
+
+    static int viewDepth() { return secondaryDepth; }
+    static Matrix4f viewMatrix() { return secondaryMatrix; }
 
     static Matrix4f cameraMatrix(float yaw,float pitch,float fov) {
         return new Matrix4f().perspective((float)Math.toRadians(Math.clamp(fov,5,120)),1,.05f,80)
@@ -234,6 +287,7 @@ final class TerrainViews {
 
     static long bytes() {
         return (shadow.composite==null?4L:8L)*shadow.size*shadow.size
+                +(directional.composite==null?4L:8L)*directional.size*directional.size
                 +(camera.composite==null?8L:16L)*camera.size*camera.size
                 +(camera.composite==null?0:camera.composite.bloom.bytes());
     }
@@ -243,6 +297,8 @@ final class TerrainViews {
         actors=null;
         actorsFailed=false;
         shadow.close();
+        directional.close();
+        directionDepth=secondaryDepth=0;
         camera.close();
         if(program!=0) glDeleteProgram(program);
         program=0;

@@ -22,7 +22,15 @@ public final class SceneCheck {
         System.out.println(glGetString(GL_RENDERER));
         for(int format:new int[]{GL_DEPTH_COMPONENT24,GL_DEPTH32F_STENCIL8,GL_DEPTH24_STENCIL8})
             check(format);
-        for(String name:new String[]{"point_light","projected_decal","soft_particle","color_grade","depth_focus","surface_post","reflections","volume_mist","energy_field","volume_light","surface_mix","surface_copy","surface_blend"}) link(name);
+        for(String name:new String[]{"point_light","projected_decal","soft_particle","color_grade","depth_focus","surface_post","reflections","volume_mist","energy_field","volume_light","surface_mix","surface_copy","surface_blend","glow_extract","glow_blur","glow_mix"}) link(name);
+        for (String name:new String[]{"scene_depth","study_rim","study_sun","study_view","study_meter"}) link(name);
+        for (String name:new String[]{"hiz_first","hiz_reduce","temporal_motion","temporal_resolve","temporal_present",
+                "study_motion","study_hiz"}) link(name);
+        stageOrder();
+        sceneCamera();
+        temporalCamera();
+        temporalObject();
+        targetLayouts();
         reuse();
         exposure();
         int terrain=PassState.program("terrain_view","terrain_view");
@@ -318,8 +326,12 @@ public final class SceneCheck {
         var root=Path.of("src/main/resources/assets/gdynworld/shaders/core");
         var external=java.nio.file.Path.of("examples/ground-reflections/shaders");
         var descriptor=switch(name) {
+            case "study_motion","study_hiz" -> Path.of("examples/temporal/shaders");
+            case "temporal_resolve","temporal_motion","temporal_present","hiz_first","hiz_reduce" -> Path.of("examples/surface-passes/shaders");
+            case "glow_extract","glow_blur","glow_mix" -> Path.of("examples/adaptive-glow/shaders");
+            case "study_rim","study_sun","study_view","study_meter" -> Path.of("examples/scene-inputs/shaders");
             case "reflections" -> external;
-            case "surface_mix","surface_copy","surface_blend" -> java.nio.file.Path.of("examples/surface-passes/shaders");
+            case "scene_depth","surface_mix","surface_copy","surface_blend" -> java.nio.file.Path.of("examples/surface-passes/shaders");
             case "volume_light" -> java.nio.file.Path.of("examples/volume-light/shaders");
             default -> root;
         };
@@ -332,6 +344,9 @@ public final class SceneCheck {
             var source=json.get(stage).getAsString().startsWith("server:")?descriptor:root;
             glShaderSource(shader,Files.readString(source.resolve(file)).replace("#moj_import <gdynworld:effect_blocks.glsl>",Files.readString(root.resolve("../include/effect_blocks.glsl"))).replace("#moj_import <gdynworld:effect_depth.glsl>",
                     Files.readString(root.resolve("../include/effect_depth.glsl")))
+                    .replace("#moj_import \"scene_surface.glsl\"",Files.readString(Path.of("examples/surface-passes/shaders/scene_surface.glsl")))
+                    .replace("#moj_import \"temporal_common.glsl\"",Files.readString(Path.of("examples/surface-passes/shaders/temporal_common.glsl")))
+                    .replace("#moj_import \"hiz_common.glsl\"",Files.readString(Path.of("examples/surface-passes/shaders/hiz_common.glsl")))
                     .replace("#moj_import <gdynworld:surface_sun.glsl>",Files.readString(root.resolve("../include/surface_sun.glsl")))
                     .replace("#moj_import <gdynworld:surface_contact.glsl>",Files.readString(root.resolve("../include/surface_contact.glsl")))
                     .replace("#moj_import \"world_cells.glsl\"",Files.readString(external.resolve("world_cells.glsl")))
@@ -401,6 +416,10 @@ public final class SceneCheck {
         else if(name.equals("volume_light")) directedLight(program);
         else if(name.equals("surface_mix")) surfaceMix(program);
         else if(name.equals("surface_copy") || name.equals("surface_blend")) targetPixels(program,name.equals("surface_blend"));
+        else if (name.startsWith("glow_")) glowPixels(program,name);
+        else if (name.startsWith("temporal_") || name.startsWith("hiz_") || name.equals("study_motion") || name.equals("study_hiz"))
+            temporalPixels(program,name);
+        else if (name.startsWith("study_") || name.equals("scene_depth")) sceneInputs(program,name);
         else world(program,name);
         assert glGetError()==0;
         glDisable(GL_BLEND);
@@ -562,7 +581,451 @@ public final class SceneCheck {
         System.out.println("PASS selective SSR, neighbor exclusion and wrapped origin");
     }
 
+    private static void temporalPixels(int p,String name) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        int[] textures=new int[4];
+        glGenTextures(textures);
+        boolean hiz=name.startsWith("hiz_"), first=name.equals("hiz_first");
+        int w=hiz?13:8,h=hiz?7:8;
+        float[] input=new float[w*h*4];
+        for (int unit=0;unit<4;unit++) {
+            glActiveTexture(GL_TEXTURE0+unit);
+            glBindTexture(GL_TEXTURE_2D,textures[unit]);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            java.util.Arrays.fill(input,new float[]{.4f,.25f,.7f,.25f}[unit]);
+            if (unit==0 && !hiz) for(int i=0;i<w*h;i++) if (i%2==1)
+                java.util.Arrays.fill(input,i*4,i*4+4,.8f);
+            if (hiz) {
+                for(int i=0;i<w*h;i++) {
+                    input[4*i]=(i%19)/20f;
+                    input[4*i+1]=.95f;
+                }
+                input[4*(w*h-1)]=.997f;
+                input[4*(w*h-1)+1]=.999f;
+            }
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,w,h,0,GL_RGBA,GL_FLOAT,input);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        for (String key:new String[]{"SceneSampler","SourceDepth","Resolved"}) glUniform1i(glGetUniformLocation(p,key),0);
+        for (String key:new String[]{"DepthSampler","CurrentDepth","Velocity","RangeDepth"}) glUniform1i(glGetUniformLocation(p,key),1);
+        glUniform1i(glGetUniformLocation(p,"PreviousColor"),2);
+        glUniform1i(glGetUniformLocation(p,"PreviousDepth"),3);
+        glUniform2f(glGetUniformLocation(p,"TargetSize"),w,h);
+        glUniform4f(glGetUniformLocation(p,"Params"),.8f,0,0,0);
+        glUniform4f(glGetUniformLocation(p,"TemporalInfo"),1,1f/60,1,1);
+        glUniform1f(glGetUniformLocation(p,"PreviousColorValid"),1);
+        glUniform1f(glGetUniformLocation(p,"PreviousDepthValid"),1);
+        var transform=new org.joml.Matrix4f();
+        glUniformMatrix4fv(glGetUniformLocation(p,"PrevInvProjMat"),false,transform.get(new float[16]));
+        if (name.equals("temporal_motion")) transform.translate(.25f,0,0);
+        glUniformMatrix4fv(glGetUniformLocation(p,"ClipToPrevious"),false,transform.get(new float[16]));
+        var level=new Object();
+        try (var pool=new PostTargets()) {
+            int count=name.equals("temporal_resolve")?8:1;
+            for (int i=0;i<count;i++) {
+                assert pool.available("out",level,w,h,false)==(i>0);
+                pool.begin(level,w,h,false);
+                float scale=hiz?.5f:1;
+                pool.declare(1,java.util.Map.of("@output","out"),new float[]{scale,scale,8});
+                pool.prepare();
+                if (i==1) glUniform1f(glGetUniformLocation(p,"PreviousDepthValid"),0);
+                if (i==2) {
+                    glUniform1f(glGetUniformLocation(p,"PreviousDepthValid"),1);
+                    glUniform1i(glGetUniformLocation(p,"PreviousDepth"),0);
+                }
+                if (i==3) {
+                    glUniform1i(glGetUniformLocation(p,"PreviousDepth"),3);
+                    glUniform4f(glGetUniformLocation(p,"TemporalInfo"),0,0,0,0);
+                }
+                if (i==4) {
+                    glUniform4f(glGetUniformLocation(p,"TemporalInfo"),1,1f/60,1,1);
+                    glUniform4f(glGetUniformLocation(p,"FrameInfo"),9,0,3,0);
+                }
+                if (i==5) {
+                    glUniform4f(glGetUniformLocation(p,"FrameInfo"),9,0,0,0);
+                    glUniformMatrix4fv(glGetUniformLocation(p,"ClipToPrevious"),false,transform.translate(3,0,0).get(new float[16]));
+                }
+                if (i==6) {
+                    glUniformMatrix4fv(glGetUniformLocation(p,"ClipToPrevious"),false,transform.identity().get(new float[16]));
+                    glUniform1f(glGetUniformLocation(p,"PreviousColorValid"),0);
+                }
+                if (i==7) {
+                    glUniform1f(glGetUniformLocation(p,"PreviousColorValid"),1);
+                    java.util.Arrays.fill(input,.4f);
+                    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_FLOAT,input);
+                }
+                assert pool.draw("out",1,()->glDrawArrays(GL_TRIANGLE_STRIP,0,4));
+                glBindTexture(GL_TEXTURE_2D,pool.read("out",false));
+                float[] data=new float[pool.width("out")*pool.height("out")*2];
+                glGetTexImage(GL_TEXTURE_2D,0,GL_RG,GL_FLOAT,data);
+                glBindTexture(GL_TEXTURE_2D,textures[0]);
+                for(float x:data) assert Float.isFinite(x);
+                if (hiz) {
+                    assert data.length==7*4*2;
+                    for(int y=0;y<4;y++) for(int x=0;x<7;x++) {
+                        float low=1,high=0;
+                        for(int j=2*y;j<Math.min(2*y+2,h);j++) for(int k=2*x;k<Math.min(2*x+2,w);k++) {
+                            int off=(j*w+k)*4;
+                            low=Math.min(low,input[off]);
+                            high=Math.max(high,input[off+(first?0:1)]);
+                        }
+                        assert data[(7*y+x)*2]==low && data[(7*y+x)*2+1]==high : name+" "+x+" "+y;
+                    }
+                } else if(name.equals("temporal_motion")) {
+                    assert data[0]==-.125f && data[1]==0 && data[14]==2;
+                } else if(name.equals("temporal_resolve")) {
+                    assert Math.abs(data[36]-(i==0?.64f:.4f))<.0001f : i+" "+data[36];
+                } else if(name.equals("temporal_present")) assert data[0]==.4f && data[2]==.8f;
+                pool.finish();
+            }
+            pool.invalidate();
+            assert !pool.available("out",level,w,h,false);
+        }
+        glDeleteTextures(textures);
+    }
+
+    private static void temporalObject() throws Exception {
+        Path root=Path.of("examples/surface-passes/shaders");
+        String source=Files.readString(root.resolve("temporal_object.glsl")).replace(
+                "#moj_import \"temporal_common.glsl\"",Files.readString(root.resolve("temporal_common.glsl")));
+        int shader=glCreateShader(GL_VERTEX_SHADER);
+        glShaderSource(shader,"#version 150\n"+source+
+                "\nin vec3 oldVertex; void main(){vec3 q; bool ok=previousObject(oldVertex,q);gl_Position=vec4(q,ok?1.0:0.0);}");
+        glCompileShader(shader);
+        if (glGetShaderi(shader,GL_COMPILE_STATUS)==0) throw new AssertionError(glGetShaderInfoLog(shader));
+        glDeleteShader(shader);
+        System.out.println("PASS previous local vertex shader helper");
+    }
+
+    private static void temporalCamera() {
+        var cam=new net.minecraft.world.phys.Vec3(29999990.5,81,-29999991.75);
+        var origin=cam.add(.125,.0625,-.25);
+        var base=new org.joml.Matrix4f().perspective(1.05f,1.65f,.05f,480);
+        var a=WorldPass.shifted(base,.25f,-.5f,800,600);
+        var b=WorldPass.shifted(base,-.25f,.5f,800,600);
+        var viewA=new org.joml.Matrix4f().rotateY(.15f);
+        var viewB=new org.joml.Matrix4f().rotateX(-.05f).rotateY(.23f);
+        var center=new org.joml.Vector4f(0,0,-5,1).mul(a);
+        assert Math.abs(center.x/center.w*400-.25f)<1e-5;
+        assert Math.abs(center.y/center.w*300+.5f)<1e-5;
+        assert base.m20()==0 && base.m21()==0;
+        Object level=new Object(),eye=new Object(),mode=new Object();
+        for(int i=0;i<14;i++) {
+            var history=new FrameHistory();
+            history.begin(level,eye,mode,800,600,true,0,cam,viewA,a);
+            if(i!=10) assert history.previous()==null;
+            history.finish(cam,a,viewA,new org.joml.Matrix4f(a).invert(),new org.joml.Matrix4f(viewA).invert(),
+                    new org.joml.Vector3f(0,1,0),.5f,.6f,0,0,.25f,-.5f,null);
+            if(i==11) history.clear();
+            if(i==12) history.begin(level,eye,mode,800,600,true,1,cam,viewA,a);
+            history.begin(i==1?null:level,i==2?null:eye,i==3?null:mode,i==4?400:800,600,i!=5,
+                    i==6?600_000_000:16_000_000,i==7?origin.add(90,0,0):origin,
+                    i==8?new org.joml.Matrix4f().rotateY(2f):viewB,
+                    i==9?new org.joml.Matrix4f(b).scale(2,2,1):b);
+            if(i==13) history.cut();
+            if(i!=0) { assert history.previous()==null : i; continue; }
+            var prior=history.previous();
+            assert prior!=null && prior==history.previous() && prior.camera().equals(cam);
+            var point=origin.add(1,-.25,-7);
+            var expected=prior.project(point);
+            var q=new org.joml.Vector4f(1,-.25f,-7,1).mul(viewB).mul(b);
+            q.mul(history.reprojection(origin,new org.joml.Matrix4f(viewB).invert(),new org.joml.Matrix4f(b).invert()));
+            assert Math.abs(q.x/q.w*.5+.5-expected.x)<1e-5;
+            assert Math.abs(q.y/q.w*.5+.5-expected.y)<1e-5;
+            assert Math.abs(q.z/q.w*.5+.5-expected.z)<1e-5;
+        }
+        var history=new FrameHistory();
+        history.begin(level,eye,mode,800,600,true,0,cam,viewA,a);
+        assert !history.request();
+        var original=new com.gaodynasty.gdynworld.api.render.SceneFrame(cam,cam,800,600,0,0,0,0,true,a,viewA,
+                new org.joml.Matrix4f(a).invert(),new org.joml.Matrix4f(viewA).invert());
+        history.finish(cam,a,viewA,original.inverseProjection(),original.inverseView(),new org.joml.Vector3f(),0,0,0,0,0,0,original);
+        history.begin(level,eye,mode,800,600,true,16000000,origin,viewB,b);
+        assert history.previous()==original;
+        System.out.println("PASS camera history, pixel offsets, border reprojection, 13 cuts and skipped frames");
+    }
+
+    private static void sceneCamera() {
+        var camera=new net.minecraft.world.phys.Vec3(29999700.125,72.25,-29999800.125);
+        var projection=new org.joml.Matrix4f().perspective(1.1f,1.7f,.05f,400f);
+        var view=new org.joml.Matrix4f().rotateX(.1f).rotateY(.3f);
+        var frame=new com.gaodynasty.gdynworld.api.render.SceneFrame(camera,
+                new net.minecraft.world.phys.Vec3(0,1,0),801,501,.2f,.5f,.4f,0,true,projection,view,
+                new org.joml.Matrix4f(projection).invert(),new org.joml.Matrix4f(view).invert());
+        var world=camera.add(.125,1.5,-6);
+        var uv=frame.project(world);
+        assert uv!=null && uv.x>0 && uv.x<1 && uv.y>0 && uv.y<1 && uv.z>0 && uv.z<1;
+        projection.zero();
+        view.zero();
+        frame.inverseProjection().zero();
+        frame.view().zero();
+        assert frame.project(world).equals(uv);
+        assert frame.unproject(uv.x,uv.y,uv.z).distanceTo(world)<.0002;
+        assert frame.project(camera.add(0,0,1))==null;
+        assert frame.unproject(Double.NaN,0,0)==null;
+        assert !TerrainViews.validDirection(new float[]{0,0,0,12});
+        assert !TerrainViews.validDirection(new float[]{Float.NaN,0,1,12});
+        assert !TerrainViews.validDirection(new float[]{0,0,1,80});
+        assert TerrainViews.validDirection(new float[]{0,-1,0,24});
+        for (var n:new org.joml.Vector3f[]{new org.joml.Vector3f(0,0,1),new org.joml.Vector3f(0,0,-1),
+                new org.joml.Vector3f(0,-1,0),new org.joml.Vector3f(1,.2f,1).normalize()}) {
+            var m=new org.joml.Matrix4f();
+            TerrainViews.orthographic(m,camera,n,24,512);
+            assert m.isFinite();
+            var center=m.transformPosition(new org.joml.Vector3f());
+            assert Math.abs(center.x)<=1f/512 && Math.abs(center.y)<=1f/512;
+            assert m.transformPosition(new org.joml.Vector3f(n)).z<center.z;
+        }
+        System.out.println("PASS directional depth axes, inverse light and snapped center");
+        System.out.println("PASS scene camera isolation, border precision, projection and inverse");
+    }
+
+    private static void stageOrder() {
+        var plan = new PostStages<Integer>();
+        plan.planned=true;
+        assert PostStages.stage(null)==PostStages.FINAL;
+        for (float invalid:new float[]{Float.NaN,0,10,-1,2.5f})
+            assert PostStages.stage(new float[]{invalid})==0;
+        for (int i=9;i>0;i--) plan.add(PostStages.stage(new float[]{i}),i);
+        plan.add(PostStages.WEATHER,20);
+        plan.removeIf(v->v==20);
+        for (int i=1;i<=9;i++) {
+            assert plan.at(i).equals(java.util.List.of(i));
+            assert plan.take(i) && !plan.take(i);
+        }
+        plan.clear();
+        assert !plan.planned && plan.at(1).isEmpty();
+        var world=new Object();
+        try (var pool=new PostTargets()) {
+            pool.begin(world,32,32,true);
+            var a=java.util.Map.of("@output","a");
+            var b=java.util.Map.of("@input:Source","a","@output","b");
+            pool.declare(1,a,new float[]{1,1,0,1},true);
+            pool.declare(2,b,null,false);
+            pool.prepare();
+            assert pool.read("a",false)<0;
+            assert pool.draw("a",1,()->{});
+            assert pool.bytes()==32*32*8;
+            assert pool.draw("b",2,()->{});
+            assert pool.bytes()==32*32*12;
+            pool.consumed(2,b);
+            assert pool.idleBytes()==32*32*8;
+            pool.finish();
+        }
+        System.out.println("PASS nine stages, one dispatch, cancellation and HDR to LDR routing");
+    }
+
+    private static void sceneInputs(int p,String name) {
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        float[] pixels=new float[1024];
+        java.util.Arrays.fill(pixels,.75f);
+        pixels[16*32+16]=.999965f;
+        if (name.equals("study_rim")) {
+            for(int y=10;y<=20;y++) for(int x=10;x<=20;x++) pixels[y*32+x]=.25f;
+        }
+        glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,pixels);
+        glUniform2f(glGetUniformLocation(p,"TargetSize"),32,32);
+        glUniform4f(glGetUniformLocation(p,"Params"),1,0,0,0);
+        glUniform3f(glGetUniformLocation(p,"ShadowDirection"),0,0,1);
+        glUniformMatrix4fv(glGetUniformLocation(p,"ShadowMatrix"),false,new org.joml.Matrix4f().get(new float[16]));
+        int extra=glGenTextures();
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,extra);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_FLOAT,new float[]{0,0,0,1});
+        glUniform1i(glGetUniformLocation(p,"SceneSampler"),2);
+        glUniform1i(glGetUniformLocation(p,"DepthSampler"),0);
+        glUniform1i(glGetUniformLocation(p,"ViewDepth"),0);
+        for(String s:new String[]{"ShadowMap","ExposureSampler","ViewSampler"})
+            glUniform1i(glGetUniformLocation(p,s),1);
+        glActiveTexture(GL_TEXTURE1);
+        if (name.equals("study_rim")) {
+            java.util.Arrays.fill(pixels,.75f);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,pixels);
+            glUniform1i(glGetUniformLocation(p,"OpaqueDepth"),1);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        try (var pool=new PostTargets()) {
+            pool.begin(new Object(),32,32,false);
+            pool.declare(1,java.util.Map.of("@output","out"),new float[]{1,1,7});
+            pool.prepare();
+            assert pool.draw("out",1,()->glDrawArrays(GL_TRIANGLE_STRIP,0,4));
+            glBindTexture(GL_TEXTURE_2D,pool.read("out",false));
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_FLOAT,pixels);
+            for(float value:pixels) assert Float.isFinite(value);
+            switch(name) {
+                case "scene_depth" -> { assert pixels[528]==.999965f && pixels[0]==.75f; }
+                case "study_rim" -> { assert pixels[10*32+10]>.1f && pixels[0]==0; }
+                case "study_sun" -> { assert pixels[12*32+12]>.4f && pixels[528]==0; }
+                case "study_meter" -> { assert pixels[29*32+12]>.15f && pixels[0]==0; }
+                case "study_view" -> { assert pixels[25*32+25]>.9f && pixels[0]==0; }
+            }
+            pool.finish();
+        }
+        glDeleteTextures(extra);
+    }
+
+    private static void targetLayouts() {
+        Object world = new Object();
+        var first = java.util.Map.of("@output","a");
+        var next = java.util.Map.of("@output","b");
+        var history = java.util.Map.of("@output","b","@history:Old","b");
+        var layout = new float[]{.5f,.25f,4};
+        int[] viewport = new int[4];
+        glViewport(1,2,29,27);
+        try (var pool = new PostTargets()) {
+            pool.begin(world,31,25,true);
+            pool.declare(1,first,layout);
+            pool.prepare();
+            assert pool.draw("a",1,()->{
+                glGetIntegerv(GL_VIEWPORT,viewport);
+                assert java.util.Arrays.equals(viewport,new int[]{0,0,16,7});
+                glClearBufferfv(GL_COLOR,0,new float[]{.9f,0,0,1});
+            });
+            int id = pool.read("a",false);
+            assert pool.bytes()==16*7*2;
+            pool.finish();
+            pool.begin(world,31,25,true);
+            pool.declare(2,next,layout);
+            pool.prepare();
+            assert pool.idleBytes()==pool.bytes();
+            assert pool.draw("b",2,()->{});
+            assert pool.read("b",false)==id && pool.idleBytes()==0;
+            glBindTexture(GL_TEXTURE_2D,id);
+            float[] data = new float[16*7];
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_FLOAT,data);
+            for (float value:data) assert value==0;
+            glBindTexture(GL_TEXTURE_2D,0);
+            pool.finish();
+            int[] formats={GL_RGBA16F,GL_RGBA8,GL_RGBA16F,GL_R8,GL_R16F,GL_RG8,GL_RG16F,GL_R32F,GL_RG32F};
+            for (int i=0;i<formats.length;i++) {
+                pool.begin(world,31,25,true);
+                pool.declare(2,history,new float[]{-9,-3,i});
+                pool.prepare();
+                assert pool.read("b",true)==0;
+                assert pool.draw("b",2,()->{});
+                glBindTexture(GL_TEXTURE_2D,pool.read("b",false));
+                assert glGetTexLevelParameteri(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT)==formats[i];
+                assert glGetTexLevelParameteri(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH)==9;
+                glBindTexture(GL_TEXTURE_2D,0);
+                pool.finish();
+            }
+            pool.begin(world,31,25,true);
+            pool.declare(2,next,layout);
+            pool.prepare();
+            try {
+                pool.draw("b",2,()->{throw new IllegalArgumentException();});
+                throw new AssertionError();
+            } catch(IllegalArgumentException expected) {
+                glGetIntegerv(GL_VIEWPORT,viewport);
+                assert java.util.Arrays.equals(viewport,new int[]{1,2,29,27});
+            }
+            pool.finish();
+            for (float invalid : new float[]{Float.NaN, Float.POSITIVE_INFINITY, 0, -1.5f, 2}) {
+                pool.begin(world,31,25,true);
+                pool.declare(2,next,new float[]{invalid,1,1});
+                pool.prepare();
+                assert !pool.draw("b",2,()->{throw new AssertionError();});
+                pool.finish();
+            }
+            for (int i=0;i<32;i++) { pool.begin(world,31,25,true); pool.prepare(); pool.finish(); }
+            assert pool.bytes()==0;
+        }
+        try (var pool = new PostTargets()) {
+            var spec = new float[]{.5f,.5f,2,1};
+            var horizontal = java.util.Map.of("@input:A","a","@output","b");
+            var reader = java.util.Map.of("@input:A","a");
+            var vertical = java.util.Map.of("@input:B","b","@output","c");
+            pool.begin(world,32,32,false);
+            pool.declare(1,first,spec);
+            pool.declare(2,horizontal,spec);
+            pool.declare(3,reader);
+            pool.declare(4,vertical,spec);
+            pool.prepare();
+            assert pool.draw("a",1,()->{});
+            int original = pool.read("a",false);
+            assert pool.draw("b",2,()->{});
+            pool.consumed(2,horizontal);
+            assert pool.read("a",false)==original;
+            pool.consumed(3,reader);
+            assert pool.read("a",false)==-1;
+            assert pool.draw("c",4,()->{});
+            assert pool.read("c",false)==original && pool.bytes()==2*16*16*8;
+            pool.consumed(4,vertical);
+            pool.finish();
+            pool.begin(world,32,32,false);
+            pool.declare(1,first,spec);
+            pool.declare(2,horizontal,spec);
+            pool.declare(3,java.util.Map.of("@history:Old","a"));
+            pool.prepare();
+            assert pool.read("a",true)==0;
+            assert pool.draw("a",1,()->{});
+            pool.consumed(2,horizontal);
+            int current = pool.read("a",false);
+            assert current>0;
+            pool.finish();
+            pool.begin(world,32,32,false);
+            pool.declare(1,first,spec);
+            pool.declare(3,java.util.Map.of("@history:Old","a"));
+            pool.prepare();
+            assert pool.read("a",true)==current;
+        }
+        System.out.println("PASS last reader reuse and protected history");
+        glViewport(0,0,32,32);
+        if (RenderTimers.supported()) {
+            try(var t = new RenderTimers(true)) {
+                t.next();
+                for(int i=0;i<12;i++) {
+                    assert t.beginPass("sample");
+                    glClear(GL_COLOR_BUFFER_BIT);
+                    t.endPass();
+                }
+                assert !t.beginPass("overflow");
+                t.finish();
+                glFinish(); // Tests only. Production polls availability on later frames.
+                t.next();
+                assert t.passes.get("sample")[2]==12;
+                t.reset();
+                assert t.passes.isEmpty();
+                t.finish();
+            }
+            System.out.println("PASS asynchronous GPU pass timings");
+        }
+        assert glGetError()==0;
+        System.out.println("PASS scaled viewport, formats, reuse, clearing, history, expiry and rollback");
+    }
+
+    private static void glowPixels(int p,String name) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glUniform2f(glGetUniformLocation(p,"TargetSize"),16,16);
+        glUniform4f(glGetUniformLocation(p,"Params"),name.equals("glow_mix")?.25f:1f,0,0,0);
+        glUniform1i(glGetUniformLocation(p,"Source"),1);
+        glUniform1i(glGetUniformLocation(p,"Halo"),1);
+        glUniform1i(glGetUniformLocation(p,"SceneSampler"),0);
+        float[] src=new float[32*32];
+        for (int i=0;i<src.length;i++) if(i%32>=16) src[i]=2;
+        glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,32,32,0,GL_RED,GL_FLOAT,src);
+        try (var pool=new PostTargets()) {
+            pool.begin(new Object(),32,32,false);
+            pool.declare(1,java.util.Map.of("@output","out"),new float[]{.5f,.5f,2});
+            pool.prepare();
+            assert pool.draw("out",1,()->glDrawArrays(GL_TRIANGLE_STRIP,0,4));
+            glBindTexture(GL_TEXTURE_2D,pool.read("out",false));
+            float[] red=new float[256];
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RED,GL_FLOAT,red);
+            float left=name.equals("glow_mix")?.25f:name.equals("glow_blur")?1:0;
+            float right=name.equals("glow_mix")?2.25f:name.equals("glow_blur")?1:2;
+            assert Math.abs(red[4]-left)<.005f && Math.abs(red[12]-right)<.005f : name+" "+red[4]+" "+red[12];
+            pool.finish();
+        }
+    }
+
     private static void targetPixels(int p,boolean blend) {
+        glUniform2f(glGetUniformLocation(p,"TargetSize"),32,32);
         glDisable(GL_BLEND);
         glDisable(GL_DEPTH_TEST);
         int main=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);

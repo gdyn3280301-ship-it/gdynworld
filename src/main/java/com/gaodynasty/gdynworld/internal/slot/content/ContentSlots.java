@@ -195,12 +195,18 @@ public final class ContentSlots {
     private static final Map<String, ScriptBlock> BLOCK_HANDLES = new LinkedHashMap<>();
     private static Map<String, ScriptItem> collectingItems;
     private static Map<String, ScriptBlock> collectingBlocks;
+    private static Map<String, java.util.Set<String>> collectingParts;
+    private static Map<String, com.gaodynasty.gdynworld.api.script.ScriptBase> collectingScripts;
+    private static Map<String, Map<String, java.util.function.BiConsumer<net.minecraft.server.level.ServerPlayer, net.minecraft.world.item.ItemStack>>> collectingActions;
 
     /** 脚本重载开始。 */
     public static void beginCollect() {
         VanillaContentHooks.begin();
         collectingItems = new LinkedHashMap<>();
         collectingBlocks = new LinkedHashMap<>();
+        collectingParts = new LinkedHashMap<>();
+        collectingScripts = new LinkedHashMap<>();
+        collectingActions = new LinkedHashMap<>();
     }
 
     /** 读一个脚本类（和它的内部类）里的静态句柄。 */
@@ -209,7 +215,7 @@ public final class ContentSlots {
             return;
         }
         if (!Modifier.isAbstract(cls.getModifiers()) && cls.getEnclosingClass() == null) {
-            ContentDefinitions.collect(cls, collectingItems, collectingBlocks);
+            ContentDefinitions.collect(cls, collectingItems, collectingBlocks, collectingParts, collectingScripts, collectingActions);
         }
         try {
             for (Field f : cls.getDeclaredFields()) {
@@ -238,6 +244,14 @@ public final class ContentSlots {
         if (collectingItems == null) {
             return;
         }
+        com.gaodynasty.gdynworld.api.script.Parts.engineItems(collectingParts, collectingScripts);   // 物品身上的组件
+        Map<String, java.util.Set<String>> actionNames = new LinkedHashMap<>();
+        collectingActions.forEach((item, m) -> actionNames.put(item, java.util.Set.copyOf(m.keySet())));
+        com.gaodynasty.gdynworld.api.script.Parts.engineActions(actionNames, collectingActions);
+        collectingActions = null;
+        com.gaodynasty.gdynworld.internal.script.IntentNet.broadcastParts(server);
+        collectingParts = null;
+        collectingScripts = null;
         ITEM_HANDLES.clear();
         ITEM_HANDLES.putAll(collectingItems);
         BLOCK_HANDLES.clear();

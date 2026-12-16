@@ -37,7 +37,14 @@ tasks.register('clientSyncCheck', JavaExec) {
     mainClass = 'com.gaodynasty.gdynworld.internal.script.ClientSyncCheck'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
-tasks.named('check') { dependsOn 'clientSyncCheck' }
+tasks.register('inheritCheck', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.InheritCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn 'clientSyncCheck', 'inheritCheck' }
 
 neoForge {
     version = project.neo_version

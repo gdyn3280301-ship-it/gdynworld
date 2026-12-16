@@ -15,7 +15,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
@@ -111,13 +110,6 @@ public final class SlotClient {
     @SubscribeEvent
     static void onRenderers(net.neoforged.neoforge.client.event.EntityRenderersEvent.RegisterRenderers event) {
         event.registerBlockEntityRenderer(ContentSlots.BLOCK_ENTITY.get(), SlotBlockRenderer::new);
-    }
-
-    @SubscribeEvent
-    static void onAdditionalModels(ModelEvent.RegisterAdditional event) {
-        for (int i = 0; i < ContentSlots.ITEM_POOL.size(); i++) {
-            event.register(SlotItemRenderer.baseModel(i));
-        }
     }
 
     @SubscribeEvent

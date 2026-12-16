@@ -40,7 +40,8 @@ public final class SlotAssignments extends SavedData {
     }
 
     /**
-     * 占一个位（已经占过的直接返回）。用到四分之三时把下次启动的数量翻倍；用完返回 -1（下次启动也翻倍）。
+     * 占一个位（已经占过的直接返回）。已用加上留的空位（服务端设置 {@code slots.spare}）超过现在的数量时，
+     * 下次启动按 已用 + 空位 注册；用完返回 -1（这一个也算进下次的数量）。
      */
     public int assign(SlotPool<?> pool, String id) {
         int have = index(pool, id);
@@ -55,14 +56,15 @@ public final class SlotAssignments extends SavedData {
                 break;
             }
         }
+        int spare = com.gaodynasty.gdynworld.internal.config.GdynServerConfig.slotSpare();
         if (free < 0) {
-            SlotPool.wantAtLeast(pool.key, pool.size() * 2);
+            SlotPool.wantAtLeast(pool.key, taken.size() + 1 + spare);
             return -1;
         }
         taken.put(free, id);
         byId.computeIfAbsent(pool.key, k -> new HashMap<>()).put(id, free);
-        if (taken.size() * 4 >= pool.size() * 3) {
-            SlotPool.wantAtLeast(pool.key, pool.size() * 2);
+        if (taken.size() + spare > pool.size()) {
+            SlotPool.wantAtLeast(pool.key, taken.size() + spare);
         }
         setDirty();
         return free;

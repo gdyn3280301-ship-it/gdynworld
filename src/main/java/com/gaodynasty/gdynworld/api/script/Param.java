@@ -21,6 +21,14 @@ import java.util.function.BiFunction;
  * Smith.STOCK.forEach((smith, v) -> Smith.STOCK.set(smith, v * 2));   // 别的脚本批量改整列
  * }</pre>
  * <b>存储是 SoA</b>：一个句柄就是这一列，按挂载实例的槽位存（同一个脚本类的参数共用一张槽位表，空槽复用）。
+ * <p><b>存在别的地方</b>：声明照旧，加一个存放位置，换一套读写方法（范围、步长、{@code when} 都一样生效）：
+ * <pre>{@code
+ * static final Param.Bool AUTO = Param.bool("auto_reload", true).perPlayer();   // 每个玩家一份：AUTO.get(player)
+ * static final Param.Int MAG = Param.integer("mag", 30).onItem();               // 每个物品堆一份：MAG.get(stack) / MAG.set(stack, 12)
+ * static final Param.Dbl DAMAGE = Param.decimal("damage", 1).global();          // 全服一份：DAMAGE.get()
+ * }</pre>
+ * 每个玩家一份的：选中挂着这个脚本的单位时，面板上显示的是<b>看的人自己的</b>值，改的也是自己的（存在玩家存档）。
+ * 全服的：OP 在服务端设置页「外置脚本」里改（存在世界存档）。物品上的：存在物品堆的自定义数据里，跟着物品走。
  * 显示名是语言键 {@code param.<脚本名>.<id>}（或者 {@link #label}）。
  */
 public abstract class Param<T> {
@@ -34,6 +42,11 @@ public abstract class Param<T> {
     @Nullable
     Slots slots;
     boolean definitionOwned;
+    /** 存在哪。 */
+    public enum Scope { MOUNT, PLAYER, ITEM, GLOBAL }
+    Scope scope = Scope.MOUNT;
+    /** 挂载以外的存法用的键（{@code 声明它的类名.id}，引擎解析时设）。 */
+    String storeKey;
 
     public final boolean definitionOwned() { return definitionOwned; }
 
@@ -91,6 +104,126 @@ public abstract class Param<T> {
     public <S, O> Param<T> when(BiFunction<S, O, Usable> fn) {
         this.when = (BiFunction<Object, Object, Usable>) (Object) fn;
         return this;
+    }
+
+    /** 每个玩家一份（读写用 {@link #get(net.minecraft.world.entity.player.Player)}）。 */
+    public Param<T> perPlayer() {
+        scope = Scope.PLAYER;
+        return this;
+    }
+
+    /** 每个物品堆一份（读写用 {@link #get(net.minecraft.world.item.ItemStack)}）。 */
+    public Param<T> onItem() {
+        scope = Scope.ITEM;
+        return this;
+    }
+
+    /** 全服一份（读写用 {@link #get()}）。 */
+    public Param<T> global() {
+        scope = Scope.GLOBAL;
+        return this;
+    }
+
+    public final Scope scope() {
+        return scope;
+    }
+
+    /** 供脚本引擎内部使用：挂载以外的存法用的键。 */
+    public final void bindStoreKey(String owner) {
+        storeKey = owner + "." + id;
+    }
+
+    public final String storeKey() {
+        return storeKey != null ? storeKey : id;
+    }
+
+    // ---- 挂载以外的存法 ----
+
+    private static final String TAG = "lordera_params";
+    @Nullable
+    private static CompoundTag globals;
+    @Nullable
+    private static Runnable globalsDirty;
+
+    /** 供脚本引擎内部使用：全服参数存在哪（服务器启动时接上，关服时清掉）。 */
+    public static void bindGlobalStore(@Nullable CompoundTag tag, @Nullable Runnable dirty) {
+        globals = tag;
+        globalsDirty = dirty;
+    }
+
+    abstract T fromNumber(double v);
+
+    abstract double toNumber(T v);
+
+    abstract double defaultNumber();
+
+    private void need(Scope s) {
+        if (scope != s) throw new IllegalStateException("Param " + id + " is stored " + scope + ", not " + s);
+    }
+
+    private double read(@Nullable CompoundTag tag) {
+        return tag != null && tag.contains(storeKey()) ? tag.getDouble(storeKey()) : defaultNumber();
+    }
+
+    /** 这个玩家的值（{@link #perPlayer}）。 */
+    public final T get(net.minecraft.world.entity.player.Player player) {
+        return fromNumber(numberFor(player));
+    }
+
+    public final void set(net.minecraft.world.entity.player.Player player, T value) {
+        setNumberFor(player, toNumber(value));
+    }
+
+    /** 引擎用（面板）。 */
+    public final double numberFor(net.minecraft.world.entity.player.Player player) {
+        need(Scope.PLAYER);
+        return read(player.getPersistentData().getCompound(TAG));
+    }
+
+    public final void setNumberFor(net.minecraft.world.entity.player.Player player, double value) {
+        need(Scope.PLAYER);
+        CompoundTag data = player.getPersistentData();
+        CompoundTag tag = data.getCompound(TAG);
+        tag.putDouble(storeKey(), clamp(value));
+        data.put(TAG, tag);
+    }
+
+    /** 这个物品堆的值（{@link #onItem}）。 */
+    public final T get(net.minecraft.world.item.ItemStack stack) {
+        need(Scope.ITEM);
+        var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        return fromNumber(read(data != null ? data.copyTag().getCompound(TAG) : null));
+    }
+
+    public final void set(net.minecraft.world.item.ItemStack stack, T value) {
+        need(Scope.ITEM);
+        double v = clamp(toNumber(value));
+        net.minecraft.world.item.component.CustomData.update(net.minecraft.core.component.DataComponents.CUSTOM_DATA, stack, root -> {
+            CompoundTag tag = root.getCompound(TAG);
+            tag.putDouble(storeKey(), v);
+            root.put(TAG, tag);
+        });
+    }
+
+    /** 全服的值（{@link #global}）。 */
+    public final T get() {
+        return fromNumber(globalNumber());
+    }
+
+    public final void set(T value) {
+        setGlobalNumber(toNumber(value));
+    }
+
+    public final double globalNumber() {
+        need(Scope.GLOBAL);
+        return read(globals);
+    }
+
+    public final void setGlobalNumber(double value) {
+        need(Scope.GLOBAL);
+        if (globals == null) throw new IllegalStateException("Param " + id + ": global parameters need a running server");
+        globals.putDouble(storeKey(), clamp(value));
+        if (globalsDirty != null) globalsDirty.run();
     }
 
     // ---- 读写 ----
@@ -197,10 +330,44 @@ public abstract class Param<T> {
     abstract void reset(int slot);
 
     final int slot(Object script) {
-        if (!(script instanceof ParamHolder b) || b.paramSlot < 0 || slots == null) {
-            throw new IllegalStateException("Param " + id + " is read from a script that is not attached");
+        if (script instanceof ParamHolder b) {
+            if (b.paramSlot < 0 || slots == null) throw new IllegalStateException("Param " + id + " is read from a script that is not attached");
+            return b.paramSlot;
         }
-        return b.paramSlot;
+        Integer s = slots != null ? slots.plain.get(script) : null;   // 没继承基类的组件：旁表
+        if (s == null) throw new IllegalStateException("Param " + id + " is read from a script that is not attached");
+        return s;
+    }
+
+    // ---- 没继承基类的组件的初始值（Parts.with）----
+
+    private static final java.util.Map<Object, java.util.Map<Param<?>, Double>> PLAIN_PRESETS = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+
+    /** 供脚本引擎内部使用（{@code Parts.with}）。 */
+    public static void enginePreset(Object holder, Param<?> param, double value) {
+        if (holder instanceof ParamHolder h) {
+            if (h.presets == null) h.presets = new java.util.IdentityHashMap<>();
+            h.presets.put(param, value);
+        } else {
+            PLAIN_PRESETS.computeIfAbsent(holder, k -> new java.util.IdentityHashMap<>()).put(param, value);
+        }
+    }
+
+    /** 供脚本引擎内部使用。 */
+    public static void engineForgetPresets(Object holder) {
+        PLAIN_PRESETS.remove(holder);
+    }
+
+    @Nullable
+    private static Double presetOf(Object holder, Param<?> p) {
+        if (holder instanceof ParamHolder h) return h.presets != null ? h.presets.get(p) : null;
+        java.util.Map<Param<?>, Double> m = PLAIN_PRESETS.get(holder);
+        return m != null ? m.get(p) : null;
+    }
+
+    /** 供脚本引擎内部使用：值换成数字（存档、初始值用）。 */
+    public final double engineToNumber(T value) {
+        return toNumber(value);
     }
 
     double clamp(double v) {
@@ -213,6 +380,13 @@ public abstract class Param<T> {
 
     public static final class Int extends Param<Integer> {
         private final int def;
+
+        @Override Integer fromNumber(double v) { return (int) Math.round(clamp(v)); }
+        @Override double toNumber(Integer v) { return v; }
+        @Override double defaultNumber() { return def; }
+        @Override public Int perPlayer() { super.perPlayer(); return this; }
+        @Override public Int onItem() { super.onItem(); return this; }
+        @Override public Int global() { super.global(); return this; }
         private int[] values = new int[0];
 
         Int(String id, int def) {
@@ -282,6 +456,13 @@ public abstract class Param<T> {
 
     public static final class Dbl extends Param<Double> {
         private final double def;
+
+        @Override Double fromNumber(double v) { return clamp(v); }
+        @Override double toNumber(Double v) { return v; }
+        @Override double defaultNumber() { return def; }
+        @Override public Dbl perPlayer() { super.perPlayer(); return this; }
+        @Override public Dbl onItem() { super.onItem(); return this; }
+        @Override public Dbl global() { super.global(); return this; }
         private double[] values = new double[0];
 
         Dbl(String id, double def) {
@@ -351,6 +532,13 @@ public abstract class Param<T> {
 
     public static final class Bool extends Param<Boolean> {
         private final boolean def;
+
+        @Override Boolean fromNumber(double v) { return v != 0; }
+        @Override double toNumber(Boolean v) { return v ? 1 : 0; }
+        @Override double defaultNumber() { return def ? 1 : 0; }
+        @Override public Bool perPlayer() { super.perPlayer(); return this; }
+        @Override public Bool onItem() { super.onItem(); return this; }
+        @Override public Bool global() { super.global(); return this; }
         private boolean[] values = new boolean[0];
 
         Bool(String id, boolean def) {
@@ -409,6 +597,17 @@ public abstract class Param<T> {
 
     public static final class Choice<E extends Enum<E>> extends Param<E> {
         private final E def;
+
+        @Override E fromNumber(double v) {
+            E[] all = def.getDeclaringClass().getEnumConstants();
+            int i = (int) Math.round(v);
+            return i >= 0 && i < all.length ? all[i] : def;
+        }
+        @Override double toNumber(E v) { return v.ordinal(); }
+        @Override double defaultNumber() { return def.ordinal(); }
+        @Override public Choice<E> perPlayer() { super.perPlayer(); return this; }
+        @Override public Choice<E> onItem() { super.onItem(); return this; }
+        @Override public Choice<E> global() { super.global(); return this; }
         private final E[] all;
         private int[] values = new int[0];
 
@@ -471,8 +670,10 @@ public abstract class Param<T> {
 
     /** 引擎用：一个脚本类的槽位表。 */
     public static final class Slots {
-        private final Param<?>[] params;
+        private Param<?>[] params;
         Object[] owners = new Object[0];
+        /** 没继承基类的组件的槽位。 */
+        final java.util.IdentityHashMap<Object, Integer> plain = new java.util.IdentityHashMap<>();
         /** 每个槽位的存档（挂载实例的 params），值变了写回去；客户端脚本是 null。 */
         @Nullable
         private CompoundTag[] saves = new CompoundTag[0];
@@ -492,8 +693,29 @@ public abstract class Param<T> {
             return params;
         }
 
+        /**
+         * 加一列（同一个脚本家族里后解析的子类带来的参数）。已经分出去的槽位填默认值，存档里有的用存档值。
+         * 基类和所有子类共用一张表，所以基类代码里的句柄对子类实例照样一次数组读。
+         */
+        public void add(Param<?> p) {
+            for (Param<?> q : params) {
+                if (q == p) return;
+            }
+            p.slots = this;
+            p.grow(owners.length);
+            for (int i = 0; i < owners.length; i++) {
+                if (owners[i] == null) continue;
+                p.reset(i);
+                Double preset = presetOf(owners[i], p);
+                if (preset != null) p.writeNumber(i, p.clamp(preset));
+                if (saves[i] != null && saves[i].contains(p.id)) p.writeNumber(i, saves[i].getDouble(p.id));
+            }
+            params = Arrays.copyOf(params, params.length + 1);
+            params[params.length - 1] = p;
+        }
+
         /** 给一份脚本分一个槽（填默认值，再用存档里的值覆盖）。{@code onChange}：值变了以后（比如标记存档要写）。 */
-        public void attach(ParamHolder script, @Nullable CompoundTag save, @Nullable Runnable onChange) {
+        public void attach(Object script, @Nullable CompoundTag save, @Nullable Runnable onChange) {
             release(script);   // 同一份脚本再挂一次（客户端重新 init）：先放掉旧槽
             int slot;
             if (freeCount > 0) {
@@ -515,9 +737,12 @@ public abstract class Param<T> {
             owners[slot] = script;
             saves[slot] = save;
             dirty[slot] = onChange;
-            script.paramSlot = slot;
+            if (script instanceof ParamHolder h) h.paramSlot = slot;
+            else plain.put(script, slot);
             for (Param<?> p : params) {
                 p.reset(slot);
+                Double preset = presetOf(script, p);
+                if (preset != null) p.writeNumber(slot, p.clamp(preset));
                 if (save != null && save.contains(p.id)) {
                     p.writeNumber(slot, save.getDouble(p.id));
                 }
@@ -525,15 +750,17 @@ public abstract class Param<T> {
         }
 
         /** 这份脚本摘掉了：槽位空出来给别人用。 */
-        public void release(ParamHolder script) {
-            int slot = script.paramSlot;
+        public void release(Object script) {
+            Integer s = script instanceof ParamHolder h ? Integer.valueOf(h.paramSlot) : plain.get(script);
+            int slot = s != null ? s : -1;
             if (slot < 0 || slot >= owners.length || owners[slot] != script) {
                 return;
             }
             owners[slot] = null;
             saves[slot] = null;
             dirty[slot] = null;
-            script.paramSlot = -1;
+            if (script instanceof ParamHolder h) h.paramSlot = -1;
+            else plain.remove(script);
             free[freeCount++] = slot;
         }
 

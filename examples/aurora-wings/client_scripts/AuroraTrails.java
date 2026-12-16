@@ -5,11 +5,12 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
+import visuals.FxTrail;
 
 public class AuroraTrails extends ClientScript {
     private final Map<Player,Pair> paths=new WeakHashMap<>();
     private static final class Pair {
-        final List<Vec3> left=new ArrayList<>(), right=new ArrayList<>();
+        final FxTrail left=new FxTrail(10,4), right=new FxTrail(10,4);
     }
 
     private static boolean visible(Player player,Minecraft mc) {
@@ -30,19 +31,18 @@ public class AuroraTrails extends ClientScript {
             var pair=paths.computeIfAbsent(player,k->new Pair());
             boolean moving=player.isSprinting() || player.isFallFlying();
             boolean spark=player.tickCount%(fast?6:moving?2:4)==0;
-            int length=fast || !moving?0:10;
-            sample(player,"wing_tip_l",pair.left,length,spark);
-            sample(player,"wing_tip_r",pair.right,length,spark);
+            boolean trace=!fast && moving;
+            sample(player,"wing_tip_l",pair.left,trace,spark);
+            sample(player,"wing_tip_r",pair.right,trace,spark);
         }
     }
 
-    private static void sample(Player player,String node,List<Vec3> line,int length,boolean spark) {
+    private static void sample(Player player,String node,FxTrail line,boolean trace,boolean spark) {
         var socket=ClientBones.socket(player,"demo:aurora_wings",node);
         if(socket==null) { line.clear(); return; }
         var p=socket.position();
-        if(!line.isEmpty() && line.getLast().distanceToSqr(p)>16) line.clear();
-        line.add(p);
-        while(line.size()>length) line.removeFirst();
+        if(trace) line.sample(player.tickCount,p);
+        else line.clear();
         if(spark) {
             var v=socket.forward().scale(0.025);
             player.level().addParticle(ParticleTypes.END_ROD,p.x,p.y,p.z,v.x,v.y,v.z);
@@ -56,17 +56,17 @@ public class AuroraTrails extends ClientScript {
         var batch=new MeshFx(origin,1024);
         paths.forEach((player,pair)->{
             if(!visible(player,mc)) return;
-            ribbon(batch,pair.left,origin,0xB44DF4FF);
-            ribbon(batch,pair.right,origin,0xB4958AFF);
+            ribbon(batch,player,"wing_tip_l",pair.left,origin,0xB44DF4FF);
+            ribbon(batch,player,"wing_tip_r",pair.right,origin,0xB4958AFF);
         });
         if(batch.triangles()>0) batch.draw(draw);
     }
 
-    private static void ribbon(MeshFx batch,List<Vec3> points,Vec3 origin,int color) {
-        if(points.size()<2) return;
-        var local=new ArrayList<Vec3>(points.size());
-        for(var p:points) local.add(p.subtract(origin));
-        batch.particle(Mesh.ribbon(local,0.065f,Vec3.ZERO,color),origin,1,-1);
+    private static void ribbon(MeshFx batch,Player player,String node,FxTrail line,Vec3 origin,int color) {
+        if(line.samples()==0) return;
+        Vec3 head=FxTrail.anchor(player,"demo:aurora_wings",node);
+        if(head!=null) line.append(batch,origin,head,.065f,color);
+        else line.clear();
     }
 
     @Override public void close() { paths.clear(); }

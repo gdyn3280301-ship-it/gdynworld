@@ -12,11 +12,18 @@ final class PassState implements AutoCloseable {
             rgb=glGetInteger(GL_BLEND_EQUATION_RGB), alpha=glGetInteger(GL_BLEND_EQUATION_ALPHA);
     private final boolean depth=glIsEnabled(GL_DEPTH_TEST), blend=glIsEnabled(GL_BLEND),
             cull=glIsEnabled(GL_CULL_FACE), write=glGetBoolean(GL_DEPTH_WRITEMASK);
-    private final int[] viewport=new int[4], bound=new int[2];
+    private final int[] viewport=new int[4], bound;
 
-    PassState() {
+    void uploadViewSize(int location) {
+        if (location >= 0) glUniform2f(location, viewport[2], viewport[3]);
+    }
+
+    PassState() { this(2); }
+
+    PassState(int textureUnits) {
+        bound = new int[textureUnits];
         glGetIntegerv(GL_VIEWPORT,viewport);
-        for(int i=1;i>=0;i--) {
+        for(int i=bound.length-1;i>=0;i--) {
             glActiveTexture(GL_TEXTURE0+i);
             bound[i]=glGetInteger(GL_TEXTURE_BINDING_2D);
         }
@@ -35,7 +42,7 @@ final class PassState implements AutoCloseable {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,array);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER,unpack);
-        for(int i=0;i<2;i++) {
+        for(int i=0;i<bound.length;i++) {
             glActiveTexture(GL_TEXTURE0+i);
             glBindTexture(GL_TEXTURE_2D,bound[i]);
         }
@@ -97,7 +104,7 @@ final class PassState implements AutoCloseable {
         }
     }
 
-    private static void compile(int program,int type,String source) {
+    static void compile(int program,int type,String source) {
         int s=glCreateShader(type);
         try {
             glShaderSource(s,source);

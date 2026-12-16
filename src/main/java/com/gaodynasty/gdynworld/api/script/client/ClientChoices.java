@@ -47,7 +47,7 @@ public final class ClientChoices {
 
     /** 登记一种请求的画法（同种类替换）。 */
     public static void renderer(String kind, Renderer renderer) {
-        RENDERERS.put(kind, renderer);
+        RENDERERS.put(OWNERS.tag(kind), renderer);
     }
 
     /** 还没回答的请求。 */
@@ -235,7 +235,15 @@ public final class ClientChoices {
     /** 重新加载客户端脚本前清空画法；断线清请求。 */
     public static void clearRenderers() {
         RENDERERS.clear();
+        OWNERS.clear();
     }
+
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        OWNERS.purge(stale, RENDERERS::remove);
+    }
+
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
 
     public static void disconnect() {
         LOCAL.clear();

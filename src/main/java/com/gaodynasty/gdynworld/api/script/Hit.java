@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * 一次伤害（{@link Damage}）：原版结算前先交给我们的受伤事件，脚本改伤害、加减语义标签、取消，然后原版照常算护甲、抗性、吸收。
- * 标签和技能标签是同一套（{@link SkillTags}，认上级：{@code melee} 也算 {@code attack}）。
+ * 标签和技能标签是同一套（{@link Parts}，认上级：{@code melee} 也算 {@code attack}）。
  */
 public final class Hit {
     public final LivingEntity victim;
@@ -19,9 +19,9 @@ public final class Hit {
     /** 伤害量（原版护甲之前），可以改。 */
     public float amount;
     public boolean cancelled;
-    TagSet tags;
+    PartSet tags;
 
-    Hit(LivingEntity victim, DamageSource source, float amount, TagSet tags) {
+    Hit(LivingEntity victim, DamageSource source, float amount, PartSet tags) {
         this.victim = victim;
         this.source = source;
         this.attacker = source.getEntity() instanceof LivingEntity l ? l : null;
@@ -30,7 +30,7 @@ public final class Hit {
         this.tags = tags;
     }
 
-    public TagSet tags() {
+    public PartSet tags() {
         return tags;
     }
 

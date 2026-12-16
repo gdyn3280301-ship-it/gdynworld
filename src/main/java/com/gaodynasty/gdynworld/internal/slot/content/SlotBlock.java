@@ -34,41 +34,55 @@ import java.util.List;
 
 /**
  * 方块空位：外观、硬度、亮度、声音、形状按绑定的 {@link ContentSpec}（两端都有），行为交给脚本的 {@link ScriptBlock}（服务端）。
- * 都带一个水平朝向（声明了 {@code facing} 才按玩家朝向放，否则一直朝北）。
+ * 都带一个水平朝向（声明了 {@code facing} 才按玩家朝向放，否则一直朝北）和状态号 {@link #STAGE}（0～15，
+ * 每个状态的外观、亮度、形状、信号按 {@link ContentSpec#stage}）。
  */
 public final class SlotBlock extends Block implements net.minecraft.world.level.block.EntityBlock {
     private static final Logger LOGGER = LogUtils.getLogger();
     public static final DirectionProperty FACING = HorizontalDirectionalBlock.FACING;
+    public static final net.minecraft.world.level.block.state.properties.IntegerProperty STAGE =
+            net.minecraft.world.level.block.state.properties.IntegerProperty.create("stage", 0, ContentSpec.MAX_STAGES - 1);
 
     public final ContentSlots.BlockPool pool;
     public final int index;
     @Nullable public String boundId;
     @Nullable public ContentSpec spec;
-    /** 按朝向（北、南、西、东的 2D 序号）算好的形状。 */
-    private VoxelShape[] shapes = {Shapes.block(), Shapes.block(), Shapes.block(), Shapes.block()};
+    /** 按状态、朝向（北、南、西、东的 2D 序号）算好的形状；状态超出的用第 0 个。 */
+    private VoxelShape[][] shapes = {{Shapes.block(), Shapes.block(), Shapes.block(), Shapes.block()}};
     private SoundType sound = SoundType.STONE;
 
     SlotBlock(ContentSlots.BlockPool pool, int index, Properties properties) {
         super(properties);
         this.pool = pool;
         this.index = index;
-        registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH));
+        registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH).setValue(STAGE, 0));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(FACING);
+        builder.add(FACING, STAGE);
+    }
+
+    /** 这个状态的描述（没绑定返回 null）。 */
+    @Nullable
+    public ContentSpec spec(BlockState state) {
+        ContentSpec s = spec;
+        return s == null ? null : s.stage(state.getValue(STAGE));
     }
 
     void bind(@Nullable String id, @Nullable ContentSpec spec) {
         this.boundId = id;
         this.spec = spec;
         this.sound = spec != null ? ContentSlots.sound(spec.sound()) : SoundType.STONE;
-        VoxelShape[] s = new VoxelShape[4];
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            s[d.get2DDataValue()] = spec == null || spec.shape().isEmpty() ? Shapes.block() : rotated(spec.shape(), d);
+        int count = spec == null ? 1 : Math.max(1, spec.stages().size());
+        VoxelShape[][] all = new VoxelShape[count][4];
+        for (int i = 0; i < count; i++) {
+            ContentSpec st = spec == null ? null : spec.stage(i);
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                all[i][d.get2DDataValue()] = st == null || st.shape().isEmpty() ? Shapes.block() : rotated(st.shape(), d);
+            }
         }
-        shapes = s;
+        shapes = all;
     }
 
     /** 盒子（按朝北写的）转到这个朝向。 */
@@ -123,7 +137,8 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
 
     @Override
     protected net.minecraft.world.level.block.RenderShape getRenderShape(BlockState state) {
-        return spec != null && spec.look() == ContentSpec.GEO ? net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED
+        ContentSpec s = spec(state);
+        return s != null && s.look() == ContentSpec.GEO ? net.minecraft.world.level.block.RenderShape.ENTITYBLOCK_ANIMATED
                 : net.minecraft.world.level.block.RenderShape.MODEL;
     }
 
@@ -146,7 +161,12 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
 
     @Override
     protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return pool == ContentSlots.BlockPool.SHAPED ? shapes[state.getValue(FACING).get2DDataValue()] : Shapes.block();
+        if (pool != ContentSlots.BlockPool.SHAPED) {
+            return Shapes.block();
+        }
+        VoxelShape[][] s = shapes;
+        int stage = state.getValue(STAGE);
+        return s[stage < s.length ? stage : 0][state.getValue(FACING).get2DDataValue()];
     }
 
     @Override
@@ -158,7 +178,35 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
 
     @Override
     public int getLightEmission(BlockState state, BlockGetter level, BlockPos pos) {
-        return spec != null ? spec.light() : 0;
+        ContentSpec s = spec(state);
+        return s != null ? s.light() : 0;
+    }
+
+    // ---- 红石 ----
+
+    @Override
+    protected boolean isSignalSource(BlockState state) {
+        ContentSpec s = spec(state);
+        return s != null && s.signal() > 0;
+    }
+
+    @Override
+    protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
+        ContentSpec s = spec(state);
+        return s != null ? s.signal() : 0;
+    }
+
+    @Override
+    protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor, BlockPos from, boolean moving) {
+        super.neighborChanged(state, level, pos, neighbor, from, moving);
+        ScriptBlock h = handle();
+        if (h != null && h.onNeighbor != null && !level.isClientSide) {
+            try {
+                h.onNeighbor.changed(state, level, pos, level.getBestNeighborSignal(pos));
+            } catch (Throwable t) {
+                LOGGER.error("Script block {} failed in onNeighbor", boundId, t);
+            }
+        }
     }
 
     @Override
