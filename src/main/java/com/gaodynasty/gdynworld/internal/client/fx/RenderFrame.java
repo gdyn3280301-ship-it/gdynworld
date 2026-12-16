@@ -37,6 +37,8 @@ final class RenderFrame {
         enabled=RenderMode.custom() && mc.level!=null;
         long now=System.nanoTime();
         snapshot.begin(enabled,now);
+        DepthCopy.OPAQUE.idle(now);
+        DepthCopy.WORLD.idle(now);
         TerrainViews.begin(enabled,now);
         GlbBloom.begin(enabled);
         PbrBuffer.begin(enabled && RenderProfile.budget.level()<3 && ShaderFx.needsMaterials(),now);
@@ -62,6 +64,8 @@ final class RenderFrame {
             double t=day*Math.PI*2;
             sun.set((float)-Math.sin(t),(float)Math.cos(t),0);
         }
+        if(enabled && !failed) ViewPasses.render(camera,now);
+        else ViewPasses.idle(now);
 
     }
 
@@ -70,6 +74,8 @@ final class RenderFrame {
                 sun,partial,day,rain,thunder,WorldPass.jitterX(),WorldPass.jitterY(),published);
         else history.clear();
     }
+
+    static Vec3 camera() { return camera; }
 
     static void bindHistory(ShaderInstance shader) {
         history.bind(shader,camera,invView,invProj,WorldPass.jitterX(),WorldPass.jitterY());
@@ -119,11 +125,13 @@ final class RenderFrame {
         }
         shader.safeGetUniform("SceneViewMat").set(viewRotation);
         shader.safeGetUniform("SceneViewProjMat").set(viewProjection);
-        shader.safeGetUniform("FrameInfo").set((float)phase,partial,(float)RenderProfile.budget.level(),WorldPass.hdr()?1f:0f);
+        shader.safeGetUniform("FrameInfo").set((float)PostStages.code(phase),partial,(float)RenderProfile.budget.level(),WorldPass.hdr()?1f:0f);
         shader.safeGetUniform("EnvironmentInfo").set(day,rain,thunder,hdr?1f:0f);
+        SkyInputs.bind(shader);
+        ViewPasses.bind(shader);
     }
 
-    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes(); }
+    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes()+DepthCopy.OPAQUE.bytes()+DepthCopy.WORLD.bytes()+ViewPasses.bytes()+ObjectPasses.bytes(); }
 
     static int sceneTexture() {
         return enabled && !failed && mainBound() && copy(GL_COLOR_BUFFER_BIT) ? snapshot.color() : 0;
@@ -209,6 +217,8 @@ final class RenderFrame {
     }
 
     static void release() {
+        DepthCopy.releaseAll();
+        ViewPasses.release();
         published=null;
         enabled=failed=hdr=postGroup=false;
         history.clear();

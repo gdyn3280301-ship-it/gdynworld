@@ -374,5 +374,9 @@
   "effect.Archer.wide": "Wide volley",
   "param.Volley.arrows": "Arrows",
   "block.demo.switch_lamp": "Switch Lamp",
-  "block.demo.crystal_bud": "Crystal Bud"
+  "block.demo.crystal_bud": "Crystal Bud",
+  "script.ArenaDemo": "Temporary arena demo",
+  "effect.ArenaDemo.Duel": "Duel",
+  "effect.ArenaDemo.Duel.desc": "Aim at a unit: opens a temporary arena and sends both of you in. Use it again inside to close it; everyone returns to where they were.",
+  "message.demo.arena_closed": "The arena has closed."
 }

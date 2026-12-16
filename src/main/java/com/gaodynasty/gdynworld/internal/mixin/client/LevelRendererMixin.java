@@ -38,6 +38,7 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
                                  LightTexture light, Matrix4f view, Matrix4f projection, Operation<Void> original) {
         boolean owner=WorldPass.begin(), completed=false;
         var previous = gdynworld$frame;
+        if (owner) com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.frameBegin();
         try {
             gdynworld$frame = owner && RenderHooks.enabled()
                     ? new RenderHooks.Frame(camera.getPosition(), delta.getGameTimeDeltaPartialTick(false)) : null;
@@ -46,8 +47,35 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
             completed=true;
         } finally {
             gdynworld$frame = previous;
+            if (owner) com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.frameEnd();
             if(owner) WorldPass.end(completed);
         }
+    }
+
+    // Opaque boundary: the crumbling flush is the last opaque submission before translucent terrain (both fabulous and fancy).
+    @Inject(method = "renderLevel", require = 0, at = @At(value = "INVOKE", ordinal = 0, shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch()V"))
+    private void gdynworld$opaqueBoundary(CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.opaque();
+    }
+
+    // Terrain layer programs: swap the shader vanilla is about to apply, bind extra outputs around the section draws.
+    @ModifyExpressionValue(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/systems/RenderSystem;getShader()Lnet/minecraft/client/renderer/ShaderInstance;"))
+    private ShaderInstance gdynworld$terrainShader(ShaderInstance original, RenderType type) {
+        return original == null ? null : com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.choose(type, original);
+    }
+
+    @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ShaderInstance;apply()V", shift = At.Shift.AFTER))
+    private void gdynworld$terrainBegin(CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.beginDraw();
+    }
+
+    @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ShaderInstance;clear()V"))
+    private void gdynworld$terrainEnd(CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.endDraw();
     }
 
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
@@ -97,6 +125,46 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
     private boolean gdynworld$entity(LevelRenderer renderer, Entity entity, double x, double y, double z,
                                      float partialTick, PoseStack pose, MultiBufferSource buffers) {
         return gdynworld$frame == null || !RenderHooks.ENTITY.active() || RenderHooks.ENTITY.apply(entity, true);
+    }
+
+    // Object layers: record the geometry of chosen entities / block entities as vanilla draws them (main world only).
+    @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;renderEntity(Lnet/minecraft/world/entity/Entity;DDDFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
+    private void gdynworld$recordEntity(LevelRenderer renderer, Entity entity, double x, double y, double z,
+                                        float partialTick, PoseStack pose, MultiBufferSource buffers, Operation<Void> original) {
+        var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginEntity(entity, buffers);
+        if (wrapped == buffers) {
+            original.call(renderer, entity, x, y, z, partialTick, pose, buffers);
+            return;
+        }
+        try {
+            original.call(renderer, entity, x, y, z, partialTick, pose, wrapped);
+        } finally {
+            com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
+        }
+    }
+
+    @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;render(Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
+    private void gdynworld$recordBlock(net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher dispatcher,
+                                       net.minecraft.world.level.block.entity.BlockEntity block, float partialTick, PoseStack pose,
+                                       MultiBufferSource buffers, Operation<Void> original) {
+        var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginBlock(block, buffers);
+        if (wrapped == buffers) {
+            original.call(dispatcher, block, partialTick, pose, buffers);
+            return;
+        }
+        try {
+            original.call(dispatcher, block, partialTick, pose, wrapped);
+        } finally {
+            com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
+        }
+    }
+
+    // Spatial data: block and light updates both mark the section dirty here (the 4-arg private overload every path ends in).
+    @Inject(method = "setSectionDirty(IIIZ)V", require = 0, at = @At("HEAD"))
+    private void gdynworld$sectionDirty(int x, int y, int z, boolean mainThread, CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.dirty(x, y, z);
     }
 
     @Unique

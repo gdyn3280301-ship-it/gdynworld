@@ -1,0 +1,4 @@
+{
+  "param.TerrainDebug.mode": "显示（0 关 / 1 材质 / 2 法线 / 3 光照 / 4 局部 UV）",
+  "script.TerrainDebug": "地形分层验收"
+}

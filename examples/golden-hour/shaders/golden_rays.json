@@ -1,0 +1,18 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:golden_rays",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [
+    { "name": "Source" }
+  ],
+  "uniforms": [
+    { "name": "TargetSize", "type": "float", "count": 2, "values": [1, 1] },
+    { "name": "SunDir", "type": "float", "count": 3, "values": [0, 1, 0] },
+    {
+      "name": "SceneViewProjMat",
+      "type": "matrix4x4",
+      "count": 16,
+      "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    }
+  ]
+}

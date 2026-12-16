@@ -11,9 +11,15 @@
 | 体积效果 | [VolumeField.java](volume-field/client_scripts/VolumeField.java) | 主手拿紫水晶碎片或雪球，按一下潜行键，分别生成能量场或雾，持续 12 秒。可走入内部观察 |
 | 时间轴与后处理 | [SceneSequence.java](scene-sequence/client_scripts/SceneSequence.java) · [EffectTrack 组件及安装](scene-sequence/README.md) | 主手拿荧石粉按一下潜行键。5 秒内展示倾斜光环、球面扩散、粒子、点光、调色和景深，再按一次提前结束 |
 | 跨帧 GPU 粒子 | [双向涡流](persistent-particles/README.md) · [子发射器](persistent-particles/client_scripts/visuals/FxEvents.java) · [GPU 光带](persistent-particles/client_scripts/visuals/FxRibbon.java) · [粒子材质](persistent-particles/client_scripts/visuals/FxMaterial.java) · [力场库](persistent-particles/client_scripts/visuals/FxFields.java) · [共享轨道](scene-sequence/client_scripts/visuals/EffectTrack.java) | 主手拿荧光墨囊按一下潜行键，副手拿羽毛切换为光带，拿紫水晶碎片切换为立体水晶。走进光点观察实体扰动，每两秒反转风向并扩散一圈，持续十秒 |
+| 星辉喷泉 | [StarFountain.java](star-fountain/client_scripts/StarFountain.java) · [说明](star-fountain/README.md) | 一个文件即可运行：主手拿下界之星按一下潜行键，在瞄准处生成 1200 个 GPU 粒子的星尘喷泉，持续 12 秒。副手紫水晶碎片或烈焰粉切换色系；再按一次提前结束 |
+| 金辉光影 | [GoldenHour.java](golden-hour/client_scripts/GoldenHour.java) · [说明](golden-hour/README.md) · [后处理着色器](golden-hour/shaders/) · [日月贴图](golden-hour/assets/sky/) | 主手拿铁锭并保持下蹲时才会绘制：昼夜自适应天空/云/雾、自定义太阳与满月、半分辨率泛光、径向神光、ACES 调色、镜头光晕和暗角；松开或切走铁锭立即撤掉。需要先放入三个公共组件、四个着色器和两张天空贴图 |
 | 渲染自检 | [RenderSelfTest.java](render-selftest/client_scripts/RenderSelfTest.java) · [说明](render-selftest/README.md) · [三张贴图](render-selftest/assets/textures/fx/) | 主手拿回响碎片按一下潜行键。10 秒内依次展示地形第二视图、调色、景深、能量场、雾、点光、贴花、软粒子、上下粒子、MeshFx 和骨骼/挂点光斑，再按一次提前结束。贴图要一并复制到 `assets/textures/fx/` |
+| 地形分层（光影第一批） | [TerrainDebug.java](terrain-layers/client_scripts/visuals/TerrainDebug.java) · [说明](terrain-layers/README.md) | 装好即生效：橡木和原木分色、草摆动；Esc → 领主纪元设置 → 客户端脚本里切 5 种显示 |
+| 水面与透明层（光影第二批） | [WaterSurface.java](water-surface/client_scripts/visuals/WaterSurface.java) · [说明](water-surface/README.md) | 装好即生效：水按厚度变深、玻璃照原版；切显示看流向和液面，潜到水下看暗角，第一人称手持物有描边 |
+| 对象号与动态速度（光影第三批） | [ObjectMotion.java](object-motion/client_scripts/visuals/ObjectMotion.java) · [说明](object-motion/README.md) | 装好即生效：没被记录的画面压暗，实体和方块实体按速度方向着色（新出现、瞬移洋红）；切显示看对象号、材质（盔甲单独一种）和绘制类型 |
+| 多视图阴影与区段数据（光影第三批） | [ViewShadows.java](view-shadows/client_scripts/visuals/ViewShadows.java) | 装好即生效：三级太阳阴影压暗画面，左上角显示区段统计；切显示看级联着色和图集 |
 
-时间轴示例需要 0.3.1 的 ClientPart，请同时复制 SceneSequence.java 和 visuals 下的六个 Java 文件。后四份是纯客户端示例，要求客户端包含本轮着色器与 EffectTimeline。请先打开自定义渲染，关闭外部光影包。仅复制脚本不会为旧模组补上新版接口。联机时由服务器分发的客户端脚本需获客户端信任。
+时间轴示例需要 0.3.1 的 ClientPart，请同时复制 SceneSequence.java 和 visuals 下的六个 Java 文件。星辉喷泉只依赖 0.3.1 的 `GpuStream`，单文件即可。金辉光影需要 examples/surface-passes 的 SurfacePass、TargetSpec、PassGroup 三个公共组件，四个 golden_* 着色器和两张天空贴图；按 [说明](golden-hour/README.md) 合并。其余纯客户端示例要求客户端包含本轮着色器与 EffectTimeline。请先打开自定义渲染，关闭外部光影包。仅复制脚本不会为旧模组补上新版接口。联机时由服务器分发的客户端脚本需获客户端信任。
 
 ## 其他示例在哪
 

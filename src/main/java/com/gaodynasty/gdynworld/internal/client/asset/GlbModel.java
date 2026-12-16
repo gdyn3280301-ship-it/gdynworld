@@ -586,10 +586,14 @@ final class GlbModel implements AutoCloseable {
                 GlbLights.capture(entity.getId(),entity.getPosition(GlbLights.partial),stack.last().pose(),parts,def,seconds);
         }
         var pose=stack.last();
-        if (!gpuFailed && GlbGpu.enabled(buffers)) {
+        var direct=com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.unwrap(buffers);
+        if (!gpuFailed && GlbGpu.enabled(direct)) {
             try {
                 if(gpu==null) gpu=new GlbGpu();
-                if(gpu.draw(parts,pose,poseVersion,light,override,def,seconds,this::texture)) return;
+                if(gpu.draw(parts,pose,poseVersion,light,override,def,seconds,this::texture)) {
+                    if(direct!=buffers) recordOnly(buffers,pose,override,def,light);
+                    return;
+                }
             } catch (RuntimeException | LinkageError ex) {
                 com.mojang.logging.LogUtils.getLogger().warn("GLB GPU rendering unavailable for {}",def.id(),ex);
                 close();
@@ -609,6 +613,18 @@ final class GlbModel implements AutoCloseable {
                 var glow=emissionLayers.computeIfAbsent(mask,GlbEmission::layer);
                 emit(part,pose,buffers.getBuffer(glow),emission,net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
             }
+        }
+    }
+
+    /** 显卡蒙皮画完以后：对象通道要记录这个模型时，按 CPU 蒙皮的顶点只交给记录（不再往主缓冲画）。 */
+    private void recordOnly(MultiBufferSource buffers,PoseStack.Pose pose,ResourceLocation override,ScriptModel def,int light) {
+        updateCpu();
+        for(var part:parts) {
+            var mat=part.material;
+            var tex=override!=null?override:texture(mat.diffuse());
+            var layer=mat.translucent()?RenderType.entityTranslucent(tex):RenderType.entityCutoutNoCull(tex);
+            var sink=com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.recordOnly(buffers,layer);
+            if(sink!=null) emit(part,pose,sink,mat.baseColor(def.materials().get(mat.name())),light);
         }
     }
 

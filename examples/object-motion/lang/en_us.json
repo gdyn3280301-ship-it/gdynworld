@@ -1,0 +1,4 @@
+{
+  "script.ObjectMotion": "Object identity and motion check",
+  "param.ObjectMotion.mode": "View (0 velocity / 1 object / 2 material / 3 draw type)"
+}

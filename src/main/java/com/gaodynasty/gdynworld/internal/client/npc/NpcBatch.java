@@ -34,7 +34,10 @@ public final class NpcBatch extends MultiBufferSource.BufferSource {
 
     /** NPC 渲染用哪个缓冲：画世界实体时（传进来的是主缓冲）换成合批的，别的情况照旧。 */
     static MultiBufferSource route(MultiBufferSource given) {
-        return active && given == Minecraft.getInstance().renderBuffers().bufferSource() ? INSTANCE : given;
+        if (!active) return given;
+        var base = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.unwrap(given);   // 对象通道在记录这个 NPC：合批照旧，记录跟着走
+        if (base != Minecraft.getInstance().renderBuffers().bufferSource()) return given;
+        return base == given ? INSTANCE : com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.rebase(given, INSTANCE);
     }
 
     @Override

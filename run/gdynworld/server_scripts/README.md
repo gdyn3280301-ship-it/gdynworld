@@ -2158,6 +2158,40 @@ public final class SpringWater extends FluidScript {
 - 反查先找已绑定的逻辑 ID，再按原版或其他模组的实际注册名查找，未命中返回 null。附魔和伤害类型的原版键需要当前服务器的动态注册表。新内容在绑定完成后才能可靠反查，建议在运行时回调中查询。
 - 自定义内容用 `@Override` 实现自身行为。对已有对象的切面沿用已经开放的 `@Before`、`@After`、`@Around`、`@Replace` 切点。上述九类提供内容定义和反查，未增加新的原版事件切点。
 
+## 脚本维度 `ScriptDimension` 和临时世界 `Arenas`
+
+维度类型（高度、天空、光照这些）只能在启动时注册，所以和效果、附魔一样走空位池：启动时先注册 `gdynworld:dimension_slot_N`（默认 8 个，参数暂时都和主世界一样），世界本身在运行中建。
+
+**常驻维度**。脚本类里放静态句柄，重载脚本时按 ID 占一个类型空位、把世界建起来，之后原版照常推进和存档（`世界/dimensions/<ns>/<路径>/`）：
+
+```java
+public static final ScriptDimension MIRROR = ScriptDimension.define("mypack:mirror").terrainLike(Level.OVERWORLD); // 地形借主世界的生成器
+// 别处：MIRROR.level() 取世界；Dimensions.teleport(实体, MIRROR.key(), 位置) 送过去（走原版换维度）
+```
+
+删掉句柄后，已经加载的世界这次开服还在，下次启动不再建。还没做：按句柄改维度类型参数、自己的生成器、客户端天空和雾（现在可以用客户端脚本的 `ClientEnv` 按维度改）。
+
+**临时世界（竞技场、副本）**。运行中开一个独立的平地或虚空维度，用完关掉，连同存档文件夹一起删掉。所有临时世界共用一个类型空位，开多少个都只占一个。
+
+```java
+ServerLevel arena = Arenas.open(Arenas.spec()
+        .floor(Blocks.BEDROCK, 1).floor(Blocks.SMOOTH_STONE, 64)    // 从 y = -64 往上叠，不写就是虚空；这样地面在 y = 1
+        .biome("minecraft:plains")                                   // 默认 the_void
+        .template("mypack:arena_ring", new BlockPos(-16, 1, -16))   // 可选：放一个原版结构模板（内置蓝图也行）
+        .closeWhenEmpty(600)                                         // 没玩家 30 秒自动关；不写就不自动关
+        .onClose(level -> { /* 关之前：发奖励、记成绩 */ }));
+Arenas.enter(player, arena, new Vec3(-6.5, 1, 0.5));   // 记下来处再送进去；NPC、原版生物一样
+Arenas.close(arena);                                    // 下一个服务器刻末尾关
+```
+
+- 关掉时：用 `enter` 进来的实体回到进来前的位置（从一个竞技场进另一个，回最初的地方），其余玩家回主世界出生点，其余实体随世界删掉。
+- 世界 ID 是 `gdynworld:arena/<随机编号>`，`Arenas.isArena(level)`、`Arenas.all()` 可查。
+- 不存档：关服时全部关掉，开服时清掉崩溃留下的文件夹。在竞技场里下线的玩家，下次上线由原版放回主世界的同一坐标。
+- 类型空位要提前注册好：池子满了第一次开会失败并红字提示 OP，重启后才有。
+- 另一种更轻的做法是在一个常驻维度里按坐标分块（每场比赛一块远处的地），不用建世界，但要自己清场地。
+
+示例 `demo/ArenaDemo.java`（挂到玩家）：技能「决斗」指着一个单位放，开竞技场把你们俩送进去，在里面再放一次就关掉。
+
 ## 原版流体空位 `ScriptFluid`
 
 在脚本里声明带命名空间的静态句柄。每个流体占用一组固定注册项，包含类型、源流体、流动流体、流体方块和桶。默认 16 组，空位分配随存档保存。扩容后需要重启，联机两端使用相同的空位数量。
@@ -2542,6 +2576,60 @@ public final class DreamSky extends ClientScript {
 ```
 
 
+#### 地形分层着色器与材质 ID `TerrainLayers`
+
+按区块层（`SOLID`、`CUTOUT_MIPPED`、`CUTOUT`、`TRANSLUCENT`、`TRIPWIRE`）把原版地形程序换成自己的，原版的区块网格、视锥、排序、图集、光照纹理、雾和矩阵照用，只换登记了的那一层。
+
+```java
+var pass = TerrainLayers.pass(TerrainLayers.Layer.CUTOUT_MIPPED)
+        .shader("server:my_terrain")                         // my_terrain.vsh + .fsh，必须自带顶点着色器
+        .output("normal", TerrainLayers.Format.RGBA16F)       // 片元 layout(location = 1)
+        .output("material", TerrainLayers.Format.R16UI)       // 片元 layout(location = 2)
+        .uniform("GrassId", () -> new float[] {TerrainLayers.materialIndex("mypack:grass")})
+        .install();                                           // close() 撤掉，重载脚本自动撤
+var grass = TerrainLayers.material("mypack:grass", List.of("minecraft:short_grass", "#minecraft:small_flowers"), List.of());
+```
+
+- **着色器**：原版 `BLOCK` 顶点格式（`Position`、`Color`、`UV0`、`UV2`、`Normal`），`#version 330`。材质编号 `layout(location = 5) in uint MaterialId;`（1～255，0 = 没声明）。`ChunkOffset`、`Sampler0`（图集）、`Sampler2`（光照纹理）、`ModelViewMat`、`ProjMat`、`ColorModulator`、`FogStart` / `FogEnd` / `FogColor` / `FogShape` 由原版填。
+- **输出**：0 号是画面本身，深度共用画面深度；其余输出和画面同尺寸，每帧第一次写时清零，后处理用 `terrain:<名字>` 读（`.texture("@input:采样器", "terrain:normal")`，整数格式用 `usampler2D`）。几层可以写同一个名字。原版实体后画时不清这些图，要准确遮挡就把 `gl_FragCoord.z` 也写一张。
+- **材质**：按方块 ID、`#方块标签`、流体 ID（静止和流动算一种）声明，后登记的覆盖先登记的，每代最多 255 种。规则或标签变了，下一个客户端刻重建区块网格。没有任何规则时不写编号。
+- **图集（不用重建区块）**：`.atlasRects()` 绑 `AtlasRects`（按图集网格存每格贴图的 `(u0, v0, u1, v1)`，算贴图内局部 UV；动画贴图每帧同一矩形）。`.spriteMaterials()` 绑整数图 `AtlasMaterial`，编号来自 `TerrainLayers.spriteMaterial(键, 贴图ID或前缀*)`，用来区分同一方块里的不同贴图。`.atlasData(采样器, "_n", 0x8080FFFF)` 按贴图名加后缀读资源包里的配套图（LabPBR 法线 `_n`、高光 `_s`），排成和方块图集一样的布局，线性数据；第一次用和 F3+T 后在后台读图，好之前是默认值，动画贴图只取第一帧。`#moj_import <gdynworld:terrain_atlas.glsl>` 提供取矩形、局部 UV、屏幕导数求切线基、LabPBR 法线解码。
+- **一致性**：区块编译整段用同一代材质表；材质表换代后整体重建区块，旧任务的结果被丢掉。图集重拼后旁路纹理按新布局重算，改通道参数或着色器不重建区块。
+- **水和透明层**：半透明层里水、冰、玻璃共用一个程序，按 `MaterialId` 分支只改要改的，其余调 `#moj_import <gdynworld:terrain_vanilla.glsl>` 的 `terrain_vanilla(...)`（和原版同样的贴图 × 顶点色 × 雾），保证每个面只画一次。`TerrainLayers.waterlogged(键, 流体)` 给含水方块里的流体单独一个编号。原版流体顶点法线一律朝上，`gdynworld:terrain_fluid.glsl` 用屏幕导数求：`terrain_face_normal`（真实面朝向）、`terrain_fluid_horizontal`（顶面 1 / 侧面 0）、`terrain_fluid_level`（这一格液面高度）、`terrain_fluid_flow`（贴图 +v 的世界方向，顶面上就是流向；要分静止 / 流动就给 `*_flow` 贴图登记贴图材质）。
+- **不透明深度和透明深度**：着色器声明 `uniform sampler2D OpaqueDepthSampler;`，半透明层画的时候拿到这一帧不透明物体画完时的深度（水厚度、折射），别的层是 1.0。世界后处理通道也能声明它（不透明边界之后的阶段才有，之前的阶段这个通道这一帧不画）。最近一层透明面的深度自己写：`.output("water_depth", Format.R32F, Blend.MIN, 1, 1, 1, 1)` 再写 `gl_FragCoord.z`。
+- **输出的混合、清除值、深度写入**：`.output(名字, 格式, Blend.REPLACE | ALPHA | ADD | MIN | MAX, 清除值...)`，默认 REPLACE、清成 0；整数格式只能 REPLACE；REPLACE 以外要显卡支持逐目标混合（`TerrainLayers.perTargetBlend()`，不支持时按 REPLACE 写）。`.depthWrite(false)` 让这一层不写场景深度。
+- **天空和环境**：`SkyState.current()` 给太阳 / 月亮方向、时间、雨、雷、相机所在介质、维度和它的天空类别、有没有天空光、天空变暗、星星亮度。着色器里 `SunDir`、`MoonDir`、`CameraMedium`（介质 0 空气 1 水 2 熔岩 3 细雪；天空 0 主世界式 1 下界式 2 末地式 3 其他；有天空光；天空变暗）地形通道和世界后处理都会填。替换天空、云、雨雪、天体沿用 `RenderHooks` 的 `SKY`、`SKY_COLOR`、`CLOUDS`、`PRECIPITATION`、`SUN_SIZE` / `MOON_SIZE` / `STARS` 等通道：自己的资源准备好以后再关原版的。维度自带天空渲染器（模组维度）时原版这些挂点不走，`SkyState.effects()` 是 `OTHER`。
+- **兼容**：只在原版区块渲染器下生效。装了 Sodium / Embeddium（装 Iris 时就有）`TerrainLayers.unavailable()` 返回 `"sodium"`，Iris 光影包开着返回 `"shader_pack"`，这时登记了也不生效，画面保持原样。
+- 完整示例见 `examples/terrain-layers`（材质着色、法线、光照、局部 UV 显示和摆动的草）和 `examples/water-surface`（只改水、水厚度、流向、液面、水下暗角、手持物描边）。
+
+#### 动态几何的对象号、材质和速度 `ObjectLayers`
+
+主画面里原版渲染器画的实体和方块实体（连同盔甲、手持物、发光层、NPC 合批、GLB 模型）可以再画一遍，写进脚本自己的输出图：对象号、材质号、逐像素速度。登记了通道才记录，`close()` 撤掉，重载脚本自动撤。
+
+```java
+var pass = ObjectLayers.pass()
+        .shader("server:object_motion")                        // 要自己写 .vsh 和 .fsh
+        .output("velocity", TerrainLayers.Format.RGBA16F)       // 片元 layout(location = 0)，后处理读 object:velocity
+        .output("object", TerrainLayers.Format.RGBA16UI)        // layout(location = 1)，后处理读 object:object
+        .entities(e -> e instanceof LivingEntity).maxDistance(48).budget(128)
+        .install();
+var armor = ObjectLayers.material("mypack:armor", List.of(), List.of(), List.of("minecraft:textures/models/armor/*"));
+```
+
+- **顶点**：原版 `NEW_ENTITY` 格式（位置 0～5）再加 `layout(location = 6) in vec4 PrevPosition;`（同一顶点上一帧的位置，相对上一帧相机；`w` 为 1 有效）和 `layout(location = 7) in uvec4 ObjectInfo;`（对象号、材质号、这个对象里第几种绘制类型、种类 1 实体 / 2 方块实体）。对象号写在每个顶点上，共享批次也不会串对象。
+- **上一帧**：按顶点顺序对齐上一帧这个对象的记录。新出现、一帧挪了 8 格以上、绘制类型或每段顶点数变了（换模型、换细节档、换装备）、上一帧没记录或相机切镜时 `PrevPosition.w` 为 0。副视图、阴影不推进记录。
+- **材质**：`ObjectLayers.material(键, 实体类型或 #标签, 方块实体类型, 贴图或前缀*)`，贴图规则优先（盔甲、鞘翅可以单独一种），最多 255 种；`materialIndex(键)` 取编号。
+- **速度**：`#moj_import <gdynworld:object_motion.glsl>` 的 `motion_uv(当前裁剪坐标, 上一帧裁剪坐标, FrameJitter, ScreenSize)` 返回左下为原点的屏幕 UV 位移（当前减上一帧，去掉两帧各自的抖动），上一帧裁剪坐标 = `PrevViewProjMat * vec4(PrevPosition.xyz, 1.0)`。地形通道也填了上一帧矩阵，方块的上一帧位置是 `Position + ChunkOffset + PrevCameraDelta`。
+- **什么时候画**：不透明边界（所有不透明物体画完、半透明地形之前），深度只读、按 LEQUAL 测试（被挡住的不写），输出每帧第一次写时清成清除值。`Sampler0` 是这一组的贴图，镂空部分自己 `discard`。
+- `ObjectLayers.tracked()` 列出最近一帧记下的对象（对象号、实体或方块位置、材质、速度是否有效）。光影包开着时 `unavailable()` 返回 `"shader_pack"`，不记录。
+- 完整示例见 `examples/object-motion`（速度、对象号、材质、绘制类型四种显示）。
+
+#### 额外视图 `RenderViews` 与区段数据 `SpatialData`
+
+- **视图**：`RenderViews.view(id).orthographic(朝光源方向, 半边长) | perspective(...) | matrix(...)`，`.resolution`、`.every(帧)`、`.atlas(图集, 边长, x, y)`（多级阴影共用一张深度图集）、`.color()`、`.layers(地形, 实体, 方块实体)`、`.terrainShader(id)`（和主画面同一个地形程序，`ViewPass` = 1）、`.publish(前缀)`。着色器里读 `前缀Matrix`（主相机相对坐标 → 视图裁剪坐标）、`前缀Region`、`前缀Info`、`前缀Depth` / `前缀Color`。只画已编译的区块和附近模型，不递归渲染世界；每帧按像素预算，超了沿用旧图；没人读两秒不画。
+- **区段数据**：`SpatialData.subscribe(中心, 半径, 向下, 向上)` 按范围通知变了的区段（方块、光照、区块加载卸载），`poll` 取键；`SpatialData.section(键)` 给状态（未加载 / 空 / 有数据）、版本、不透光和流体位图、发光方块、方块光和天空光。
+- 完整示例见 `examples/view-shadows`（三级阴影图集、级联着色、区段统计）。
+
 #### 材质筛选与多层后处理
 
 将 examples/surface-passes 中的 client_scripts 与 shaders 合并到 gdynworld 目录。模块只提供 API，默认不绘制。以下客户端脚本对光滑金属先叠加青光，经过景深和调色后再轻微压低红色分量。两次筛选都使用模型原始材质。
@@ -2647,6 +2735,8 @@ group.replace(g -> {
 | 2 | SOLID | 实心与镂空地形完成 |
 | 3 | ENTITIES | 实体阶段事件末尾 |
 | 4 | BLOCK_ENTITIES | 方块实体阶段事件末尾 |
+| 10 | OPAQUE | 不透明边界：实体、方块实体、旗帜、盾牌、附魔光效和破坏裂纹都已提交，半透明地形、粒子、云和天气还没画。在这里写回画面就是半透明物体的背景（照明合成放这里），`DepthSampler` 是完整的不透明深度。编号 10 是后加的，执行顺序在 4 和 5 之间 |
+| 11 | HAND | 手画完以后、GUI 之前，单独跑，不进帧内路由：读不到命名目标，`SceneSampler` 含手，`DepthSampler` 只有手（别处 1），`WorldDepthSampler` 是画手之前的世界深度。原版不画手（旁观等）时不跑。世界的抖动、景深、运动模糊放 FINAL 不会碰到手和准星 |
 | 5 | TRANSLUCENT | 半透明地形阶段事件末尾 |
 | 6 | PARTICLES | 粒子阶段事件末尾，GLB 材质和模型泛光已收尾 |
 | 7 | WEATHER | 天气阶段事件末尾 |
@@ -2659,7 +2749,7 @@ group.replace(g -> {
 
 Java 在客户端世界渲染回调内调用 com.gaodynasty.gdynworld.api.render.SceneFrame.current()，回调外可能返回 null。按需生成每帧共享快照，矩阵访问器返回副本。camera、sun、partialTick、day、rain、thunder、width、height、worldHdr 可直接读取。project(world) 返回左下角为原点的归一化 UV 和 0～1 设备深度，背后点返回 null，视锥外可越界。unproject(u,v,depth) 使用调用方提供的深度，非法输入可能返回 null。均不从 GPU 回读画面。
 
-GLSL 和 JSON 只声明实际使用的数据。vec2 SceneSize 是主画面尺寸，TargetSize 是当前输出尺寸。mat4 SceneViewMat 和 SceneViewProjMat 用相机相对世界坐标，配合 SceneProjMat、InvProjMat 和 InvViewMat。vec4 FrameInfo 依次给出阶段编号、partialTick、预算压力和当前是否处于 HDR。vec4 EnvironmentInfo 给出原版 getTimeOfDay、雨强、雷强和本帧世界是否启用 HDR。SceneSampler 和 DepthSampler 根据着色器描述按需采样。跨阶段重新判定快照，单阶段内沿用未变化的附件。
+GLSL 和 JSON 只声明实际使用的数据。vec2 SceneSize 是主画面尺寸，TargetSize 是当前输出尺寸。mat4 SceneViewMat 和 SceneViewProjMat 用相机相对世界坐标，配合 SceneProjMat、InvProjMat 和 InvViewMat。vec4 FrameInfo 依次给出阶段编号（上表的编号）、partialTick、预算压力和当前是否处于 HDR。vec4 EnvironmentInfo 给出原版 getTimeOfDay、雨强、雷强和本帧世界是否启用 HDR。SceneSampler 和 DepthSampler 根据着色器描述按需采样。跨阶段重新判定快照，单阶段内沿用未变化的附件。
 
 | 请求 | 最早阶段 | 着色器输入与限制 |
 |---|---|---|

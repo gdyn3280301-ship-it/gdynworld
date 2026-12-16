@@ -1,0 +1,4 @@
+{
+  "param.TerrainDebug.mode": "Show (0 off / 1 material / 2 normal / 3 light / 4 local UV)",
+  "script.TerrainDebug": "Terrain layer check"
+}

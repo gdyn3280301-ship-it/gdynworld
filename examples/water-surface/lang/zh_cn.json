@@ -1,0 +1,6 @@
+{
+  "script.WaterSurface": "水面与透明层验收",
+  "param.WaterSurface.mode": "显示（0 原版 / 1 水厚度 / 2 流向 / 3 面和液面）",
+  "param.WaterSurface.depth_write": "半透明层写深度",
+  "param.WaterSurface.hand_rim": "手持物描边"
+}

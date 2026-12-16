@@ -42,7 +42,8 @@ import java.util.Map;
 /**
  * 脚本维度（壳子）：维度类型走空位池（内存数据包注册 {@code gdynworld:dimension_slot_N}），世界在重载脚本时运行中建，
  * 放进服务器的世界表，原版照常推进、存档（{@code 世界/dimensions/<ns>/<路径>/}）、关服保存。
- * 待做：按句柄改维度类型参数（写进数据包，下次启动生效）、生成器构建器、客户端外观、卸载 / 删除、维度列表同步给客户端补全。
+ * 临时世界（竞技场）见 {@link ArenaLevels}，共用这里的建世界、卸世界。
+ * 待做：按句柄改维度类型参数（写进数据包，下次启动生效）、生成器构建器、客户端外观。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class DimensionSlots {
@@ -52,6 +53,7 @@ public final class DimensionSlots {
     private static Map<ResourceLocation, byte[]> pack;
     private static final Map<String, ScriptDimension> HANDLES = new LinkedHashMap<>();
     private static Map<String, ScriptDimension> collecting;
+    private static final Map<ResourceKey<Level>, BorderChangeListener> BORDERS = new java.util.HashMap<>();
 
     private DimensionSlots() {}
 
@@ -115,19 +117,9 @@ public final class DimensionSlots {
         HANDLES.clear();
         HANDLES.putAll(collecting);
         collecting = null;
-        SlotAssignments a = SlotAssignments.get(server);
         for (ScriptDimension d : HANDLES.values()) {
-            int slot = a.assign(TYPES, d.id());
+            int slot = assignType(server, d.id());
             if (slot < 0) {
-                int next = TYPES.nextSize();
-                LOGGER.error("Slots {} are all used ({}): {} was not added; {} slots on next start", TYPES.key, TYPES.size(), d.id(), next);
-                Component msg = Component.translatable("message.gdynworld.content_slots_full", TYPES.key, TYPES.size(), d.id(), next)
-                        .withStyle(net.minecraft.ChatFormatting.RED);
-                for (var p : server.getPlayerList().getPlayers()) {
-                    if (p.hasPermissions(2)) {
-                        p.sendSystemMessage(msg);
-                    }
-                }
                 continue;
             }
             if (server.getLevel(d.key()) == null) {
@@ -143,32 +135,98 @@ public final class DimensionSlots {
         return server == null ? null : server.getLevel(d.key());
     }
 
-    @SuppressWarnings("deprecation")
     private static void create(MinecraftServer server, ScriptDimension d, int slot) {
         ServerLevel like = server.getLevel(d.terrainLike());
         if (like == null) {
             like = server.overworld();
         }
-        ResourceKey<DimensionType> typeKey = ResourceKey.create(Registries.DIMENSION_TYPE,
-                ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, TYPES.prefix + slot));
-        var types = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE);
-        Holder<DimensionType> type = types.getHolder(typeKey).orElse(null);
+        Holder<DimensionType> type = typeHolder(server, slot);
         if (type == null) {
-            LOGGER.warn("Dimension type slot {} is not registered (restart needed); {} not created", typeKey.location(), d.id());
+            LOGGER.warn("Dimension type slot {} is not registered (restart needed); {} not created", slot, d.id());
             return;
         }
-        ChunkGenerator gen = like.getChunkSource().getGenerator();
+        createLevel(server, d.key(), type, like.getChunkSource().getGenerator());
+        LOGGER.info("Created script dimension {} (type slot {})", d.id(), slot);
+    }
+
+    /** 按 ID 占一个维度类型空位；占不到红字提示 OP，返回 -1。 */
+    static int assignType(MinecraftServer server, String id) {
+        int slot = SlotAssignments.get(server).assign(TYPES, id);
+        if (slot < 0) {
+            int next = TYPES.nextSize();
+            LOGGER.error("Slots {} are all used ({}): {} was not added; {} slots on next start", TYPES.key, TYPES.size(), id, next);
+            Component msg = Component.translatable("message.gdynworld.content_slots_full", TYPES.key, TYPES.size(), id, next)
+                    .withStyle(net.minecraft.ChatFormatting.RED);
+            for (var p : server.getPlayerList().getPlayers()) {
+                if (p.hasPermissions(2)) {
+                    p.sendSystemMessage(msg);
+                }
+            }
+        }
+        return slot;
+    }
+
+    @Nullable
+    static Holder<DimensionType> typeHolder(MinecraftServer server, int slot) {
+        ResourceKey<DimensionType> typeKey = ResourceKey.create(Registries.DIMENSION_TYPE,
+                ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, TYPES.prefix + slot));
+        return server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(typeKey).orElse(null);
+    }
+
+    /** 运行中建一个世界放进服务器的世界表（原版照常推进和存档）。 */
+    @SuppressWarnings("deprecation")
+    static ServerLevel createLevel(MinecraftServer server, ResourceKey<Level> key, Holder<DimensionType> type, ChunkGenerator gen) {
         var worldData = server.getWorldData();
         ServerLevel overworld = server.overworld();
         ServerLevel level = new ServerLevel(server, server.executor, server.storageSource,
-                new DerivedLevelData(worldData, worldData.overworldData()), d.key(), new LevelStem(type, gen), NO_PROGRESS,
+                new DerivedLevelData(worldData, worldData.overworldData()), key, new LevelStem(type, gen), NO_PROGRESS,
                 worldData.isDebugWorld(), BiomeManager.obfuscateSeed(worldData.worldGenOptions().seed()), List.of(), false,
                 overworld.getRandomSequences());
-        overworld.getWorldBorder().addListener(new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder()));
-        server.forgeGetWorldMap().put(d.key(), level);
+        var border = new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder());
+        overworld.getWorldBorder().addListener(border);
+        BORDERS.put(key, border);
+        server.forgeGetWorldMap().put(key, level);
         server.markWorldsDirty();
         NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
-        LOGGER.info("Created script dimension {} (type slot {})", d.id(), slot);
+        return level;
+    }
+
+    /**
+     * 卸掉运行中建的世界：调用前要把玩家送走（还在里面的其他实体跟着世界存盘）。不能在世界推进当中调，放在服务器刻末尾。
+     * {@code delete} 时再删掉它的存档文件夹。
+     */
+    static void unloadLevel(MinecraftServer server, ServerLevel level, boolean delete) {
+        ResourceKey<Level> key = level.dimension();
+        NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+        server.forgeGetWorldMap().remove(key);
+        server.markWorldsDirty();
+        var border = BORDERS.remove(key);
+        if (border != null) {
+            server.overworld().getWorldBorder().removeListener(border);
+        }
+        level.noSave = delete;
+        level.getChunkSource().removeTicketsOnClosing();
+        try {
+            level.close();
+        } catch (Exception e) {
+            LOGGER.error("Could not close dimension {}", key.location(), e);
+        }
+        if (delete) {
+            deleteTree(server.storageSource.getDimensionPath(key));
+        }
+    }
+
+    static void deleteTree(java.nio.file.Path dir) {
+        if (!java.nio.file.Files.exists(dir)) {
+            return;
+        }
+        try (var walk = java.nio.file.Files.walk(dir)) {
+            for (var p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                java.nio.file.Files.deleteIfExists(p);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Could not delete {}", dir, e);
+        }
     }
 
     private static final ChunkProgressListener NO_PROGRESS = new ChunkProgressListener() {

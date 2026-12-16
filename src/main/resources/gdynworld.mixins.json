@@ -25,7 +25,11 @@
     "client.FluidTintMixin",
     "client.MinecraftMixin",
     "client.SoundEngineMixin",
-    "client.PlayerModelMixin"
+    "client.PlayerModelMixin",
+    "client.BufferBuilderMixin",
+    "client.SectionCompilerMixin",
+    "client.VertexFormatMixin",
+    "client.GameRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

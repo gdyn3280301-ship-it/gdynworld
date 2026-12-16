@@ -11,11 +11,13 @@ import org.objectweb.asm.tree.MethodInsnNode;
 /** Run with assertions enabled on the development classpath. Does not launch Minecraft. */
 public final class VanillaHooksCheck {
     public static void main(String[] args) throws Exception {
-        targets("LevelRendererMixin", "LevelRenderer", 13);
+        targets("LevelRendererMixin", "LevelRenderer", 19);
+        targets("SectionCompilerMixin", "chunk/SectionCompiler", 2);
         targets("LivingEntityRendererMixin", "entity/LivingEntityRenderer", 1);
         targets("ItemInHandRendererMixin", "ItemInHandRenderer", 1);
         targets("BlockTintMixin", "block/ModelBlockRenderer", 1);
         targets("FluidTintMixin", "block/LiquidBlockRenderer", 1);
+        targets("GameRendererMixin", "GameRenderer", 1);
         terrain();
         RenderHooks.STARS.on((frame, value) -> value * .5f);
         assert RenderHooks.STARS.apply(null, .8f) == .4f;

@@ -1,0 +1,6 @@
+{
+  "script.ViewShadows": "Multi-view shadows and section data check",
+  "param.ViewShadows.mode": "View (0 shadows / 1 cascade tint / 2 atlas)",
+  "param.ViewShadows.voxels": "Section stats",
+  "hud.ViewShadows.stats": "Pending %s · sections %s · emitters %s · opaque blocks %s"
+}

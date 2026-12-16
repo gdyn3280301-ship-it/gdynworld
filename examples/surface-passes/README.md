@@ -103,6 +103,8 @@ group.replace(g -> {
 | 2 | SOLID | 实心与镂空地形完成 |
 | 3 | ENTITIES | 实体阶段事件末尾 |
 | 4 | BLOCK_ENTITIES | 方块实体阶段事件末尾 |
+| 10 | OPAQUE | 不透明边界：实体、方块实体、旗帜、盾牌、附魔光效和破坏裂纹都已提交，半透明地形、粒子、云和天气还没画。在这里写回画面就是半透明物体的背景（照明合成放这里），`DepthSampler` 是完整的不透明深度。编号 10 是后加的，执行顺序在 4 和 5 之间 |
+| 11 | HAND | 手画完以后、GUI 之前，单独跑，不进帧内路由：读不到命名目标，`SceneSampler` 含手，`DepthSampler` 只有手（别处 1），`WorldDepthSampler` 是画手之前的世界深度。原版不画手（旁观等）时不跑。世界的抖动、景深、运动模糊放 FINAL 不会碰到手和准星 |
 | 5 | TRANSLUCENT | 半透明地形阶段事件末尾 |
 | 6 | PARTICLES | 粒子阶段事件末尾，GLB 材质和模型泛光已收尾 |
 | 7 | WEATHER | 天气阶段事件末尾 |
@@ -115,7 +117,7 @@ group.replace(g -> {
 
 Java 在客户端世界渲染回调内调用 com.gaodynasty.gdynworld.api.render.SceneFrame.current()，回调外可能返回 null。按需生成每帧共享快照，矩阵访问器返回副本。camera、sun、partialTick、day、rain、thunder、width、height、worldHdr 可直接读取。project(world) 返回左下角为原点的归一化 UV 和 0～1 设备深度，背后点返回 null，视锥外可越界。unproject(u,v,depth) 使用调用方提供的深度，非法输入可能返回 null。均不从 GPU 回读画面。
 
-GLSL 和 JSON 只声明实际使用的数据。vec2 SceneSize 是主画面尺寸，TargetSize 是当前输出尺寸。mat4 SceneViewMat 和 SceneViewProjMat 用相机相对世界坐标，配合 SceneProjMat、InvProjMat 和 InvViewMat。vec4 FrameInfo 依次给出阶段编号、partialTick、预算压力和当前是否处于 HDR。vec4 EnvironmentInfo 给出原版 getTimeOfDay、雨强、雷强和本帧世界是否启用 HDR。SceneSampler 和 DepthSampler 根据着色器描述按需采样。跨阶段重新判定快照，单阶段内沿用未变化的附件。
+GLSL 和 JSON 只声明实际使用的数据。vec2 SceneSize 是主画面尺寸，TargetSize 是当前输出尺寸。mat4 SceneViewMat 和 SceneViewProjMat 用相机相对世界坐标，配合 SceneProjMat、InvProjMat 和 InvViewMat。vec4 FrameInfo 依次给出阶段编号（上表的编号）、partialTick、预算压力和当前是否处于 HDR。vec4 EnvironmentInfo 给出原版 getTimeOfDay、雨强、雷强和本帧世界是否启用 HDR。SceneSampler 和 DepthSampler 根据着色器描述按需采样。跨阶段重新判定快照，单阶段内沿用未变化的附件。
 
 | 请求 | 最早阶段 | 着色器输入与限制 |
 |---|---|---|

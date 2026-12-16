@@ -1,0 +1,6 @@
+{
+  "script.ViewShadows": "多视图阴影与区段数据验收",
+  "param.ViewShadows.mode": "显示（0 阴影 / 1 级联着色 / 2 看图集）",
+  "param.ViewShadows.voxels": "区段统计",
+  "hud.ViewShadows.stats": "待处理 %s · 区段 %s · 发光方块 %s · 不透光方块 %s"
+}

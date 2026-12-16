@@ -1,0 +1,9 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:hand_rim",
+  "attributes": ["Position","UV0","Color"],
+  "samplers": [{"name":"SceneSampler"},{"name":"DepthSampler"},{"name":"WorldDepthSampler"}],
+  "uniforms": [
+    {"name":"TargetSize","type":"float","count":2,"values":[1,1]}
+  ]
+}

@@ -164,6 +164,12 @@ public final class RenderHooks {
         listeners = 0;
         TerrainTints.clear();
         com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.clearAll();
+        com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.ViewPasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainAtlas.clear();
     }
 
     /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
@@ -171,6 +177,12 @@ public final class RenderHooks {
         for (var channel : channels) channel.purge(stale);
         TerrainTints.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.ViewPasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.TerrainAtlas.purge(stale);
     }
 
     public static boolean enabled() { return listeners != 0 && RenderMode.custom(); }

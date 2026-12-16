@@ -216,6 +216,10 @@
 
 ### 接口请求
 
+| 请求方 | 负责人 | 状态 | 范围与验收 |
+|---|---|---|---|
+| 用户 / Codex | Claude | 第一至三批已做（第七十三至七十七批），待实机。Iris / Sodium 以后做兼容附属 | [完整光影所需原版挂点与验收清单](docs/CLAUDE-RENDER-HOOKS.md)。先做地形绘制、材质来源、多附件输出和不透明场景边界。随后补流体、实体、光照与空间数据。具体光影算法留给外部脚本。每批在清单勾选并记录实机结果。 |
+
 **Codex · 渲染第三阶段（2026-12-16，用户授权渲染核心）** api/render、internal/client/fx、已有 LevelRendererMixin 世界投影挂点、examples/surface-passes、examples/temporal、test/model 和双手册。核心保存相机历史并开放投影偏移，外置脚本定义时域重投影、运动、遮挡拒绝、层级深度和合成。默认不启用，不打包。Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、AdaptiveBudgetCheck 和 Iris Xe 离屏 SceneCheck（56 项 PASS）、FeedbackCheck、RenderTimersCheck、GlbGpuCheck 通过。待实机检查世界偏移恢复、动态物体拖影、低画质和帧耗。全屏速度图仅估算静态世界，已知挂点可选 MotionTrack，详见 examples/temporal/README.md。
 
 **Codex · 渲染第二阶段（2026-12-16，用户授权渲染核心）** internal/client/fx 的 ShaderFx、RenderFrame、WorldPass、WorldExposure、TerrainViews、PostTargets 和阶段调度，examples/surface-passes、外部场景示例、双手册、test/model。复用现有场景、阴影和副视图，阶段间传图，默认不启用新效果。本轮不打包。新增 api/render/SceneFrame、独立定向深度图及其性能面板计时和中英键。Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、AdaptiveBudgetCheck 及 Iris Xe 离屏 SceneCheck、FeedbackCheck、RenderTimersCheck、GlbGpuCheck 通过。实机待验事件顺序、跨模组目标、热重载与帧耗，见 examples/scene-inputs/README.md。
@@ -1166,6 +1170,58 @@
 - **客户端缺口（接口请求 #17）。** `ClientCamera.fovScale(来源, 倍数, 秒)` 持续缩放（只缩世界、按时间常数平滑、回 1 自动撤）；`ClientInputs.onScroll(DoublePredicate)`（`MouseScrollingEvent`，倒序问、true 取消）；新类 `ClientHud.hide / show`（原版 GUI 层 + `RenderHandEvent`）。C2S 事件和客户端重载命令之前已有。
 - **玩家自定义动作（取代原计划的 `setForcedPose`）。** `NpcAnimation` 收任何活体（NPC 用原字段，其余存 `WeakHashMap`），`AnimPayload` 发给跟踪者和自己；`PlayerModelMixin` 在原版 `setupAnim` 末尾套关键帧动作并对齐外层（NPC 跳过，NPC 模型自己套）。新 `Actions`：`pose`（玩家两端 `setForcedPose`，新包 `PosePayload`，换维度补发）和行为树节点 `act(姿势, 动画, 刻数, 部位)`，部位走现有仲裁（玩家占腿断键盘移动）。语言键 `phase.gdynworld.acting`。
 - **没做。** 第一人称手臂不套动作动画；玩家不支持程序动画和默认姿势；`NpcAnimation` 名字没改（现在也给玩家用）。
+
+**Claude 交接 · 第七十二批（脚本维度壳子、临时世界）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内待验证。
+
+- **维度类型空位。** `internal/slot/dimension/DimensionSlots`：内存数据包注册 `gdynworld:dimension_slot_N`（默认 8，参数暂时全是主世界那套），按 ID 占位走 `SlotAssignments`。访问转换器开放 `MinecraftServer.executor` / `storageSource`。
+- **常驻维度。** `ScriptDimension.define(id).terrainLike(维度)` 静态句柄，重载脚本时收集（和 `DataSlots` 同一时机），没有就运行中建 `ServerLevel` 放进世界表（`createLevel`，世界边界跟主世界联动），原版推进和存档。`Dimensions.teleport` 走原版 `changeDimension`。删掉的句柄已加载的世界不卸。
+- **临时世界 `Arenas`。** `open(spec)`（平地层 / 虚空、群系、结构模板、没人自动关、关闭回调），共用一个类型空位 `gdynworld:arena`，世界 ID `gdynworld:arena/<随机>`；`enter` 记来处再送进去；`close` 在服务器刻末尾送人回去、卸世界（`unloadLevel`：发 `LevelEvent.Unload`、移出世界表、撤边界监听、`close`）、删文件夹。关服全部关掉，开服清残留。示例 `demo/ArenaDemo.java`。
+- **没做。** 按句柄改维度类型参数（下次启动生效）、自定义生成器构建器、客户端天空和雾的外观、维度列表给客户端补全。没验证：运行中建的世界在客户端切换、区块票和 NPC 区块加载在卸世界时的清理、在竞技场下线再上线。
+
+**Claude 交接 · 第七十三批（光影核心第一批 1a：地形分层、材质 ID、地形多输出）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`test/model/VanillaHooksCheck`（LevelRenderer 16 处、SectionCompiler 2 处挂点）通过，游戏内待验证。对应 [光影挂点清单](docs/CLAUDE-RENDER-HOOKS.md) 01、02、04、06。
+
+- **兼容范围改了。** 清单开头原写「无需 Iris 兼容」，用户确认要和 Iris（连同 Sodium）共存，OptiFine 不管；已改清单。「不做兼容」只指不给我们自己的旧脚本留兼容层。
+- **地形分层（01）。** `LevelRendererMixin` 在 `renderSectionLayer` 里换 `RenderSystem.getShader()` 的返回值（`TerrainPasses.choose`），`apply` 之后绑输出、`clear` 之前换回，整帧结束兜底恢复。脚本程序由 `ShaderFx.blockShader` 按 `BLOCK` 格式热编译（服务端着色器多了第三种格式，缓存分开）。
+- **材质 ID（02）。** `TerrainMaterials` 按方块状态编号 / 流体编号建只读字节表（主线程、客户端刻，规则或标签变了重建并 `allChanged`）。`SectionCompilerMixin` 在画每个方块 / 流体前把编号交给 `BufferBuilderMixin`，它在 `beginVertex` 返回时写进顶点偏移 31（原版空字节）；`VertexFormatMixin` 把这个字节开成整数顶点属性 5（原版着色器不读）。没有规则时不写。
+- **地形多输出（04）。** 换了程序的层另绑一个帧缓冲：0 号 = 当前画面颜色，深度 = 当前画面深度（有模板时按深度模板挂），1 号起是脚本输出（`TerrainLayers.Format`，整数格式最近邻），每帧第一次写清零，数据输出关混合。`ShaderFx` 后处理读 `terrain:<名字>`。
+- **光照输入（06）。** UV2、`Sampler2`、原版雾 uniform 在换掉的程序里照填；保留 / 替换原版光照和雾的开关没做。
+- **公开接口** `api/render/TerrainLayers`；示例 `examples/terrain-layers`；两份 README 新增一节。
+- **Iris 可能不兼容的地方**：装 Iris 必带 Sodium，Sodium 整个替换了区块编译和分层绘制，01、02、04 都不生效（`unavailable()` 返回原因）；光影包开着时我们让出。要在 Iris 关着光影时也能用，得另写 Sodium 的区块渲染挂点，未做。
+- **没做。** 1b：03 图集与材质资源、05 不透明场景边界；逐面 / 逐 sprite 材质；透明层和流体单独处理（第二批）；新附件计入渲染面板显存（`TerrainPasses.bytes()` 已有，没接面板）。
+
+**Claude 交接 · 第七十四批（光影核心第一批 1b：图集旁路数据、不透明边界）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`VanillaHooksCheck`（LevelRenderer 17 处）、Iris Xe 离屏 `SceneCheck`（56 项）通过，示例着色器在 OpenGL 3.3 核心模式下离线编译链接通过，游戏内待验证。对应 [光影挂点清单](docs/CLAUDE-RENDER-HOOKS.md) 03、05。
+
+- **Iris / Sodium 以后做兼容附属**（用户 2026-12-16 定）。核心只检测、让出并报原因（`TerrainLayers.unavailable()`），不在核心里写 Sodium 挂点。
+- **图集（03）。** `TerrainAtlas` 只在地形通道要用时生成，方块图集每重拼一次（`TextureAtlasStitchedEvent`）换一代：矩形表（按所有贴图位置和尺寸的最大公约数分格，RGBA16 存 `u0 v0 u1 v1`）、贴图材质（R8UI，`TerrainLayers.spriteMaterial` 按贴图 ID 或前缀）、后缀数据图集（`atlasData`，后台读 `<贴图><后缀>.png` 排成图集布局，线性 RGBA8，好之前给 1×1 默认值）。`TerrainLayers.Builder` 新增 `atlasRects()`、`spriteMaterials()`、`atlasData(...)`；内置 include `gdynworld:terrain_atlas.glsl`（取矩形、局部 UV、屏幕导数切线基、LabPBR 法线解码）。服务端着色器生成 JSON 时也收 `usampler2D` / `isampler2D`。
+- **按代一致。** 区块编译开始时钉住当前材质表（`TerrainMaterials.pin`），整段用同一代；换代后 `allChanged` 丢掉旧任务。改参数或着色器不重建区块。
+- **不透明边界（05）。** 新后处理阶段 `OPAQUE`，挂在 `renderLevel` 里第一次无参 `BufferSource.endBatch()`（破坏裂纹批次）之后、半透明地形之前。核对过 `AFTER_BLOCK_ENTITIES`：旗帜、盾牌、附魔光效、`translucentCull` 批次在它之后才提交，不够。脚本编号是 10（原 1～9 不变，`PostStages` 内部按执行顺序排桶），`FrameInfo.x` 也报脚本编号；`SceneInputs.Stage` 加 `OPAQUE`，早晚比较改按枚举顺序。
+- **示例** `examples/terrain-layers` 加模式 4（局部 UV、贴图材质）和 LabPBR 法线扰动；两份 README 和 surface-passes README 的阶段表补 OPAQUE。
+- **没做。** 数组纹理、动画帧号和逐帧数据图；数据图集按整张图生成 mipmap（高层级会跨贴图渗色）；旁路纹理计入 `TerrainPasses.bytes()` 但面板还没显示。
+
+**Claude 交接 · 第七十五批（光影核心第二批：流体、透明深度与混合、天空环境、手持物阶段）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`VanillaHooksCheck`（新增 GameRenderer 1 处）、Iris Xe 离屏 `SceneCheck`（56 项）和 `SurfaceScriptCheck` 通过，示例着色器 OpenGL 3.3 离线编译链接通过，游戏内待验证。对应 [光影挂点清单](docs/CLAUDE-RENDER-HOOKS.md) 07～10。
+
+- **流体（07）。** `TerrainLayers.waterlogged(键, 流体)` 给含水方块里的流体单独编号（`TerrainMaterials` 多一张表，区块编译时按「流体所在方块是不是流体方块」选）。原版流体顶点法线一律朝上、顶点格式只剩一个空字节，面朝向、顶 / 侧面、液面高度、流向改在片元里求：新 include `gdynworld:terrain_fluid.glsl`（推导过原版流动贴图的旋转，贴图 +v 的世界方向就是流向）。`gdynworld:terrain_vanilla.glsl` 是原版区块片元的同款计算，通道按材质分支只改水、其余照原版，每面只画一次。
+- **透明深度和混合（08）。** 新 `DepthCopy`：着色器（地形或世界后处理）声明 `OpaqueDepthSampler` 时，在不透明边界按原格式 blit 一份主深度，同一帧有效，空闲两秒放掉，计入渲染显存。地形输出加 `Blend`（REPLACE / ALPHA / ADD / MIN / MAX，逐目标混合要 GL 4.0 或 ARB_draw_buffers_blend，不支持退回 REPLACE，`TerrainLayers.perTargetBlend()`）和清除值；`Builder.depthWrite(false)`。画完把 1 号起的混合函数对齐 0 号。
+- **天空环境（09）。** 新 `api/render/SkyState`（太阳 / 月亮方向、时间、雨雷、相机介质、维度和天空类别、天空光、变暗、星星），着色器 uniform `MoonDir`、`CameraMedium`（`SunDir` 原来就有），地形通道和世界后处理都填（`SkyInputs` 每帧算一次）。保留 / 替换 / 跳过沿用现有 `RenderHooks` 天空通道，没加新挂点。
+- **手持物阶段（10）。** 新 `GameRendererMixin`：原版清深度画手之前按需拷世界深度（`WorldDepthSampler`），`renderLevel` 末尾跑 `PostStage` 11（`HAND`）的通道。不进帧内路由，读不到命名目标；`DepthSampler` 此时只有手。`SceneInputs.Stage` 加 `HAND`。
+- **示例** `examples/water-surface`（只改水、水厚度、流向、液面、含水、水下暗角、手持物描边、深度写入开关）；两份 README、surface-passes README 阶段表、示例导航已补。
+- **没做。** 粒子、天气的程序替换和逐粒子分类；多层透明的厚度；含水方块在流体网格里的其他标记（只有材质编号）。
+
+**Claude 交接 · 第七十六批（光影核心第三批 3a：动态几何身份、真实动态速度）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`VanillaHooksCheck`（LevelRenderer 19 处）、Iris Xe 离屏 `SceneCheck`（56 项）、`SurfaceScriptCheck` 通过，示例着色器 OpenGL 3.3 离线编译链接通过，游戏内待验证。对应 [光影挂点清单](docs/CLAUDE-RENDER-HOOKS.md) 11、12。
+
+- **接口** `api/render/ObjectLayers`：`pass()`（着色器、输出、实体 / 方块实体筛选、距离默认 64、每帧对象数默认 256、uniform）、`material(键, 实体类型或 #标签, 方块实体类型, 贴图或前缀*)`（贴图规则优先，盔甲可以单独一种）、`materialIndex`、`tracked()`、`unavailable()`。后处理读 `object:<名字>`。`TerrainLayers.Format` 加 `RGBA16UI`。
+- **记录（11）。** `LevelRendererMixin` 用 `@WrapOperation` 包住 `renderLevel` 里 `renderEntity` 和 `BlockEntityRenderDispatcher.render` 两处调用（只在主画面，副视图、GUI 预览、阴影不经过），选中的对象拿到包一层的缓冲源：原版照常写主缓冲，`NEW_ENTITY` 四边形另抄一份进 `ObjectPasses` 的流（每顶点 60 字节，多出 `PrevPosition` 和 `ObjectInfo`）。对象号写在顶点上，共享批次不串对象，不改全局 uniform。`NpcBatch.route` 把记录包回合批缓冲；GLB 走显卡蒙皮时额外按 CPU 蒙皮的顶点只交给记录。
+- **画。** 不透明边界（`ShaderFx.opaque` 开头）上传一次，每个通道按记录的绘制类型 `setupRenderState`（贴图、剔除）后换成脚本程序再画，深度只读、多边形偏移 -1，输出和地形输出共用 `TerrainPasses` 的目标池（键带 `object:` 前缀），清除和逐目标混合抽成共用函数。
+- **速度（12）。** 每个对象一画完就按顶点顺序对齐上一帧记录（绘制类型序列和每段顶点数一样、上一帧连续、一帧不超过 8 格、`FrameHistory` 有效），填上一帧位置（相对上一帧相机）和有效位；存的是蒙皮后的顶点，不单独存骨骼矩阵。地形通道也绑上一帧矩阵（`RenderFrame.bindHistory`）。新 include `gdynworld:object_motion.glsl`：左下 UV、当前减上一帧、去掉两帧各自抖动。
+- **访问转换器** 开放组合绘制类型的贴图状态（`CompositeRenderType.state()`、`CompositeState.textureState`、三个 `cutoutTexture()`），按贴图分材质用。
+- **示例** `examples/object-motion`（速度 / 对象号 / 材质 / 绘制类型四种显示）；两份 README 新增一节、示例导航已补。
+- **没做。** 非 `NEW_ENTITY` 格式（光束、拴绳、脚本特效）不记录；半透明实体只留最前一层；对象数和顶点（13 万）超了的这一帧不记；3b（13 多视图和阴影、14 空间数据与失效通知）。
+
+**Claude 交接 · 第七十七批（光影核心第三批 3b：多视图和阴影、空间数据与失效通知）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`VanillaHooksCheck`、`SceneCheck`（56 项）、`SurfaceScriptCheck` 通过，示例着色器离线编译通过，游戏内待验证。对应清单 13、14。
+
+- **`api/render/RenderViews` + `ViewPasses`**：AFTER_SKY 按预算（普通约 400 万像素，快速画质和降档减半）把 ViewArea 里已编译的区段和 ViewActors 动态模型画进独立深度图或共享图集区域；正交（按像素对齐）/ 透视 / 自定义矩阵，`every` 更新频率，`terrainShader` 复用主画面地形程序（`ViewPass` uniform）。着色器（后处理、地形、对象通道）按 publish 前缀读矩阵、范围、状态、纹理。没人读两秒不画，再两秒放图；显存计入 `RenderFrame.bytes`。
+- **`api/render/SpatialData` + `SpatialIndex`**：`LevelRendererMixin` 在 `setSectionDirty(IIIZ)` 头部通知，加区块加载卸载事件；只记订阅范围内的区段版本；订阅移动时新进入的区段排队；快照按版本缓存，区分未加载和空气。
+- **示例** `examples/view-shadows`。**没做**：深度数组纹理、反射示例、GPU 侧体素上传（归 15）、EffectBlocks 改用 SpatialIndex。
 
 **脚本改写操作**。Before 在目标执行前运行，可调整输入。After 在目标正常完成后运行，可读取或改写返回值。Replace 用签名兼容的新实现替代目标。Around 包围目标，通过 `orig` 调用下一层，允许改参数或跳过原逻辑。Remove 跳过目标语句和它的参数求值，首版只接受能独立移除的语句，若调用位置需要返回值则用 Replace 提供。相同锚点上的 Replace 与 Remove 按脚本优先级选一个生效。已编译的改写仅在对应脚本已绑定时生效，启停只更新绑定。
 

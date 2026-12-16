@@ -1,0 +1,69 @@
+package com.gaodynasty.gdynworld.internal.mixin.client;
+
+import com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
+import net.neoforged.neoforge.client.model.data.ModelData;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/** 区块编译线程：画每个方块 / 流体前把材质编号交给顶点缓冲（只读 {@link TerrainMaterials} 的不可变表，不碰脚本和 GL）。 */
+@Mixin(SectionCompiler.class)
+public abstract class SectionCompilerMixin {
+    @Inject(method = "compile", require = 0, at = @At("HEAD"))
+    private void gdynworld$pinMaterials(CallbackInfoReturnable<?> cir) {
+        TerrainMaterials.pin();
+    }
+
+    @Inject(method = "compile", require = 0, at = @At("RETURN"))
+    private void gdynworld$unpinMaterials(CallbackInfoReturnable<?> cir) {
+        TerrainMaterials.unpin();
+    }
+
+    @WrapOperation(method = "compile", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/neoforged/neoforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"))
+    private void gdynworld$blockMaterial(BlockRenderDispatcher dispatcher, BlockState state, BlockPos pos, BlockAndTintGetter level,
+                                         PoseStack pose, VertexConsumer consumer, boolean cull, RandomSource random,
+                                         ModelData data, RenderType type, Operation<Void> original) {
+        int id = TerrainMaterials.of(state);
+        if (id < 0 || !(consumer instanceof com.gaodynasty.gdynworld.internal.client.fx.MaterialSink sink)) {
+            original.call(dispatcher, state, pos, level, pose, consumer, cull, random, data, type);
+            return;
+        }
+        sink.gdynworld$material(id);
+        try {
+            original.call(dispatcher, state, pos, level, pose, consumer, cull, random, data, type);
+        } finally {
+            sink.gdynworld$material(-1);
+        }
+    }
+
+    @WrapOperation(method = "compile", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderLiquid(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/material/FluidState;)V"))
+    private void gdynworld$fluidMaterial(BlockRenderDispatcher dispatcher, BlockPos pos, BlockAndTintGetter level,
+                                         VertexConsumer consumer, BlockState state, FluidState fluid, Operation<Void> original) {
+        int id = TerrainMaterials.of(fluid, !(state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock));
+        if (id < 0 || !(consumer instanceof com.gaodynasty.gdynworld.internal.client.fx.MaterialSink sink)) {
+            original.call(dispatcher, pos, level, consumer, state, fluid);
+            return;
+        }
+        sink.gdynworld$material(id);
+        try {
+            original.call(dispatcher, pos, level, consumer, state, fluid);
+        } finally {
+            sink.gdynworld$material(-1);
+        }
+    }
+}

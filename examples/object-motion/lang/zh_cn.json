@@ -1,0 +1,4 @@
+{
+  "script.ObjectMotion": "动态几何身份与速度验收",
+  "param.ObjectMotion.mode": "显示（0 速度 / 1 对象号 / 2 材质 / 3 绘制类型）"
+}

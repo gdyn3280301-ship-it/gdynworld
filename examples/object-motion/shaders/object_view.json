@@ -1,0 +1,10 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "server:object_view",
+  "attributes": ["Position","UV0","Color"],
+  "samplers": [{"name":"SceneSampler"},{"name":"VelocitySampler"},{"name":"ObjectSampler"}],
+  "uniforms": [
+    {"name":"TargetSize","type":"float","count":2,"values":[1,1]},
+    {"name":"Mode","type":"float","count":1,"values":[0]}
+  ]
+}

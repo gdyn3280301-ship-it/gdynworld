@@ -786,14 +786,18 @@ public final class SceneCheck {
         var plan = new PostStages<Integer>();
         plan.planned=true;
         assert PostStages.stage(null)==PostStages.FINAL;
-        for (float invalid:new float[]{Float.NaN,0,10,-1,2.5f})
+        for (float invalid:new float[]{Float.NaN,0,12,-1,2.5f})
             assert PostStages.stage(new float[]{invalid})==0;
-        for (int i=9;i>0;i--) plan.add(PostStages.stage(new float[]{i}),i);
+        assert PostStages.stage(new float[]{10})==PostStages.OPAQUE && PostStages.stage(new float[]{5})==PostStages.TRANSLUCENT;
+        assert PostStages.stage(new float[]{11})==PostStages.HAND && PostStages.code(PostStages.HAND)==11;
+        plan.add(PostStages.HAND,99);   // the hand stage never enters a frame bucket
+        for (int i=10;i>0;i--) plan.add(PostStages.stage(new float[]{i}),i);
         plan.add(PostStages.WEATHER,20);
         plan.removeIf(v->v==20);
-        for (int i=1;i<=9;i++) {
-            assert plan.at(i).equals(java.util.List.of(i));
-            assert plan.take(i) && !plan.take(i);
+        int[] codes={1,2,3,4,10,5,6,7,8,9};
+        for (int phase=1;phase<=PostStages.FINAL;phase++) {
+            assert plan.at(phase).equals(java.util.List.of(codes[phase-1]));
+            assert plan.take(phase) && !plan.take(phase);
         }
         plan.clear();
         assert !plan.planned && plan.at(1).isEmpty();
@@ -814,7 +818,7 @@ public final class SceneCheck {
             assert pool.idleBytes()==32*32*8;
             pool.finish();
         }
-        System.out.println("PASS nine stages, one dispatch, cancellation and HDR to LDR routing");
+        System.out.println("PASS ten stages, one dispatch, cancellation and HDR to LDR routing");
     }
 
     private static void sceneInputs(int p,String name) {

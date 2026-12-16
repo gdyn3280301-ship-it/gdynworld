@@ -374,5 +374,9 @@
   "effect.Archer.wide": "扇形齐射",
   "param.Volley.arrows": "箭数",
   "block.demo.switch_lamp": "开关灯",
-  "block.demo.crystal_bud": "水晶芽"
+  "block.demo.crystal_bud": "水晶芽",
+  "script.ArenaDemo": "临时竞技场示例",
+  "effect.ArenaDemo.Duel": "决斗",
+  "effect.ArenaDemo.Duel.desc": "指着一个单位放：开一个临时竞技场把你们俩送进去。在竞技场里再放一次就关掉，所有人回到原处。",
+  "message.demo.arena_closed": "竞技场已关闭。"
 }

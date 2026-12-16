@@ -1,0 +1,6 @@
+{
+  "script.WaterSurface": "Water surface and translucency test",
+  "param.WaterSurface.mode": "Display (0 vanilla / 1 thickness / 2 flow / 3 faces and level)",
+  "param.WaterSurface.depth_write": "Translucent layer writes depth",
+  "param.WaterSurface.hand_rim": "Held item rim"
+}

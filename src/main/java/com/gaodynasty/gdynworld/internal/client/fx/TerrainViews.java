@@ -28,7 +28,7 @@ final class TerrainViews {
     private static ViewActors actors;
     private static boolean actorsFailed;
     private static boolean failed;
-    private static final class Vanilla {
+    static final class Vanilla {
         static final boolean replaced=ModList.get().isLoaded("sodium") || ModList.get().isLoaded("embeddium")
                 || ModList.get().isLoaded("rubidium");
         static final RenderType[] layers={RenderType.solid(),RenderType.cutoutMipped(),RenderType.cutout()};
@@ -145,6 +145,15 @@ final class TerrainViews {
     static boolean available() { return !failed; }
 
     static Matrix4f lightMatrix() { return sunMatrix; }
+
+    /** 内置的地形 / 模型视图程序（ViewPasses 画动态模型用）；建不出来返回 0。 */
+    static int program() {
+        if(failed) return 0;
+        if(program==0) program=PassState.program("terrain_view","terrain_view");
+        return program;
+    }
+
+    static boolean replaced() { return Vanilla.replaced; }
 
     static int view(Vec3 origin,float yaw,float pitch,float fov,boolean fast) {
         if(!Double.isFinite(origin.lengthSqr()) || !Float.isFinite(yaw+pitch+fov)) return 0;

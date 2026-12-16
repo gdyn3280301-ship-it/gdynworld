@@ -91,8 +91,8 @@ public final class SurfaceScriptCheck {
         var updated = lib.newGeneration(parent);
         assert updated.loadClass("visuals.TargetSpec") != spec;
         assert updated.loadClass("AdaptiveGlow") != demo;
-        // Client generations replace all classes, even when the compiler reuses unrelated bytecode.
-        assert updated.loadClass("visuals.PassGroup") != group;
+        // Client generations replace only affected classes (batch 71); unrelated ones stay the same class.
+        assert updated.loadClass("visuals.PassGroup") == group;
         ((AutoCloseable)other).close();
         sources.compute("visuals/SceneInputs.java",(k,v)->v.replace(" unavailable at "," not ready at "));
         var changed=lib.reload(null,parent,sources);
