@@ -22,7 +22,7 @@ public final class GdynEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<ScriptProjectile>> SCRIPT_PROJECTILE = REGISTER.register("script_projectile",
             () -> EntityType.Builder.<ScriptProjectile>of(ScriptProjectile::new, MobCategory.MISC)
                     .sized(0.25F, 0.25F)
-                    .clientTrackingRange(4)
+                    .clientTrackingRange(10)
                     .updateInterval(2)   // 脚本运动（追踪、环绕）客户端算不出来：勤同步
                     .noSave()
                     .noSummon()
@@ -32,7 +32,7 @@ public final class GdynEntities {
             () -> EntityType.Builder.<com.gaodynasty.gdynworld.internal.projectile.ScriptArrow>of(com.gaodynasty.gdynworld.internal.projectile.ScriptArrow::new, MobCategory.MISC)
                     .sized(0.5F, 0.5F)
                     .eyeHeight(0.13F)
-                    .clientTrackingRange(4)
+                    .clientTrackingRange(10)
                     .updateInterval(2)
                     .noSave()
                     .noSummon()

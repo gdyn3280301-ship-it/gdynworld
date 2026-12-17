@@ -79,6 +79,12 @@ public final class ScriptProjectile extends ThrowableItemProjectile implements P
     }
 
     @Override
+    public boolean shouldRenderAtSqrDistance(double distance) {
+        double range = 128.0 * getViewScale();
+        return distance < range * range;
+    }
+
+    @Override
     protected double getDefaultGravity() {
         float g = entityData.get(GRAVITY);
         return g >= 0 ? g : super.getDefaultGravity();
