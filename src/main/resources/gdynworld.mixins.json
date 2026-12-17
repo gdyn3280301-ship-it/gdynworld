@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.gaodynasty.gdynworld.internal.mixin",
+  "plugin": "com.gaodynasty.gdynworld.internal.mixin.GdynMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "PlayerListMixin",
@@ -19,6 +20,7 @@
     "client.CameraMixin",
     "client.ClientLevelMixin",
     "client.LevelRendererMixin",
+    "client.LevelRendererVanillaTerrainMixin",
     "client.LivingEntityRendererMixin",
     "client.GlbEquipmentOrderMixin",
     "client.GlbArmScopeMixin",

@@ -59,25 +59,6 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
         com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.opaque();
     }
 
-    // Terrain layer programs: swap the shader vanilla is about to apply, bind extra outputs around the section draws.
-    @ModifyExpressionValue(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
-            target = "Lcom/mojang/blaze3d/systems/RenderSystem;getShader()Lnet/minecraft/client/renderer/ShaderInstance;"))
-    private ShaderInstance gdynworld$terrainShader(ShaderInstance original, RenderType type) {
-        return original == null ? null : com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.choose(type, original);
-    }
-
-    @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/ShaderInstance;apply()V", shift = At.Shift.AFTER))
-    private void gdynworld$terrainBegin(CallbackInfo ci) {
-        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.beginDraw();
-    }
-
-    @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/ShaderInstance;clear()V"))
-    private void gdynworld$terrainEnd(CallbackInfo ci) {
-        com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.endDraw();
-    }
-
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
     private void gdynworld$hideCloudsInControlMode(CallbackInfo ci) {
         if (ControlCamera.isActive()) {
@@ -159,12 +140,6 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
         } finally {
             com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
         }
-    }
-
-    // Spatial data: block and light updates both mark the section dirty here (the 4-arg private overload every path ends in).
-    @Inject(method = "setSectionDirty(IIIZ)V", require = 0, at = @At("HEAD"))
-    private void gdynworld$sectionDirty(int x, int y, int z, boolean mainThread, CallbackInfo ci) {
-        com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.dirty(x, y, z);
     }
 
     @Unique
