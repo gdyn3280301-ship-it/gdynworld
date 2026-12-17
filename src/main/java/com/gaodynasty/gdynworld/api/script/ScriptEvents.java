@@ -27,9 +27,10 @@ import org.jetbrains.annotations.Nullable;
  * }</pre>
  * 内置频道的现成写法见 {@link Hud}（内置客户端脚本 {@code core:BasicHud} 接）。数据最大 32 KB。
  * <p><b>反过来（客户端 → 服务端）</b>：客户端脚本 {@code ClientEvents.toServer(ScriptEvents.of("mymod:dash").num("power", 2))}，
- * 服务端脚本 {@code ScriptEvents.onClient("mymod:dash", (player, data) -> ...)}（在 onAttach 里登记，重载脚本时清掉）。
+ * 服务端脚本 {@code ScriptEvents.client("mymod:dash").on(e -> ...)}（订阅随脚本热重载撤掉）。
  * 客户端发来的东西不可信：自己检查距离、冷却、权限。每个玩家每刻最多 32 包，超出的丢掉。
  */
+@net.neoforged.fml.common.EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ScriptEvents {
     /** NPC 说话：{@code npc}（实体）、{@code text}（文本）。{@link Gdyn#say} 发的。 */
     public static final String SAY = "lordera:say";
@@ -227,25 +228,23 @@ public final class ScriptEvents {
 
     /** 手持物品的动作（{@link Action}）：{@code action}、{@code hand}（0 主手、1 副手）。引擎自己接。 */
     public static final String HELD_ACTION = "lordera:held_action";
-    private static final java.util.Map<String, java.util.List<java.util.function.BiConsumer<ServerPlayer, Data>>> FROM_CLIENT = new java.util.HashMap<>();
+    /** 客户端脚本发来的一包：哪个玩家、内容。 */
+    public record ClientEvent(ServerPlayer player, Data data) {}
+
+    private static final java.util.Map<String, Signal<ClientEvent>> FROM_CLIENT = new java.util.HashMap<>();
     private static final java.util.Map<java.util.UUID, long[]> RATE = new java.util.HashMap<>();
 
-    /** 服务端：接客户端脚本发来的这个频道。 */
-    public static void onClient(String channel, java.util.function.BiConsumer<ServerPlayer, Data> handler) {
-        FROM_CLIENT.computeIfAbsent(channel, k -> new java.util.ArrayList<>()).add(handler);
+    /**
+     * 服务端：客户端脚本发来的这个频道（同一个频道总是同一个流）。订阅记下登记的脚本，热重载自动撤；
+     * 要跟着挂载走写 {@code own(ScriptEvents.client("mymod:dash").on(e -> ...))}。每个玩家每刻最多 32 包。
+     */
+    public static Signal<ClientEvent> client(String channel) {
+        return FROM_CLIENT.computeIfAbsent(channel, c -> new Signal<>("lordera:from_client/" + c));
     }
 
-    /** 供脚本引擎内部使用：重载脚本前清掉。 */
-    public static void engineClearClientHandlers() {
-        FROM_CLIENT.clear();
-        RATE.clear();
-    }
-
-    /** 供脚本引擎内部使用：只撤被换掉的脚本登记的（没改的脚本不会重新登记，留着）。 */
-    public static void engineClearClientHandlers(java.util.function.Predicate<Class<?>> stale) {
-        FROM_CLIENT.values().forEach(list -> list.removeIf(h -> stale.test(h.getClass())));
-        FROM_CLIENT.values().removeIf(java.util.List::isEmpty);
-        RATE.clear();
+    @net.neoforged.bus.api.SubscribeEvent
+    static void onLogout(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        RATE.remove(event.getEntity().getUUID());
     }
 
     public record ToServer(String channel, CompoundTag tag) implements CustomPacketPayload {
@@ -283,16 +282,8 @@ public final class ScriptEvents {
                     }
                     return;
                 }
-                var list = FROM_CLIENT.get(p.channel);
-                if (list == null) return;
-                for (var h : list.toArray(java.util.function.BiConsumer[]::new)) {
-                    try {
-                        //noinspection unchecked
-                        ((java.util.function.BiConsumer<ServerPlayer, Data>) h).accept(player, d);
-                    } catch (RuntimeException e) {
-                        com.mojang.logging.LogUtils.getLogger().error("Client event handler for {} failed", p.channel, e);
-                    }
-                }
+                Signal<ClientEvent> sig = FROM_CLIENT.get(p.channel);
+                if (sig != null && sig.listened()) sig.emit(new ClientEvent(player, d));
             });
         }
     }

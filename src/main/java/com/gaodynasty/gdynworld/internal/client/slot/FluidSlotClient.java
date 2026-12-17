@@ -101,7 +101,7 @@ final class FluidSlotClient {
 
         private ResourceLocation texture(ResourceLocation requested, boolean flowing) {
             ResourceLocation fallback = flowing ? FLOWING : STILL;
-            ResourceLocation sprite = requested.getNamespace().equals("server") ? SlotAssets.extSprite(requested.getPath()) : requested;
+            ResourceLocation sprite = com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(requested.getNamespace()) ? SlotAssets.extSprite(requested.getNamespace() + "/" + requested.getPath()) : requested;
             if (sprite.equals(fallback)) return fallback;
             // 首次下载或图集重载前，先用原版水帧；未找到的贴图也走相同回退。
             var manager = Minecraft.getInstance().getModelManager();

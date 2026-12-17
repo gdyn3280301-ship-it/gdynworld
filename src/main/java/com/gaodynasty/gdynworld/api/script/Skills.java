@@ -22,7 +22,7 @@ import java.util.function.Predicate;
  * for (Skill<?> s : Skills.withTag(ally, Parts.ATTACK)) {
  *     s.attributes().modify(SkillAttributes.RANGE, "mymod:aura", AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, 1.0);   // 射程 ×2
  * }
- * Skills.onUsed("mymod:echo", u -> { if (u.hasTag(Parts.HEAL)) ... });            // 谁放了治疗技能（生效时）
+ * Skills.USED.on(u -> { if (u.hasTag(Parts.HEAL)) ... });            // 谁放了治疗技能（生效时）
  * // 「要打过来了」不在这里：技能的子行为发预告（Intents），被打的一方在 onThreat 里收到
  * }</pre>
  * 光环这种「在范围里就有、离开或到期就撤」的修饰用 {@link SkillAuras}。
@@ -38,8 +38,8 @@ public final class Skills {
     /** 带技能的实体和它的一个技能。 */
     public record Owned(LivingEntity owner, Skill<?> skill) {}
 
-    private static final Map<String, Consumer<Used>> USED = new LinkedHashMap<>();
-    private static volatile boolean anyUsed;
+    /** 技能生效了（扣消耗、开始冷却时）。没人听时不造事件对象。 */
+    public static final Signal<Used> USED = new Signal<>("lordera:skill_used");
 
     private Skills() {}
 
@@ -92,32 +92,8 @@ public final class Skills {
 
     // ---- 事件 ----
 
-    public static synchronized void onUsed(String id, Consumer<Used> listener) {
-        USED.put(id, listener);
-        anyUsed = true;
-    }
-
-    public static synchronized void remove(String id) {
-        USED.remove(id);
-        anyUsed = !USED.isEmpty();
-    }
-
     /** 核心用：技能生效了。没人听直接返回。 */
     public static void fireUsed(Object owner, Skill<?> skill) {
-        if (!anyUsed) {
-            return;
-        }
-        List<Consumer<Used>> list;
-        synchronized (Skills.class) {
-            list = List.copyOf(USED.values());
-        }
-        Used u = new Used(owner, skill);
-        for (Consumer<Used> l : list) {
-            try {
-                l.accept(u);
-            } catch (RuntimeException e) {
-                com.mojang.logging.LogUtils.getLogger().error("skill listener failed", e);
-            }
-        }
+        if (USED.listened()) USED.emit(new Used(owner, skill));
     }
 }

@@ -56,7 +56,7 @@ public final class RenderViews {
         return new Builder(id);
     }
 
-    /** 不能用时的原因（{@code "sodium"}、{@code "shader_pack"}、{@code "custom_rendering_off"}），能用返回 null。 */
+    /** 不能用的第一条原因（代号见 {@link RenderSupport}），能用返回 null。 */
     @Nullable
     public static String unavailable() {
         return ViewPasses.unavailable();
@@ -70,8 +70,8 @@ public final class RenderViews {
         public float extent, depthRange;
         public Supplier<float[]> perspective;
         public float near = 0.05f, far = 96f;
-        public int resolution = 1024, every = 1, atlasSize, atlasX, atlasY;
-        public String atlas, publish;
+        public int resolution = 1024, every = 1, atlasSize, atlasX, atlasY, arrayLayers, arrayLayer;
+        public String atlas, publish, array;
         public boolean color, terrain = true, entities = true, blockEntities = true;
         public ResourceLocation terrainShader;
 
@@ -145,6 +145,19 @@ public final class RenderViews {
             return this;
         }
 
+        /**
+         * 画进共享深度数组 {@code name}（{@code layers} 层，边长 = {@link #resolution}）的第 {@code layer} 层；同一数组的视图分辨率必须一样。
+         * 着色器里 {@code uniform sampler2DArray <name>;} 读（级联阴影一次采样任意一级），每个视图的 {@code <前缀>Info.w} 是层号。只有深度。
+         */
+        public Builder array(String name, int layers, int layer) {
+            if (!name.matches("[A-Za-z][A-Za-z0-9_]{0,23}")) throw new IllegalArgumentException("Bad array name " + name);
+            if (layers < 1 || layers > 16 || layer < 0 || layer >= layers) throw new IllegalArgumentException("layers 1..16, layer in range");
+            this.array = name;
+            this.arrayLayers = layers;
+            this.arrayLayer = layer;
+            return this;
+        }
+
         /** 也画颜色（RGBA8，反射、俯视图用）；图集里的视图只有深度。 */
         public Builder color() {
             this.color = true;
@@ -175,6 +188,7 @@ public final class RenderViews {
         public View install() {
             if (matrix == null && direction == null && perspective == null)
                 throw new IllegalStateException("orthographic(...), perspective(...) or matrix(...) is required");
+            if (array != null && (atlas != null || color)) throw new IllegalStateException("Array views are depth only and not in an atlas");
             if (atlas != null) {
                 if (color) throw new IllegalStateException("Atlas views are depth only");
                 if (atlasX < 0 || atlasY < 0 || atlasX + resolution > atlasSize || atlasY + resolution > atlasSize)

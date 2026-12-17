@@ -21,6 +21,8 @@ final class ScriptClassLoader extends ClassLoader {
 
     /** 不归这一代的脚本类：类名 → 加载它的那一代。 */
     private final Map<String, ScriptClassLoader> others;
+    /** 哪个脚本库建的（服务端、客户端各一个库；单人游戏两边的类在同一个进程里）。 */
+    ScriptLibrary library;
 
     ScriptClassLoader(Map<String, byte[]> classes, ClassLoader parent) {
         this(classes, Map.of(), parent);

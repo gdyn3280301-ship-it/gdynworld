@@ -23,7 +23,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue SELECT_MOBS;
     private static final ModConfigSpec.BooleanValue CUSTOM_RENDERING;
     private static final ModConfigSpec.BooleanValue MODEL_BLOOM, MODEL_LIGHTS;
-    private static final ModConfigSpec.BooleanValue CONTACT_AO, REFLECTIONS, WORLD_HDR, AUTO_EXPOSURE, SUN_SHADOWS;
+    private static final ModConfigSpec.BooleanValue WORLD_HDR, AUTO_EXPOSURE;
     private static final ModConfigSpec.IntValue LOD_MEDIUM;
     private static final ModConfigSpec.IntValue LOD_FAR;
 
@@ -41,11 +41,8 @@ public final class GdynClientConfig {
                 .define("customRendering", true);
         MODEL_BLOOM = b.define("modelBloom", true);
         MODEL_LIGHTS = b.define("modelLights", true);
-        CONTACT_AO = b.define("contactAO", false);
-        REFLECTIONS = b.define("screenReflections", false);
         WORLD_HDR = b.define("worldHdr",false);
-        AUTO_EXPOSURE = b.define("autoExposure",true);
-        SUN_SHADOWS = b.define("sunShadows",false);
+        AUTO_EXPOSURE = b.define("autoExposure",false);
         b.push("lod");
         LOD_MEDIUM = b.comment("NPCs farther than this (blocks, scaled by how big they look on screen) drop the shadow and script animation layers (armor stays until the far tier)")
                 .defineInRange("medium", 48, 4, 512);
@@ -88,16 +85,8 @@ public final class GdynClientConfig {
 
     public static boolean worldHdr() { return get(WORLD_HDR,false); }
     public static void setWorldHdr(boolean value) { set(WORLD_HDR,value); }
-    public static boolean autoExposure() { return get(AUTO_EXPOSURE,true); }
+    public static boolean autoExposure() { return get(AUTO_EXPOSURE,false); }
     public static void setAutoExposure(boolean value) { set(AUTO_EXPOSURE,value); }
-    public static boolean sunShadows() { return get(SUN_SHADOWS,false); }
-    public static void setSunShadows(boolean value) { set(SUN_SHADOWS,value); }
-
-    public static boolean reflections() { return get(REFLECTIONS,false); }
-    public static void setReflections(boolean value) { set(REFLECTIONS,value); }
-
-    public static boolean contactAO() { return get(CONTACT_AO,false); }
-    public static void setContactAO(boolean value) { set(CONTACT_AO,value); }
 
     public static boolean modelLights() { return get(MODEL_LIGHTS,true); }
     public static boolean modelBloom() { return get(MODEL_BLOOM,true); }

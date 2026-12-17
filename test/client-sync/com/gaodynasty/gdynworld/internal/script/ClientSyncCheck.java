@@ -69,28 +69,28 @@ public final class ClientSyncCheck {
         reject(() -> original.scale(Double.NaN));
         reject(() -> original.geometry("bad path"));
         System.out.println("PASS ScriptModel immutable transforms, NBT and invalid input");
-        var before = Map.of("A.java", "原版", "B.java", "keep", "C.java", "removed");
-        var after = Map.of("A.java", "变化", "B.java", "keep");
+        var before = Map.of("p/A.java", "原版", "p/B.java", "keep", "p/C.java", "removed");
+        var after = Map.of("p/A.java", "变化", "p/B.java", "keep");
         var target = ClientManifest.of(after);
         var reverse = new LinkedHashMap<String, String>();
-        reverse.put("B.java", "keep");
-        reverse.put("A.java", "变化");
+        reverse.put("p/B.java", "keep");
+        reverse.put("p/A.java", "变化");
         check(target.equals(ClientManifest.of(reverse)));
         reject(() -> new ClientManifest(target.hashes(), "0".repeat(64)));
         reject(() -> ClientManifest.of(Map.of("../A.java", "bad")));
         var delta = new ClientManifest.Incoming(target, 1, before);
         reject(delta::finish); // lost last packet
-        delta.accept("A.java", "变化");
+        delta.accept("p/A.java", "变化");
         check(delta.finish().equals(after));
         check(new ClientManifest.Incoming(target, 0, after).finish().equals(after));
         check(new ClientManifest.Incoming(ClientManifest.of(Map.of()), 0, before).finish().isEmpty());
         reject(() -> new ClientManifest.Incoming(target, 0, before).finish());
         reject(() -> new ClientManifest.Incoming(target, 0, Map.of()).finish());
-        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("A.java", "tampered"));
-        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("C.java", "extra"));
+        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("p/A.java", "tampered"));
+        reject(() -> new ClientManifest.Incoming(target, 1, before).accept("p/C.java", "extra"));
         var partial = new ClientManifest.Incoming(target, 2, Map.of());
-        partial.accept("A.java", "变化");
-        reject(() -> partial.accept("A.java", "变化"));
+        partial.accept("p/A.java", "变化");
+        reject(() -> partial.accept("p/A.java", "变化"));
         var retry = new ClientManifest.Incoming(target, 2, Map.of());
         after.forEach(retry::accept);
         check(retry.finish().equals(after));
@@ -98,7 +98,7 @@ public final class ClientSyncCheck {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             var offer = new ClientScriptSync.Offer(7, target, 1);
-            var data = new ClientScriptSync.Snapshot(7, "A.java", "变化");
+            var data = new ClientScriptSync.Snapshot(7, "p/A.java", "变化");
             var ack = new ClientScriptSync.Receipt(7, target.version(), 2, 0, ClientScriptSync.State.READY);
             var release = new ClientScriptSync.Release(after, target);
             var first = new ClientScriptSync.Pending(7, release, 0, 100);
@@ -125,25 +125,20 @@ public final class ClientSyncCheck {
         String code = "public class A { public static String get(){return \"Aa\";} }";
         String edit = code.replace("Aa", "BB");
         check(code.hashCode() == edit.hashCode());
-        var local = Files.createTempDirectory(Path.of("build"), "sync-check");
         try {
-            Files.writeString(local.resolve("A.java"), code);
-            live.reload(local, parent);
+            live.reload(null, parent, Map.of("p/A.java", code));
             var candidate = live.fork();
-            check(candidate.reload(null, parent, Map.of("A.java", edit)).size() == 1);
+            check(candidate.reload(null, parent, Map.of("p/A.java", edit)).size() == 1);
             check(candidate.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("BB"));
-            check(candidate.reload(null, parent, Map.of("A.java", edit)).isEmpty());
+            check(candidate.reload(null, parent, Map.of("p/A.java", edit)).isEmpty());
             var broken = candidate.fork();
-            broken.reload(null, parent, Map.of("A.java", code, "B.java", "class B { oops }"));
-            check(!broken.entries().get("server:B").errors.isEmpty());
+            broken.reload(null, parent, Map.of("p/A.java", code, "p/B.java", "class B { oops }"));
+            check(!broken.entries().get("p:B").errors.isEmpty());
             check(candidate.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("BB"));
             candidate.reload(null, parent, Map.of());
             check(candidate.entries().isEmpty());
-            check(Files.readString(local.resolve("A.java")).equals(code));
             check(live.newGeneration(parent).loadClass("A").getMethod("get").invoke(null).equals("Aa"));
         } finally {
-            Files.deleteIfExists(local.resolve("A.java"));
-            Files.deleteIfExists(local);
         }
         System.out.println("PASS client manifest, delta, retry, protocol, deletion and isolated compilation");
         generations(parent, true);
@@ -157,30 +152,30 @@ public final class ClientSyncCheck {
         String a = "public class A { public static String get(){return \"a1\";} }";
         String b = "public class B { public static String get(){return A.get() + \"b\";} }";
         String c = "public class C { public static int n; }";
-        lib.reload(null, parent, Map.of("A.java", a, "B.java", b, "C.java", c));
+        lib.reload(null, parent, Map.of("p/A.java", a, "p/B.java", b, "p/C.java", c));
         var l1 = lib.newGeneration(parent);
         check(lib.lastAffected().size() == 3);
         Class<?> a1 = l1.loadClass("A"), b1 = l1.loadClass("B"), c1 = l1.loadClass("C");
         c1.getField("n").setInt(null, 7);
 
-        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b, "C.java", c));
+        lib.reload(null, parent, Map.of("p/A.java", a.replace("a1", "a2"), "p/B.java", b, "p/C.java", c));
         var l2 = lib.newGeneration(parent);
-        check(lib.lastAffected().equals(java.util.Set.of("server:A", "server:B")));
+        check(lib.lastAffected().equals(java.util.Set.of("p:A", "p:B")));
         check(l2.loadClass("C") == c1 && c1.getField("n").getInt(null) == 7);   // 没改的：同一个类，静态状态还在
         check(l2.loadClass("A") != a1 && l2.loadClass("B") != b1);
         check(l2.loadClass("B").getMethod("get").invoke(null).equals("a2b"));
         check(lib.stale(a1) && lib.stale(b1) && !lib.stale(c1));
 
-        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b, "C.java", c));
+        lib.reload(null, parent, Map.of("p/A.java", a.replace("a1", "a2"), "p/B.java", b, "p/C.java", c));
         var l3 = lib.newGeneration(parent);
         check(lib.lastAffected().isEmpty() && l3.loadClass("A") == l2.loadClass("A"));
 
-        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b));
+        lib.reload(null, parent, Map.of("p/A.java", a.replace("a1", "a2"), "p/B.java", b));
         lib.newGeneration(parent);
-        check(lib.lastAffected().equals(java.util.Set.of("server:C")) && lib.stale(c1));
+        check(lib.lastAffected().equals(java.util.Set.of("p:C")) && lib.stale(c1));
 
         lib.forgetLoaded();
-        lib.reload(null, parent, Map.of("A.java", a.replace("a1", "a2"), "B.java", b));
+        lib.reload(null, parent, Map.of("p/A.java", a.replace("a1", "a2"), "p/B.java", b));
         lib.newGeneration(parent);
         check(lib.lastAffected().size() == 2);
     }

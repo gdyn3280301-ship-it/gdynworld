@@ -16,13 +16,13 @@ import net.minecraft.world.phys.Vec3;
  * <ul>
  *   <li><b>内置</b>：任何声音事件 ID（原版 {@code minecraft:entity.generic.explode}、模组和资源包 {@code sounds.json} 里的），
  *       一次性的直接走原版的放音包（别的模组照样能拦截）。</li>
- *   <li><b>外置</b>：{@code server:sounds/名字} = 服务端 {@code gdynworld/assets/sounds/名字.ogg}（OGG Vorbis，单声道才有远近和方位，
+ *   <li><b>外置</b>：{@code local:sounds/名字} = 服务端 {@code gdynworld/packs/local/assets/sounds/名字.ogg}（OGG Vorbis，单声道才有远近和方位，
  *       最大 960 KB）。进服只发清单，第一次要放时客户端才下载，按哈希缓存在本机；改了文件自动换。</li>
  * </ul>
  * 音量大于 1 时传得更远（原版规则：16 × 音量 格）。跟着实体的、循环的返回句柄，{@link #stop} 停；实体没了自动停。
  * <pre>{@code
  * Sounds.at(level, pos, "minecraft:entity.generic.explode", 1.2F, 0.8F);
- * long loop = Sounds.loop(boss, "server:sounds/boss_hum", 1.0F, 1.0F);   // 一直响，跟着 Boss
+ * long loop = Sounds.loop(boss, "local:sounds/boss_hum", 1.0F, 1.0F);   // 一直响，跟着 Boss
  * Sounds.stop(level, loop);
  * }</pre>
  */
@@ -75,9 +75,10 @@ public final class Sounds {
         SoundNet.stop(level, handle);
     }
 
-    /** 是不是外置（{@code server:} 开头）。 */
+    /** 是不是外置（脚本包里的，{@code 包ID:路径}）。 */
     public static boolean external(String id) {
-        return id.startsWith(AssetSync.NAMESPACE + ":");
+        int colon = id.indexOf(':');
+        return colon > 0 && AssetSync.external(id.substring(0, colon));
     }
 
     /** 内置 ID 当作声音事件（没注册过的也行：客户端按 {@code sounds.json} 找）。 */

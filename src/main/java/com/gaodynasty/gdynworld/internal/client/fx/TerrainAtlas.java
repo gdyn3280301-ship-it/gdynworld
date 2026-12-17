@@ -192,6 +192,78 @@ public final class TerrainAtlas {
         return material;
     }
 
+    private static int frames, framesGeneration = -1, emptyFrames;
+    private static final java.util.Map<net.minecraft.client.renderer.texture.SpriteContents.AnimatedTexture, net.minecraft.client.renderer.texture.SpriteContents.Ticker> TICKERS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** 原版建动画计时器时登记（SpriteTickerMixin）。 */
+    public static void track(net.minecraft.client.renderer.texture.SpriteContents.Ticker ticker) {
+        TICKERS.put(ticker.animationInfo, ticker);
+    }
+    private static long framesTick = Long.MIN_VALUE;
+
+    /**
+     * 动画帧号（RGBA16UI，布局同矩形表）：R 当前帧在贴图条里的序号、G 下一帧序号、B 插值进度（0～65535）、A 帧数；
+     * 不动的贴图全是 0（A = 0）。每个客户端刻只更新有动画的格子。
+     */
+    public static int frames() {
+        Layout l = layout();
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (l == null) {
+            if (emptyFrames == 0) {
+                ByteBuffer one = MemoryUtil.memCalloc(8);
+                try { emptyFrames = upload(0, GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, 1, 1, one); }
+                finally { MemoryUtil.memFree(one); }
+            }
+            return emptyFrames;
+        }
+        int w = l.width / l.cell, h = l.height / l.cell;
+        if (frames == 0 || framesGeneration != l.generation) {
+            ByteBuffer zero = MemoryUtil.memCalloc(w * h * 8);
+            try { frames = upload(frames, GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, w, h, zero); }
+            finally { MemoryUtil.memFree(zero); }
+            framesGeneration = l.generation;
+            framesTick = Long.MIN_VALUE;
+        }
+        long tick = mc.level == null ? 0 : mc.level.getGameTime();
+        if (tick == framesTick) return frames;
+        framesTick = tick;
+        if (TICKERS.isEmpty()) return frames;
+        int previous = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glBindTexture(GL_TEXTURE_2D, frames);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            for (var sprite : l.sprites) {
+                var anim = sprite.contents().animatedTexture;
+                if (anim == null) continue;
+                var t = TICKERS.get(anim);
+                if (t == null) continue;
+                var list = anim.frames;
+                int n = list.size();
+                if (n == 0) continue;
+                var now = list.get(t.frame % n);
+                var next = list.get((t.frame + 1) % n);
+                int blend = now.time <= 0 ? 0 : Math.min(65535, (int) ((long) t.subFrame * 65535 / now.time));
+                int x0 = sprite.getX() / l.cell, y0 = sprite.getY() / l.cell;
+                int x1 = Math.min(w, Math.max(x0 + 1, (sprite.getX() + sprite.contents().width()) / l.cell));
+                int y1 = Math.min(h, Math.max(y0 + 1, (sprite.getY() + sprite.contents().height()) / l.cell));
+                int cw = x1 - x0, ch = y1 - y0;
+                if (cw <= 0 || ch <= 0) continue;
+                var buf = stack.malloc(cw * ch * 8);
+                for (int i = 0; i < cw * ch; i++) {
+                    buf.putShort((short) now.index).putShort((short) next.index).putShort((short) blend).putShort((short) n);
+                }
+                buf.flip();
+                glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, cw, ch, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, buf);
+            }
+        } finally {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glBindTexture(GL_TEXTURE_2D, previous);
+        }
+        return frames;
+    }
+
     /**
      * 数据图集：贴图 {@code ns:block/x} 对应 {@code ns:textures/block/x<后缀>.png}。好之前返回 1×1 默认值。
      * {@code fallback} 是 RGBA（0xRRGGBBAA）。
@@ -351,7 +423,7 @@ public final class TerrainAtlas {
         Layout l = layout;
         if (l == null) return 0;
         long grid = (long) (l.width / l.cell) * (l.height / l.cell);
-        long total = (rects != 0 ? grid * 8 : 0) + (material != 0 ? grid : 0);
+        long total = (rects != 0 ? grid * 8 : 0) + (material != 0 ? grid : 0) + (frames != 0 ? grid * 8 : 0);
         for (Data d : data.values()) if (d.texture != 0) total += (long) l.width * l.height * 4 * 4 / 3;
         return total;
     }
@@ -373,9 +445,9 @@ public final class TerrainAtlas {
             RenderSystem.recordRenderCall(TerrainAtlas::release);
             return;
         }
-        for (int t : new int[] {rects, material, emptyFloat, emptyUint}) if (t != 0) glDeleteTextures(t);
-        rects = material = emptyFloat = emptyUint = 0;
-        rectsGeneration = materialGeneration = -1;
+        for (int t : new int[] {rects, material, emptyFloat, emptyUint, frames, emptyFrames}) if (t != 0) glDeleteTextures(t);
+        rects = material = emptyFloat = emptyUint = frames = emptyFrames = 0;
+        rectsGeneration = materialGeneration = framesGeneration = -1;
         for (Data d : data.values()) {
             if (d.texture != 0) glDeleteTextures(d.texture);
             if (d.fallback != 0) glDeleteTextures(d.fallback);

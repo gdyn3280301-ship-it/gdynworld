@@ -898,7 +898,8 @@ public final class ScriptNet {
 
     /** 编辑器中显示的脚本条目。编译成功时 {@code error} 为空字符串。 */
     /**
-     * 编辑器里的一个脚本：{@code builtin} 是随模组发布的（{@code group} = 提供它的模组），否则是服务器外置的（{@code group} = 所在文件夹，根目录是空的）。
+     * 编辑器里的一个脚本：{@code builtin} 是随模组发布的（{@code group} = 提供它的模组），否则是脚本包里的
+     * （{@code group} = 「包 ID/文件夹」，根目录的文件夹是空的；编辑器先按包、再按文件夹分两级）。
      */
     public record CatalogEntry(String name, boolean building, List<String> effects, String error, boolean builtin, String group) {
         static final StreamCodec<RegistryFriendlyByteBuf, CatalogEntry> CODEC = StreamCodec.composite(
@@ -911,17 +912,18 @@ public final class ScriptNet {
                 CatalogEntry::new);
 
         static CatalogEntry of(ScriptType type) {
-            boolean builtin = !ScriptLibrary.SERVER.equals(type.origin);
-            String group;
-            if (builtin) {
-                group = type.origin;
-            } else {
-                String rel = type.id.contains(":") ? type.id.substring(type.id.indexOf(':') + 1) : type.id;
-                group = rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/')) : "";
-            }
+            boolean builtin = !ScriptLibrary.external(type.origin);
+            String group = builtin ? type.origin : type.origin + "/" + folder(type.name);
             return new CatalogEntry(type.name, type.kind == ScriptType.Kind.BUILDING,
                     type.effects.stream().map(ScriptType.EffectDef::id).toList(), "", builtin, group);
         }
+    }
+
+    /** 脚本 ID（{@code 包:路径/类名}）里的文件夹部分，根目录是空串。 */
+    static String folder(String id) {
+        String path = id.substring(id.indexOf(':') + 1);
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? "" : path.substring(0, slash);
     }
 
     /** 服务端发给客户端：为 NPC（{@code npcId} ≥ 0）或一个建筑类型打开编辑器。 */
@@ -1042,7 +1044,6 @@ public final class ScriptNet {
 
     public static void openEditor(ServerPlayer player, @Nullable net.minecraft.world.entity.LivingEntity npc, @Nullable BuildingInstance building) {
         List<CatalogEntry> catalog = new ArrayList<>();
-        Path root = ScriptFiles.root();
         ScriptType.Kind want = npc != null ? ScriptRuntime.layerOf(npc) : ScriptType.Kind.BUILDING;
         for (ScriptType type : ScriptRuntime.types().values()) {
             if (!want.accepts(type.kind) || isHidden(type)) {

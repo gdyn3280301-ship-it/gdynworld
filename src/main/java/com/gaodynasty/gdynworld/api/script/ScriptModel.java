@@ -19,7 +19,8 @@ public record ScriptModel(String id, String geometry, String texture, Bone bone,
                 throw new IllegalArgumentException("Invalid GLB action");
         }
     }
-    public enum Bone { HEAD, BODY, LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG }
+    /** HAND uses the physical left/right vanilla grip, including the slim-arm correction. */
+    public enum Bone { HEAD, BODY, LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG, LEFT_HAND, RIGHT_HAND }
 
     public ScriptModel {
         if (animation.length()>128 || !Double.isFinite(speed) || speed<0 || speed>8)

@@ -21,14 +21,14 @@ import java.util.function.BiConsumer;
  *   <li>攻击者身上的脚本 {@code LivingScript.onDeal}、被打的 {@code onDamaged}、规则 / 维度脚本的修改点 {@code lordera:combat/damage}
  *       依次拿到 {@link Hit}：改伤害、加减标签、取消。</li>
  * </ol>
- * 原版算完护甲、抗性、吸收、真的扣了血以后，{@link #onDealt} 的监听者拿到这一下和实际扣了多少（吸血就是这样做的，见内置 {@code core:BasicLifesteal}）。
+ * 原版算完护甲、抗性、吸收、真的扣了血以后，{@link #DEALT} 的订阅者拿到这一下和实际扣了多少（吸血就是这样做的，见内置 {@code core:BasicLifesteal}）。
  * <pre>{@code
  * Damage.hurt(target, npc.damageSources().mobAttack(npc), 6, PartSet.of(Parts.MAGIC, Parts.LIFESTEAL));
  *
  * @Override public void onDeal(LivingEntity self, Hit hit) {          // 效果脚本「嗜血」：近战都吸血
  *     if (hit.has(Parts.MELEE)) hit.tag(Parts.LIFESTEAL);
  * }
- * Damage.onDealt("mymod:thorns", (hit, dealt) -> { ... });             // 实际扣血以后
+ * Damage.DEALT.on(d -> { ... d.hit() ... d.dealt() ... });             // 实际扣血以后
  * }</pre>
  */
 public final class Damage {
@@ -96,34 +96,15 @@ public final class Damage {
 
     // ---- 实际扣血以后 ----
 
-    private static final Map<String, BiConsumer<Hit, Float>> DEALT = new LinkedHashMap<>();
-    private static volatile boolean anyDealt;
+    /** 原版真的扣了血以后的这一下（{@code dealt} 是扣掉的生命值，吸收的不算）。 */
+    public record Dealt(Hit hit, float dealt) {}
 
-    /** 原版真的扣了血以后（{@code dealt} 是扣掉的生命值，吸收的不算）。同一个 ID 再登记就是替换。 */
-    public static synchronized void onDealt(String id, BiConsumer<Hit, Float> listener) {
-        DEALT.put(id, listener);
-        anyDealt = true;
-    }
-
-    public static synchronized void removeDealt(String id) {
-        DEALT.remove(id);
-        anyDealt = !DEALT.isEmpty();
-    }
+    /** 原版真的扣了血以后。 */
+    public static final Signal<Dealt> DEALT = new Signal<>("lordera:damage_dealt");
 
     /** 引擎用。 */
     public static void fireDealt(Hit hit, float dealt) {
-        if (!anyDealt) {
-            return;
-        }
-        for (var l : DEALT.values().toArray(BiConsumer[]::new)) {
-            try {
-                @SuppressWarnings("unchecked")
-                BiConsumer<Hit, Float> f = l;
-                f.accept(hit, dealt);
-            } catch (Throwable t) {
-                com.mojang.logging.LogUtils.getLogger().error("Damage listener failed", t);
-            }
-        }
+        if (DEALT.listened()) DEALT.emit(new Dealt(hit, dealt));
     }
 
     /** 引擎用：建一个 {@link Hit}。 */

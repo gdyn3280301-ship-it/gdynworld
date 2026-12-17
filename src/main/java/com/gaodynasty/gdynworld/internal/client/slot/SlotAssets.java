@@ -46,7 +46,7 @@ import java.util.Map;
 /**
  * 按绑定生成内存资源包（{@code MemoryPack}）的内容，变了就让它生效：
  * <ol>
- *   <li>外置文件（{@code server:} 引用）先下齐（{@link ClientAssets}，按哈希缓存在本机）；最多等 10 秒，没到的先用透明贴图顶上，到了再来一次。</li>
+ *   <li>外置文件（{@code local:} 引用）先下齐（{@link ClientAssets}，按哈希缓存在本机）；最多等 10 秒，没到的先用透明贴图顶上，到了再来一次。</li>
  *   <li>和现在的内容比：完全一样什么都不做；只有贴图像素变了（尺寸、透明轮廓、是不是动画都没变）就<b>原地改图集</b>
  *       （新贴图连同各级 mipmap 直接写进方块图集里那一格，不重载、不卡）；其余（新绑定、换模型、换尺寸……）重载一次资源。</li>
  * </ol>
@@ -423,10 +423,10 @@ public final class SlotAssets {
 
         /** 贴图引用：外置的拷进包里（{@code textures/item/ext/路径.png}，有动画描述一起），返回包里的 ID；内置原样。 */
         String texture(String ref) {
-            if (!ref.startsWith("server:")) {
+            if (!com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(ref)) {
                 return ref;
             }
-            String path = ref.substring("server:".length());
+            String path = com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref);
             byte[] png = ext(path + ".png");
             if (png == null) {
                 return NS + ":item/slot_empty";
@@ -443,7 +443,7 @@ public final class SlotAssets {
         /** 外置 Java 模型 json：改写里面的外置贴图和父模型后拷进包里（{@code models/ext/路径.json}），返回模型 ID；读不到返回 null。 */
         @Nullable
         String model(String ref, int depth) {
-            String path = ref.substring("server:".length());
+            String path = com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref);
             byte[] data = ext(path + ".json");
             if (data == null || depth > 8) {
                 return null;
@@ -454,12 +454,12 @@ public final class SlotAssets {
                     JsonObject tex = o.getAsJsonObject("textures");
                     for (String k : List.copyOf(tex.keySet())) {
                         JsonElement v = tex.get(k);
-                        if (v.isJsonPrimitive() && v.getAsString().startsWith("server:")) {
+                        if (v.isJsonPrimitive() && com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(v.getAsString())) {
                             tex.addProperty(k, texture(v.getAsString()));
                         }
                     }
                 }
-                if (o.has("parent") && o.get("parent").getAsString().startsWith("server:")) {
+                if (o.has("parent") && com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(o.get("parent").getAsString())) {
                     String parent = model(o.get("parent").getAsString(), depth + 1);
                     o.addProperty("parent", parent != null ? parent : "minecraft:item/generated");
                 }
@@ -472,11 +472,11 @@ public final class SlotAssets {
             }
         }
 
-        /** OBJ：拷 .obj 和它引用的 .mtl（mtl 里的 {@code server:} 贴图改写），返回 OBJ 加载器的模型 json。 */
+        /** OBJ：拷 .obj 和它引用的 .mtl（mtl 里的 {@code local:} 贴图改写），返回 OBJ 加载器的模型 json。 */
         JsonObject obj(String ref) {
             JsonObject o = new JsonObject();
             String path = ref.substring(ref.indexOf(':') + 1);
-            if (!ref.startsWith("server:")) {
+            if (!com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(ref)) {
                 o.addProperty("loader", "neoforge:obj");
                 o.addProperty("model", ref);
                 return o;
@@ -498,8 +498,10 @@ public final class SlotAssets {
                     if (mtl != null) {
                         StringBuilder sb = new StringBuilder();
                         for (String m : new String(mtl, StandardCharsets.UTF_8).split("\\R")) {
-                            int at = m.indexOf("server:");
-                            sb.append(at >= 0 ? m.substring(0, at) + texture(m.substring(at).trim()) : m).append('\n');
+                            String[] words = m.trim().split("\\s+");
+                            String last = words[words.length - 1];
+                            int at = words.length > 1 && com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(last) ? m.lastIndexOf(last) : -1;
+                            sb.append(at >= 0 ? m.substring(0, at) + texture(last) : m).append('\n');
                         }
                         out.put(rl(base + lib), sb.toString().getBytes(StandardCharsets.UTF_8));
                     }
@@ -597,7 +599,7 @@ public final class SlotAssets {
             String name = FluidSlots.name(slot);
             var settings = FluidSlots.settings(slot);
             for (ResourceLocation ref : List.of(settings.still(), settings.flowing())) {
-                if (ref.getNamespace().equals("server")) texture(ref.toString());
+                if (com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(ref.getNamespace())) texture(ref.toString());
             }
             // 独立的液面蒙版，颜色由物品染色回调逐次读取，换色不重新烘焙桶模型。
             putJson("models/item/" + name + "_bucket.json", """
@@ -623,10 +625,10 @@ public final class SlotAssets {
                 var layers = AdditionalSlots.data(kind, i).getList("layers", net.minecraft.nbt.Tag.TAG_STRING);
                 for (int j = 0; j < layers.size(); j++) {
                     String ref = layers.getString(j);
-                    if (!ref.startsWith("server:")) continue;
+                    if (!com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(ref)) continue;
                     String model = ArmorSlots.textureId(ref).getPath();
                     for (int layer = 1; layer <= 2; layer++) {
-                        byte[] png = ext(ref.substring("server:".length()) + "_layer_" + layer + ".png");
+                        byte[] png = ext(com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref) + "_layer_" + layer + ".png");
                         if (png != null) out.put(rl("textures/models/armor/" + model + "_layer_" + layer + ".png"), png);
                     }
                 }
@@ -651,7 +653,7 @@ public final class SlotAssets {
                 case ContentSpec.FLAT, ContentSpec.HANDHELD -> flat(s.textures().stream().map(this::texture).toList(),
                         s.look() == ContentSpec.HANDHELD, s.emissive(), s.renderType());
                 case ContentSpec.MODEL -> {
-                    String parent = s.model().startsWith("server:") ? model(s.model(), 0) : s.model();
+                    String parent = com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(s.model()) ? model(s.model(), 0) : s.model();
                     JsonObject o = new JsonObject();
                     o.addProperty("parent", parent != null ? parent : "minecraft:item/generated");
                     if (parent == null) {
@@ -709,8 +711,8 @@ public final class SlotAssets {
             boolean flatLook = s.look() == ContentSpec.FLAT || s.look() == ContentSpec.HANDHELD;
             o.addProperty("gui_light", flatLook ? "front" : "side");
             JsonElement customDisplay = null;
-            if (s.look() == ContentSpec.MODEL && s.model().startsWith("server:")) {
-                byte[] raw = ext(s.model().substring("server:".length()) + ".json");
+            if (s.look() == ContentSpec.MODEL && com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(s.model())) {
+                byte[] raw = ext(com.gaodynasty.gdynworld.internal.pack.Packs.refKey(s.model()) + ".json");
                 if (raw != null) {
                     try {
                         JsonObject src = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -753,7 +755,7 @@ public final class SlotAssets {
         private JsonObject blockModel(SlotBlock block, ContentSpec s) {
             JsonObject model = switch (s.look()) {
                 case ContentSpec.MODEL -> {
-                    String parent = s.model().startsWith("server:") ? model(s.model(), 0) : s.model();
+                    String parent = com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(s.model()) ? model(s.model(), 0) : s.model();
                     JsonObject o = new JsonObject();
                     o.addProperty("parent", parent != null ? parent : "minecraft:block/stone");
                     yield o;

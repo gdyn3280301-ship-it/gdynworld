@@ -24,6 +24,11 @@ public record SpawnReason(String id) {
     /** 只有数据的 NPC 被放进世界（{@link NpcData#materialize}）。 */
     public static final SpawnReason MATERIALIZE = new SpawnReason("lordera:materialize");
 
+    /** 按包里的刷怪规则自然刷出来（{@code spawns/}）。 */
+    public static final SpawnReason NATURAL = new SpawnReason("lordera:natural");
+    /** 随包里的野外结构生成的驻守（{@code structures/}）。 */
+    public static final SpawnReason STRUCTURE = new SpawnReason("lordera:structure");
+
     public static SpawnReason of(String id) {
         return new SpawnReason(id);
     }

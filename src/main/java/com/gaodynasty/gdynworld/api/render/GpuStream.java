@@ -30,7 +30,7 @@ public interface GpuStream extends AutoCloseable {
      * StreamData[0..StreamSize-1]. Values persist until replaced. Passing zero vectors clears them. */
     void inputs(float[] data, int vectors);
 
-    /** Optional shared texture, e.g. server:textures/fx/sparks. Null clears it.
+    /** Optional shared texture, e.g. local:textures/fx/sparks. Null clears it.
      * point gets ViewSize in pixels. shade gets StreamTexture and HasTexture. */
     void texture(@javax.annotation.Nullable String id);
 

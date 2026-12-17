@@ -22,5 +22,20 @@ public final class GdynAttributes {
     public static final DeferredHolder<Attribute, Attribute> WEAR_MULTIPLIER = REGISTER.register("wear_multiplier",
             () -> new RangedAttribute("attribute.name." + GdynWorld.MOD_ID + ".wear_multiplier", 1.0, 0.0, 16.0));
 
+    /**
+     * 质量（自定义质量单位，默认 1）。物理框架算 {@code Δv = F / m}、冲量 {@code Δv = J / m} 时读它，
+     * 重力加速度不除质量。装备、药水、负重脚本用属性修饰改，不要覆盖基础值。所有活体都有（见 {@link #addToEntities}）。
+     */
+    public static final DeferredHolder<Attribute, Attribute> MASS = REGISTER.register("mass",
+            () -> new RangedAttribute("attribute.name." + GdynWorld.MOD_ID + ".mass", 1.0, 0.001, 1_000_000.0)
+                    .setSyncable(true));
+
+    /** 给所有活体类型加上 {@link #MASS}。 */
+    public static void addToEntities(net.neoforged.neoforge.event.entity.EntityAttributeModificationEvent event) {
+        for (var type : event.getTypes()) {
+            if (!event.has(type, MASS)) event.add(type, MASS);
+        }
+    }
+
     private GdynAttributes() {}
 }

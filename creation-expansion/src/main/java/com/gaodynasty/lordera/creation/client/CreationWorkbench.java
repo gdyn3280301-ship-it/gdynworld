@@ -26,6 +26,9 @@ public final class CreationWorkbench extends Editor {
     private static final ResourceLocation NPC_WINDOW_ID =
             ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "npc_editor");
     private final NpcStatsView stats;
+    private final NpcDisplayView displayView;
+    private final NpcInventoryView inventoryView;
+    private final NpcBlueprintView blueprintView;
 
     private final String defaultTitle = text("sample_title").getString();
     private final String defaultButton = text("sample_button").getString();
@@ -35,7 +38,8 @@ public final class CreationWorkbench extends Editor {
     private String panelTitle = defaultTitle;
     private String buttonText = defaultButton;
     private boolean primaryInspector;
-    private final NpcTreeView treeView = new NpcTreeView(inspectorView, () -> primaryInspector = false, () -> primaryInspector);
+    private int activeNpcTab = 0; // 0=stats, 1=display, 2=inventory, 3=blueprint, 4=tree
+    private final NpcTreeView treeView = new NpcTreeView(inspectorView, () -> { primaryInspector = false; activeNpcTab = 4; }, () -> primaryInspector);
 
     private CreationWorkbench(boolean npcMode) {
         removeUnusedPane(leftWindow);
@@ -43,15 +47,34 @@ public final class CreationWorkbench extends Editor {
 
         inspectorView.setCanRemove(false);
         stats = npcMode ? new NpcStatsView() : null;
+        displayView = npcMode ? new NpcDisplayView() : null;
+        inventoryView = npcMode ? new NpcInventoryView() : null;
+        blueprintView = npcMode ? new NpcBlueprintView(inspectorView, () -> { primaryInspector = false; activeNpcTab = 3; }) : null;
         if (stats != null) {
             placeView(stats, () -> centerWindow.getLeftTop());
+            placeView(displayView, () -> centerWindow.getLeftTop());
+            placeView(inventoryView, () -> centerWindow.getLeftTop());
+            placeView(blueprintView, () -> centerWindow.getLeftTop());
             placeView(treeView, () -> centerWindow.getLeftTop());
             stats.addEventListener(UIEvents.TICK, event -> {
                 var container = stats.getViewContainer();
-                if (!primaryInspector && container != null && container.isViewSelected(stats)
-                        && !container.isViewSelected(treeView)) {
+                if (container == null) return;
+                if (container.isViewSelected(stats) && activeNpcTab != 0) {
                     primaryInspector = true;
+                    activeNpcTab = 0;
                     stats.showInspector(inspectorView);
+                } else if (container.isViewSelected(displayView) && activeNpcTab != 1) {
+                    primaryInspector = false;
+                    activeNpcTab = 1;
+                    displayView.showInspector(inspectorView);
+                } else if (container.isViewSelected(inventoryView) && activeNpcTab != 2) {
+                    primaryInspector = false;
+                    activeNpcTab = 2;
+                    inventoryView.showInspector(inspectorView);
+                } else if (container.isViewSelected(blueprintView) && activeNpcTab != 3) {
+                    primaryInspector = false;
+                    activeNpcTab = 3;
+                    blueprintView.showInspector();
                 }
             });
             return;
@@ -92,7 +115,12 @@ public final class CreationWorkbench extends Editor {
         var window = EditorWindow.open(npc == null ? WINDOW_ID : NPC_WINDOW_ID, () -> new CreationWorkbench(npc != null));
         if (window.getCurrentEditor() instanceof CreationWorkbench workbench) {
             workbench.treeView.inspectNpc(npc);
-            if (npc != null && workbench.stats != null) workbench.stats.inspectNpc(npc);
+            if (npc != null && workbench.stats != null) {
+                workbench.stats.inspectNpc(npc);
+                if (workbench.displayView != null) workbench.displayView.inspectNpc(npc);
+                if (workbench.inventoryView != null) workbench.inventoryView.inspectNpc(npc);
+                if (workbench.blueprintView != null) workbench.blueprintView.inspectNpc(npc);
+            }
         }
         window.hostAsScreen();
     }

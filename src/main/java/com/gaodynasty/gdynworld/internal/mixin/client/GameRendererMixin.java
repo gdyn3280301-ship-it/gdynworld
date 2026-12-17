@@ -21,4 +21,11 @@ public abstract class GameRendererMixin {
     private void gdynworld$afterHand(DeltaTracker delta, CallbackInfo ci) {
         ShaderFx.afterHand(delta.getGameTimeDeltaPartialTick(false));
     }
+
+    /** 粒子 / 天气程序替换（ParticleLayers）：没登记时原样返回。 */
+    @Inject(method = "getParticleShader", require = 0, at = @At("HEAD"), cancellable = true)
+    private static void gdynworld$particleShader(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.client.renderer.ShaderInstance> cir) {
+        var s = com.gaodynasty.gdynworld.internal.client.fx.ParticlePasses.replace();
+        if (s != null) cir.setReturnValue(s);
+    }
 }

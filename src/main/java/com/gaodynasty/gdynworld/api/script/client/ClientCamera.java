@@ -38,6 +38,17 @@ public final class ClientCamera {
     private static final java.util.Map<String, Scale> SCALES = new java.util.LinkedHashMap<>();
     private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> SCALE_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
     private static long lastFovMillis;
+
+    /** 持续相机局部偏移（第三人称过肩瞄准、电影机位、载具视角等），按时间常数平滑追向目标。 */
+    private static final class Offset {
+        double curR, curU, curF;
+        double tgtR, tgtU, tgtF;
+        double seconds;
+    }
+
+    private static final java.util.Map<String, Offset> OFFSETS = new java.util.LinkedHashMap<>();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> OFFSET_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
+    private static long lastOffsetMillis;
     private static float roll;
     private static long hitstopUntil;
     private static boolean frozeByUs;
@@ -73,6 +84,72 @@ public final class ClientCamera {
 
     public static void roll(double degrees) {
         roll = (float) degrees;
+    }
+
+    /**
+     * 持续相机局部偏移（右/上/前，单位：格，作用于第三人称背视角，带防穿墙检测）：
+     * 在 {@code seconds} 秒左右平滑过渡到目标偏移；全部回到 0 后该来源自动撤掉。
+     */
+    public static void offset(String id, double right, double up, double forward, double seconds) {
+        Offset o = OFFSETS.computeIfAbsent(OFFSET_OWNERS.tag(id), k -> new Offset());
+        o.tgtR = Math.max(-4.0, Math.min(4.0, right));
+        o.tgtU = Math.max(-3.0, Math.min(3.0, up));
+        o.tgtF = Math.max(-4.0, Math.min(4.0, forward));
+        o.seconds = Math.max(0.0, seconds);
+        if (o.seconds == 0.0) {
+            o.curR = o.tgtR;
+            o.curU = o.tgtU;
+            o.curF = o.tgtF;
+        }
+    }
+
+    /** 平滑收回指定来源的相机偏移。 */
+    public static void clearOffset(String id, double seconds) {
+        if (!OFFSETS.containsKey(id)) return;
+        offset(id, 0.0, 0.0, 0.0, seconds);
+    }
+
+    /** 引擎用（CameraMixin）：按真实帧时间推进并汇总当前全部相机局部偏移 [right, up, forward]，无偏移时返回 null。 */
+    public static double[] sampleOffset() {
+        if (OFFSETS.isEmpty()) {
+            lastOffsetMillis = Util.getMillis();
+            return null;
+        }
+        long now = Util.getMillis();
+        double dt = Math.min(0.1, Math.max(0.0, (now - lastOffsetMillis) / 1000.0));
+        lastOffsetMillis = now;
+        double sumR = 0.0, sumU = 0.0, sumF = 0.0;
+        for (var it = OFFSETS.entrySet().iterator(); it.hasNext(); ) {
+            var e = it.next();
+            Offset o = e.getValue();
+            if (o.seconds <= 0.0) {
+                o.curR = o.tgtR;
+                o.curU = o.tgtU;
+                o.curF = o.tgtF;
+            } else {
+                double decay = Math.exp(-dt * 4.5 / o.seconds);
+                o.curR = o.tgtR + (o.curR - o.tgtR) * decay;
+                o.curU = o.tgtU + (o.curU - o.tgtU) * decay;
+                o.curF = o.tgtF + (o.curF - o.tgtF) * decay;
+            }
+            if (Math.abs(o.curR - o.tgtR) < 1e-3 && Math.abs(o.curU - o.tgtU) < 1e-3 && Math.abs(o.curF - o.tgtF) < 1e-3) {
+                o.curR = o.tgtR;
+                o.curU = o.tgtU;
+                o.curF = o.tgtF;
+                if (o.tgtR == 0.0 && o.tgtU == 0.0 && o.tgtF == 0.0) {
+                    it.remove();
+                    OFFSET_OWNERS.forget(e.getKey());
+                    continue;
+                }
+            }
+            sumR += o.curR;
+            sumU += o.curU;
+            sumF += o.curF;
+        }
+        if (Math.abs(sumR) < 1e-4 && Math.abs(sumU) < 1e-4 && Math.abs(sumF) < 1e-4) {
+            return null;
+        }
+        return new double[]{sumR, sumU, sumF};
     }
 
     /** 顿帧：客户端的实体动画、移动插值停 {@code millis} 毫秒（最多 500）。服务端和自己的玩家照常。 */
@@ -163,15 +240,18 @@ public final class ClientCamera {
         }
     }
 
-    /** 引擎用：客户端脚本整套重载前撤掉脚本登记的持续缩放。 */
+    /** 引擎用：客户端脚本整套重载前撤掉脚本登记的持续缩放与偏移。 */
     public static void clearScripted() {
         SCALES.clear();
         SCALE_OWNERS.clear();
+        OFFSETS.clear();
+        OFFSET_OWNERS.clear();
     }
 
-    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的缩放。 */
+    /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的缩放与偏移。 */
     public static void purge(java.util.function.Predicate<Class<?>> stale) {
         SCALE_OWNERS.purge(stale, SCALES::remove);
+        OFFSET_OWNERS.purge(stale, OFFSETS::remove);
     }
 
     /** 引擎用：换世界时清空。 */

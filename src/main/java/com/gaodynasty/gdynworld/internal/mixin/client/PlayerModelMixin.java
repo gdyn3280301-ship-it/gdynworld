@@ -1,6 +1,8 @@
 package com.gaodynasty.gdynworld.internal.mixin.client;
 
 import com.gaodynasty.gdynworld.api.script.client.ClientAnimations;
+import com.gaodynasty.gdynworld.api.script.client.GlbArmPose;
+import net.minecraft.client.player.AbstractClientPlayer;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.world.entity.LivingEntity;
@@ -20,6 +22,8 @@ public abstract class PlayerModelMixin<T extends LivingEntity> {
                                    CallbackInfo ci) {
         if (!(entity instanceof GdynNpc)) {
             ClientAnimations.applyActions((PlayerModel<?>) (Object) this, entity, ageInTicks);
+            if (entity instanceof AbstractClientPlayer player)
+                GlbArmPose.apply((PlayerModel<?>) (Object) this, player, netHeadYaw, headPitch);
         }
     }
 }

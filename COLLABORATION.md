@@ -216,9 +216,31 @@
 
 ### 接口请求
 
+**Claude · 协程与响应式已实现，待游戏内验证（2026-12-17）**　见 [协程设计](docs/COROUTINE-DESIGN.md#实现记录2026-12-17) 和脚本手册「协程」「事件与状态」两节，示例 `packs/local/server_scripts/demo/coroutine/CoroutineDemo.java`。
+- 新增 `CoTransform`（ASM 改写，接在 `ScriptCompiler.compile` 后）、`CoSaves`（主世界 `lordera_coroutines`）、`LaterJob`、`Coroutines` 各拥有者入口、`ClientCoroutines`，当前帧和启动上下文改为 `ThreadLocal`，两端各一张任务表。
+- `Gdyn.later` 返回 `Job`。监听入口改为 `Signal` 字段，旧的按 ID 登记入口已删（`Skills.onUsed`、`Damage.onDealt`、`Holdings.onTransfer`、`Professions.onChanged`、`Properties.onChanged / onOwnerDied`、`Targeting.onTargetChanged`、`ScriptEvents.onClient`、`WorkDone.on`）。`BasicLifesteal`、创造附属 `AggroWatcher`（及 op_sync 镜像）已迁；暂存区迁回时照改。
+- 重载：服务端撤被换掉的类的订阅、延时任务，静态协程按形状搬到新类，其余取消，摘挂载时关掉 `own` 的东西；客户端同理，并在客户端刻推进。`ScriptRewriter` 不许 `Co.*` 作锚点，整方法改写时 `@Coroutine` 随方法体搬走。
+- 验证：`compileJava`、`compileGameScriptsJava`、新增的 `coroutineCheck`（11 项，真实源码经 ECJ + 改写 + 装类逐刻推进）、`inheritCheck`、`clientSyncCheck`、`CoDriverCheck` 通过，示例和两份迁移脚本经脚本编译器零错误。游戏内待验：存读档接续、实体卸载与回来、热重载搬迁、客户端协程、专服。
+
+**Claude · A、B 批已编译（第八十二、八十三批），C、D 和 B 的客户端预测待做**　[分层数学与物理模拟框架](docs/PHYSICS-DESIGN.md)。先做共享风场、独立受力与原版移动交接的最小闭环。核心提供通用调度、合成、同步和必要挂点。具体力、场、控制器与轨迹策略由外部脚本提供。与下方重力清单共用接入点，按批验证性能和撤销。
+
+**Claude · 待评估**　[重力、重量、流体及生物移动挂点清单](docs/GRAVITY-HOOKS.md)。优先复用生物属性、NeoForge 流体扩展和 NPC 钩子，按需补通用重力及特殊浮沉入口。仅列候选改动，未改核心。液体方块扩散和任意方向重力单独评估。
+
+**Claude / Codex · 待评估**　[脚本包规范与微开发环境设计](docs/SCRIPT-PACKS.md)。将外置脚本升级为带版本、依赖与命名空间隔离的 `gdynworld/packs/<packId>/` 微模组包，覆盖 `pack.json`、跨包 GLSL `#include`、公共库包、字节码依赖感知分代热重载及微 IDE / MCP 语义索引。仅提案，未改核心。
+
+**长期渲染约束（用户确认）**　[分层设计与 Vulkan 迁移边界](docs/CLAUDE-RENDER-HOOKS.md#render-layers)。原版与 Sodium 的地形接入、OpenGL 与未来 Vulkan 的 GPU 执行、Iris 的世界光影控制权分开处理。脚本依赖通用渲染语义。本轮只记录，不启动 Vulkan 移植。
+
+**Claude · P0 进行中（第七十八批做了探测和能力判定）**　[原版与 Sodium 双地形后端](docs/CLAUDE-RENDER-HOOKS.md#iris-sodium)。用户要求无 Sodium、仅 Sodium、Sodium + Iris 关包三种环境完整运行同一套自有光影，不要求卸载。优先验证 Sodium 0.6.13 和 Iris 1.8.12 的程序选择与独立视图，开包让出，关包自动恢复。尚未实机验收。
+
 | 请求方 | 负责人 | 状态 | 范围与验收 |
 |---|---|---|---|
+| Antigravity | Claude | 已修 | `ShaderFx.afterHand()`（`PostStage = 11` 手持物后处理阶段）漏设 `TargetSize` uniform（`scriptedPass` L1433 已设，`afterHand` L1286-1291 未设），导致 `examples/water-surface/shaders/hand_rim.fsh` 中 `gl_FragCoord.xy / TargetSize` 全部钳到右上角单像素（整屏纯色、世界与手持物消失）。已在 `afterHand()` 绑定 `TargetSize = (main.width, main.height)`。 |
 | 用户 / Codex | Claude | 第一至三批已做（第七十三至七十七批），待实机。Iris / Sodium 以后做兼容附属 | [完整光影所需原版挂点与验收清单](docs/CLAUDE-RENDER-HOOKS.md)。先做地形绘制、材质来源、多附件输出和不透明场景边界。随后补流体、实体、光照与空间数据。具体光影算法留给外部脚本。每批在清单勾选并记录实机结果。 |
+
+**Antigravity · 光影设置迁出与内置脚本光影包（2026-12-17，供 Claude 同步）**
+- 设置界面：在 `GdynSettingsScreen` 新增独立「光影与视觉」页签（`SHADERS_PAGE`），迁出旧的 `contactAO / screenReflections / sunShadows / worldHdr / autoExposure` 核心设置开关，并自动归类光影脚本参数；
+- 渲染核心清理与修复：在 `ShaderFx` / `GdynClientConfig` 清理硬编码的旧 `SURFACE`（旧 SSAO / 太阳阴影）与 `contactAO / screenReflections / sunShadows` 配置项（同步清理 `zh_cn.json` / `en_us.json` 中零引用的 6 个孤立语言键），并修复 `ShaderFx.afterHand()` 漏设 `TargetSize`；
+- 内置脚本光影包：在 `creation-expansion/src/main/resources/lordera_scripts/shaders/CelestialShaders.java` 落地内置现代脚本光影包（默认关闭，三档预设 + 阴影 / 水体 / 植被风动 / AO / 可选 SSR / 大气神光 / Bloom+ACES / HDR 联动）。
 
 **Codex · 渲染第三阶段（2026-12-16，用户授权渲染核心）** api/render、internal/client/fx、已有 LevelRendererMixin 世界投影挂点、examples/surface-passes、examples/temporal、test/model 和双手册。核心保存相机历史并开放投影偏移，外置脚本定义时域重投影、运动、遮挡拒绝、层级深度和合成。默认不启用，不打包。Gradle 双编译、inheritCheck、clientSyncCheck、SurfaceScriptCheck、AdaptiveBudgetCheck 和 Iris Xe 离屏 SceneCheck（56 项 PASS）、FeedbackCheck、RenderTimersCheck、GlbGpuCheck 通过。待实机检查世界偏移恢复、动态物体拖影、低画质和帧耗。全屏速度图仅估算静态世界，已知挂点可选 MotionTrack，详见 examples/temporal/README.md。
 
@@ -1222,6 +1244,75 @@
 - **`api/render/RenderViews` + `ViewPasses`**：AFTER_SKY 按预算（普通约 400 万像素，快速画质和降档减半）把 ViewArea 里已编译的区段和 ViewActors 动态模型画进独立深度图或共享图集区域；正交（按像素对齐）/ 透视 / 自定义矩阵，`every` 更新频率，`terrainShader` 复用主画面地形程序（`ViewPass` uniform）。着色器（后处理、地形、对象通道）按 publish 前缀读矩阵、范围、状态、纹理。没人读两秒不画，再两秒放图；显存计入 `RenderFrame.bytes`。
 - **`api/render/SpatialData` + `SpatialIndex`**：`LevelRendererMixin` 在 `setSectionDirty(IIIZ)` 头部通知，加区块加载卸载事件；只记订阅范围内的区段版本；订阅移动时新进入的区段排队；快照按版本缓存，区分未加载和空气。
 - **示例** `examples/view-shadows`。**没做**：深度数组纹理、反射示例、GPU 侧体素上传（归 15）、EffectBlocks 改用 SpatialIndex。
+
+**Claude 交接 · 第七十八批（渲染所有权与能力判定统一，Sodium 后端准备）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck`、`VanillaHooksCheck`、`SceneCheck`（56 项）通过，游戏内待验证。对应 [光影清单 P0](docs/CLAUDE-RENDER-HOOKS.md#iris-sodium)「所有权与切换」1、2、4。用户 2026-12-16 定：Iris / Sodium 兼容直接做在核心里，按分层设计，为以后迁 Vulkan 留边界（取代第七十四批「以后做兼容附属」的说法）。
+
+- **`RenderMode`**：光影包 `NONE / OFF / ON / UNKNOWN`（查询失败有限重试，不再一次失败就永久让出），地形后端 `VANILLA / SODIUM / OTHER`，每个主帧开头取一次，变了加版本号。
+- **`RenderCapabilities` + 公开 `api/render/RenderSupport`**：原因集合、`onChange`；`TerrainLayers` / `ObjectLayers` / `RenderViews` 的 `unavailable()` 和地形实际替换共用；所有权变了作废历史和额外视图。原因代号 `"sodium"` 改为 `terrain_backend_pending` / `terrain_renderer_unsupported`。
+- **`SodiumTerrain`**：地形接入层的 Sodium 后端占位，Sodium 0.6.13 的程序替换方案已写进清单。下一步：受支持时才加载的 Sodium Mixin + 前置代码生成程序，需实机验证。
+
+**Claude 交接 · 第七十九批（Sodium 地形后端：地形分层在 Sodium 0.6 下可用）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，两个示例地形着色器（`terrain_debug`、`water_surface`）经改写后 GL 3.3 核心模式离线编译链接通过（`test/model/SodiumGlslCheck`），**游戏内没测**。
+
+- **构建**：`compileOnly 'maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge'`，不打包、不是运行依赖；新 mixin 配置 `gdynworld.sodium.mixins.json`（`required: false`，`SodiumMixinPlugin` 只在 Sodium 0.6.x 时应用）。
+- **接入层**：`ShaderChunkRendererMixin` 在 Sodium 选好程序后（Iris 关包时同一处）换成脚本通道的程序，不碰 `compileProgram` 和程序表；`TerrainRenderPassAccess` 取层的 `RenderType`。
+- **着色器**：`ShaderFx.sodiumBlockShader` 用同一份 BLOCK 着色器加 `SodiumGlsl` 前置代码编（虚拟命名空间 `gdynsodium`，不和原版版的程序缓存撞名），`#moj_import` 的公共文件去掉被接管的声明。`Normal`、`MaterialId` 为 0。
+- **执行**：`internal/client/fx/sodium/SodiumPrograms`（只在装 Sodium 时加载）把 `ShaderInstance` 包成 Sodium `GlProgram`，接口设 Sodium uniform（都可缺）、脚本采样器挪到 2 号单元起，`setupState` / `resetState` 调 `TerrainPasses.beginDraw` / `endDraw`。访问转换器开放 `ShaderInstance.samplerNames` / `samplerLocations`。
+- **能力**：`SodiumTerrain.supports(TERRAIN_LAYERS)` 放行（`-Dlordera.sodiumTerrain=false` 关），`RENDER_VIEWS` 仍报 `terrain_backend_pending`。
+- **待实机**：仅 Sodium、Sodium + Iris 关包两种环境跑 `examples/terrain-layers` 和 `examples/water-surface`，看画面、多输出、开关光影包切换、F3+T 重载。
+
+**Claude 交接 · 第八十批（光影清单 15–17：通用 GPU 资源、光源提交、光影包生命周期）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 和离线 `test/model/GpuResCheck`（10 项）通过，游戏内待验证。
+
+- **`api/render/GpuResources` + `GpuRes`**：缓冲纹理、3D 纹理、纹理数组，局部更新，最多 16 个，占 32 号起的高位纹理单元（不碰原版、Sodium 的低位单元），在地形、对象、后处理着色器准备 uniform 时按名字绑；能力 / 上限查询；计入渲染显存。
+- **`api/render/SceneLights` + `SceneLightTable`**：按批提交光源，默认并入 GLB 模型发光，默认视锥 + 距离裁剪、可替换，每帧上传一次到 `LightBuffer`（每灯 4 纹素）和 `LightCount`。
+- **`api/render/ShaderPacks` + `ShaderPackManager`**：一个脚本一个包；依赖、顺序、能力、预设、失败回滚；撤下走新的 `RenderHooks.purgeResources`（按脚本撤渲染内容）并作废历史；渲染所有权变了时重新判定；本机 `config/gdynworld-shaderpacks.json`。
+- **没做**：光影包选择界面、计算着色器通道（只报能力）。
+
+**Claude 交接 · 第八十一批（光影补缺：Sodium 视图与材质、计算通道、粒子天气、光照开关、逐面材质、帧号、深度数组）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，离线 `SodiumGlslCheck`（两个示例）、`GpuResCheck` 通过，游戏内没测。分层：公共 `api/render` 不变或只加方法，换后端只换接入层和执行层。
+
+- **地形接入层 `TerrainAccess`**：原版 `VanillaTerrain`、Sodium `sodium/SodiumViews`（按名字加载，不装 Sodium 不碰 Sodium 类）。`RenderViews`、太阳阴影 `TerrainViews` 都经过它；Sodium 下额外视图可用（自建区域绘制列表，不动主相机可见集，只画实心和镂空）。
+- **Sodium 材质编号**：写进紧凑顶点材质字节高 5 位，最多 31 种，`TerrainLayers.materialLimit()`；新 Sodium Mixin 四个、访问器两个。
+- **逐面材质** `TerrainLayers.faceMaterial`（朝向、贴图），原版 `ModelBlockRendererMixin`，Sodium `bufferQuad`。
+- **计算通道** `api/render/GpuCompute` + `ComputePasses`（源码字符串或资源包 `.comp`，`<名字>Image` 写 GpuResources，`every` 每帧派发）。
+- **粒子 / 天气** `api/render/ParticleLayers` + `ParticlePasses`（`GameRenderer.getParticleShader` 替换、`ParticleSheet` 分类）；`ShaderFx.particleShader`（`PARTICLE` 格式）。新功能项 `RenderSupport.Feature.PARTICLE_LAYERS`。
+- **原版光照开关** `RenderHooks.VANILLA_LIGHT`（`LightTextureMixin` 填白）；雾用 `FOG_RANGE`。
+- **帧号** `TerrainLayers.Builder.atlasFrames()`（`SpriteTickerMixin` 登记计时器，AT 开放 `SpriteContents` 动画字段）；**深度数组** `RenderViews.Builder.array`；**透明厚度** include `gdynworld:terrain_thickness.glsl`。
+- **公共接口去 GL**：`TerrainLayers.Format.internal()` 删了（GL 常量移到 `TerrainPasses.glFormat`）。
+- **待实机**：Sodium 下阴影视图和面剔除方向、精美画质重绑、材质高位不影响 Sodium 的 mip / 镂空、粒子替换与 Sodium 粒子路径、光照开关对 Sodium 地形、计算着色器在 Iris Xe 上。
+
+**Claude 交接 · 第八十二批（物理框架 A 批：风场、受力、原版移动交接的最小闭环）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内没测。网络协议升到 8，双端一起更新。
+
+- **核心 `api/physics`**：`Physics.attach`（单个实体）、`region`（范围，按区段问附近实体，每边最长 512 格）、`impulse` / `kick`（一次性，下一步消费一次）、`mass`、`velocity`、`stats`；`ForceSource.apply(Body, Forces)`，`Body` 是这一步的只读快照，`Forces` 收力（除质量）和加速度（不除）。单位格、秒、质量单位，`dt` 固定 0.05 秒。
+- **`internal/physics/PhysicsEngine`**：`LevelTickEvent.Pre` 每维度一步，没有登记直接返回；同一物体的来源按登记先后相加，非有限数和抛错按来源拒收；写回走原版增量模式（之后原版照常算重力、摩擦、碰撞）。玩家的增量经 `PhysicsPayload` 发给本人客户端加上。实体离开世界撤它身上的来源，脚本重载撤被换掉的脚本登记的（`ScriptRuntime` 两处调用 `purge`），关服清空。
+- **质量属性** `gdynworld:mass`（`GdynAttributes.MASS`，所有活体类型，默认 1，`Physics.MASS`），中英语言键。
+- **脚本库** `run/gdynworld/server_scripts/physics/`：`VectorField`、`ScalarField`、`WindSet`（多风源先合成）、`LinearDrag`、`ConstantAccel`、`SpeedController`（限力目标速度）。示例 `demo/PhysicsDemo.java`：一轻一重两个盔甲架共用同一片风，运行中加风源、冲量、开关控速器、全部撤销。两份 README 新增「物理框架」一节。
+- **没做**：B 批（掉落物、水、船、跨实体重力倍率、多人预测）、受控模拟和轨迹模式、子步和约束、离线回归测试（引擎要 `ServerLevel`，没写单元测试）。
+
+**Claude 交接 · 第八十三批（物理框架 B 批：接入原版）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内没测。网络协议仍是 8（`PhysicsPayload` 多了实体 ID，第八十二批未发布，双端一起更新）。
+
+- **`Body`** 加 `gravity()`（原版这一刻的重力换算成格/秒²，含属性，无重力为 0）、`submerged()`（最深流体高度 ÷ 碰撞箱高度）、`eyesInFluid()`。
+- **写回按运动所有权**：乘客不写；玩家和玩家驾驶的载具（`getControllingPassenger`）发给驾驶者客户端，客户端只在 `isControlledByLocalInstance` 时加；其余服务端直接加。各类实体由谁负责重力、阻尼、主动移动和碰撞见[物理设计](docs/PHYSICS-DESIGN.md) B 的表。
+- **重力**：没加 `getGravity` 的 Mixin。区域和非活体用力源补 `(1 - 倍率) × g`，原版增量模式下和原版的重力、阻尼顺序一致，结果精确；单个活体用 `Physics.gravityScale`（原版 `minecraft:gravity` 临时修饰，客户端同步，玩家没有延迟）。
+- **脚本库** `physics/GravityScale`、`physics/Buoyancy`；示例 `PhysicsDemo` 新增「低重力」，中英语言键。两份 README 已同步。
+- **没做**：受力的客户端预测（玩家和驾驶的载具受力晚一刻）、C 批（受控模拟、轨迹、子步、约束）、D 批回归与性能。
+
+**Claude 交接 · 第八十四批（脚本包：加载、依赖、命名空间、世界包）**。`compileJava`、`compileGameScriptsJava`、`inheritCheck`、`clientSyncCheck` 通过，游戏内没测。规范见脚本手册「0. 脚本包」（`run/gdynworld/packs/README.md`），设计稿 [SCRIPT-PACKS](docs/SCRIPT-PACKS.md)。
+
+- **目录。** 外置内容全部按包放：全局 `gdynworld/packs/<id>/`、世界 `<存档>/gdynworld/packs/<id>/`（同 ID 世界包优先），文件夹或 zip（解到 `gdynworld/.pack_cache/`，只读）。包内 `server_scripts/ client_scripts/ shaders/ assets/ lang/ blueprints/ vfx/`。旧的 `gdynworld/server_scripts|client_scripts|shaders|assets|vfx|blueprints` 不再读，运行目录已迁到 `packs/local/`。
+- **`pack.json`。** `id`（即命名空间）、`version`、`apiVersion`（= `0.3`）、`name`、`side`、`depends` / `optionalDepends`（semver 范围）、`after`。`internal/pack/Packs`（发现、解析、拓扑排序、缺依赖 / 版本不符 / 成环连带剔除、`packs.json` 开关）、`Semver`、`PackEvents`（开服切世界）、`PackCommands`（`/lordera packs [list|reload|enable|disable <包> [world]]`）。
+- **命名空间。** 原来的 `server:` 换成包 ID（`local:`、`mypack:`），脚本 ID、着色器、素材（同步键 `包/路径`）、特效、蓝图、空位外观都改了；判断外置统一 `Packs.externalNamespace`（不是 core、minecraft、已加载模组）。钩子优先级 core 0、模组 1、包 2。
+- **依赖强制。** 编译后按字节码引用检查：用了不在自己依赖闭包里的别的包的类报错（`ScriptLibrary.dependencyLeaks`）。所有包类全名仍全局唯一。
+- **可写包。** OP 导入、法杖存蓝图、`/lordera asset` 下载写进 `local`（自动建）。**`ScriptImport` 路径改为 `包ID/相对路径`**（如 `local/demo/A.java`），语言在包根 `lang/`。
+- **示例。** `packs/demo-lib`（库，`Shockwaves`）+ `packs/demo-arena`（依赖它的玩家技能 `Stomp`）。`gameScripts` 源码集改指这三个包。两份 README 仍保持一致（`run/gdynworld/packs/README.md` 与内置副本）。
+- **Codex 要跟着改（创造附属）。** 镜像同步、MCP（`McpFiles.ROOTS`）、AI 代理工具（`AgentTools` 的 `server_scripts/friends/...`）、`BlueprintService` 的写入路径，都要加 `包ID/` 前缀、按新目录走；`run/client/gdynworld` 下的外置脚本迁成包，`server:` 改为包 ID。
+- **没做。** 包的所有者 / 上传权限（按包授权给玩家）、跨包 GLSL `#include`、`exports`、包列表同步给客户端（客户端按「不是已加载模组」判外置）。
+
+**Claude 交接 · 第八十五批（脚本包按包授权）**。`compileJava`、`compileGameScriptsJava` 通过，游戏内没测。
+
+- **所有者。** `Packs.owners / ownedBy / setOwner / mayEdit`，存在包所在目录（全局或世界）的 `owners.json`，和加载无关，改了不重载脚本。OP（二级）什么都能改。
+- **上传。** `ScriptImport.denied(玩家, 条目)` 按路径第一段的包 ID 返回没权限的包；`ScriptImportPayload` 改用它（原来只许 OP）。**创造附属（Codex）的同步、MCP 推送请同样先调 `denied`**，就能让包所有者只推自己的包、只拉自己的包。
+- **命令。** `/lordera packs owner add|remove <包> <玩家>`（OP）、`mine`、`create <ID> [world]`（`Packs.create` 建空包；非 OP 按服务端设置 `packs.perPlayer`，默认 0，建的人是所有者）。`enable/disable/reload` 仍限 OP，非 OP 的 `list` 只列自己的。
+- **安全。** 脚本不在沙盒里，所有者等于能在服务器上跑 Java，客户端脚本也会发给信任服务器的客户端；文档和设置说明都写了。
+- **没做。** 只读权限（看别人包的源码）、所有者变更通知、按包限额（文件数、大小）。
 
 **脚本改写操作**。Before 在目标执行前运行，可调整输入。After 在目标正常完成后运行，可读取或改写返回值。Replace 用签名兼容的新实现替代目标。Around 包围目标，通过 `orig` 调用下一层，允许改参数或跳过原逻辑。Remove 跳过目标语句和它的参数求值，首版只接受能独立移除的语句，若调用位置需要返回值则用 Replace 提供。相同锚点上的 Replace 与 Remove 按脚本优先级选一个生效。已编译的改写仅在对应脚本已绑定时生效，启停只更新绑定。
 

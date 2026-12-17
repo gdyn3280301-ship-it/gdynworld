@@ -10,6 +10,8 @@ import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
 import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
 import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
+import com.gaodynasty.gdynworld.internal.pack.Packs;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
@@ -24,6 +26,8 @@ import org.lwjgl.glfw.GLFW;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -34,8 +38,8 @@ import java.util.Map;
 /**
  * 领主纪元统一设置中心（LDLib2 风格窗口）：
  * <ul>
- *   <li>顶部作用域栏：在「客户端」与「服务端 (OP)」之间一键切换；</li>
- *   <li>左侧固定分类栏：保持统一的「核心设置 / 外置脚本 / 各附属设置」导航不动；</li>
+ *   <li>顶部作用域栏：在「客户端」与「服务端 (OP)」之间一键切换，并提供「打开本地文件夹」快捷入口；</li>
+ *   <li>左侧分类栏：按当前作用域独立展示客户端或服务端各自的二级分类；</li>
  *   <li>右侧可滚动内容区：客户端即时生效；服务端支持草稿编辑、单字段冲突高亮、重置与统一应用。</li>
  * </ul>
  */
@@ -43,6 +47,7 @@ public class GdynSettingsScreen extends Screen {
     public enum Scope { CLIENT, SERVER }
 
     public static final String CORE_PAGE = "gdynworld:core";
+    public static final String SHADERS_PAGE = "gdynworld:shaders";
     public static final String EXTERNAL_SCRIPTS_PAGE = "gdynworld:external_scripts";
 
     private static final int W = 448;
@@ -89,6 +94,8 @@ public class GdynSettingsScreen extends Screen {
 
     private Scope scope = Scope.CLIENT;
     private String selectedPageId = CORE_PAGE;
+    private String selectedClientPageId = CORE_PAGE;
+    private String selectedServerPageId = CORE_PAGE;
     private int scrollY;
     private int contentTotalH;
     private UiWindow window;
@@ -169,6 +176,8 @@ public class GdynSettingsScreen extends Screen {
 
         clientPages.put(CORE_PAGE, new ClientSettings.PageDef(CORE_PAGE,
                 Component.translatable(P + "page.core"), 0, this::buildCoreClientPage));
+        clientPages.put(SHADERS_PAGE, new ClientSettings.PageDef(SHADERS_PAGE,
+                Component.translatable(P + "page.shaders"), 2, this::buildShadersClientPage));
         clientPages.put(EXTERNAL_SCRIPTS_PAGE, new ClientSettings.PageDef(EXTERNAL_SCRIPTS_PAGE,
                 Component.translatable(P + "page.external_scripts"), 5, this::buildExternalClientPage));
         for (var p : ClientSettings.pages()) {
@@ -179,19 +188,31 @@ public class GdynSettingsScreen extends Screen {
             serverPages.put(sp.id(), sp);
         }
 
-        // 合并两侧分类：左侧栏永远保持统一结构（核心设置 → 外置脚本 → 各附属）
-        Map<String, SidebarTab> merged = new LinkedHashMap<>();
-        for (var p : clientPages.values()) {
-            merged.put(p.id(), new SidebarTab(p.id(), p.title(), p.order()));
-        }
-        for (var sp : serverPages.values()) {
-            merged.putIfAbsent(sp.id(), new SidebarTab(sp.id(), sp.title(), sp.order()));
-        }
+        // 客户端与服务端各自展示自己的二级分类
         sidebarTabs.clear();
-        sidebarTabs.addAll(merged.values());
+        if (scope == Scope.CLIENT) {
+            for (var p : clientPages.values()) {
+                sidebarTabs.add(new SidebarTab(p.id(), p.title(), p.order()));
+            }
+        } else {
+            for (var sp : serverPages.values()) {
+                sidebarTabs.add(new SidebarTab(sp.id(), sp.title(), sp.order()));
+            }
+        }
         sidebarTabs.sort(Comparator.comparingInt(SidebarTab::order).thenComparing(SidebarTab::id));
-        if (sidebarTabs.stream().noneMatch(t -> t.id().equals(selectedPageId))) {
-            selectedPageId = CORE_PAGE;
+
+        String preferred = scope == Scope.CLIENT ? selectedClientPageId : selectedServerPageId;
+        if (sidebarTabs.stream().anyMatch(t -> t.id().equals(preferred))) {
+            selectedPageId = preferred;
+        } else if (!sidebarTabs.isEmpty()) {
+            selectedPageId = sidebarTabs.get(0).id();
+            if (scope == Scope.CLIENT) {
+                selectedClientPageId = selectedPageId;
+            } else {
+                selectedServerPageId = selectedPageId;
+            }
+        } else {
+            selectedPageId = "";
         }
     }
 
@@ -202,34 +223,6 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "basic_buttons.desc"),
                 () -> Component.translatable(P + "basic_buttons." + lower(GdynClientConfig.basicButtons().name())),
                 () -> GdynClientConfig.setBasicButtons(GdynClientConfig.basicButtons().next()));
-        page.toggle("custom_rendering",
-                Component.translatable(P + "custom_rendering"),
-                Component.translatable(P + "custom_rendering.desc"),
-                GdynClientConfig::customRendering,
-                GdynClientConfig::setCustomRendering);
-        page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
-                Component.translatable(P + "model_bloom.desc"),
-                GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
-        page.toggle("contact_ao", Component.translatable(P + "contact_ao"),
-                Component.translatable(P + "contact_ao.desc"),
-                GdynClientConfig::contactAO, GdynClientConfig::setContactAO);
-        page.toggle("reflections", Component.translatable(P + "reflections"),
-                Component.translatable(P + "reflections.desc"),
-                GdynClientConfig::reflections, GdynClientConfig::setReflections);
-        page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
-                Component.translatable(P + "world_hdr.desc"), GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
-        page.toggle("auto_exposure", Component.translatable(P + "auto_exposure"),
-                Component.translatable(P + "auto_exposure.desc"), GdynClientConfig::autoExposure, GdynClientConfig::setAutoExposure);
-        page.toggle("sun_shadows", Component.translatable(P + "sun_shadows"),
-                Component.translatable(P + "sun_shadows.desc"), GdynClientConfig::sunShadows, GdynClientConfig::setSunShadows);
-        page.toggle("auto_budget", Component.translatable(P + "auto_budget"),
-                Component.translatable(P + "auto_budget.desc"), GdynClientConfig::autoBudget, GdynClientConfig::setAutoBudget);
-        page.number("target_fps", Component.translatable(P + "target_fps"),
-                Component.translatable(P + "target_fps.desc"), 30,240,5,
-                () -> (double) GdynClientConfig.targetFps(),
-                v -> GdynClientConfig.setTargetFps((int)Math.round(v)));
-        page.toggle("render_profile", Component.translatable(P + "render_profile"),
-                Component.translatable(P + "render_profile.desc"), GdynClientConfig::renderProfile, GdynClientConfig::setRenderProfile);
         page.toggle("show_fps",
                 Component.translatable(P + "show_fps"),
                 Component.translatable(P + "show_fps.desc"),
@@ -247,6 +240,29 @@ public class GdynSettingsScreen extends Screen {
                 GdynClientConfig::setShowPauseButton);
     }
 
+    /** 广义光影与视觉页：上方仅保留引擎级基础开关（自定义渲染/模型泛光/预算/性能面板），具体光影特性由下方光影包脚本接管。 */
+    private void buildShadersClientPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.shaders_engine"));
+        page.toggle("custom_rendering",
+                Component.translatable(P + "custom_rendering"),
+                Component.translatable(P + "custom_rendering.desc"),
+                GdynClientConfig::customRendering,
+                GdynClientConfig::setCustomRendering);
+        page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
+                Component.translatable(P + "model_bloom.desc"),
+                GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
+        page.toggle("auto_budget", Component.translatable(P + "auto_budget"),
+                Component.translatable(P + "auto_budget.desc"), GdynClientConfig::autoBudget, GdynClientConfig::setAutoBudget);
+        page.number("target_fps", Component.translatable(P + "target_fps"),
+                Component.translatable(P + "target_fps.desc"), 30, 240, 5,
+                () -> (double) GdynClientConfig.targetFps(),
+                v -> GdynClientConfig.setTargetFps((int) Math.round(v)));
+        page.toggle("render_profile", Component.translatable(P + "render_profile"),
+                Component.translatable(P + "render_profile.desc"), GdynClientConfig::renderProfile, GdynClientConfig::setRenderProfile);
+
+        appendScriptParams(page, true);
+    }
+
     private void buildExternalClientPage(ClientSettings.Page page) {
         page.section(Component.translatable(P + "section.manage_scripts"));
         com.gaodynasty.gdynworld.internal.client.script.ScriptTrust.settings(page);
@@ -256,14 +272,26 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "client_scripts.open"),
                 screen -> minecraft.setScreen(new ClientScriptsScreen(screen)));
 
+        appendScriptParams(page, false);
+    }
+
+    private static boolean isShaderScript(String scriptId) {
+        String lower = scriptId.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("/shaders/") || lower.contains(":shaders/")
+                || lower.contains("/visuals/") || lower.contains(":visuals/")
+                || lower.contains("shader");
+    }
+
+    private void appendScriptParams(ClientSettings.Page page, boolean onlyShaders) {
         String lastScript = null;
         for (var d : ClientScriptParams.all()) {
+            if (isShaderScript(d.scriptId()) != onlyShaders) continue;
             if (!d.scriptId().equals(lastScript)) {
                 lastScript = d.scriptId();
                 String simple = d.scriptId().substring(d.scriptId().lastIndexOf('/') + 1);
-                String script = d.scriptId().contains(":")
+                String script = d.scriptId().contains(":") && d.scriptId().indexOf('/') > d.scriptId().indexOf(':')
                         ? d.scriptId().substring(d.scriptId().indexOf(':') + 1, d.scriptId().indexOf('/')) : simple;
-                page.section(Component.translatable(P + "section.client_scripts", ScriptText.scriptName(script)));
+                page.section(Component.translatable(P + "section.client_scripts", ScriptText.scriptName(simple.contains("$") ? simple : script)));
             }
             String labelKey = d.param().label().isEmpty()
                     ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id()
@@ -678,7 +706,9 @@ public class GdynSettingsScreen extends Screen {
         scrollY = Math.clamp(scrollY, 0, maxScroll());
         int padX = contentLeft + 10;
         int rightEdge = contentRight - 12;
-        Component hint = null;
+        Component hint = isHoveringLocalFolder(cx, cy, mouseX, mouseY)
+                ? Component.translatable(P + "open_local_folder.desc")
+                : null;
 
         if (activeRows.isEmpty()) {
             Component emptyText = emptyMessage();
@@ -797,6 +827,12 @@ public class GdynSettingsScreen extends Screen {
         drawScopePill(g, serverX, tabY, tabW, tabH, Component.translatable(P + "scope.server"),
                 scope == Scope.SERVER, SERVER_ACCENT, SERVER_ACCENT_LIGHT, mouseX, mouseY);
 
+        Component folderLabel = Component.translatable(P + "open_local_folder");
+        int folderX = serverX + tabW + 6;
+        int folderW = localFolderWidth(folderLabel);
+        drawScopePill(g, folderX, tabY, folderW, tabH, folderLabel,
+                false, UiTheme.ACCENT, UiTheme.ACCENT_HOVER, mouseX, mouseY);
+
         int rightX = cx + cw - 8;
         if (scope == Scope.SERVER && refreshButton != null) {
             refreshButton.setPosition(rightX - refreshButton.getWidth(), cy + 5);
@@ -823,7 +859,30 @@ public class GdynSettingsScreen extends Screen {
             badgeColor = SERVER_ACCENT_LIGHT;
         }
         int bw = font.width(badge);
-        g.drawString(font, badge, rightX - bw, cy + 8, badgeColor, false);
+        if (rightX - bw > folderX + folderW + 6) {
+            g.drawString(font, badge, rightX - bw, cy + 8, badgeColor, false);
+        }
+    }
+
+    private int localFolderWidth(Component label) {
+        return Math.max(72, font.width(label) + 12);
+    }
+
+    private boolean isHoveringLocalFolder(int cx, int cy, double mx, double my) {
+        int tabW = 68, tabH = 16, tabY = cy + 4;
+        int folderX = cx + 8 + tabW + 4 + tabW + 6;
+        int folderW = localFolderWidth(Component.translatable(P + "open_local_folder"));
+        return mx >= folderX && mx < folderX + folderW && my >= tabY && my < tabY + tabH;
+    }
+
+    private void openLocalFolder() {
+        try {
+            Packs.writable();
+            Path dir = Packs.globalRoot();
+            Files.createDirectories(dir);
+            Util.getPlatform().openPath(dir);
+        } catch (Exception ignored) {
+        }
     }
 
     private void drawScopePill(GuiGraphics g, int x, int y, int w, int h, Component text,
@@ -888,6 +947,11 @@ public class GdynSettingsScreen extends Screen {
     }
 
     private void switchScope(Scope next) {
+        if (scope == Scope.CLIENT) {
+            selectedClientPageId = selectedPageId;
+        } else {
+            selectedServerPageId = selectedPageId;
+        }
         scope = next;
         scrollY = 0;
         if (next == Scope.SERVER) {
@@ -896,6 +960,7 @@ public class GdynSettingsScreen extends Screen {
                 ServerSettingsBridge.requestSnapshot();
             }
         }
+        rebuildTabIndex();
         playClick();
         rebuildActivePageWidgets();
     }
@@ -912,6 +977,11 @@ public class GdynSettingsScreen extends Screen {
         }
         int next = (cur + delta + size) % size;
         selectedPageId = sidebarTabs.get(next).id();
+        if (scope == Scope.CLIENT) {
+            selectedClientPageId = selectedPageId;
+        } else {
+            selectedServerPageId = selectedPageId;
+        }
         scrollY = 0;
         playClick();
         rebuildActivePageWidgets();
@@ -941,6 +1011,13 @@ public class GdynSettingsScreen extends Screen {
                     switchScope(Scope.SERVER);
                     return true;
                 }
+                int folderX = serverX + tabW + 6;
+                int folderW = localFolderWidth(Component.translatable(P + "open_local_folder"));
+                if (mx >= folderX && mx < folderX + folderW) {
+                    playClick();
+                    openLocalFolder();
+                    return true;
+                }
             }
 
             // 左侧边栏点击检测
@@ -952,6 +1029,11 @@ public class GdynSettingsScreen extends Screen {
                     String nextId = sidebarTabs.get(idx).id();
                     if (!nextId.equals(selectedPageId)) {
                         selectedPageId = nextId;
+                        if (scope == Scope.CLIENT) {
+                            selectedClientPageId = selectedPageId;
+                        } else {
+                            selectedServerPageId = selectedPageId;
+                        }
                         scrollY = 0;
                         playClick();
                         rebuildActivePageWidgets();

@@ -9,8 +9,8 @@ import java.util.List;
  * 用来给脚本着色器画真 3D 的东西：球、半球、圆柱、圆环、丝带拖尾，或者自己一个个加三角形。
  * <pre>{@code
  * Mesh ball = Mesh.sphere(2, 24);                                   // 半径 2 的球，uv = (经度, 纬度)
- * ClientShaders.mesh(pos, ball, "server:bubble", Shaders.sphere(2).loop().color(0x66CCFF));
- * draw.shaderMesh("server:trail", Mesh.ribbon(points, 0.3F, draw.camera(), 0xFFFFFFFF), Vec3.ZERO, look);  // 每帧现画
+ * ClientShaders.mesh(pos, ball, "local:bubble", Shaders.sphere(2).loop().color(0x66CCFF));
+ * draw.shaderMesh("local:trail", Mesh.ribbon(points, 0.3F, draw.camera(), 0xFFFFFFFF), Vec3.ZERO, look);  // 每帧现画
  * }</pre>
  * 着色器拿到的：{@code uv}、{@code vertexColor}、{@code fragPos}（相对镜头的位置，内置顶点着色器给）、uniform {@code Center}（原点相对镜头）。
  * 球的法线 = {@code normalize(fragPos - Center)}，看过去的方向 = {@code normalize(fragPos)}，做菲涅尔边缘光就够了。

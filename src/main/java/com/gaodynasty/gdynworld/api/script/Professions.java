@@ -11,11 +11,11 @@ import java.util.function.Consumer;
 /**
  * 自动职业的框架。核心只管：每个 NPC 一个职业（存档），职业是一张「任务类型 → 偏好倍率」的表，
  * 打分（{@link Consider}）时自动乘上去（最低 {@link #FLOOR}：矿工也能打仗，只是排得靠后）。
- * <b>什么时候转职、经验怎么算</b>全在附属：听 {@link WorkDone} 记经验，够了调 {@link #change}。
+ * <b>什么时候转职、经验怎么算</b>全在附属：订阅 {@link WorkDone#DONE} 记经验，够了调 {@link #change}。
  * 玩家在 I 详情里锁定后，自动转职（{@link #change}）不生效，{@link #set} 照样能改。
  * <pre>{@code
  * Professions.register("mymod:miner", "profession.mymod.miner", Map.of(Work.MINE, 2.0, Work.COMBAT, 0.2));
- * WorkDone.on("mymod:miner_xp", e -> { if (e.success() && Work.MINE.equals(e.work()) && ++mined(e.npc()) > 50)
+ * WorkDone.DONE.on(e -> { if (e.success() && Work.MINE.equals(e.work()) && ++mined(e.npc()) > 50)
  *         Professions.change(e.npc(), "mymod:miner"); });
  * }</pre>
  * 每个人一开始都是通才（{@link #GENERALIST}，所有任务 1 倍）。
@@ -28,10 +28,12 @@ public final class Professions {
     private record Type(String langKey, Map<String, Double> preference) {}
 
     private static final Map<String, Type> TYPES = new LinkedHashMap<>();
-    private static final Map<String, Consumer<Changed>> LISTENERS = new LinkedHashMap<>();
 
     /** 职业变了。{@code auto}：自动转的（{@link #change}）还是直接设的（{@link #set}）。 */
     public record Changed(GdynNpc npc, String from, String to, boolean auto) {}
+
+    /** 职业变了。 */
+    public static final Signal<Changed> CHANGED = new Signal<>("lordera:profession_changed");
 
     static final Column.Strings PROFESSION = NpcData.stringColumn("lordera:profession", GENERALIST, ColumnSpec.of().persistent());
     static final Column.Bools LOCKED = NpcData.boolColumn("lordera:profession_locked", false, ColumnSpec.of().persistent());
@@ -96,26 +98,7 @@ public final class Professions {
             return false;
         }
         PROFESSION.set(npc, id);
-        List<Consumer<Changed>> list;
-        synchronized (Professions.class) {
-            list = List.copyOf(LISTENERS.values());
-        }
-        Changed c = new Changed(npc, from, id, auto);
-        for (Consumer<Changed> l : list) {
-            try {
-                l.accept(c);
-            } catch (RuntimeException e) {
-                com.mojang.logging.LogUtils.getLogger().error("profession listener failed", e);
-            }
-        }
+        if (CHANGED.listened()) CHANGED.emit(new Changed(npc, from, id, auto));
         return true;
-    }
-
-    public static synchronized void onChanged(String id, Consumer<Changed> listener) {
-        LISTENERS.put(id, listener);
-    }
-
-    public static synchronized void removeListener(String id) {
-        LISTENERS.remove(id);
     }
 }

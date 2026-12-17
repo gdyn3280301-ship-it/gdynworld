@@ -148,7 +148,7 @@ public final class ScriptParams {
     static void collectServerSettings(ServerSettings.PageBuilder page, ScriptHost host, @Nullable String dimension) {
         for (ScriptHost.Attached attached : host.attached) {
             var type = attached.type();
-            if (!ScriptLibrary.SERVER.equals(type.origin)) continue;
+            if (!ScriptLibrary.external(type.origin)) continue;
             var name = Component.translatableWithFallback("script." + type.name, type.name);
             Component section = dimension == null ? name : Component.translatable("config.gdynworld.server.backend.script_dimension", name, dimension);
             if (type.multi) {

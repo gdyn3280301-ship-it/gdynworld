@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 /**
  * 物资在持有者之间移动的统一入口。持有者是 NPC（背包，就是他的私人财产）或建筑（库存；私宅算房主的，别的算阵营的）。
  * 核心的存放、取出、搬运、交到人手上都经过这里：先过修改点 {@code lordera:economy/transfer}（附属可以改数量、否决，比如阵营的「法律」），
- * 真移动了再发 {@link #onTransfer} 事件（谁拿了谁的什么，在哪；有没有人看见、算不算偷由附属判断）。
+ * 真移动了再发 {@link #TRANSFERRED} 事件（谁拿了谁的什么，在哪；有没有人看见、算不算偷由附属判断）。
  * <p>
  * <b>寄放</b>：{@link #store} 把东西放进别人的建筑但仍算自己的（登记引用，I 详情「财产」页按引用列出）；
  * {@link #retrieve} 取回自己寄放的。别人从同一个库存拿走了，引用不会自动减，显示时按实际库存封顶；要追究由附属在事件里处理。
@@ -134,7 +134,8 @@ public final class Holdings {
     /** 真移动了的结果。 */
     public record Moved(Holder from, Holder to, Res res, long amount, @Nullable GdynNpc actor, boolean keepOwner) {}
 
-    private static final Map<String, Consumer<Moved>> LISTENERS = new LinkedHashMap<>();
+    /** 真移动了。 */
+    public static final Signal<Moved> TRANSFERRED = new Signal<>("lordera:holdings_transferred");
 
     private Holdings() {}
 
@@ -206,18 +207,7 @@ public final class Holdings {
                 && !t.from().owner().equals(b.owner())) {
             BuildingManager.get(b.building().level()).addDeposit(b.building(), t.from().owner(), t.res().toString(), n);
         }
-        Moved m = new Moved(t.from(), t.to(), t.res(), n, t.actor(), t.keepOwner());
-        List<Consumer<Moved>> list;
-        synchronized (Holdings.class) {
-            list = List.copyOf(LISTENERS.values());
-        }
-        for (Consumer<Moved> l : list) {
-            try {
-                l.accept(m);
-            } catch (RuntimeException e) {
-                com.mojang.logging.LogUtils.getLogger().error("transfer listener failed", e);
-            }
-        }
+        if (TRANSFERRED.listened()) TRANSFERRED.emit(new Moved(t.from(), t.to(), t.res(), n, t.actor(), t.keepOwner()));
     }
 
     // ---- 查 ----
@@ -245,16 +235,6 @@ public final class Holdings {
             }
         }
         return out;
-    }
-
-    // ---- 事件 ----
-
-    public static synchronized void onTransfer(String id, Consumer<Moved> listener) {
-        LISTENERS.put(id, listener);
-    }
-
-    public static synchronized void remove(String id) {
-        LISTENERS.remove(id);
     }
 
     // ---- 内部 ----

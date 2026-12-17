@@ -21,6 +21,7 @@ public final class GdynWorld {
         com.gaodynasty.gdynworld.internal.script.VanillaHooks.init();   // 原版生物、玩家的回调编号先登记
         com.gaodynasty.gdynworld.api.script.Professions.init();         // 职业列在读档前登记
         GdynAttributes.REGISTER.register(modBus);
+        modBus.addListener(GdynAttributes::addToEntities);
         com.gaodynasty.gdynworld.internal.slot.effect.EffectSlots.REGISTER.register(modBus);
         com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.register(modBus);
         com.gaodynasty.gdynworld.internal.script.DataEdits.LOOT_MODIFIERS.register(modBus);

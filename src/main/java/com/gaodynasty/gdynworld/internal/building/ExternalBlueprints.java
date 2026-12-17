@@ -34,37 +34,41 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 外置蓝图：服务端 {@code <游戏目录>/gdynworld/blueprints/} 下的 {@code 路径.nbt}（原版结构文件），ID 是 {@code server:路径}，
+ * 外置蓝图：服务端 {@code <游戏目录>/gdynworld/blueprints/} 下的 {@code 路径.nbt}（原版结构文件），ID 是 {@code local:路径}，
  * 所有存档通用。内置蓝图是模组资源和数据包里的 {@code data/<命名空间>/structure/}，照原版读。
  * <ul>
  *   <li>每个外置蓝图自动是一种建筑类型（ID 同蓝图）；旁边可以放 {@code 路径.json} 写名字和属性：
  *       {@code {"name": "泥土屋", "category": "constructible|admin|natural", "housing": 2, "storage": 0, "claim": 8, "purpose": "housing"}}。</li>
  *   <li>改了、加了、删了文件自动重读（操作系统的目录通知），用到它的建筑尽快复核完整度；读不出来的保留上一份。</li>
- *   <li>建筑法杖保存的蓝图写到这里（{@code server:buildings/名字}），不再写进存档。</li>
+ *   <li>建筑法杖保存的蓝图写到可写包（{@code local:buildings/名字}），不再写进存档。</li>
  * </ul>
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ExternalBlueprints {
     private static final Logger LOGGER = LogUtils.getLogger();
-    public static final String NAMESPACE = "server";
+    /** 法杖保存用的命名空间（可写包）。 */
+    public static final String NAMESPACE = com.gaodynasty.gdynworld.internal.pack.Packs.LOCAL;
 
     private record Loaded(long modified, long size) {}
 
     private static final Map<ResourceLocation, Loaded> LOADED = new HashMap<>();
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
     private ExternalBlueprints() {}
 
-    public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("blueprints");
+    /** 一个包的蓝图目录（可写包没有就建）。 */
+    static Path root(String pack) {
+        if (pack.equals(com.gaodynasty.gdynworld.internal.pack.Packs.LOCAL)) return com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS);
+        var p = com.gaodynasty.gdynworld.internal.pack.Packs.get(pack);
+        return p != null ? p.dir(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS) : com.gaodynasty.gdynworld.internal.pack.Packs.globalRoot().resolve(pack).resolve(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS);
     }
 
     public static boolean external(ResourceLocation id) {
-        return NAMESPACE.equals(id.getNamespace());
+        return com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(id.getNamespace());
     }
 
     public static Path file(ResourceLocation id) {
-        return root().resolve(id.getPath() + ".nbt");
+        return root(id.getNamespace()).resolve(id.getPath() + ".nbt");
     }
 
     /** 把一个模板写成外置蓝图文件（法杖保存）。 */
@@ -82,7 +86,7 @@ public final class ExternalBlueprints {
         JsonObject o = new JsonObject();
         o.addProperty("name", name);
         o.addProperty("category", category.name().toLowerCase(Locale.ROOT));
-        Path f = root().resolve(id.getPath() + ".json");
+        Path f = root(id.getNamespace()).resolve(id.getPath() + ".json");
         Files.createDirectories(f.getParent());
         Files.writeString(f, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(o), StandardCharsets.UTF_8);
     }
@@ -129,28 +133,25 @@ public final class ExternalBlueprints {
         if (event.getServer().getTickCount() % 20 != 11) {
             return;
         }
-        if (watch == null) {
-            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("blueprints", root());
-        }
-        if (watch.changed()) {
+        if (WATCH.changed()) {
             scan(event.getServer());
         }
     }
 
     /** 对一遍目录：新的、改了的读进来并登记类型，删掉的撤掉类型。只读变了的文件。 */
     static void scan(MinecraftServer server) {
-        Path root = root();
         Set<ResourceLocation> present = new HashSet<>();
         BuildingTypes types = BuildingTypes.get(server);
         boolean changed = false;
-        if (Files.isDirectory(root)) {
+        for (var pack : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS, false)) {
+            Path root = pack.dir();
             try (var walk = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) walk::iterator) {
                     String rel = root.relativize(p).toString().replace('\\', '/');
                     if (!Files.isRegularFile(p) || !rel.endsWith(".nbt")) {
                         continue;
                     }
-                    ResourceLocation id = ResourceLocation.tryBuild(NAMESPACE, rel.substring(0, rel.length() - 4).toLowerCase(Locale.ROOT));
+                    ResourceLocation id = ResourceLocation.tryBuild(pack.namespace(), rel.substring(0, rel.length() - 4).toLowerCase(Locale.ROOT));
                     if (id == null) {
                         LOGGER.warn("Blueprint file name not usable as an ID: {}", rel);
                         continue;
@@ -243,14 +244,15 @@ public final class ExternalBlueprints {
                     return 1;
                 }))
                 .then(Commands.literal("delete").then(Commands.argument("path", StringArgumentType.greedyString()).executes(c -> {
-                    ResourceLocation id = ResourceLocation.tryBuild(NAMESPACE, StringArgumentType.getString(c, "path"));
+                    String arg = StringArgumentType.getString(c, "path");
+                    ResourceLocation id = arg.contains(":") ? ResourceLocation.tryParse(arg) : ResourceLocation.tryBuild(NAMESPACE, arg);
                     if (id == null || !Files.isRegularFile(file(id))) {
                         c.getSource().sendFailure(Component.translatable("message.gdynworld.blueprint.missing"));
                         return 0;
                     }
                     try {
                         Files.delete(file(id));
-                        Files.deleteIfExists(root().resolve(id.getPath() + ".json"));
+                        Files.deleteIfExists(root(id.getNamespace()).resolve(id.getPath() + ".json"));
                     } catch (IOException e) {
                         c.getSource().sendFailure(Component.literal(e.toString()));
                         return 0;

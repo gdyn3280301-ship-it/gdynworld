@@ -14,11 +14,11 @@ import java.util.Map;
 
 /**
  * 组合特效（着色器 + 光束 + 粒子 + 音效 + 震屏），数据驱动：每个特效是一个 JSON 定义，内置的在数据包
- * {@code data/<命名空间>/lordera_vfx/<名字>.json}，外置的在服务端 {@code gdynworld/vfx/<名字>.json}（ID {@code server:名字}，改了自动重载）。
+ * {@code data/<命名空间>/lordera_vfx/<名字>.json}，外置的在服务端 {@code gdynworld/vfx/<名字>.json}（ID {@code local:名字}，改了自动重载）。
  * 格式见脚本说明「组合特效」。都在服务端调，附近的玩家都看得见。
  * <pre>{@code
  * Vfx.play("gdynworld:slam", Vfx.args(level).at(pos).radius(6).color(0xFF453A));
- * Vfx.Handle h = Vfx.play("server:my_aura", Vfx.args(boss).set("radius", 3));   // 有循环层的返回句柄
+ * Vfx.Handle h = Vfx.play("local:my_aura", Vfx.args(boss).set("radius", 3));   // 有循环层的返回句柄
  * h.stop();
  * Vfx.charge(boss, 2.0, 0x8E5BFF);   // 内置特效的简写
  * }</pre>

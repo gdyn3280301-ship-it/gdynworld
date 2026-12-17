@@ -1,9 +1,17 @@
 # 领主纪元示例导航
 
-这里是源码仓库中的独立示例，游戏不会自动扫描 examples。每个示例的子目录与游戏实例的 gdynworld 目录一一对应。按需合并对应目录，不要把整个 examples 放进脚本目录，也不要覆盖已有同名文件。
+这里是源码仓库中的独立示例，游戏不会自动扫描 examples。当前脚本包使用 gdynworld/packs/local/。按需合并示例的 assets、server_scripts、client_scripts 等目录，不要复制测试或覆盖自己的同名文件。使用其他包时需对应修改素材引用的 local: 前缀。
 
 | 示例 | 文件 | 怎么看效果 |
 | --- | --- | --- |
+| 手掌与瞄准 | [扫描器与浮球](glb-tool/README.md) · [客户端控制](glb-tool/client_scripts/ToolPose.java) | 开启 SurveyTool，右手拿烈焰棒，检查举起、收回和第一人称工具。 |
+| 肩肘腕联动 | [分段机械臂](glb-arm-rig/README.md) | 开启 AuxArm，右手拿烈焰棒，检查肩、肘和手腕的独立节点旋转。 |
+| 手持物和披风 | [定位标架](glb-equipment/README.md) | 开启 GripRig，观察左右手物品与可见披风依次移动。 |
+| 第一人称手臂 | [机械护臂](glb-first-person/README.md) | 空手挥击和切换物品。与扫描器分开体验，避免两个示例同时替换同一只手。 |
+| 外置材质 | [五通道羽翼](glb-materials/README.md) | 开启 MaterialMaps，分别检查三档模型和贴图替换。 |
+| 两骨 GLB 蒙皮 | [说明与生成器](glb-skin-minimal/README.md) · [模型](glb-skin-minimal/assets/models/two_bones.glb) | 开启 TwoBones，第三人称查看青色条带每两秒弯曲并回正。 |
+| GLB 动画事件 | [安装和检查](glb-events/README.md) · [事件库](glb-events/client_scripts/visuals/ClipEvents.java) | 开启极光羽翼，第三人称在地面疾跑，观察交替出现的脚边微光和脚步声。 |
+| GLB 整身控制 | [脚本与命名约定](glb-animation/README.md) · [调试命令](../docs/GLB-SKIN-AUDIT.md#客户端调试) | 按角色资产替换 ID、动作和节点名，检查变速和头颈跟随。 |
 | 时域采样与分层深度 | [安装和检查](temporal/README.md) · [脚本](temporal/client_scripts/TemporalStudy.java) | 主手时钟按潜行切换。空副手为时域合成，紫水晶碎片启用子像素偏移，羽毛显示相机运动，望远镜显示 Hi-Z。 |
 | 分阶段场景采样 | [安装和实机检查](scene-inputs/README.md) · [公共组件](surface-passes/client_scripts/visuals/SceneInputs.java) | 主手海晶砂粒，按潜行开关。副手切换轮廓、日照、定向投影、副视图或测光。 |
 | 自适应柔光 | [安装与验收](adaptive-glow/README.md) · [脚本](adaptive-glow/client_scripts/AdaptiveGlow.java) · [离屏目标组件](surface-passes/README.md) | 主手拿荧石方块按一次潜行键，重复关闭。需要包含 TargetSpec 和 RenderMetrics 的新版客户端。 |

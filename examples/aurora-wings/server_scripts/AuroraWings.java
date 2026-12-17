@@ -4,7 +4,7 @@ import java.util.List;
 @Script(defaultOn = false)
 public class AuroraWings extends PlayerScript {
     private static final ScriptModel WINGS = ScriptModel.define("demo:aurora_wings")
-            .glb("server:models/aurora_wings")
+            .glb("local:models/aurora_wings")
             .attach(ScriptModel.Bone.BODY)
             .offset(0, 4, 5)
             .animation("Soar", 0.8)

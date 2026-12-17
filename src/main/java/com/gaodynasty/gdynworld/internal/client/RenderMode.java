@@ -1,48 +1,151 @@
 package com.gaodynasty.gdynworld.internal.client;
 
 import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
+import com.mojang.logging.LogUtils;
 import net.neoforged.fml.ModList;
+import org.slf4j.Logger;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
 /**
- * 我们自己的渲染（NPC 合批、模型效果着色器）什么时候用：设置里开着，并且没在用光影包。
- * 光影包（Iris / Oculus）会重写整条实体渲染流程，认不出我们自己的缓冲和着色器，这时退回原版的画法让光影接管。
- * 不依赖 Iris：装了才通过它的公开接口 {@code IrisApi.isShaderPackInUse()} 问，没装就当没开。
+ * 世界光影归谁、区块几何从哪里来：两件事分开判断（见 docs/CLAUDE-RENDER-HOOKS.md「分层设计」）。
+ * <ul>
+ * <li><b>光影包</b>（{@link Pipeline}）：Iris / Oculus 的公开接口 {@code IrisApi}，反射调用，不加依赖。没装 = {@code NONE}；
+ *     查询失败或接口还没就绪 = {@code UNKNOWN}，按开着处理（让出），之后在帧边界有限重试，不会一次失败就永久让出。</li>
+ * <li><b>地形后端</b>（{@link TerrainBackend}）：谁在编区块网格、画区块层。启动时定一次。</li>
+ * </ul>
+ * 状态在每个主帧开头（{@link #frame()}）取一次，同一帧里各处读到的一致；变了 {@link #version()} 加一。
  */
 public final class RenderMode {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
     private RenderMode() {}
 
-    private static final boolean HAS_PIPELINE = ModList.get().isLoaded("iris") || ModList.get().isLoaded("oculus");
-    private static final MethodHandle SHADER_PACK = HAS_PIPELINE ? find() : null;
-    private static boolean queryFailed;
+    public enum Pipeline { NONE, OFF, ON, UNKNOWN }
 
-    private static MethodHandle find() {
+    /** {@code VANILLA} 原版区块渲染；{@code SODIUM} 受支持的 Sodium 版本（地形后端还没接，脚本地形功能暂时让出）；{@code OTHER} 别的区块渲染模组。 */
+    public enum TerrainBackend { VANILLA, SODIUM, OTHER }
+
+    private static final boolean HAS_PIPELINE = ModList.get().isLoaded("iris") || ModList.get().isLoaded("oculus");
+    private static final String BACKEND_MOD = detectBackendMod();
+    private static final TerrainBackend BACKEND = BACKEND_MOD == null ? TerrainBackend.VANILLA
+            : BACKEND_MOD.equals("sodium") && sodiumSupported() ? TerrainBackend.SODIUM : TerrainBackend.OTHER;
+
+    private static MethodHandle shaderPack, shadowPass;
+    private static int attempts, retryAt, frames, version;
+    private static Pipeline pipeline = HAS_PIPELINE ? Pipeline.UNKNOWN : Pipeline.NONE;
+    private static boolean shadow, custom, initialized;
+
+    private static String detectBackendMod() {
+        for (String id : new String[] {"sodium", "embeddium", "rubidium"})
+            if (ModList.get().isLoaded(id)) return id;
+        return null;
+    }
+
+    /** 本地核对过的基线是 Sodium 0.6.13；0.6.x 以外按不认识处理。 */
+    private static boolean sodiumSupported() {
+        return ModList.get().getModContainerById("sodium")
+                .map(c -> c.getModInfo().getVersion().toString().startsWith("0.6."))
+                .orElse(false);
+    }
+
+    private static boolean lookup() {
         try {
             Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
             Object instance = api.getMethod("getInstance").invoke(null);
-            return MethodHandles.publicLookup().findVirtual(api, "isShaderPackInUse", MethodType.methodType(boolean.class)).bindTo(instance);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /** 正在用光影包。 */
-    public static boolean shaderPack() {
-        // Unknown pipeline state: leave the other renderer in control.
-        if (SHADER_PACK == null || queryFailed) return HAS_PIPELINE;
-        try {
-            return (boolean) SHADER_PACK.invokeExact();
-        } catch (Throwable t) {
-            queryFailed=true;
+            var lookup = MethodHandles.publicLookup();
+            shaderPack = lookup.findVirtual(api, "isShaderPackInUse", MethodType.methodType(boolean.class)).bindTo(instance);
+            try {
+                shadowPass = lookup.findVirtual(api, "isRenderingShadowPass", MethodType.methodType(boolean.class)).bindTo(instance);
+            } catch (ReflectiveOperationException ignored) {
+                shadowPass = null;
+            }
             return true;
+        } catch (Throwable t) {
+            shaderPack = shadowPass = null;
+            return false;
         }
     }
 
-    /** 用我们自己的渲染（合批、模型效果）。 */
+    /** 每个主帧开头一次（渲染线程）：取光影包状态、自定义渲染开关，变了加版本号。返回这一帧有没有变。 */
+    public static boolean frame() {
+        frames++;
+        Pipeline next = query();
+        boolean nextCustom = GdynClientConfig.customRendering() && !pack(next);
+        boolean changed = !initialized || next != pipeline || nextCustom != custom;
+        if (changed && initialized) LOGGER.info("Render ownership: shader pack {} -> {}, custom rendering {} -> {}", pipeline, next, custom, nextCustom);
+        pipeline = next;
+        custom = nextCustom;
+        initialized = true;
+        if (changed) version++;
+        return changed;
+    }
+
+    private static Pipeline query() {
+        if (!HAS_PIPELINE) return Pipeline.NONE;
+        if (shaderPack == null) {
+            // 接口没拿到：前 20 帧每帧试，之后每 600 帧试一次（资源重载、换世界后 Iris 才就绪的情况）。
+            if (frames < retryAt) return Pipeline.UNKNOWN;
+            attempts++;
+            retryAt = frames + (attempts < 20 ? 1 : 600);
+            if (!lookup()) return Pipeline.UNKNOWN;
+        }
+        try {
+            boolean on = (boolean) shaderPack.invokeExact();
+            shadow = on && shadowPass != null && (boolean) shadowPass.invokeExact();
+            return on ? Pipeline.ON : Pipeline.OFF;
+        } catch (Throwable t) {
+            shaderPack = null;   // 下次按上面的节奏重新找
+            retryAt = frames + 600;
+            return Pipeline.UNKNOWN;
+        }
+    }
+
+    private static boolean pack(Pipeline p) {
+        return p == Pipeline.ON || p == Pipeline.UNKNOWN;
+    }
+
+    private static void ensure() {
+        if (!initialized) frame();
+    }
+
+    public static Pipeline pipeline() {
+        ensure();
+        return pipeline;
+    }
+
+    /** 光影包开着，或者状态未知（保守让出）。 */
+    public static boolean shaderPack() {
+        ensure();
+        return pack(pipeline);
+    }
+
+    /** Iris 正在画它自己的阴影视图：这时进来的渲染回调不是主画面。 */
+    public static boolean shadowPass() {
+        if (shadowPass == null || pipeline != Pipeline.ON) return false;
+        try {
+            return (boolean) shadowPass.invokeExact();
+        } catch (Throwable t) {
+            return shadow;
+        }
+    }
+
+    /** 用我们自己的渲染：设置里开着，并且光影包没在接管。 */
     public static boolean custom() {
-        return GdynClientConfig.customRendering() && !shaderPack();
+        ensure();
+        return custom;
+    }
+
+    public static TerrainBackend terrainBackend() { return BACKEND; }
+
+    /** 接管区块渲染的模组 ID（{@code sodium} / {@code embeddium} / {@code rubidium}），原版返回 null。 */
+    public static String terrainMod() { return BACKEND_MOD; }
+
+    /** 光影包状态或自定义渲染开关每变一次加一。 */
+    public static int version() {
+        ensure();
+        return version;
     }
 }

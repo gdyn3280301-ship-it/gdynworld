@@ -4,6 +4,7 @@ import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.ai.Fight;
 import com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import org.jetbrains.annotations.Nullable;
 
@@ -126,18 +127,15 @@ public final class Targeting {
         TargetWatch.remove(id);
     }
 
-    /**
-     * 任何生物（NPC、原版和模组的 Mob）锁定的目标变了时通知（同 ID 替换）：{@code (生物, 原来的, 新的)}，新的是 null 表示放弃了。
-     * 不轮询，挂在原版 {@code setTarget} 的事件上。比如「谁盯上玩家了」：{@code to instanceof ServerPlayer}。在规则脚本的
-     * {@code onAttach} 里登记、{@code onDetach} 里 {@link #removeTargetChanged} 撤掉。
-     */
-    public static void onTargetChanged(String id, com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.Listener listener) {
-        com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.add(id, listener);
-    }
+    /** 锁定目标变了：{@code to} 是 null 表示放弃了。 */
+    public record TargetChanged(Mob mob, @Nullable LivingEntity from, @Nullable LivingEntity to) {}
 
-    public static void removeTargetChanged(String id) {
-        com.gaodynasty.gdynworld.internal.npc.ai.TargetChanges.remove(id);
-    }
+    /**
+     * 任何生物（NPC、原版和模组的 Mob）锁定的目标变了。不轮询，挂在原版 {@code setTarget} 的事件和 NPC 的实际锁定上。
+     * 比如「谁盯上玩家了」：{@code Targeting.TARGET_CHANGED.filter(c -> c.to() instanceof ServerPlayer).on(...)}；
+     * 要跟着挂载走写 {@code own(...)}。
+     */
+    public static final Signal<TargetChanged> TARGET_CHANGED = new Signal<>("lordera:target_changed");
 
     /** 叫这个 NPC 重新找一次（脚本的候选条件变了时用，比如它身边的烟散了）。没在等敌人的不用管。 */
     public static void wake(GdynNpc npc) {

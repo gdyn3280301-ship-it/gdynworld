@@ -20,11 +20,11 @@ import org.jetbrains.annotations.Nullable;
  * <ul>
  *   <li><b>原版 / 模组注册的粒子</b>：按 ID，{@link #of}（只认不带参数的那种，比如 {@code minecraft:flame}）。</li>
  *   <li><b>贴图粒子</b> {@link #sprite}：贴图内置外置写法一样——内置 {@code 命名空间:路径}（= 资源包 {@code textures/路径.png}），
- *       外置 {@code server:particles/名字}（服务端 {@code gdynworld/assets/particles/名字.png}，第一次用时客户端下载）。
+ *       外置 {@code local:particles/名字}（服务端 {@code gdynworld/packs/local/assets/particles/名字.png}，第一次用时客户端下载）。
  *       竖着排的多帧贴图写 {@code frames}，按寿命播放。</li>
  * </ul>
  * <pre>{@code
- * Particles.send(level, Particles.sprite("server:particles/spark").color(0xFFFF8844).size(0.3F).life(16).glowing(), pos, 20, 0.5, 0.05);
+ * Particles.send(level, Particles.sprite("local:particles/spark").color(0xFFFF8844).size(0.3F).life(16).glowing(), pos, 20, 0.5, 0.05);
  * }</pre>
  */
 public final class Particles {

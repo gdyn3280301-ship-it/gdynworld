@@ -101,6 +101,16 @@ public final class NpcSpawn {
     public NpcSpawn tags(String... ts) { for (String t : ts) tag(t); return this; }
     /** 从一份实体数据（复制库、墓档、粘贴板）起步：背包、装备、脚本、属性、名字都照它。UUID 一律换新，复活除外（{@link #keepUuid}）。 */
     public NpcSpawn record(@Nullable CompoundTag data) { this.record = data == null ? null : data.copy(); return this; }
+    /**
+     * 从包里的 NPC 模板起步（{@code 包:路径}，文件 {@code packs/<包>/npcs/<路径>.nbt}，见 {@link NpcTemplates}）。
+     * 没有这个模板时抛 {@link IllegalArgumentException}。
+     */
+    public NpcSpawn template(String id) {
+        CompoundTag t = NpcTemplates.record(id);
+        if (t == null) throw new IllegalArgumentException("No NPC template " + id);
+        this.record = t;
+        return this;
+    }
     /** 召唤者：记关系、加 {@link NpcTags#MINION}；没设主人时用召唤者的主人（召唤者是玩家就是他）。 */
     public NpcSpawn summoner(@Nullable Entity by) {
         this.summoner = by == null ? null : by.getUUID();

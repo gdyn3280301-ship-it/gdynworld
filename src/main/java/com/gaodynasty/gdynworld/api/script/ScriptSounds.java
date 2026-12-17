@@ -18,7 +18,7 @@ public final class ScriptSounds implements AdditionalSlots.Definition {
         this.id = AdditionalSlots.requireId(id);
         this.sound = AdditionalSlots.requireId(sound);
         if (!Sounds.external(sound)) {
-            throw new IllegalArgumentException("A script sound slot needs an external server:sounds asset");
+            throw new IllegalArgumentException("A script sound slot needs an external local:sounds asset");
         }
     }
 

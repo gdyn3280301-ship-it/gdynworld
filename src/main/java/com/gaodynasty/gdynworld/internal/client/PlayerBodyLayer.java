@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.client;
 
 import com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels;
+import com.gaodynasty.gdynworld.internal.client.asset.GlbNodes;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -15,16 +16,23 @@ public final class PlayerBodyLayer extends RenderLayer<AbstractClientPlayer, Pla
 
     @net.neoforged.bus.api.SubscribeEvent
     static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        GlbNodes.end();
         com.gaodynasty.gdynworld.api.script.client.ClientBones.nextFrame();
     }
 
     @net.neoforged.bus.api.SubscribeEvent
     static void before(net.neoforged.neoforge.client.event.RenderPlayerEvent.Pre event) {
+        GlbNodes.end();
         capturing = 0;
         if (com.gaodynasty.gdynworld.api.script.client.ClientBones.wanted(event.getEntity())) {
             base.set(event.getPoseStack().last().pose());
             capturing = event.getEntity().getId();
         }
+    }
+
+    @net.neoforged.bus.api.SubscribeEvent
+    static void after(net.neoforged.neoforge.client.event.RenderPlayerEvent.Post event) {
+        GlbNodes.end();
     }
 
     PlayerBodyLayer(PlayerRenderer parent) { super(parent); }

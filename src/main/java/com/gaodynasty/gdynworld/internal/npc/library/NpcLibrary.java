@@ -80,6 +80,11 @@ public final class NpcLibrary {
         return category(server, category).resolve(clean(name) + ".nbt");
     }
 
+    /** 复制库里一条记录的文件（不一定存在）。 */
+    public static Path recordFile(MinecraftServer server, String category, String name) {
+        return file(server, category, name);
+    }
+
     /** 同一分类里不重名：重了加 (2)、(3)…… */
     private static String unique(MinecraftServer server, String category, String name) {
         String base = clean(name).isEmpty() ? "NPC" : clean(name);

@@ -31,14 +31,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 外置资源（服务端分发）：放在 {@code <游戏目录>/gdynworld/assets/} 下，ID 是 {@code server:相对路径}（不带扩展名）：
+ * 外置资源（服务端分发）：放在 {@code <游戏目录>/gdynworld/packs/local/assets/} 下，ID 是 {@code local:相对路径}（不带扩展名）：
  * <ul>
- *   <li>皮肤 {@code skins/名字.png} → {@code server:skins/名字}；</li>
- *   <li>模型 {@code models/名字.geo.json}（Blockbench 导出的 Bedrock 几何体）→ {@code server:models/名字}，
+ *   <li>皮肤 {@code skins/名字.png} → {@code local:skins/名字}；</li>
+ *   <li>模型 {@code models/名字.geo.json}（Blockbench 导出的 Bedrock 几何体）→ {@code local:models/名字}，
  *       同名的 {@code models/名字.png} 是它的贴图（没有就用 NPC 的皮肤）。</li>
- *   <li>音效 {@code sounds/名字.ogg} → {@code server:sounds/名字}（见 {@code Sounds}）；</li>
- *   <li>粒子贴图 {@code particles/名字.png} → {@code server:particles/名字}（见 {@code Particles.sprite}）；</li>
- *   <li>效果图标 {@code icons/名字.png} → {@code server:icons/名字}（见 {@code EffectScript.icon}）；</li>
+ *   <li>音效 {@code sounds/名字.ogg} → {@code local:sounds/名字}（见 {@code Sounds}）；</li>
+ *   <li>粒子贴图 {@code particles/名字.png} → {@code local:particles/名字}（见 {@code Particles.sprite}）；</li>
+ *   <li>效果图标 {@code icons/名字.png} → {@code local:icons/名字}（见 {@code EffectScript.icon}）；</li>
  *   <li>脚本物品、方块（{@code ScriptItem} / {@code ScriptBlock}）{@code items/}、{@code blocks/}：贴图 {@code .png}（动画 {@code .png.mcmeta}）、
  *       Java 模型 {@code .json}、OBJ {@code .obj} + {@code .mtl}、几何体 {@code .geo.json}。</li>
  * </ul>
@@ -49,13 +49,38 @@ import java.util.Map;
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class AssetSync {
     private static final Logger LOGGER = LogUtils.getLogger();
-    public static final String NAMESPACE = "server";
+    /** 外置素材的命名空间（脚本包 ID）。清单里的路径是 {@code 包ID/相对路径}。 */
+    public static boolean external(String namespace) {
+        return com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(namespace);
+    }
+
+    /** 外置素材 ID 在清单里的路径（不带扩展名）。 */
+    public static String key(ResourceLocation id) {
+        return id.getNamespace() + "/" + id.getPath();
+    }
     /** 一个文件最多多大（字节）。 */
-    public static final int MAX_GLB = 8 * 1024 * 1024;
+    public static final int MAX_GLB = 16 * 1024 * 1024;
+    public static final int MAX_PNG = 4 * 1024 * 1024;
+    /** Chunk size stays below the packet limit, even for larger files. */
     public static final int MAX_BYTES = 960 * 1024;
     /** 音效文件最多多大（一个包装得下）。 */
     public static final int MAX_SOUND_BYTES = 960 * 1024;
     private static final int WATCH_INTERVAL = 20;
+
+    public static int limit(String path) {
+        if (path.endsWith(".glb")) return MAX_GLB;
+        if (path.endsWith(".png")) return MAX_PNG;
+        return path.endsWith(".ogg") ? MAX_SOUND_BYTES : MAX_BYTES;
+    }
+
+    /** Validate dimensions before passing any server-supplied image to a native decoder. */
+    public static boolean validPng(byte[] data) {
+        if (data.length<33 || data.length>MAX_PNG) return false;
+        var b=java.nio.ByteBuffer.wrap(data);
+        if (b.getLong()!=0x89504e470d0a1a0aL || b.getInt()!=13 || b.getInt()!=0x49484452) return false;
+        int width=b.getInt(), height=b.getInt();
+        return width>0 && width<=2048 && height>0 && height<=2048;
+    }
 
     /** 一个外置资源：ID（{@code skins/x.png} 这样带扩展名的相对路径）、内容哈希、内容。 */
     record Asset(String path, String hash, byte[] data) {}
@@ -68,18 +93,10 @@ public final class AssetSync {
 
     private AssetSync() {}
 
-    @org.jetbrains.annotations.Nullable
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch() {
-        if (watch == null) {
-            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("assets", root());
-        }
-        return watch;
-    }
-
-    public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("assets");
+    private static com.gaodynasty.gdynworld.internal.pack.Packs.Watcher watch() {
+        return WATCH;
     }
 
     private static boolean wanted(String file) {
@@ -89,11 +106,8 @@ public final class AssetSync {
 
     private static Map<Path, Long> stamp() {
         Map<Path, Long> out = new HashMap<>();
-        Path root = root();
-        if (!Files.isDirectory(root)) {
-            return out;
-        }
-        try (var walk = Files.walk(root)) {
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS, true)) {
+        try (var walk = Files.walk(r.dir())) {
             for (Path p : (Iterable<Path>) walk::iterator) {
                 if (wanted(p.getFileName().toString())) {
                     out.put(p, Files.getLastModifiedTime(p).toMillis() * 31 + Files.size(p));
@@ -102,30 +116,36 @@ public final class AssetSync {
         } catch (IOException e) {
             LOGGER.warn("Could not scan external assets", e);
         }
+        }
+        out.put(Path.of("packs"), (long) com.gaodynasty.gdynworld.internal.pack.Packs.active().hashCode());
         return out;
     }
 
     /** 读一遍目录（后台线程）。 */
     private static Map<String, Asset> read() {
         Map<String, Asset> now = new LinkedHashMap<>();
-        Path root = root();
-        if (Files.isDirectory(root)) {
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS, true)) {
+            Path root = r.dir();
             try (var walk = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) walk::iterator) {
                     if (!Files.isRegularFile(p) || !wanted(p.getFileName().toString())) {
                         continue;
                     }
-                    String rel = root.relativize(p).toString().replace('\\', '/').toLowerCase(Locale.ROOT);
+                    String rel = r.namespace() + "/" + root.relativize(p).toString().replace('\\', '/').toLowerCase(Locale.ROOT);
                     if (!ResourceLocation.isValidPath(rel)) {
                         LOGGER.warn("External asset {} has an invalid name (use a-z 0-9 _ - / .)", rel);
                         continue;
                     }
-                    int limit = rel.endsWith(".glb") ? MAX_GLB : rel.endsWith(".ogg") ? MAX_SOUND_BYTES : MAX_BYTES;
+                    int limit = limit(rel);
                     if (Files.size(p) > limit) {
                         LOGGER.warn("External asset {} is larger than {} bytes and is skipped", rel, limit);
                         continue;
                     }
                     byte[] data = Files.readAllBytes(p);
+                    if (data.length>limit || rel.endsWith(".png") && !validPng(data)) {
+                        LOGGER.warn("Skipping {} (size changed or invalid PNG, expected at most 2048 x 2048)",rel);
+                        continue;
+                    }
                     now.put(rel, new Asset(rel, hashOf(data), data));
                 }
             } catch (IOException e) {

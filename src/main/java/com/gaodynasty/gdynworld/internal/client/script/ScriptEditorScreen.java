@@ -53,6 +53,9 @@ public class ScriptEditorScreen extends Screen {
     private boolean showBuiltin;
     @org.jetbrains.annotations.Nullable
     private String group;
+    /** 外置时第二级：选中包里的文件夹（null = 全部）。 */
+    private String sub;
+    private List<String> subsShown = List.of();
     /** 上一帧画出来的分类、分组按钮（x0, y0, x1, y1, 种类：0 内置 1 外置 2 分组, 分组下标）。 */
     private final List<int[]> filterHits = new ArrayList<>();
     private List<String> groupsShown = List.of();
@@ -163,7 +166,7 @@ public class ScriptEditorScreen extends Screen {
     }
 
     private int listTop() {
-        return filterTop() + FILTER_H;
+        return filterTop() + FILTER_H + (subRow() ? 15 : 0);
     }
 
     private int listBottom() {
@@ -182,7 +185,8 @@ public class ScriptEditorScreen extends Screen {
             if (!broken && byKind && e.building() != building) {
                 continue;
             }
-            if (e.builtin() != showBuiltin || group != null && !group.equals(e.group())) {
+            if (e.builtin() != showBuiltin || group != null && !group.equals(ScriptGroups.top(e.group()))
+                    || sub != null && !sub.equals(ScriptGroups.sub(e.group()))) {
                 continue;   // 不是这个分类、这个分组的
             }
             String shown = ScriptText.scriptName(e.name()).getString().toLowerCase(Locale.ROOT);
@@ -198,10 +202,28 @@ public class ScriptEditorScreen extends Screen {
         java.util.TreeSet<String> out = new java.util.TreeSet<>();
         for (ScriptNet.CatalogEntry e : data.catalog()) {
             if (e.builtin() == showBuiltin && (!byKind || e.building() == building || !e.error().isEmpty())) {
-                out.add(e.group());
+                out.add(ScriptGroups.top(e.group()));
             }
         }
         return List.copyOf(out);
+    }
+
+    /** 选中的包里有哪些文件夹。 */
+    private List<String> subs() {
+        java.util.TreeSet<String> out = new java.util.TreeSet<>();
+        if (showBuiltin || group == null) return List.of();
+        for (ScriptNet.CatalogEntry e : data.catalog()) {
+            if (!e.builtin() && group.equals(ScriptGroups.top(e.group())) && (!byKind || e.building() == building || !e.error().isEmpty())) {
+                out.add(ScriptGroups.sub(e.group()));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /** 第三行（文件夹）显示不显示：外置、选了包、包里不止根目录。 */
+    private boolean subRow() {
+        List<String> s = subs();
+        return s.size() > 1 || s.size() == 1 && !s.get(0).isEmpty();
     }
 
     private int count(boolean builtin) {
@@ -223,7 +245,11 @@ public class ScriptEditorScreen extends Screen {
             return net.neoforged.fml.ModList.get().getModContainerById(g).map(c -> Component.literal(c.getModInfo().getDisplayName()))
                     .orElse(Component.literal(g));
         }
-        return g.isEmpty() ? Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_root") : Component.literal(g + "/");
+        return Component.literal(g);   // 外置第一级：包 ID
+    }
+
+    private Component subName(String f) {
+        return f.isEmpty() ? Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_root") : Component.literal(f + "/");
     }
 
     /** 画一个小按钮（分类、分组），记下点击区域。 */
@@ -276,6 +302,13 @@ public class ScriptEditorScreen extends Screen {
         int gx = chip(g, Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_all"), lx, fy + 15, group == null, mouseX, mouseY, 2, -1, lx + cw);
         for (int i = 0; i < groupsShown.size(); i++) {
             gx = chip(g, groupName(groupsShown.get(i)), gx, fy + 15, groupsShown.get(i).equals(group), mouseX, mouseY, 2, i, lx + cw);
+        }
+        subsShown = subRow() ? subs() : List.of();
+        if (!subsShown.isEmpty()) {
+            int sx = chip(g, Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_all"), lx + 6, fy + 30, sub == null, mouseX, mouseY, 3, -1, lx + cw);
+            for (int i = 0; i < subsShown.size(); i++) {
+                sx = chip(g, subName(subsShown.get(i)), sx, fy + 30, subsShown.get(i).equals(sub), mouseX, mouseY, 3, i, lx + cw);
+            }
         }
         Component tooltip = null;
         List<FormattedCharSequence> tooltipLines = null;
@@ -443,11 +476,15 @@ public class ScriptEditorScreen extends Screen {
         }
         for (int[] hit : filterHits) {
             if (mx >= hit[0] && mx < hit[2] && my >= hit[1] && my < hit[3]) {
-                if (hit[4] == 2) {
+                if (hit[4] == 3) {
+                    sub = hit[5] < 0 ? null : subsShown.get(hit[5]);
+                } else if (hit[4] == 2) {
                     group = hit[5] < 0 ? null : groupsShown.get(hit[5]);
+                    sub = null;
                 } else {
                     showBuiltin = hit[4] == 0;
                     group = null;
+                    sub = null;
                 }
                 leftScroll = 0;
                 click();

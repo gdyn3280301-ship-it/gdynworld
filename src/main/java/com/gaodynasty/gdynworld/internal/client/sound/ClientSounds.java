@@ -39,7 +39,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 客户端放音：内置的按声音事件 ID 交给原版音效引擎；外置的（{@code server:sounds/x}）从 {@link ClientAssets} 拿 OGG 字节，
+ * 客户端放音：内置的按声音事件 ID 交给原版音效引擎；外置的（{@code local:sounds/x}）从 {@link ClientAssets} 拿 OGG 字节，
  * 用原版的 Vorbis 解码器（{@link JOrbisAudioStream}）流式播放。还没下载好的先记着，下载好（最多等 5 秒）再放。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
@@ -137,8 +137,8 @@ public final class ClientSounds {
             return;
         }
         byte[] data = null;
-        if (rl.getNamespace().equals(AssetSync.NAMESPACE)) {
-            data = ClientAssets.bytes(rl.getPath() + ".ogg");
+        if (AssetSync.external(rl.getNamespace())) {
+            data = ClientAssets.bytes(AssetSync.key(rl) + ".ogg");
             if (data == null) {
                 return;   // 等下载：每刻再看
             }
@@ -180,10 +180,10 @@ public final class ClientSounds {
         if (rl == null) {
             return true;
         }
-        if (rl.getNamespace().equals(AssetSync.NAMESPACE)) {
-            data = ClientAssets.bytes(rl.getPath() + ".ogg");
+        if (AssetSync.external(rl.getNamespace())) {
+            data = ClientAssets.bytes(AssetSync.key(rl) + ".ogg");
             if (data == null) {
-                return !ClientAssets.exists(rl.getPath() + ".ogg");   // 没这个文件就算了，有就等下载
+                return !ClientAssets.exists(AssetSync.key(rl) + ".ogg");   // 没这个文件就算了，有就等下载
             }
         }
         Playing s = new Playing(rl, p, follow, data, subtitle);

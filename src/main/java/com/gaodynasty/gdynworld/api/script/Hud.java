@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
  * Hud.popup(target, Component.literal("冰火湮灭!"), 0x7FDBFF, 1.4F);   // 飘一个机制词条
  * Hud.banner(level, boss.position(), 64, Component.translatable("phase.mymod.blood_moon"), Component.empty(), 3);
  * Hud.env(level, boss.position(), 40, "mymod:blood_moon", Hud.Env.of().fog(0x5A0A12).sky(0x3A0508).fogRange(4, 48), 0);
- * Hud.music(level, boss.position(), 64, "server:sounds/boss_theme", 0.8F, 40);
+ * Hud.music(level, boss.position(), 64, "local:sounds/boss_theme", 0.8F, 40);
  * }</pre>
  */
 public final class Hud {
@@ -125,7 +125,7 @@ public final class Hud {
         ScriptEvents.of(ENV).str("id", id).bool("clear", true).dimension(level);
     }
 
-    /** 背景音乐（内置声音事件或外置 {@code server:sounds/x}），{@code fadeTicks} 刻淡入、旧的淡出；原版音乐暂停。 */
+    /** 背景音乐（内置声音事件或外置 {@code local:sounds/x}），{@code fadeTicks} 刻淡入、旧的淡出；原版音乐暂停。 */
     public static void music(ServerPlayer player, String id, float volume, int fadeTicks) {
         ScriptEvents.of(MUSIC).str("id", id).num("volume", volume).integer("fade", fadeTicks).to(player);
     }

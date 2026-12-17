@@ -23,9 +23,53 @@
 
 ---
 
+## 0. 脚本包
+
+外置的东西都按**包**放，一个包就是一个能整体拖进拖出的文件夹（或 zip）：
+
+```
+<游戏目录>/gdynworld/packs/          全局包：所有世界都有
+<存档>/gdynworld/packs/              世界包：只在这个世界有，和全局包同 ID 时用世界里的
+  mypack/  （或 mypack-1.0.0.zip，zip 根目录或唯一的顶层文件夹里有 pack.json）
+    pack.json
+    server_scripts/   服务端脚本         ID mypack:路径
+    client_scripts/   客户端脚本（随服务器发给客户端）
+    shaders/          着色器             ID mypack:路径
+    assets/           贴图、模型、音效   ID mypack:skins/x 等
+    lang/             语言文件 zh_cn.json、en_us.json
+    blueprints/       蓝图 .nbt          ID mypack:路径
+    vfx/              组合特效 .json     ID mypack:名字
+```
+
+```json
+{
+  "id": "mypack",
+  "version": "1.2.0",
+  "apiVersion": "0.3",
+  "name": "我的玩法",
+  "side": "both",
+  "depends": { "mylib": "^1.0.0" },
+  "optionalDepends": { "otherpack": ">=0.2" },
+  "after": ["visuals"]
+}
+```
+
+- `id`：小写字母、数字、`_ . -`，就是这个包里所有内容的命名空间。不能和模组 ID、`core`、`minecraft` 重名。
+- `version`：`主.次.补丁`。`apiVersion` 写这版游戏的脚本 API 版本（现在是 `0.3`），对不上整个包不加载。
+- `depends` / `optionalDepends`：版本范围支持 `*`、`1.2.3`、`^1.2`、`~1.2.3`、`>=1.0 <2`、`1.x || 2.x`。缺依赖、版本不对、依赖成环的包整个不加载，`/lordera packs` 里能看到原因（连带依赖它的包）。可选依赖装了就先加载，没装不影响。
+- `after`：只排顺序，不要求装。
+- `side`：`both`（默认）、`server`（客户端脚本、着色器、素材不发给客户端）、`client`。
+- 包的脚本只能用到自己和声明过的依赖包里的类，用了别的包的类会报编译错误。所有包里类的全名不能重复（用自己的 Java 包名，比如 `mypack.xxx`）。
+- 语言键不强制带包前缀，但建议都写成 `script.mypack.xxx` 这样，免得和别的包撞。
+- 游戏里写文件的地方（OP 上传、法杖存蓝图、`/lordera asset` 下载）写进可写包 `local`（`packs/local/`，没有自动建）。zip 包只读。
+- `/lordera packs`：列出包、所有者和问题（不是 OP 只列自己的）；`/lordera packs enable|disable <包> [world]`：开关（记在全局或世界目录的 `packs.json`）；`/lordera packs reload`：重扫并重载。
+- 包目录里的文件改了自动重载，跟以前一样。
+- **谁能改哪个包。** OP（二级）都能改。其余玩家只能改自己是**所有者**的包：`/lordera packs owner add|remove <包> <玩家>`（OP）授权，记在包所在目录（全局或世界）的 `owners.json`；`/lordera packs mine` 看自己的包。服务端设置「脚本包 → 每人可建几个包」（默认 0）大于 0 时，玩家能 `/lordera packs create <ID> [world]` 自己建空包、自己是所有者；OP 建的包不登记所有者。上传（`ScriptImport`，含创造附属的同步）按每个文件路径开头的包 ID 判断，有一个包没权限整批拒绝。
+  - **注意**：包里的 Java 脚本在服务器上不受限制地运行，客户端脚本会发给信任这台服务器的客户端。给谁所有者权限，就等于让他在服务器上跑代码，只给信得过的人。
+
 ## 1. 快速开始
 
-这个文件夹（`<游戏目录>/gdynworld/server_scripts/`）里的每个 `.java` 文件就是一个外置脚本。
+包的 `server_scripts/` 里每个 `.java` 文件就是一个外置脚本。下面用自动建好的可写包 `local`（`<游戏目录>/gdynworld/packs/local/server_scripts/`）。
 
 1. 新建 `mine/Hello.java`：
 
@@ -39,7 +83,7 @@
    import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
    import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 
-   public class Hello extends NpcScript {        // 脚本 ID = server:mine/Hello，显示名 = 类名 "Hello"
+   public class Hello extends NpcScript {        // 脚本 ID = local:mine/Hello，显示名 = 类名 "Hello"
        @Effect(interval = 200)                    // 被动技能 "Wave"：每 200 tick（10 秒）一次
        public static class Wave extends Skill<GdynNpc> {
            @Override
@@ -59,9 +103,9 @@
 
 ## 2. 写代码的环境（IntelliJ）
 
-用 IntelliJ IDEA 打开 领主纪元 主 Gradle 工程时，开发版脚本目录 `run/gdynworld/server_scripts/` 和核心内置脚本 `src/main/resources/lordera_scripts/` 会作为 `gameScripts` 源码集导入，有代码检查、补全和跳转。首次设置后重新加载 Gradle 项目。
+用 IntelliJ IDEA 打开 领主纪元 主 Gradle 工程时，开发版脚本目录 `run/gdynworld/packs/local/server_scripts/` 和核心内置脚本 `src/main/resources/lordera_scripts/` 会作为 `gameScripts` 源码集导入，有代码检查、补全和跳转。首次设置后重新加载 Gradle 项目。
 
-- 游戏每次启动都会在外置目录里重新生成 `scripts.iml` 和 `.idea/`，依赖就是当前运行的游戏的全部 jar。
+- 游戏每次启动都会在 `gdynworld/packs/` 里重新生成 `scripts.iml` 和 `.idea/`（每个文件夹包的 `server_scripts/`、`client_scripts/` 都是源码目录），在 IntelliJ 里打开 `packs/`，依赖就是当前运行的游戏的全部 jar。
 - 第一次打开时，如果提示选 SDK，选 **Java 21**。
 - `out/`、`build/` 和以 `.` 开头的文件夹不会被当成脚本。
 
@@ -75,7 +119,7 @@
 |---|---|---|
 | 本体内置（`core`） | 模组 JAR 的 `lordera_scripts/`（源码） | `core:Builder`、`core:BuildingBasics` |
 | 附属内置（附属的模组 ID） | 附属 JAR 的 `lordera_scripts/` | `lordera_combat:Conquest` |
-| 服务器外置（`server`） | `<游戏目录>/gdynworld/server_scripts/` | `server:mine/Hello` |
+| 脚本包（包 ID） | `gdynworld/packs/<包>/server_scripts/`（全局或世界） | `local:mine/Hello`、`mypack:boss/Dragon` |
 
 脚本 ID = `来源:相对路径`，稳定、跨重载。显示名和语言键用类名（所有来源里类名不能重名）。
 
@@ -500,7 +544,7 @@ for (Skill<?> s : Skills.withTag(ally, Parts.ATTACK)) {   // 附近友方的攻�
   `SkillAuras.apply(来源, 实体, 标签, 属性, 算法, 数值, 刻数)` 或 `around(level, 中心, 半径, 筛选, 来源, 标签, 属性, 算法, 数值, 刻数)`：
   同一来源再施加只更新数值和截止时间，到期自动撤（按到期队列，每刻只看队首），提前撤用 `remove`。
   冷却上限的修饰从下一轮冷却开始算，正在倒数的这一轮不变。
-- **事件**：`Skills.onUsed(id, u -> ...)`：技能**生效**（扣消耗、开始冷却）那一刻发，`u.owner()` 是 NPC / 玩家 / 原版生物 / 建筑，
+- **事件**：`Skills.USED.on(u -> ...)`（`Signal`，见「事件与状态」）：技能**生效**（扣消耗、开始冷却）那一刻发，`u.owner()` 是 NPC / 玩家 / 原版生物 / 建筑，
   `u.hasTag(Parts.HEAL)` 判断类型。没人听时不花开销。「要打过来了」不在这里，见下一节「预告」。
 - **标签按位判断**：标签第一次出现时分一个位号，上级关系算成位，`hasTag` 是一次按位与。一组标签用 `PartSet`
   （`PartSet.of(...)`、`has`、`any`、`all`、`with`、`without`），技能的是 `skill.spec().tagSet()`。标准标签还有 `unavoidable`（必中）。
@@ -525,7 +569,7 @@ static final IntentSpec SLAM = IntentSpec.of("mymod:slam")
         .shape(IntentShapes.circle(4))                       // 形状：unit / circle / ring / line / cone，或者自己实现 IntentShape
         .tags(Parts.AREA, Parts.UNAVOIDABLE)         // 这一段的标签（必中：躲闪默认不躲）
         .color(0xFFFF4020);                                  // 默认外观的颜色
-// 外观可选：.look("server:my_warn", Shaders.ground(4))   自己的着色器（Progress = 预告进度）
+// 外观可选：.look("local:my_warn", Shaders.ground(4))   自己的着色器（Progress = 预告进度）
 //          .look("mymod:glyph")                         客户端脚本 ClientIntents.look 登记的画法
 //          .noLook()                                    不画（客户端还是知道，HUD 能用）
 // 谁看得见：.visibleTo(Visible.ALL / CASTER_SIDE / TARGETED / NONE)，或者 .visibleTo((intent, player) -> ...)
@@ -847,7 +891,7 @@ public Consider tired(ServerLevel level, Orig<Consider> orig) {
 
 ### 任务结束事件和自动职业
 
-- **`WorkDone.on(id, e -> ...)`**：NPC 命令区里带任务类型的分支开始过、现在结束了就发一次。`e.npc()`、`e.work()`、`e.success()`、
+- **`WorkDone.DONE.on(e -> ...)`**：NPC 命令区里带任务类型的分支开始过、现在结束了就发一次。`e.npc()`、`e.work()`、`e.success()`、
   `e.state()`、`e.reason()`、`e.ticks()`（做了多少刻）、`e.source()`（玩家 / 脚本 / 自主 / 调度）。经验、熟练度、疲劳由附属在这里记。
 - 分支的任务类型从哪来：调度派的（搬运 `HAUL`、修建筑 `BUILD`、上门按转换的 `work`）、`Autonomy.propose(..., Work.XXX, ...)`、
   看见敌人去打（`COMBAT`）、技能声明的 `@Effect(work = Work.MINE)` 或重写 `work()`。内置的攻击、巡逻、挖掘、快速建造已经写了。没写类型的不发。
@@ -860,9 +904,9 @@ public Consider tired(ServerLevel level, Orig<Consider> orig) {
 
 ```java
 Professions.register("mymod:miner", "profession.mymod.miner", Map.of(Work.MINE, 2.0, Work.COMBAT, 0.2));
-WorkDone.on("mymod:miner_xp", e -> {
+own(WorkDone.DONE.on(e -> {
     if (e.success() && Work.MINE.equals(e.work()) && MINED.add(e.npc(), 1) >= 50) Professions.change(e.npc(), "mymod:miner");
-});
+}));
 ```
 
 - **界面操作**：面板按钮调 `ClientViews.act(视图 ID, 操作)`，服务端规则脚本重写 `viewAction(viewId, player, target, action)` 处理（自己判断权限），
@@ -871,16 +915,16 @@ WorkDone.on("mymod:miner_xp", e -> {
 ### 私人财产：`Properties` 和 `Holdings`
 
 - **建筑归 NPC 所有**：和阵营归属分开（张三的房子可以同时是红方的建筑），所有者和住户也分开。
-  `Properties.give(建筑, npc, 原因ID)` / `take(建筑, 原因ID)` 改所有者，两边一起改（建筑存档记所有者，NPC → 房产的反向表读档时重建），发 `Properties.onChanged`。
+  `Properties.give(建筑, npc, 原因ID)` / `take(建筑, 原因ID)` 改所有者，两边一起改（建筑存档记所有者，NPC → 房产的反向表读档时重建），发 `Properties.CHANGED`。
   `Properties.of(npc)` 查它的房产，`owner(建筑)`、`isPrivate`、`estate`。
-- **房主死了**：房子和东西原样留着，标成遗产，发 `Properties.onOwnerDied(id, (level, 死者UUID, 房产) -> ...)`；继承、充公、变无主由附属处理。
+- **房主死了**：房子和东西原样留着，标成遗产，发 `Properties.OWNER_DIED`（`d.level()`、`d.npc()` 死者 UUID、`d.buildings()` 房产）；继承、充公、变无主由附属处理。
   墓档用同一个 UUID 复活时遗产标记自动撤掉。
 - **默认规则**：私宅入住、存放、取出默认只有房主（`Properties.allows`，修改点 `lordera:property/access` 拿 `Properties.Access` 可放行租客、家人）；
   主调度器（脚本 `core:BasicDispatch`）默认不从私宅搬东西、不派别人上门。机制在核心，规则在脚本，要改就改脚本或挂修改点。
 - **物资换持有者 `Holdings`**：持有者是 NPC 背包（`Holdings.of(npc)`）或建筑库存（`Holdings.of(建筑)`）。
   `Holdings.transfer(from, to, res, 数量, 动手的人)` 按两边实际能拿能放的移动，返回移动了多少。核心的存放、取出、搬运、交到人手上都走这里。
   先过修改点 `lordera:economy/transfer`（`Holdings.Transfer`：`amount(n)` 改数量、`veto(语言键)` 否决、`takesFromOther()` 判断是不是拿别人的），
-  真移动了发 `Holdings.onTransfer`。阵营的「法律」（偷窃、罚款）由附属在这两处定。
+  真移动了发 `Holdings.TRANSFERRED`。阵营的「法律」（偷窃、罚款）由附属在这两处定。
 - **寄放**：`Holdings.store(npc, 建筑, res, 数量)` 放进别处但仍算自己的（登记引用），`retrieve` 取回。`Holdings.deposits(npc)` 列出来；
   I 详情「财产」一段按引用显示房产和寄放（别人拿走了，按实际库存封顶并标红）。
 
@@ -898,6 +942,75 @@ public Holdings.Transfer law(ServerLevel level, Orig<Holdings.Transfer> orig) {
 选中 NPC 时，路线上每一步一块**编号牌**（1 是正在做的，下面一道白线）：左边一条这一步的颜色，技能和交互在编号后面写名字的第一个字，
 比如「3 土」「4 放」，几个技能一眼分得清。**原地的步骤**（不走路的技能、进食、原地放的土墙）没有自己的位置，
 就叠在上一站的牌子上面，从下往上按顺序排成一列；第一步就是原地的，叠在 NPC 脚下。
+
+## 协程：一步一步写，引擎替你等
+
+要「先做 A，等 3 秒，再等某件事发生，然后做 B」时，不用拆成状态机或一串回调。方法标 `@Coroutine`，方法体里直接写挂起调用：
+
+```java
+import static com.gaodynasty.gdynworld.api.script.Co.*;
+
+@Coroutine
+static Behavior<GdynNpc> ritual(GdynNpc npc, BlockPos altar) {
+    await(Go.to(altar));                        // 等子行为（行为树节点）做完；失败抛 CoFailed
+    for (int i = 0; i < 3; i++) {
+        Hud.popup(npc, "§d" + (3 - i));
+        sleep(20);                               // 20 刻
+    }
+    waitUntil(() -> npc.level().isNight());      // 每刻看一次，条件成立接着走
+    Integer hit = await(Damage.DEALT.map(d -> (int) d.dealt()), 100);   // 等事件，最多 100 刻；超时得 null
+    return null;
+}
+```
+
+- **挂起调用**（`Co`）：`await(子行为)`、`await(信号)` / `await(信号, 最多几刻)`、`await(Job)`、`await(CompletableFuture)`（后台结果回主线程）、
+  `sleep(刻)`、`waitUntil(条件)`、`nextTick()`。只能**直接**写在 `@Coroutine` 方法里：lambda、匿名类、普通方法、`synchronized` 里不行，编译时报行号。
+- **返回类型决定怎么用**：返回 `Node` / `Behavior<A>` 的是**行为树节点**：交给 `Orders.order`、技能的 `task`、放进 `Nodes.sequence` 都行，
+  按执行者的时钟走（NPC 暂停时停），部位仲裁、被撤、守卫和普通节点一样；同一个节点重新开始时用最初的参数从头来。
+  返回 `void` 的是**独立协程**，在 `Coroutines.launch(...)`（客户端 `ClientCoroutines.launch(...)`）里调一次：
+  `Coroutines.launch(this, level, () -> cutscene(level, pos));`，拿到 `Job`（`cancel()`、`done()`、`finished()`）。
+- **表达式里的挂起**：挂起点下面不能有算了一半的值。`int v = await(x);`、静态方法实参 `Foo.bar(await(x))` 可以；
+  `a() + await(x)`、实例方法实参 `obj.foo(await(x))` 不行，先赋给局部变量。
+- **取消**：节点被撤、挂载摘掉、`Job.cancel()` 时，从挂起点抛 `CoCancelled`，`try / finally` 照常执行（`finally` 里再挂起不会等）；不要吞掉它。
+  子行为失败、`await` 的 `Job` 被取消抛 `CoFailed`（`e.reason()` 是语言键），可以 `catch` 了接着走。
+- **谁拥有它**：`Coroutines.launch(脚本实例, level, ...)` 跟着这份挂载（挂在 NPC、建筑脚本上的按 NPC 时钟）；`launch(实体, key, ...)` 跟着实体，
+  死了取消；`launch(level, key, ...)` 跟着维度。带键的同一拥有者同一键只跑一份（已经在跑就返回那一份）。
+- **存档**：`@Coroutine(persist = true)` 的静态 `void` 方法，用 `launch(实体, key, ...)` 或 `launch(level, key, ...)` 启动，存档时连同挂起点和局部变量一起存
+  （主世界的 `lordera_coroutines`），实体卸载时存下、回来接着跑，读档后等脚本装好再接着跑。跨挂起点的局部变量只能是基本类型、`String`、`UUID`、
+  包装类、枚举、`BlockPos`、`Vec3`、`ResourceLocation`、`ItemStack`、`CompoundTag`、`ServerLevel`、实体（存 UUID，回来时找不到就从挂起点抛 `CoFailed`），
+  编译时检查。改了方法（挂起点或局部变量变了）旧存档的那一份不接着跑，日志里写明。
+- **热重载**：改了协程所在的脚本，正在跑的静态协程方法按同一个挂起点搬到新类上接着跑（形状没变时）；实例方法、lambda 闭包没法搬，取消。
+- **和钩子**：`Co.*` 调用不能当改写锚点；整个协程方法被 `@Around` / `@Replace` 改写时，`@Coroutine` 跟着方法体走，原方法只转发。要让别人插进协程中间，
+  在里面写命名步骤（`Step.mark`）。
+- **开销**：挂起在 `sleep` 的进时间轮，等事件、`Job`、后台结果的只挂订阅；只有 `waitUntil` 和 `nextTick` 每刻看一次。
+
+## 事件与状态：`Signal`
+
+核心的事件都是 `Signal<T>` 字段，脚本订阅、发，协程直接 `await`：
+
+| 事件 | 内容 |
+|---|---|
+| `Skills.USED` | 技能生效（`owner()`、`skill()`） |
+| `Damage.DEALT` | 原版真的扣了血以后（`hit()`、`dealt()`） |
+| `Holdings.TRANSFERRED` | 东西真移动了 |
+| `Professions.CHANGED` | 职业变了 |
+| `Properties.CHANGED` / `Properties.OWNER_DIED` | 建筑所有者变了 / 房主死了 |
+| `Targeting.TARGET_CHANGED` | 任何生物锁定的目标变了（`mob()`、`from()`、`to()`） |
+| `WorkDone.DONE` | 带任务类型的分支结束了 |
+| `ScriptEvents.client(频道)` | 客户端脚本发来的一包（`player()`、`data()`） |
+
+```java
+@Override public void onAttach(MinecraftServer server) {
+    own(Skills.USED.filter(u -> u.hasTag(Parts.HEAL)).on(u -> ...));   // 挂载摘掉时撤
+}
+static final Signal<BlockPos> ALARM = new Signal<>("mymod:alarm");   // 自己的事件
+ALARM.emit(pos);
+```
+
+- `on(监听)` / `on(优先级, 监听)` / `once(监听)` 返回 `Subscription`（`close()` 撤）。`filter`、`map`、`coalesce`（同一刻多次只在刻末发最后一次）只包一层。
+- 订阅记下登记它的脚本类：脚本热重载时只撤被换掉的脚本登记的；要跟着某一份挂载走（挂载摘掉就撤）写 `own(...)`。
+- 没人订阅时 `listened()` 为 false，核心连事件对象都不造。只在主线程发和订阅。
+- `Gdyn.later(...)` 返回的 `Job` 同理：排它的脚本被换掉时撤，跟着挂载走写 `own(Gdyn.later(...))`。
 
 ## 8. 执行器和行为树：让 NPC 去做事
 
@@ -1060,7 +1173,7 @@ NPC、玩家、原版和其他模组的 `Mob` 都有同一种执行器（命令�
 **放哪**：
 
 - 内置（随模组发布）：模组 JAR 的 `lordera_scripts/` 里，写成服务端脚本的静态内部类 `extends ClientScript`（服务端编译时自动去掉）。
-- 本机外置：游戏目录下 `gdynworld/client_scripts/`，可以直接写顶层的 `extends ClientScript` 类。只在本机编译运行，服务器不分发（外置客户端脚本怎么分发另外定）。
+- 本机外置：游戏目录下 `gdynworld/packs/<包>/client_scripts/`，可以直接写顶层的 `extends ClientScript` 类。只在本机编译运行，服务器不分发（外置客户端脚本怎么分发另外定）。
 
 **管理（开关、参数）**：控制界面工具栏右边的「客户端脚本」按钮，或者 Esc → 领主纪元设置 → 客户端脚本 → 管理。分「内置（按模组）」和「本机外置（按文件夹）」两类，每个脚本可以开关（记在本机 `config/gdynworld-client-scripts-off.txt`，只重新 init 不重编），下面列出它的 `Param` 参数，点一下改值。把 `core:BasicCommands` 的客户端部分关掉以后工具栏按钮也没了，这时从 Esc 设置里打开。
 
@@ -1256,10 +1369,10 @@ MoveModes.register(new MyMode());       // 自己写一种（实现 MoveMode：i
 
 ```java
 NpcLook.model(npc, "minecraft:bat");               // 任何原版或模组的实体类型 ID：直接用那个实体的模型、贴图、动画
-NpcLook.model(npc, "server:models/golem");         // 外置几何体模型（见下）
-NpcLook.skin(npc, "server:skins/knight");          // 外置皮肤
+NpcLook.model(npc, "local:models/golem");         // 外置几何体模型（见下）
+NpcLook.skin(npc, "local:skins/knight");          // 外置皮肤
 NpcLook.skin(npc, "minecraft:entity/player/wide/alex");   // 内置贴图：原版、模组、资源包里的都行
-NpcLook.cape(npc, "server:capes/red");             // 披风（原版披风贴图格式），人形才画，穿鞘翅时不画
+NpcLook.cape(npc, "local:capes/red");             // 披风（原版披风贴图格式），人形才画，穿鞘翅时不画
 NpcLook.size(npc, 0.5F, 0.9F);                     // 碰撞箱（碰撞、寻路、选取都按它）
 NpcLook.reset(npc);                                // 模型、皮肤、披风、碰撞箱都回到人形
 ```
@@ -1267,7 +1380,7 @@ NpcLook.reset(npc);                                // 模型、皮肤、披风�
 模型 ID 在客户端按这个顺序找画法（`ClientModels`）：
 
 1. 客户端脚本 `ClientModels.register(id, (npc, yaw, partialTick, pose, buffers, light) -> ...)` 登记的；
-2. 几何体模型：外置 `server:models/x`，或资源包 / 模组里的 `assets/命名空间/lordera_models/x.geo.json`。贴图用同名 `.png`，没有就用 NPC 的皮肤。
+2. 几何体模型：外置 `local:models/x`，或资源包 / 模组里的 `assets/命名空间/lordera_models/x.geo.json`。贴图用同名 `.png`，没有就用 NPC 的皮肤。
    名叫 `head`、`left_arm`、`right_arm`、`left_leg`、`right_leg` 的骨骼按原版人形的方式跟着看向和走路摆动；
 3. 实体类型 ID：借一个只在客户端的同类替身（每刻抄位置、朝向、走路摆动、受伤闪红），用原版渲染器画；
 4. 都不是：画人形。
@@ -1344,7 +1457,7 @@ NpcBody.clear(npc);
 | | 放在哪 | ID 写法 | 怎么到客户端 |
 |---|---|---|---|
 | 内置 | 原版、各模组 JAR、资源包 | 贴图 `命名空间:路径`（= `textures/路径.png`，也可以写全 `xxx.png`）；模型 `命名空间:名字`（`lordera_models/名字.geo.json`）或实体类型 ID | 客户端自己有，按 ID 直接读 |
-| 外置 | 服务端 `gdynworld/assets/`：`skins/名字.png`、`capes/名字.png`、`models/名字.geo.json`（+ `models/名字.png`） | `server:skins/名字`、`server:capes/名字`、`server:models/名字` | 服务端分发 |
+| 外置 | 服务端 `gdynworld/packs/<包>/assets/`：`skins/名字.png`、`capes/名字.png`、`models/名字.geo.json`（+ `models/名字.png`） | `local:skins/名字`、`local:capes/名字`、`local:models/名字` | 服务端分发 |
 
 外置的分发：进服时只发一份清单（路径 → 内容哈希）；之后每秒看一次文件，改了的只发那一条。客户端第一次要画某个文件时才下载，按哈希存在本机
 `gdynworld/asset_cache/`，内容没变就不会再下载（重连、换服也一样）；下载好之前先画默认的。单个文件最大 512 KB。
@@ -1359,7 +1472,7 @@ NpcBody.clear(npc);
 | `/lordera asset list`、`/lordera asset delete <路径>` | 列出、删除外置资源 |
 | `/lordera look <NPC 选择器> skin\|cape\|model <ID>`、`/lordera look <NPC> reset` | 直接给 NPC 换上（试效果用，脚本里用 `NpcLook`） |
 
-例：`/lordera asset skin knight Notch` 之后 `/lordera look @e[type=gdynworld:npc,limit=1,sort=nearest] skin server:skins/knight`。
+例：`/lordera asset skin knight Notch` 之后 `/lordera look @e[type=gdynworld:npc,limit=1,sort=nearest] skin local:skins/knight`。
 
 **小键盘 0 / 1 / 2 就是在改这棵树**（内置规则脚本 `core:BasicMoveRules`，关掉它修饰就不起作用）：
 
@@ -1597,7 +1710,7 @@ public class MyPack extends RuleScript {
 2. 脚本打的自己带：`Damage.hurt(目标, 来源, 6, PartSet.of(Parts.LIFESTEAL))`；技能执行中打出的伤害自动带这个技能的标签。
 3. 依次交给：攻击者身上脚本的 `onDeal(self, hit)` → 被打的 `onDamaged(self, hit)` → 规则 / 维度脚本的修改点 `@Around("tree:lordera:combat/damage")`。都可以改 `hit.amount`、`hit.tag(...)` / `untag(...)`、`hit.cancelled = true`。
 
-原版真的扣了血以后，`Damage.onDealt(id, (hit, 扣了多少) -> ...)` 的监听者拿到这一下。
+原版真的扣了血以后，`Damage.DEALT.on(d -> ...)` 的订阅者拿到这一下（`d.hit()`、`d.dealt()` 扣了多少）。
 
 **吸血**是默认开着的内置规则脚本 `core:BasicLifesteal`：带 `lifesteal` 的伤害扣了血，攻击者按比例（参数，默认 0.5）经 `Lifesteal.of` 回血，所以 `lordera:combat/lifesteal` 的翻倍、减疗、转吸收照样生效。让原版攻击也吸血，挂一个效果脚本：
 
@@ -1664,17 +1777,17 @@ public final class AppleHook extends ItemScript {
 
 ```java
 static final ScriptItem WAND = ScriptItem.define("mypack:frost_wand")      // ID 自己起，带命名空间
-        .texture("server:items/frost_wand").handheld().emissive()           // 外观
+        .texture("local:items/frost_wand").handheld().emissive()           // 外观
         .shader("gdynworld:model_frozen", 0xCC88DDFF).glint()               // 特效
         .durability(64).rarity(Rarity.RARE)                                 // 性质（原版物品组件）
         .onUse((level, player, hand, stack) -> { ...; return InteractionResult.SUCCESS; });
 static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
-        .cube("server:blocks/glow_ore").emissive().light(9)
+        .cube("local:blocks/glow_ore").emissive().light(9)
         .hardness(4).tool("pickaxe").needsTool().drops(s -> List.of(RUBY.stack(2)));
 ```
 
 - **外观**：物品有平面 `texture`（多层）、`handheld`、Java 模型 `model`（Blockbench 导出的 json，或内置模型 ID）、`obj`、3D 几何体 `geo`；方块有 `cube`（1 张或顶、侧、底 3 张）、`model`、`obj`。加 `emissive` 自发光，`.png.mcmeta` 动画贴图原样生效，物品还能 `shader` 叠一层模型着色器（开光影包时不画）。
-- **文件**：外置放服务端 `gdynworld/assets/items/`、`blocks/`，写 `server:items/名字`；模型 json、mtl 里引用的 `server:` 贴图和父模型一起下发。内置的直接写 ID。
+- **文件**：外置放服务端 `gdynworld/packs/<包>/assets/items/`、`blocks/`，写 `local:items/名字`；模型 json、mtl 里引用的外置贴图和父模型一起下发。内置的直接写 ID。
 - **方块的四个池子**：原版启动时按方块定死碰撞、遮挡，所以按声明自动选实心（默认）、透明（`cutout` / `translucent`）、无碰撞（`noCollision`）、自定义形状（`shape`）。硬度、亮度、声音、掉落、挖掘工具（自动进 `mineable/` 标签）、行为随时可改。
 - **方块的多个状态**：所有脚本方块都有原版方块属性 `stage`（0～15）。上面写的外观、亮度、形状、信号是状态 0；`.stage(1, s -> s.cube(...).emissive().light(15).signal(15))` 给状态 1 改其中几项，没写的跟状态 0 一样。`ScriptBlock.stageOf(state)` 读，`ScriptBlock.setStage(level, pos, n)` 换（通知周围，亮度、红石跟着变），`withStage(state, n)` 只算不放。状态存在方块本身（区块存档、`/setblock 方块[stage=2]` 都认），不用方块实体。红石：`.signal(强度)` 输出信号，`.onNeighbor((state, level, pos, power) -> ...)` 周围方块或红石变了时调，`power` 是收到的最强信号。形状只在自定义形状池生效（任一状态写了 `shape` 就进这个池）。示例：`demo/StageBlockDemo.java`（开关灯、会长大的水晶芽）。
 - **名字**：脚本语言表 `item.命名空间.名字`、`block.命名空间.名字`。
@@ -1685,7 +1798,7 @@ static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
 ## 方块实体、按键、附魔、伤害类型
 
 **脚本方块的方块实体**：`ScriptBlock` 写了下面任何一项，就自动带一个方块实体（只有这些方块才有，矿石这种普通方块不带）：
-- `geo("server:blocks/x", "minecraft:block/stone")`：3D 几何体，跟着朝向转；第二个参数是破坏粒子用的贴图。
+- `geo("local:blocks/x", "minecraft:block/stone")`：3D 几何体，跟着朝向转；第二个参数是破坏粒子用的贴图。
 - `shader("gdynworld:model_frozen", 0xAARRGGBB)`：再叠一层着色器特效。
 - `keepsData()`：每一格存自己的数据，`ScriptBlock.data(level, pos)` 拿到 `CompoundTag`，改完 `ScriptBlock.save(level, pos)`（存档、同步客户端）。
 - `onTick(间隔, (state, level, pos, data) -> ...)`：定时回调，按位置错开。
@@ -2002,7 +2115,7 @@ ClientKeys.define("mypack:reload", GLFW.GLFW_KEY_G).heldItemAction("reload");
 | 写法 | 作用 |
 |---|---|
 | `ClientEvents.toServer(ScriptEvents.of("mypack:dash").num("power", 2))` | 客户端脚本发给服务端 |
-| `ScriptEvents.onClient("mypack:dash", (player, data) -> ...)` | 服务端脚本接（在 `onAttach` 或静态初始化里登记；重载时只清掉被换掉的脚本登记的） |
+| `ScriptEvents.client("mypack:dash").on(e -> ...)` | 服务端脚本接（`e.player()`、`e.data()`；订阅随脚本热重载撤掉，要跟着挂载走写 `own(...)`） |
 
 客户端发来的东西不可信：自己查距离、冷却、权限。每个玩家每刻最多 32 包，超出的丢掉。
 
@@ -2039,7 +2152,7 @@ public static final ScriptDef SHIELD = ScriptDef.npc("demo:god_shield")
 最后一个参数是谁挂的（施法者、建筑，可以 null），仲裁的钩子能读到。
 
 ```java
-Mounts.disable(npc, Mounts.find(npc, "server:combat/Rage"), null);         // 关掉一份（挂载记录留着）
+Mounts.disable(npc, Mounts.find(npc, "local:combat/Rage"), null);         // 关掉一份（挂载记录留着）
 for (var rec : Mounts.withTag(npc, "debuff")) Mounts.remove(npc, rec, caster);   // 净化：摘掉全部 debuff
 ```
 
@@ -2085,7 +2198,7 @@ public void bossResist(Object owner, Args args) {
 `EffectScript.of(level, id, ticks[, amplifier])` 构造原版效果实例，`target.addEffect(instance, caster)` 负责施加。原版通过免疫检查后，挂载仲裁可以拒绝、抵消或修改时长。药水瓶、喷溅药水、滞留云、药箭和命令走同一个入口。效果生效时挂上脚本，移除时摘掉由效果产生的挂载。
 
 ```java
-var bleed = EffectScript.of(target.level(), "server:combat/Bleed", 100, 0);
+var bleed = EffectScript.of(target.level(), "local:combat/Bleed", 100, 0);
 if (bleed != null) target.addEffect(bleed, caster);
 ```
 
@@ -2097,7 +2210,7 @@ if (bleed != null) target.addEffect(bleed, caster);
 @Script(tags = "debuff")                       // 减益：药水提示红色、算坏效果
 public class Bleed extends EffectScript<LivingEntity> {
     @Override public int color() { return 0xAA0000; }
-    @Override public String icon() { return "server:icons/bleed"; }   // 外置贴图 gdynworld/assets/icons/bleed.png；也可以写物品 ID
+    @Override public String icon() { return "local:icons/bleed"; }   // 外置贴图 gdynworld/packs/<包>/assets/icons/bleed.png；也可以写物品 ID
 
     @Override public void onStart(LivingEntity e, MobEffectInstance effect) { ... }         // 第一次加上（onAttach 之后）
     @Override public void onRefresh(LivingEntity e, MobEffectInstance effect) { ... }       // 再施加、原版换成了新的
@@ -2105,14 +2218,14 @@ public class Bleed extends EffectScript<LivingEntity> {
 
     @Update(interval = 20)
     public void bleed(LivingEntity e) {
-        var fx = EffectScript.get(e, "server:combat/Bleed");      // 等级、剩余时间
+        var fx = EffectScript.get(e, "local:combat/Bleed");      // 等级、剩余时间
         e.hurt(e.damageSources().magic(), 1 + (fx != null ? fx.getAmplifier() : 0));
     }
 }
 ```
 
 - 进哪个池子看 `@Script(tags)`：`debuff` 和它的下级（`control`）是减益，`buff` 是增益，其余中性。原版效果的好坏注册时就定了，已经占了位的改标签不换池子。
-- 名字是脚本语言表里的 `script.类名`。图标：物品 ID、内置贴图（`minecraft:textures/mob_effect/poison.png`）、外置贴图（`server:路径`，放在 `gdynworld/assets/` 下，进服自动下载），什么都不写画一个颜色块。颜色、图标、名字改了重载脚本就生效。
+- 名字是脚本语言表里的 `script.类名`。图标：物品 ID、内置贴图（`minecraft:textures/mob_effect/poison.png`）、外置贴图（`local:路径`，放在 `gdynworld/packs/<包>/assets/` 下，进服自动下载），什么都不写画一个颜色块。颜色、图标、名字改了重载脚本就生效。
 - 命令：`/lordera effect give <实体> <脚本ID> [秒] [等级]`、`clear <实体> [脚本ID]`；`/lordera slots` 看所有空位池用了多少。原版 `/effect` 也能用，要写空位名。
 - **空位。** 原版效果只能在启动时注册，所以启动时先注册一批通用效果（增益、减益、中性各 64 个，`gdynworld:effect_debuff_3` 这样），脚本第一次用时占一个，跟着存档记住哪个脚本占了哪个位。已用加上预留的空位（服务端设置「空位池 → 预留空位」，默认 16）超过现有数量时，下次启动按这个数注册；用完了这次加不上，聊天栏红字提示 OP。数量存在 `config/gdynworld-slots.json`，只会变多，想缩小直接改文件。客户端连上空位更多的服务器会断开，同时记下服务器的数量，重启客户端就能进。
 
@@ -2129,7 +2242,7 @@ public class Bleed extends EffectScript<LivingEntity> {
 | `EnchantScript` | `ScriptEnchant` | `keyOf(id)` 返回附魔注册键。可重写 `onDeal(int, LivingEntity, Hit)`、`onDamaged(int, LivingEntity, Hit)`、`onMine(int, Player, BlockPos, BlockState)`。 |
 | `DamageTypeScript` | `ScriptDamage` | `keyOf(id)` 返回伤害类型注册键。 |
 | `TabScript` | `ScriptTabs` | `tabOf(id)` 查询创造栏。 |
-| `SoundScript` | `ScriptSounds` | 必须重写 `public String source()` 返回外置音频路径，例如 `"server:sounds/roar"`。用 `soundOf(id)` 查询声音事件。 |
+| `SoundScript` | `ScriptSounds` | 必须重写 `public String source()` 返回外置音频路径，例如 `"local:sounds/roar"`。用 `soundOf(id)` 查询声音事件。 |
 | `StatScript` | `ScriptStats` | `statOf(id)` 查询自定义统计项，`award(player, amount)` 为服务端玩家累加正数。 |
 
 例如，保存为 `SpringWater.java`。这个流体只处理实体进入流体的回调，不开启定时更新。
@@ -2203,7 +2316,7 @@ static final ScriptFluid OIL = ScriptFluid.define("lordera:oil")
         .flammable(true);
 ```
 
-- `color` 接受 ARGB，RGB 会补为不透明。默认复用原版动态水纹，`textures(still, flowing)` 可传贴图 ID 或 `server:blocks/example`。外置 PNG 和可选的 `.png.mcmeta` 放到 `gdynworld/assets/` 对应路径，脚本中省略扩展名。贴图下载并进入图集前显示原版水纹。
+- `color` 接受 ARGB，RGB 会补为不透明。默认复用原版动态水纹，`textures(still, flowing)` 可传贴图 ID 或 `local:blocks/example`。外置 PNG 和可选的 `.png.mcmeta` 放到 `gdynworld/packs/<包>/assets/` 对应路径，脚本中省略扩展名。贴图下载并进入图集前显示原版水纹。
 - `fogColor` 默认跟随色调的 RGB，`light` 范围是 0–15。可设置黏度、密度和温度，黏度独立于 `tickRate`。平地流动距离为 1–8 格，下落和寻坡遵循原版流动规则。
 - `onInside((level, pos, state, entity) -> ...)` 在服务端处理接触。`onTick(interval, ...)` 复用原版定时方块刻，只给声明了回调的流体安排周期任务。`flammable(true)` 允许火焰在液面上存留，脚本决定何时放置火焰。
 - 分配后可用 `source()`、`flowing()`、`block()`、`bucket()`、`bucketStack()` 和 `is(state)`。静态反查为 `fluidOf(id)`、`bucketOf(id)`、`blockOf(id)`、`idOf(fluid)`。未绑定时对象反查返回 `null`，`bucketStack()` 返回空堆叠。
@@ -2215,11 +2328,11 @@ static final ScriptFluid OIL = ScriptFluid.define("lordera:oil")
 
 | 根目录 | 相对位置 | 后缀 |
 | --- | --- | --- |
-| `SCRIPTS` | `gdynworld/server_scripts` | `.java` |
-| `CLIENT_SCRIPTS` | `gdynworld/client_scripts` | `.java` |
-| `SHADERS` | `gdynworld/shaders` | `.fsh`、`.vsh`、`.glsl`、`.json` |
-| `ASSETS` | `gdynworld/assets` | `.png`、`.mcmeta`、`.json`、`.obj`、`.mtl`、`.glb`、`.ogg` |
-| `LANG` | `gdynworld/server_scripts/lang` | `.json`，键值都是字符串 |
+| `SCRIPTS` | `gdynworld/packs/<包>/server_scripts` | `.java` |
+| `CLIENT_SCRIPTS` | `gdynworld/packs/<包>/client_scripts` | `.java` |
+| `SHADERS` | `gdynworld/packs/<包>/shaders` | `.fsh`、`.vsh`、`.glsl`、`.json` |
+| `ASSETS` | `gdynworld/packs/<包>/assets` | `.png`、`.mcmeta`、`.json`、`.obj`、`.mtl`、`.glb`、`.ogg` |
+| `LANG` | `gdynworld/packs/<包>/lang` | `.json`，键值都是字符串 |
 
 ```java
 var result = ScriptImport.apply(server, List.of(
@@ -2283,9 +2396,9 @@ Targets.lock(npc, target);                      // 自己写的行为报「现�
 **被盯上的通知**（不轮询）：任何生物（NPC、原版和模组的 Mob）换了锁定目标时调一次。两个来源：原版 `setTarget`，和 NPC 的实际锁定（攻击任务、`Targets.lock`，不一定调 `setTarget`）；同一次变化只发一次。
 
 ```java
-Targeting.onTargetChanged("mymod:aggro", (mob, from, to) -> {   // 规则脚本 onAttach 里登记，onDetach 里 removeTargetChanged
-    if (to instanceof ServerPlayer) Hud.mark(mob, 40);          // 谁盯上了玩家：在它头上点名两秒
-});
+own(Targeting.TARGET_CHANGED.on(c -> {           // 规则脚本 onAttach 里订阅，挂载摘掉时撤
+    if (c.to() instanceof ServerPlayer) Hud.mark(c.mob(), 40);   // 谁盯上了玩家：在它头上点名两秒
+}));
 ```
 
 **吸血 `Lifesteal`**：吸血都调 `Lifesteal.of(攻击者, 受害者, 回多少)`（返回实际回了多少），回血走原版 `heal`。装备、Buff、Boss 机制在修改点
@@ -2341,10 +2454,10 @@ Reactions.remove("mymod:flee");
 
 ## 组合特效 `Vfx`（数据驱动，不用懂着色器）
 
-每个特效是一个 JSON 定义：内置在数据包 `data/<命名空间>/lordera_vfx/<名字>.json`（ID `命名空间:名字`，`/reload` 重载），外置在服务端 `gdynworld/vfx/<名字>.json`（ID `server:名字`，改了自动重载）。附近的玩家都看得见。
+每个特效是一个 JSON 定义：内置在数据包 `data/<命名空间>/lordera_vfx/<名字>.json`（ID `命名空间:名字`，`/reload` 重载），外置在服务端 `gdynworld/packs/<包>/vfx/<名字>.json`（ID `local:名字`，改了自动重载）。附近的玩家都看得见。
 
 ```java
-Vfx.play("server:my_burst", Vfx.args(boss).target(enemy).radius(4).color(0xFF453A).set("power", 2));
+Vfx.play("local:my_burst", Vfx.args(boss).target(enemy).radius(4).color(0xFF453A).set("power", 2));
 Vfx.Handle h = Vfx.play("gdynworld:aura", Vfx.args(boss).radius(2.5).color(0x34C759));   // 有循环层的返回句柄
 h.stop();
 // 内置的简写：charge slam explosion lightning beam slash teleport magicCircle shield aura heat fireball shake
@@ -2359,8 +2472,8 @@ Vfx.slam(level, pos, 6, 0xFF453A);
   {"shader": "gdynworld:glow", "follow": true, "loop": true, "size": "h*0.8", "y": "h*0.5", "params": {"1": 0.4}},
   {"beam": "gdynworld:energy_beam", "from": "self", "to": "target", "width": 0.35, "seconds": "seconds", "y": "h*0.6"},
   {"particle": "minecraft:flame", "count": 40, "spread": "radius*0.3", "speed": 0.12, "y": 0.5},
-  {"particle": {"texture": "server:particles/spark", "color": -30652, "size": 0.3, "life": 16, "glow": true}, "count": 20, "spread": 1},
-  {"sound": "server:sounds/boom", "volume": 1.5, "pitch": 0.9, "source": "hostile", "delay": 0.2},
+  {"particle": {"texture": "local:particles/spark", "color": -30652, "size": 0.3, "life": 16, "glow": true}, "count": 20, "spread": 1},
+  {"sound": "local:sounds/boom", "volume": 1.5, "pitch": 0.9, "source": "hostile", "delay": 0.2},
   {"shake": true, "size": "radius*3", "seconds": 0.6, "strength": 14}
 ]}
 ```
@@ -2376,21 +2489,21 @@ uv.x 沿着光束 0→1。内置着色器一共：`shockwave` `glow` `vignette` 
 
 ## 音效库 `Sounds`
 
-内置和外置写法一样：内置是任何声音事件 ID（原版、模组、资源包 `sounds.json` 里的），一次性的走原版放音包；外置 `server:sounds/名字` = 服务端 `gdynworld/assets/sounds/名字.ogg`（OGG Vorbis，单声道才有方位，最大 960 KB），进服只发清单，第一次放时客户端才下载，按哈希缓存，改了文件自动换。
+内置和外置写法一样：内置是任何声音事件 ID（原版、模组、资源包 `sounds.json` 里的），一次性的走原版放音包；外置 `local:sounds/名字` = 服务端 `gdynworld/packs/<包>/assets/sounds/名字.ogg`（OGG Vorbis，单声道才有方位，最大 960 KB），进服只发清单，第一次放时客户端才下载，按哈希缓存，改了文件自动换。
 
 ```java
 Sounds.at(level, pos, "minecraft:entity.generic.explode", 1.2F, 0.8F);
-Sounds.on(boss, "server:sounds/roar", 2.0F, 1.0F);           // 跟着实体
-long hum = Sounds.loop(boss, "server:sounds/hum", 1F, 1F, 0); // 循环（后来看见 Boss 的玩家也会听到），实体没了自动停
+Sounds.on(boss, "local:sounds/roar", 2.0F, 1.0F);           // 跟着实体
+long hum = Sounds.loop(boss, "local:sounds/hum", 1F, 1F, 0); // 循环（后来看见 Boss 的玩家也会听到），实体没了自动停
 Sounds.stop(level, hum);
-Sounds.to(player, "server:sounds/ding", 1F, 1F);             // 只给一个玩家
+Sounds.to(player, "local:sounds/ding", 1F, 1F);             // 只给一个玩家
 ```
 
 音量大于 1 传得更远（16 × 音量 格）。下载：`/lordera asset url sound <名字> <网址>`。
 
 ## 粒子库 `Particles`
 
-`Particles.of("minecraft:flame")` 取原版或模组的无参数粒子；`Particles.sprite(贴图)` 是贴图粒子：内置 `命名空间:路径`（= 资源包 `textures/路径.png`）、外置 `server:particles/名字`（服务端 `gdynworld/assets/particles/名字.png`）。参数链式改：`color(ARGB)` `size` `life` `gravity`（负数往上飘） `frames`（竖排多帧） `glowing()`（叠加发光） `noFade()` `spin`。发：`Particles.send(level, 粒子, 位置, 数量, 散布, 速度)`、`Particles.line(...)`。走原版粒子包，贴图还没下载好的那一个不画。
+`Particles.of("minecraft:flame")` 取原版或模组的无参数粒子；`Particles.sprite(贴图)` 是贴图粒子：内置 `命名空间:路径`（= 资源包 `textures/路径.png`）、外置 `local:particles/名字`（服务端 `gdynworld/packs/<包>/assets/particles/名字.png`）。参数链式改：`color(ARGB)` `size` `life` `gravity`（负数往上飘） `frames`（竖排多帧） `glowing()`（叠加发光） `noFade()` `spin`。发：`Particles.send(level, 粒子, 位置, 数量, 散布, 速度)`、`Particles.line(...)`。走原版粒子包，贴图还没下载好的那一个不画。
 
 ## 模型效果 `ModelFx`（改 NPC 模型本身）
 
@@ -2411,8 +2524,8 @@ ModelFx.remove(boss, h);
 
 - 三种画法：`OVERLAY` 叠一层（冻结、闪白、石化、着色）、`REPLACE` 换掉皮肤（溶解、幽灵；期间不画盔甲和手持物品）、`OUTLINE` 描边。
 - 开销：只有正在生效的 NPC 多画一遍；远处的不画叠加层和描边；同一种效果的所有 NPC 一次提交。
-- 自己写：`ModelFx.apply(npc, "server:my_fx", ModelFx.Mode.OVERLAY, 秒数, 颜色, 参数)`。片段着色器里有皮肤贴图 `Sampler0`、`uv`、`lightColor`（光照）、
-  `normal`、`vertexColor`（颜色）、`fx.x`（进度 0~1）、`fx.y`（参数）、`GameTime`。服务端 `gdynworld/shaders/` 下写 `.fsh` 也行（自动配内置的
+- 自己写：`ModelFx.apply(npc, "local:my_fx", ModelFx.Mode.OVERLAY, 秒数, 颜色, 参数)`。片段着色器里有皮肤贴图 `Sampler0`、`uv`、`lightColor`（光照）、
+  `normal`、`vertexColor`（颜色）、`fx.x`（进度 0~1）、`fx.y`（参数）、`GameTime`。服务端 `gdynworld/packs/<包>/shaders/` 下写 `.fsh` 也行（自动配内置的
   `gdynworld:model_fx` 顶点着色器，热编译）。参考内置的 `gdynworld:model_frozen`。
 
 ## NPC 渲染优化
@@ -2430,7 +2543,7 @@ OP 可以用脚本法杖右键玩家，潜行右键编辑自己，也可以在�
 
 #### Blender GLB 模型（0.2.8）
 
-在 Blender 中选中模型，应用缩放，把原点放到挂点，导出 glTF 2.0 的 GLB，保留默认 Y 向上，关闭 Draco 压缩。将 `crown.glb` 放进 `gdynworld/assets/models/`。联机协作时放在对应服务器镜像的 `assets/models/` 并和脚本一起推送。
+在 Blender 中选中模型，应用缩放，把原点放到挂点，导出 glTF 2.0 的 GLB，保留默认 Y 向上，关闭 Draco 压缩。将 `crown.glb` 放进 `gdynworld/packs/<包>/assets/models/`。联机协作时放在对应服务器镜像的 `assets/models/` 并和脚本一起推送。
 
 ```java
 import com.gaodynasty.gdynworld.api.script.*;
@@ -2439,7 +2552,7 @@ import java.util.List;
 @Script(defaultOn = false)
 public class CrownLook extends PlayerScript {
     static final ScriptModel CROWN = ScriptModel.define("demo:crown")
-        .glb("server:models/crown").attach(ScriptModel.Bone.HEAD)
+        .glb("local:models/crown").attach(ScriptModel.Bone.HEAD)
         .offset(0, -8, 0).scale(1);
 
     @Override public List<ScriptModel> models() { return List.of(CROWN); }
@@ -2454,7 +2567,7 @@ public class CrownLook extends PlayerScript {
 
 ```java
 static final ScriptModel ARMOR = ScriptModel.define("demo:armor")
-    .glb("server:models/armor")
+    .glb("local:models/armor")
     .attach(ScriptModel.Bone.BODY)
     .material("Shell", m -> m.tint(0x8899aa))
     .material("Crystal", m -> m.color(0x00ffff).emissive(2.4).pulse(2.5, 0.45))
@@ -2467,7 +2580,7 @@ static final ScriptModel ARMOR = ScriptModel.define("demo:armor")
 
 #### GPU 蒙皮与距离分级
 
-只需引用主文件，例如 `.glb("server:models/aurora_wings")`。可在同一目录额外放入两个简化版，保持原点、比例、动作名和材质名一致。
+只需引用主文件，例如 `.glb("local:models/aurora_wings")`。可在同一目录额外放入两个简化版，保持原点、比例、动作名和材质名一致。
 
 | 文件 | 默认距离（模型缩放 1） | 羽翼示例三角形数 |
 | --- | --- | --- |
@@ -2523,7 +2636,7 @@ Frame 包含 camera() 世界坐标与 partialTick()。天空颜色在 ClientEnv.
 
 | 通道 | 回调参数和用途 |
 | --- | --- |
-| SUN_TEXTURE / MOON_TEXTURE | Frame 与 ResourceLocation。可返回资源包完整贴图路径，或外部 server:sky/sun，对应 gdynworld/assets/sky/sun.png。外部 ID 省略 .png，未下载时沿用原图。月相贴图遵循原版四列两行布局 |
+| SUN_TEXTURE / MOON_TEXTURE | Frame 与 ResourceLocation。可返回资源包完整贴图路径，或外部 local:sky/sun，对应 gdynworld/packs/<包>/assets/sky/sun.png。外部 ID 省略 .png，未下载时沿用原图。月相贴图遵循原版四列两行布局 |
 | SUN_SIZE / MOON_SIZE | Frame 与非负 Float。原版四边形半宽为 30 和 20，返回 0 可隐藏。仅影响可见尺寸 |
 | MOON_PHASE | Frame 与 0 到 7 的 Integer，仅改变绘制的月相 |
 | STARS | Frame 与 0 到 1 的 Float，原版仍会按降水衰减亮度 |
@@ -2582,7 +2695,7 @@ public final class DreamSky extends ClientScript {
 
 ```java
 var pass = TerrainLayers.pass(TerrainLayers.Layer.CUTOUT_MIPPED)
-        .shader("server:my_terrain")                         // my_terrain.vsh + .fsh，必须自带顶点着色器
+        .shader("local:my_terrain")                         // my_terrain.vsh + .fsh，必须自带顶点着色器
         .output("normal", TerrainLayers.Format.RGBA16F)       // 片元 layout(location = 1)
         .output("material", TerrainLayers.Format.R16UI)       // 片元 layout(location = 2)
         .uniform("GrassId", () -> new float[] {TerrainLayers.materialIndex("mypack:grass")})
@@ -2599,7 +2712,7 @@ var grass = TerrainLayers.material("mypack:grass", List.of("minecraft:short_gras
 - **不透明深度和透明深度**：着色器声明 `uniform sampler2D OpaqueDepthSampler;`，半透明层画的时候拿到这一帧不透明物体画完时的深度（水厚度、折射），别的层是 1.0。世界后处理通道也能声明它（不透明边界之后的阶段才有，之前的阶段这个通道这一帧不画）。最近一层透明面的深度自己写：`.output("water_depth", Format.R32F, Blend.MIN, 1, 1, 1, 1)` 再写 `gl_FragCoord.z`。
 - **输出的混合、清除值、深度写入**：`.output(名字, 格式, Blend.REPLACE | ALPHA | ADD | MIN | MAX, 清除值...)`，默认 REPLACE、清成 0；整数格式只能 REPLACE；REPLACE 以外要显卡支持逐目标混合（`TerrainLayers.perTargetBlend()`，不支持时按 REPLACE 写）。`.depthWrite(false)` 让这一层不写场景深度。
 - **天空和环境**：`SkyState.current()` 给太阳 / 月亮方向、时间、雨、雷、相机所在介质、维度和它的天空类别、有没有天空光、天空变暗、星星亮度。着色器里 `SunDir`、`MoonDir`、`CameraMedium`（介质 0 空气 1 水 2 熔岩 3 细雪；天空 0 主世界式 1 下界式 2 末地式 3 其他；有天空光；天空变暗）地形通道和世界后处理都会填。替换天空、云、雨雪、天体沿用 `RenderHooks` 的 `SKY`、`SKY_COLOR`、`CLOUDS`、`PRECIPITATION`、`SUN_SIZE` / `MOON_SIZE` / `STARS` 等通道：自己的资源准备好以后再关原版的。维度自带天空渲染器（模组维度）时原版这些挂点不走，`SkyState.effects()` 是 `OTHER`。
-- **兼容**：只在原版区块渲染器下生效。装了 Sodium / Embeddium（装 Iris 时就有）`TerrainLayers.unavailable()` 返回 `"sodium"`，Iris 光影包开着返回 `"shader_pack"`，这时登记了也不生效，画面保持原样。
+- **兼容**：只在原版区块渲染器下生效。装了 Sodium 0.6.x（含 Iris 关包）照常可用（见 `RenderSupport` 一节的 Sodium 说明），其他区块渲染模组返回 `"terrain_renderer_unsupported"`，Iris 光影包开着返回 `"shader_pack"`，原因列表见 `RenderSupport`，这时登记了也不生效，画面保持原样。
 - 完整示例见 `examples/terrain-layers`（材质着色、法线、光照、局部 UV 显示和摆动的草）和 `examples/water-surface`（只改水、水厚度、流向、液面、水下暗角、手持物描边）。
 
 #### 动态几何的对象号、材质和速度 `ObjectLayers`
@@ -2608,7 +2721,7 @@ var grass = TerrainLayers.material("mypack:grass", List.of("minecraft:short_gras
 
 ```java
 var pass = ObjectLayers.pass()
-        .shader("server:object_motion")                        // 要自己写 .vsh 和 .fsh
+        .shader("local:object_motion")                        // 要自己写 .vsh 和 .fsh
         .output("velocity", TerrainLayers.Format.RGBA16F)       // 片元 layout(location = 0)，后处理读 object:velocity
         .output("object", TerrainLayers.Format.RGBA16UI)        // layout(location = 1)，后处理读 object:object
         .entities(e -> e instanceof LivingEntity).maxDistance(48).budget(128)
@@ -2629,6 +2742,68 @@ var armor = ObjectLayers.material("mypack:armor", List.of(), List.of(), List.of(
 - **视图**：`RenderViews.view(id).orthographic(朝光源方向, 半边长) | perspective(...) | matrix(...)`，`.resolution`、`.every(帧)`、`.atlas(图集, 边长, x, y)`（多级阴影共用一张深度图集）、`.color()`、`.layers(地形, 实体, 方块实体)`、`.terrainShader(id)`（和主画面同一个地形程序，`ViewPass` = 1）、`.publish(前缀)`。着色器里读 `前缀Matrix`（主相机相对坐标 → 视图裁剪坐标）、`前缀Region`、`前缀Info`、`前缀Depth` / `前缀Color`。只画已编译的区块和附近模型，不递归渲染世界；每帧按像素预算，超了沿用旧图；没人读两秒不画。
 - **区段数据**：`SpatialData.subscribe(中心, 半径, 向下, 向上)` 按范围通知变了的区段（方块、光照、区块加载卸载），`poll` 取键；`SpatialData.section(键)` 给状态（未加载 / 空 / 有数据）、版本、不透光和流体位图、发光方块、方块光和天空光。
 - 完整示例见 `examples/view-shadows`（三级阴影图集、级联着色、区段统计）。
+
+#### 渲染能力和所有权 `RenderSupport`
+
+- `RenderSupport.reasons(Feature)` 列出某项功能现在不能用的全部原因（`TERRAIN_LAYERS`、`OBJECT_LAYERS`、`RENDER_VIEWS`、`WORLD_POST`），`available` 判断能不能用；各功能的 `unavailable()` 返回第一条。原因：`custom_rendering_off`、`shader_pack`、`shader_pack_unknown`（装了 Iris 但查不到状态，先让出，之后自动重试）、`terrain_backend_pending`（Sodium 上这项还没接好）、`terrain_renderer_unsupported`。
+- `shaderPack()`（`none` / `off` / `on` / `unknown`）、`terrainBackend()`（`vanilla` / `sodium` / 模组 ID）、`version()`；`onChange(Runnable)` 在状态变了的下一个主帧开头通知，`close()` 撤掉。
+- 状态每个主帧开头取一次。光影包开关切换时，上一帧历史、命名目标历史和额外视图都作废，脚本登记的通道保留，关包后自动恢复。
+- **Sodium 0.6.x 下的地形分层**：同一份 BLOCK 着色器照常写，核心在编译前加一段前置代码，把 `Position` / `Color` / `UV0` / `UV2`、`ChunkOffset`、`ModelViewMat` / `ProjMat`、`Sampler0` / `Sampler2`、雾 uniform 接到 Sodium 的压缩顶点和 uniform 上，`ColorModulator` 恒为 1；脚本自己的 uniform、采样器、多输出和不透明深度照旧。区别：`Normal` 为 0、`MaterialId` 最大 31（Sodium 的紧凑顶点只空出 5 位，`TerrainLayers.materialLimit()` 按当前后端报 255 或 31，超出的方块写 0；种类多时用 `spriteMaterials()` 在片元里按 UV 查），`Position` 是区段在 Sodium 区域里的位置（加 `ChunkOffset` 仍是相对镜头），镂空层和 Sodium 一样合成一层（登记在 `CUTOUT` 或 `CUTOUT_MIPPED` 都行），透明度裁剪由着色器自己 `discard`。着色器里可以用 `#ifdef LORDERA_SODIUM` 区分。出问题时启动参数加 `-Dlordera.sodiumTerrain=false` 让 Sodium 原样画。额外视图（`RenderViews`）在 Sodium 下同样能用：核心按每个视图自己的视锥从 Sodium 已上传的区段里挑，用 Sodium 的区块渲染器画实心和镂空两层（透明层的排序属于主相机，不画），`terrainShader` 照样生效。脚本不用分后端。
+
+#### 逐面材质、帧号、透明厚度
+
+- `TerrainLayers.faceMaterial(键, 方块, 朝向集合, 贴图)`：只给这些方块里朝某些面、用某些贴图（ID 或前缀`*`）的面写这个材质键，盖过整块的编号（草方块顶面、原木横截面）。原版和 Sodium 都生效，和 `material` 共用编号。
+- `Builder.atlasFrames()`：`uniform usampler2D AtlasFrames;`，布局同矩形表，`r` 当前帧序号、`g` 下一帧、`b` 插值进度（0～65535）、`a` 帧数（0 = 不是动画）。可以做帧间插值，或按帧号去 `GpuResources.layers` 的纹理数组里取逐帧法线、高光。
+- 多层透明厚度：半透明层通道写三个输出（深度 MIN、深度 MAX、层数 ADD），`#moj_import <gdynworld:terrain_thickness.glsl>` 里有写法和换算（`thickness_write`、`thickness_span`）。要逐目标混合（`perTargetBlend()`）。
+
+#### 深度数组
+
+`RenderViews.define(...).array("Cascades", 4, i)`：几个视图（同分辨率）画进同一张深度纹理数组的第 i 层，着色器 `uniform sampler2DArray Cascades;` 一次采样任意一级；每个视图的 `<前缀>Info.w` 是层号，`<前缀>Matrix` 照旧。只有深度，不能和 `atlas` 同时用。
+
+#### 粒子与天气 `ParticleLayers`
+
+`ParticleLayers.program("local:my_particles", Set.of(Sheet.TRANSLUCENT, Sheet.WEATHER))`：这些类别的粒子和雨雪换成脚本程序（原版 `PARTICLE` 顶点格式：`Position`、`UV0`、`Color`、`UV2`，服务端着色器要自带 `.vsh`）。`uniform int ParticleSheet;` 是当前类别（`TERRAIN`、`OPAQUE`、`TRANSLUCENT`、`LIT`、`OTHER`、`WEATHER` 的序号），同一个程序可以分支。`GpuResources`、`SceneLights` 照常可读。光影包接管时让出。
+
+#### 原版光照和雾的开关
+
+- `RenderHooks.VANILLA_LIGHT.on((帧, 原值) -> false)`：光照图填白，原版程序画的实体、粒子、方块实体、手不再按方块光、天空光和夜晚变暗，脚本在自己的通道里按 `UV2` 算光（Sodium 地形同样读这张光照图）。
+- 雾：`RenderHooks.FOG_RANGE.on((雾, 原值) -> new RenderHooks.Range(1e6f, 2e6f, 原值.shape()))` 就等于没有原版雾，脚本在后处理里自己加。
+
+#### 计算着色器 `GpuCompute`
+
+```java
+var sim = GpuCompute.program("mypack:fluid", """
+        #version 430
+        layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+        layout(rgba16f) uniform image3D FieldImage;
+        uniform float Time;
+        void main() { imageStore(FieldImage, ivec3(gl_GlobalInvocationID), vec4(sin(Time), 0, 0, 1)); }
+        """);
+var field = GpuResources.volume("Field", GpuResources.Format.RGBA16F, 64, 64, 64, true);
+var run = sim.every(GpuCompute.Stage.BEFORE_TERRAIN, () -> new int[] {8, 8, 8});
+```
+
+- 程序声明 `<资源名>Image`（`image3D`、`image2DArray`、`imageBuffer`，格式写在 `layout` 里，要和资源一致）就能写 `GpuResources` 的资源，声明同名 `sampler*` 就能读；之后地形、对象、后处理着色器按名字采样。自动 uniform：`Time`、`FrameIndex`、`CameraPos`、`SunDir`、`LightCount`；`uniform(名字, Supplier<float[]>)` 加自己的。
+- `dispatch(x, y, z)` 立刻派发（渲染线程），`every(阶段, 组数)` 每帧在 `BEFORE_TERRAIN`（天空之后、地形之前）或 `AFTER_LEVEL` 派发。每次派发后自动插内存屏障。资源包里的写 `program(ResourceLocation)`，读 `assets/<命名空间>/shaders/compute/<路径>.comp`。
+- 要 OpenGL 4.3：`GpuCompute.unavailable()` 返回 `compute_unsupported` 时派发什么也不做，脚本自己准备 CPU 兜底。
+
+#### 通用 GPU 资源 `GpuResources`
+
+- `GpuResources.buffer(名字, 格式, 纹素数)` 缓冲纹理（着色器 `uniform samplerBuffer 名字;`，整数格式 `usamplerBuffer`，`texelFetch` 读），只收 32 位格式；`volume(名字, 格式, 宽, 高, 深, 线性)` 3D 纹理（`sampler3D`）；`layers(名字, 格式, 宽, 高, 层数, 线性)` 纹理数组（`sampler2DArray`）。可选 `uniform vec4 名字Size;`（宽、高、深或层数、分量数）。
+- 局部更新：缓冲 `set(起始纹素, float[] 或 int[])`，3D `set(x, y, z, 宽, 高, 深, 数据)`（x 最快），数组 `set(层, x, y, 宽, 高, 数据)`。同名再建顶掉旧的；`close()` 释放；脚本重载自动释放。最多 16 个，占 32 号起的高位纹理单元，地形、对象通道和世界后处理着色器按名字都能读。
+- `supports(Feature)`：`BUFFER_TEXTURE`、`TEXTURE_3D`、`TEXTURE_ARRAY` 是基线（OpenGL 3.3），`COMPUTE`、`STORAGE_BUFFER` 要 4.3，`PER_TARGET_BLEND` 要 4.0；缺了不要硬用。`maxSize(Feature)` 查上限，`bytes()` 查显存。只在渲染线程调用。
+
+#### 光源 `SceneLights`
+
+- `SceneLights.batch(ID).set(灯列表)` 按批提交，`Light.point(位置, 0xRRGGBB, 强度, 范围)`，`withDir`、`withParams`（四个自定参数：光型、锥角……）、`withMask`。核心每帧合并（默认连同 GLB 模型的发光部件，`includeModelLights(false)` 关）、裁剪、排序、上传一次。
+- 着色器：`uniform samplerBuffer LightBuffer; uniform int LightCount;`，第 i 盏占 4 个纹素：位置（相对镜头）+ 范围、方向 + 遮罩、颜色 + 来源（0 脚本、1 模型）、四个参数。光型、衰减、阴影、分簇都写在着色器里。
+- 默认裁剪：在视锥里、离镜头不超过范围 + 渲染距离，由近到远，最多 `max()`（默认 256，可设 1～4096）。`SceneLights.culler((候选, 视图, 上限) -> 选中的)` 换成自己的分区裁剪（最后登记的生效）。
+
+#### 光影包 `ShaderPacks`
+
+- 一个光影包就是一个客户端脚本：`ShaderPacks.define("mypack:aurora").requires(RenderSupport.Feature.TERRAIN_LAYERS).needs("mypack:base").after("other:bloom").presets("low", "high").setup(ctx -> { ...登记通道、资源、光源... ; ctx.onTeardown(...); }).register();`
+- 核心管：依赖（`needs` 的包要已装上）、顺序（`after`）、能力（要的功能不可用时先撤下，恢复后自动重装）、预设（`ShaderPacks.preset(ID, 名字)` 撤下重装，`ctx.preset()` 读）、失败回滚（`setup` 抛异常就撤掉这个脚本登记的全部渲染内容，依赖它的一起撤下）。撤下时释放通道、GPU 资源、光源、监听，并作废上一帧历史。
+- `enable(ID, 开关)`、`state(ID)`（`DISABLED` / `WAITING` / `ACTIVE` / `FAILED`）、`reason(ID)`（`disabled`、`needs:<包>`、能力原因代号、`failed:<消息>`）、`ids()`。启停和预设记在本机 `config/gdynworld-shaderpacks.json`。每个脚本只定义一个包。
 
 #### 材质筛选与多层后处理
 
@@ -2678,7 +2853,7 @@ public final class EchoFrame extends ClientScript {
         var look = Shaders.screen().loop().param(0, .75);
         SurfacePass.previous(look, "LayerSampler", id);
         SurfacePass.output(look, id);
-        accumulate = SurfacePass.open(10, "server:surface_blend", look);
+        accumulate = SurfacePass.open(10, "local:surface_blend", look);
         show = SurfacePass.blend(11, id, false, 1);
     }
 
@@ -2701,9 +2876,9 @@ public final class EchoFrame extends ClientScript {
 ```java
 var layout = TargetSpec.scale(.5f, TargetSpec.Format.RGBA16F);
 var copy = layout.temporary(Shaders.screen().loop(), "sample:half");
-group.open(30, "server:surface_copy", copy);
+group.open(30, "local:surface_copy", copy);
 var mix = SurfacePass.input(Shaders.screen().loop(), "LayerSampler", "sample:half");
-group.open(31, "server:surface_blend", mix.param(0,.25));
+group.open(31, "local:surface_blend", mix.param(0,.25));
 ```
 
 - scale 接受大于 0 且不超过 1 的比例，各轴向上取整。pixels(w,h,format) 指定 1～16384 的固定像素尺寸，实际受设备和总预算限制。SCENE 跟随主画面，另有 R8、RG8、RGBA8、R16F、RG16F、RGBA16F、R32F、RG32F。bytes(w,h,hdr,history) 估算单个目标的颜色存储字节数。
@@ -2723,7 +2898,7 @@ group.replace(g -> {
     SceneInputs.depth(g, SceneInputs.Stage.SOLID, 90, "sample:opaque");
     var layer = SceneInputs.at(SceneInputs.Stage.BLOCK_ENTITIES);
     SurfacePass.input(layer, "OpaqueDepth", "sample:opaque");
-    g.open(-10, "server:study_rim", layer.param(0,.8));
+    g.open(-10, "local:study_rim", layer.param(0,.8));
 });
 ```
 
@@ -2880,7 +3055,7 @@ Settings 依次为地面强度、金属强度、追踪距离（1 到 10 格）�
 
 改 client_scripts/visuals/GroundReflections.java 调整默认值或触发条件，改 shaders/reflections.fsh 调整追踪、粗糙度过滤和边缘淡出，shaders/reflections.json 声明输入。保存后走脚本和着色器热重载。只反射屏幕内可见信息，普通地形按朝向筛选，草地也可能反光。GLB 金属依赖 GPU 材质缓冲。快速和其他画质最多追踪 12 和 24 步。
 
-通用世界后处理使用 ClientShaders.screen 配合 Shaders.screen()。以下标记通过 .uniform("WorldPost", 1) 一类调用传入，按键是否存在判断，关闭时省略该键。WorldPost 默认在世界表面合成后、景深和调色前执行，可通过 PostOrder 调整顺序，跳过 HUD 阶段。MaterialInput 请求材质缓冲。RequiresReflections 遵守客户端反射开关。着色器 JSON 可用稳定的 server:资源名引用自己的阶段，热重载由核心处理版本。TapCount 是核心按画质和预算提供的 int 采样数。
+通用世界后处理使用 ClientShaders.screen 配合 Shaders.screen()。以下标记通过 .uniform("WorldPost", 1) 一类调用传入，按键是否存在判断，关闭时省略该键。WorldPost 默认在世界表面合成后、景深和调色前执行，可通过 PostOrder 调整顺序，跳过 HUD 阶段。MaterialInput 请求材质缓冲。RequiresReflections 遵守客户端反射开关。着色器 JSON 可用稳定的 包ID:资源名引用自己的阶段，热重载由核心处理版本。TapCount 是核心按画质和预算提供的 int 采样数。
 
 ##### 只让选中的表面反射
 
@@ -2938,7 +3113,7 @@ long focus = ClientShaders.screen("gdynworld:depth_focus",
 
 #### 实例化粒子、时间轴和节点摆动
 
-从 0.3.1 起，可以在仓库的 `examples/scene-sequence/client_scripts/` 找到可选外部组件 `visuals.EffectTrack`。把它复制到实例的 `gdynworld/client_scripts/visuals/`，然后在客户端脚本里声明 `final EffectTrack scene = new EffectTrack();`。用 `scene.play(5, clip -> clip.shader(0, () -> ClientShaders.screen("gdynworld:color_grade", Shaders.screen().param(0, .1).seconds(5))))` 播放五秒。再次播放、调用 `scene.close()` 或脚本卸载时自动回收句柄。多条独立轨道用多个字段。
+从 0.3.1 起，可以在仓库的 `examples/scene-sequence/client_scripts/` 找到可选外部组件 `visuals.EffectTrack`。把它复制到实例的 `gdynworld/packs/<包>/client_scripts/visuals/`，然后在客户端脚本里声明 `final EffectTrack scene = new EffectTrack();`。用 `scene.play(5, clip -> clip.shader(0, () -> ClientShaders.screen("gdynworld:color_grade", Shaders.screen().param(0, .1).seconds(5))))` 播放五秒。再次播放、调用 `scene.close()` 或脚本卸载时自动回收句柄。多条独立轨道用多个字段。
 
 在客户端脚本为每段表演创建一份 EffectTimeline。把 elapsedSeconds 从 0 开始按游戏时间递增传给 advance，返回 false 后可丢弃。at 只执行一次，during 收到 0 到 1 的进度，漏帧跨过终点仍补发 1。stop 取消后续回调，已创建的循环效果用 ClientShaders.stop 单独回收。
 
@@ -2969,7 +3144,7 @@ GLB 节点的 extras.lorderaSwing 为带符号的最大摆角（度，限制 ±4
 
 需要跨记录通信时，在更新 GLSL 中导入 `#moj_import <gdynworld:stream_history.glsl>`。当前记录可写 `StreamSignal`，下一个模拟步用 `previousSignal(i)`、`previousA(i)`、`previousB(i)` 读取。信号每步清零。`streamCount()` 返回记录总数，越界读取为零。双缓冲每条记录从 64 增至 96 字节。外部脚本 `visuals.FxEvents` 以此实现出生、碰撞和消亡事件，每个主粒子预留两个可回收的子槽。
 
-绘制时可用 `stream.texture("server:textures/fx/render_lab_sprites")` 引用资源目录内的 PNG，传 `null` 解绑。点顶点函数可读 `vec2 ViewSize`（视口像素），片元函数可读 `sampler2D StreamTexture` 和 `bool HasTexture`。外置贴图未就绪时先检查 HasTexture 再采样。示例 `visuals.FxMaterial` 实现沿屏幕速度拉伸、序列帧插值和无贴图光点回退。
+绘制时可用 `stream.texture("local:textures/fx/render_lab_sprites")` 引用资源目录内的 PNG，传 `null` 解绑。点顶点函数可读 `vec2 ViewSize`（视口像素），片元函数可读 `sampler2D StreamTexture` 和 `bool HasTexture`。外置贴图未就绪时先检查 HasTexture 再采样。示例 `visuals.FxMaterial` 实现沿屏幕速度拉伸、序列帧插值和无贴图光点回退。
 
 粒子光照按需启用。在点顶点代码中单独写一行 `#moj_import <gdynworld:stream_light.glsl>`，调用 `streamLight(localPosition)` 可读方块光和天空光两个原始等级（0 到 15）。位置相对流原点，超出 8×6×8 网格或区块未加载时返回零。网格按方块缓存，最长复用四个游戏刻。`SkyDarken` 是当前世界的天空光衰减值。光色、环境底亮度和自发光强度由脚本决定。
 
@@ -2993,7 +3168,7 @@ GLB 节点的 extras.lorderaSwing 为带符号的最大摆角（度，限制 ±4
 ClientShaders.at(pos.add(0, 1, 0), "gdynworld:point_light",
     Shaders.billboard(4).color(0x54CAFF).param(0, 0.7).seconds(3));
 ClientShaders.at(pos, "gdynworld:projected_decal",
-    Shaders.billboard(2).texture("Pattern", "server:textures/fx/rune")
+    Shaders.billboard(2).texture("Pattern", "local:textures/fx/rune")
         .param(0, 0.6).param(1, 0.3).seconds(3));
 ClientShaders.at(pos.add(0, 0.4, 0), "gdynworld:soft_particle",
     Shaders.billboard(0.8).color(0x77DDFF).param(0, 0.35).seconds(2));
@@ -3016,8 +3191,8 @@ fx.particle(Mesh.ring(0.12, 0.2, 12), pos, 1, 0xBB88FFFF);
 fx.draw(draw);
 var atlas = new MeshFx(draw.camera(), 64);
 atlas.frame(pos, new Vec3(0.5,0,0), new Vec3(0,0.5,0), 4, 4, frameIndex, -1);
-atlas.drawAtlas(draw, "server:textures/fx/sparks");
-MeshFx.vat(draw, mesh, pos, "server:textures/fx/offsets", fractionalFrame, 2f);
+atlas.drawAtlas(draw, "local:textures/fx/sparks");
+MeshFx.vat(draw, mesh, pos, "local:textures/fx/offsets", fractionalFrame, 2f);
 ```
 
 序列图从左上角逐行排列，帧号从 0 开始，两个向量为半宽与半高。VAT 采用自定义 RGB8 PNG 位移格式，每行一帧，每列对应 Mesh 展开后的一个三角形顶点（最多 4096 列，需同时满足资产图片限制）。通道值为 round(128 + 127 * 位移 / extent)，XYZ 对应 RGB。使用线性数据图，支持小数帧插值和循环。示例中的 pos、mesh、frameIndex、fractionalFrame 由脚本提供。参考 AuroraTrails 的 Mesh.ribbon 批绘制与快速画质回退。
@@ -3036,7 +3211,7 @@ GPU 路径使用双方向光、游戏光照贴图和近似天空/地面反射。
 
 ```java
 static final ScriptModel FLIGHT = ScriptModel.define("demo:aurora_wings")
-    .glb("server:models/aurora_wings").attach(ScriptModel.Bone.BODY)
+    .glb("local:models/aurora_wings").attach(ScriptModel.Bone.BODY)
     .offset(0, 4, 5)
     .animation("Soar", 0.8)
     .when(ScriptModel.Motion.CROUCHING, "Fold")
@@ -3068,7 +3243,7 @@ if (tip != null) {
 
 ```java
 static final ScriptModel WINGS = ScriptModel.define("demo:aurora_wings")
-    .glb("server:models/aurora_wings")
+    .glb("local:models/aurora_wings")
     .attach(ScriptModel.Bone.BODY).offset(0, 4, 5)
     .animation("Soar", 0.8);
 ```
@@ -3080,7 +3255,7 @@ static final ScriptModel WINGS = ScriptModel.define("demo:aurora_wings")
 
 使用 **脚本法杖** 给一名玩家启用「紫晶冠饰与肩甲」，按 F5 查看。示例里的冠尖来自 `assets/gdynworld/lordera_models/crystal_crown.geo.json`，金环和肩甲由客户端回调绘制。两种方式可并用。
 
-**常驻外观**。把 Blockbench 导出的 Bedrock 模型和贴图分别放在 `gdynworld/assets/models/wings.geo.json` 与 `gdynworld/assets/models/wings.png`。资源和下方 Java 文件可一起从工作区推送，无须另写客户端脚本。
+**常驻外观**。把 Blockbench 导出的 Bedrock 模型和贴图分别放在 `gdynworld/packs/<包>/assets/models/wings.geo.json` 与 `gdynworld/packs/<包>/assets/models/wings.png`。资源和下方 Java 文件可一起从工作区推送，无须另写客户端脚本。
 
 ```java
 import com.gaodynasty.gdynworld.api.script.*;
@@ -3089,7 +3264,7 @@ import java.util.List;
 @Script(defaultOn = false)
 public class Wings extends PlayerScript {
     static final ScriptModel WINGS = ScriptModel.define("demo:wings")
-        .geometry("server:models/wings")
+        .geometry("local:models/wings")
         .attach(ScriptModel.Bone.BODY)
         .offset(0, 3, 2.5).rotate(0, 0, 0).scale(1);
 
@@ -3098,7 +3273,7 @@ public class Wings extends PlayerScript {
 ```
 
 - `models()` 也可写在 NpcScript 和 LivingScript 上。挂载变化时发送模型快照，新进入跟踪范围时补发。存档保存脚本挂载，重建时重新读取声明。不要在这里写逐帧动画。
-- `define` 的 ID 必须有命名空间。默认几何路径与 ID 相同。资源包内 `demo:wings` 对应 `assets/demo/lordera_models/wings.geo.json`。默认贴图同名，可用 `.texture("server:models/blue")` 指定另一张 PNG。外置路径省略扩展名。资源未到时跳过该部件。
+- `define` 的 ID 必须有命名空间。默认几何路径与 ID 相同。资源包内 `demo:wings` 对应 `assets/demo/lordera_models/wings.geo.json`。默认贴图同名，可用 `.texture("local:models/blue")` 指定另一张 PNG。外置路径省略扩展名。资源未到时跳过该部件。
 - `HEAD / BODY / LEFT_ARM / RIGHT_ARM / LEFT_LEG / RIGHT_LEG` 对应骨骼枢轴。模型以 Blockbench 原点贴到枢轴，偏移单位为模型像素（16 像素一格），Y 正向朝下，Z 正向朝背后。旋转为角度。所有变换方法返回新定义，复用原定义不会串值。
 - 支持标准玩家、常规人形 NPC 和使用 HumanoidModel 的生物渲染层。自定义整身替换渲染器、第一人称手臂、非人形骨骼需要单独适配。每个实体快照最多 32 个几何模型。同 ID 只画一个，挂载列表中后声明者优先。
 
@@ -3211,7 +3386,7 @@ b.addChunk(c); Coordinator.covering(level, Battle.class, chunk); b.absorb(other)
 | `transfer` / `repair` / `visit` / `haul` | 执行：远程转运、派人修、让要服务的人上门、派人搬运。都按传进去的上层派单（带回执） |
 | `canStaff(npc, 需求)` / `staff(上层, npc, 需求, 任务类型)` | 缺人：在这里做的生产（写了 `ticks` 和 `role` 的转换）职位有空位时，核心发 `Res.staff(职位)` 需求（数量 = 空位），调度挑附近闲着、愿意的人去入职。路上的人从 `wanted` 里扣；没进去（走不到、满了、被拒）退避一阵 |
 
-**试玩**：`run/gdynworld/server_scripts/demo/DispatchDemo.java`（默认开）给原石提炼厂（4 圆石 → 1 铁粒）和铁匠铺（9 铁粒 → 1 铁剑）写了转换。
+**试玩**：`run/gdynworld/packs/local/server_scripts/demo/DispatchDemo.java`（默认开）给原石提炼厂（4 圆石 → 1 铁粒）和铁匠铺（9 铁粒 → 1 铁剑）写了转换。
 造一座仓库放圆石、一座提炼厂、一座铁匠铺，旁边留几个不听令的 NPC：调度会派人入职两座生产建筑、把圆石搬去提炼厂、把铁粒搬去铁匠铺。
 
 ### 改默认调度：修改点 `tree:lordera:dispatch/policy`
@@ -3272,20 +3447,20 @@ public DispatchPolicy depotsFirst(ServerLevel level, Orig<DispatchPolicy> orig) 
 
 | 想改什么 | 入口 | 何时生效 |
 |---|---|---|
-| 触发条件、位置、颜色、持续时间 | gdynworld/client_scripts/，使用 ClientScript 与 ClientShaders | 单人游戏保存后等待脚本刷新。持有的句柄在 close 中停止 |
-| 一个新法阵、屏幕滤镜或模型效果 | gdynworld/shaders/ 下的 .fsh、可选同名 .vsh 和 .json，脚本按 server:路径 引用 | 单人集成服或服主改动后自动同步，已使用的着色器在客户端重编 |
-| 模型挂件、贴图、动作 | gdynworld/assets/ 放 GLB 和贴图，gdynworld/server_scripts/ 用 ScriptModel 组合 | 走素材同步和脚本重载 |
+| 触发条件、位置、颜色、持续时间 | gdynworld/packs/<包>/client_scripts/，使用 ClientScript 与 ClientShaders | 单人游戏保存后等待脚本刷新。持有的句柄在 close 中停止 |
+| 一个新法阵、屏幕滤镜或模型效果 | gdynworld/packs/<包>/shaders/ 下的 .fsh、可选同名 .vsh 和 .json，脚本按 包ID:路径 引用 | 单人集成服或服主改动后自动同步，已使用的着色器在客户端重编 |
+| 模型挂件、贴图、动作 | gdynworld/packs/<包>/assets/ 放 GLB 和贴图，gdynworld/packs/<包>/server_scripts/ 用 ScriptModel 组合 | 走素材同步和脚本重载 |
 | 替换底层通道的具体画法 | 已启用资源包的 assets/gdynworld/shaders/ | 保存后按 F3+T，重新加载本机资源 |
 | 新顶点格式、相机、深度缓冲或生命周期 | 核心提供通用接口 | 修改 Java 核心后重建并重启 |
 
-**第一次试**。单人开启作弊，执行 /lordera shader list。若列表有 server:blood_god_sigil，执行 /lordera shader play server:blood_god_sigil 3 10 ground，低头看脚下。改动对应 .fsh 后再次播放即可对比。多人客户端本地的 shaders 文件夹不会直接覆盖远端服务器。
+**第一次试**。单人开启作弊，执行 /lordera shader list。若列表有 local:blood_god_sigil，执行 /lordera shader play local:blood_god_sigil 3 10 ground，低头看脚下。改动对应 .fsh 后再次播放即可对比。多人客户端本地的 shaders 文件夹不会直接覆盖远端服务器。
 
 **底层资源包**。pass/bloom.fsh 控制模型光晕，pass/exposure.fsh 控制测光和曝光，两者共用 pass/fullscreen.vsh。pass/terrain_view.vsh 和 pass/terrain_view.fsh 供第二相机与太阳阴影共用。保持原有输入、uniform、输出和深度约定，文件为完整 GLSL 150 源码。这三组通道首次使用时编译，当前会话已有可用版本时，编译失败会尝试复用上次成功的源码。查看 logs/latest.log 排错。其他内置着色器仍沿用 core/ 和 include/ 资源约定。F3+T 会重载整套资源，不保证无卡顿。
 
 **验证泛光**。在单人开发实例中，若安装了 LordEra-Bloom 文件夹资源包，先打开自定义渲染和模型泛光，再到选项的资源包页面启用它。第三人称看发光的 GLB 模型，编辑该包 assets/gdynworld/shaders/pass/bloom.fsh 顶部的 BLOOM_GAIN，把 0.25 改为 1.2，保存后按 F3+T。停用资源包即可恢复内置画法。无需开启地面反射。
 
 
-**写**：在服务端的 `gdynworld/shaders/` 下放 `名字.fsh`（子文件夹也行），ID 就是 `server:名字`。只写片段着色器就行：
+**写**：在服务端的 `gdynworld/packs/<包>/shaders/` 下放 `名字.fsh`（子文件夹也行），ID 就是 `local:名字`。只写片段着色器就行：
 顶点着色器默认用内置的 `gdynworld:fx_quad`，json 由客户端按源码里声明的 `uniform` 自动生成（想自己写也可以放 `名字.vsh`、`名字.json`）。
 
 ```glsl
@@ -3309,11 +3484,11 @@ void main() {
 **放**：一行。
 
 ```java
-Shaders.at(level, pos, "server:ripple", Shaders.ground(4).seconds(3).color(0x4DB8FF));            // 地上
+Shaders.at(level, pos, "local:ripple", Shaders.ground(4).seconds(3).color(0x4DB8FF));            // 地上
 long h = Shaders.on(npc, "gdynworld:glow", Shaders.billboard(1.2).loop().color(0x8E5BFF).y(1));   // 跟着 NPC，一直放
 Shaders.stop(level, h);
 Shaders.screen(player, "gdynworld:vignette", Shaders.screen().seconds(0.6).color(0xFF2020));      // 只给这个玩家的屏幕
-ClientShaders.on(npc, "server:ripple", Shaders.ground(2).loop());                                 // 客户端脚本：只在本机画
+ClientShaders.on(npc, "local:ripple", Shaders.ground(2).loop());                                 // 客户端脚本：只在本机画
 ```
 
 - 形状：`ground(半径)` 地上水平铺开、`billboard(半径)` 面向镜头、`screen()` 铺满屏幕、`beam(半宽)` 光束；
@@ -3328,7 +3503,7 @@ ClientShaders.on(npc, "server:ripple", Shaders.ground(2).loop());               
 
 ```java
 // 1. 给一个实体挂光环（技能放出来时）：一直跟着它，技能结束或者它死了就停
-long aura = Shaders.on(npc, "server:holy_aura", Shaders.ground(1.5).loop().color(0xFFD60A));
+long aura = Shaders.on(npc, "local:holy_aura", Shaders.ground(1.5).loop().color(0xFFD60A));
 // ……效果结束时
 Shaders.stop((ServerLevel) npc.level(), aura);
 
@@ -3359,7 +3534,7 @@ long ring = ClientShaders.at(cursorPos, "gdynworld:shockwave", Shaders.ground(ra
 | `uniform mat4 InvProjMat`、`InvViewMat` | 投影、视图的逆矩阵：屏幕坐标 + 深度还原世界位置 |
 | `uniform vec3 SunDir` | 太阳方向（单位向量，夜里朝下） |
 | `uniform sampler2D DepthSampler` | 当前画面的深度（同一渲染阶段按需共享，粒子阶段后刷新）：软粒子、地形扫描雷达、体积雾、贴地描边 |
-| `uniform sampler2D 任意名字` | `.texture("名字", 贴图ID)` 绑的贴图：内置 `命名空间:路径`、外置 `server:路径`（下载好才画） |
+| `uniform sampler2D 任意名字` | `.texture("名字", 贴图ID)` 绑的贴图：内置 `命名空间:路径`、外置 `local:路径`（下载好才画） |
 | `uniform float/vec2/vec3/vec4 任意名字` | `.uniform("名字", 值...)` 设的 |
 
 ```glsl
@@ -3383,7 +3558,7 @@ fragColor = vec4(texture(SceneSampler, screen + offset).rgb, 1.0);
 ```
 
 - 内置：`gdynworld:heat_haze`（热浪，`Params.x` 强度像素）、`gdynworld:shock_distort`（冲击波折射环）、`gdynworld:screen_warp`（整屏水波，用 `Shaders.screen()`）。
-- 示例 `server:lens`（`gdynworld/shaders/lens.fsh`）：引力透镜，`/lordera shader play server:lens 2 5 billboard`。
+- 示例 `local:lens`（`gdynworld/packs/<包>/shaders/lens.fsh`）：引力透镜，`/lordera shader play local:lens 2 5 billboard`。
 - 公告板（`billboard`）上的扭曲最常用：给弹幕挂一个就是「空气被压扁着飞过去」，给技能落点放一个 `shock_distort` 就是冲击波。
 
 ## 编译和重载
@@ -3412,9 +3587,9 @@ fragColor = vec4(texture(SceneSampler, screen + offset).rgb, 1.0);
 - **蓝图热更新**：`Blueprints.reload(server, 模板ID)`。读不出来就继续用上一份。法杖保存后马上生效；用这个蓝图的建筑会尽快复核完整度。
 - **内置 / 外置蓝图**：
   - 内置：模组资源和数据包里的 `data/<命名空间>/structure/`，ID `命名空间:路径`。
-  - 外置：服务端 `gdynworld/blueprints/路径.nbt`，ID `server:路径`，所有存档通用。每个外置蓝图自动是一种建筑类型。
+  - 外置：服务端 `gdynworld/packs/<包>/blueprints/路径.nbt`，ID `local:路径`，所有存档通用。每个外置蓝图自动是一种建筑类型。
     旁边可以放 `路径.json`：`{"name": "泥土屋", "category": "constructible", "housing": 2, "storage": 0, "claim": 8, "purpose": "housing"}`。
-  - 文件改了、加了、删了自动重读。建筑法杖保存的写到 `gdynworld/blueprints/buildings/`（连同名字和分类的 `.json`）。
+  - 文件改了、加了、删了自动重读。建筑法杖保存的写到 `gdynworld/packs/<包>/blueprints/buildings/`（连同名字和分类的 `.json`）。
   - OP：`/lordera blueprint list | reload | delete <路径>`。
 - **OP 管理外置文件**：安装创造附属后，用 `/lordera_creation sync init` 初始化本地镜像 `gdynworld/op_sync/`。用 `/lordera_creation sync pull` 拉取，在镜像的 `server_scripts/` 中编辑脚本和 `server_scripts/lang/` 下的语言文件，再用 `/lordera_creation sync push` 上传。用 `/lordera_creation sync log` 查看版本，`/lordera_creation sync rollback <rev>` 回滚。同步需要二级 OP 权限，内置脚本不参与同步。
 - **世界（规则）脚本挂载**：按住 Q 再按 L。
@@ -3643,6 +3818,51 @@ public class Builder extends NpcScript {
 越急越先配到供给。「叫走」只针对调度派的活（搬运、上门）：**玩家下的命令永远不会被调度打断**，不管多急。
 同一档之间不会互相抢人（不然大家都在半路换活）。
 
+## 物理框架 `Physics`（力、场、冲量）
+
+核心只管一件事：每刻在原版推进实体之前，把所有来源给一个物体的力、加速度、冲量合成一次，加到速度上。
+之后原版照常算重力、地面摩擦、水流、碰撞和落地。风场、阻力、浮力、控速器这些具体的东西都写在脚本里，
+现成的一套在脚本库 `physics/`（`VectorField`、`ScalarField`、`WindSet`、`LinearDrag`、`ConstantAccel`、`SpeedController`），
+示例 `demo/PhysicsDemo.java`（挂到玩家，默认不启用）。
+
+单位：格、秒、质量单位。速度是格/秒（原版每刻的移动量乘 20）。质量是属性 `gdynworld:mass`（所有活体都有，默认 1，
+用属性修饰改，`Physics.MASS`）；非活体用 `Physics.mass(实体, 值)`，没设是 1。
+
+```java
+// 一片风：范围只决定问谁，风速和衰减由场自己算
+WindSet wind = new WindSet().add(WindSet.breeze(center, new Vec3(6, 0, 0), 12, 0.3));
+Region r = Physics.region(level, new AABB(center, center).inflate(12), new LinearDrag(wind, 2, true));
+wind.add(另一个风源);                      // 运行中增删，风先合成，阻力只算一次
+
+// 只作用于一个实体
+Handle h = Physics.attach(npc, new SpeedController(body -> 目标速度, 0.25, 40, true));
+Physics.attach(npc, (body, out) -> out.accel(0, 4, 0));   // 加速度不除质量
+
+Physics.impulse(entity, new Vec3(0, 10, 0));   // 冲量，下一步消费一次：Δv = J / m
+Physics.kick(entity, new Vec3(0, 10, 0));      // 速度增量，不看质量
+r.move(新范围); r.close(); h.close();           // 挪、撤销（可以重复调）
+```
+
+- **来源 `ForceSource`**：`apply(Body, Forces)`。`Body` 是这一步开始时的只读快照（位置、速度、质量、模拟时间、`dt`、着地、在流体里），
+  同一步所有来源读同一份，结果相加，和登记顺序无关。只往 `Forces` 里加 `force`（除质量）或 `accel`（不除质量），不要在里面改速度、发包、扫世界。
+  非有限数或抛错的那一份被拒收，不影响别的来源，记在 `Physics.stats()`。
+- **合成**：`Δv = (Σa + ΣF / m) × dt + ΣJ / m + ΣΔv`，`dt` 固定 0.05 秒（按游戏刻，服务器卡了也不放大）。
+- **范围**：`region` 每刻只问范围里的实体（默认去掉旁观者和 `noPhysics` 的，可以自己传过滤），每条边最长 512 格。
+  没被任何来源影响的实体完全不经过物理。
+- **谁来写速度**：坐在载具上的不写（位置跟载具走）；玩家自己和玩家驾驶的载具（船、马、猪）的移动是那名玩家的客户端算的，
+  增量发给他加上（创造飞行、旁观时不加），会晚一刻；其余（生物、NPC、掉落物、矿车、投射物、没人驾驶的船）服务端直接加。
+  之后重力、地面摩擦、水流、碰撞、落地照旧由原版算。
+- **重力和流体**：`Body.gravity()` 是原版这一刻的重力（格/秒²，含 `minecraft:gravity` 属性，无重力的是 0），
+  `submerged()` 是浸没比例，`eyesInFluid()` 眼睛在不在流体里。脚本库 `physics/GravityScale(倍率)` 按它补一份加速度改重力倍率
+  （默认只在不碰流体时生效，原版在流体里本来就不按完整重力算），`physics/Buoyancy(lift, damping)` 加浮力。
+  单个活体、尤其是玩家，用 `Physics.gravityScale(实体, id, 倍率)`：走原版属性临时修饰，客户端同步、没有延迟，`close()` 撤掉，不存档。
+- **撤销**：句柄 `close()`；实体离开世界（死亡、卸载、换维度）时它身上的来源自动撤；脚本重载时被换掉的脚本登记的全部撤掉
+  （没改的脚本登记的留着），关服清空。
+
+示例 `demo/PhysicsDemo.java` 的「低重力」：区域里的生物、掉落物、船用 `GravityScale`，你自己用属性。
+
+还没做：替换原版重力或阻尼的「受控模拟模式」、轨迹模式与受力的交接、子步和约束、受力的客户端预测（玩家受力现在晚一刻）。见 `docs/PHYSICS-DESIGN.md`。
+
 ## 10. 工具类 `Gdyn` 和常用的东西
 
 `Gdyn` 是专门给写脚本的人用的工具，常用操作一行搞定：
@@ -3654,7 +3874,7 @@ public class Builder extends NpcScript {
 | `Gdyn.Items` | `count(物品栏, 物品)`、`put(物品栏, stack)`、`take(物品栏, 物品, 数量)`、`give(npc, stack)` |
 | `Gdyn.Stocks` | `amount(建筑, Res)`、`put(建筑, Res, 数量)`、`take(建筑, Res, 数量)`：建筑的库存（物品、液体、电、自定义） |
 | `Gdyn.World` | `faction(npc)`、`faction(level, b)`、`owners(level, 区块)`、`isMine(npc, 区块)`、`hostile(a, b)` |
-| 其他 | `Gdyn.later(level, tick 数, () -> ...)` 延迟执行；`Gdyn.say(npc, "hurt")` 让 NPC 说话；`Gdyn.fail(npc, "语言键")` 失败并说原因；`Gdyn.log("...")` 写日志 |
+| 其他 | `Gdyn.later(level, tick 数, () -> ...)` 延迟执行（返回 `Job`，可取消；跟着挂载走写 `own(Gdyn.later(...))`）；`Gdyn.say(npc, "hurt")` 让 NPC 说话；`Gdyn.fail(npc, "语言键")` 失败并说原因；`Gdyn.log("...")` 写日志 |
 
 **NPC（`GdynNpc`）**，它本身就是原版的生物，原版方法都能用（`getHealth`、`heal`、`addEffect`、`getMainHandItem`……），另外有：
 
@@ -3789,11 +4009,11 @@ NPC 说的台词可以由 LLM 写。脚本告诉 AI「这是在干什么」，�
 | `ScriptPotion.define("demo:bleed_potion").effect("BleedPotionDemo", 120, 0).brew(Potions.AWKWARD, Items.REDSTONE)` | 酿造台照常使用。`/lordera give @s demo:bleed_potion` 取一瓶。药水名用 `item.minecraft.potion.effect.demo.bleed_potion`，喷溅、滞留和药箭各用各的物品前缀。 |
 | `ScriptTabs.define("demo:slot_demos").icon(Items.NETHER_STAR).items(Items.COMPASS)` | `stack(() -> ScriptItem.stackOf(id, 1))` 可加入其他静态声明的物品。默认标题键 `itemGroup.demo.slot_demos`。 |
 | `ScriptStats.define("demo:slot_boss_kills")` | `award(player, n)` 增加原版统计，`stat()` 可取得对应条目。语言键 `stat.demo.slot_boss_kills`。 |
-| `ScriptSounds.define("demo:slot_chime", "server:sounds/slot_demo_chime").subtitle("subtitles.demo.slot_chime")` | `holder()` 可交给原版放音。`/playsound` 补全的是注册表里的 `gdynworld:sound_slot_N`，开字幕可显示声明的字幕。外置音频为 `gdynworld/assets/sounds/*.ogg`。 |
+| `ScriptSounds.define("demo:slot_chime", "local:sounds/slot_demo_chime").subtitle("subtitles.demo.slot_chime")` | `holder()` 可交给原版放音。`/playsound` 补全的是注册表里的 `gdynworld:sound_slot_N`，开字幕可显示声明的字幕。外置音频为 `gdynworld/packs/<包>/assets/sounds/*.ogg`。 |
 
 酿造表构造时注册一个读取当前绑定的配方适配器。增删脚本配方靠脚本重载，适配器不用依赖 `/reload` 重新创建酿造表。
 
-专用物品仍用 `ScriptItem.define(...)`。`armor(material, ArmorItem.Type.HELMET)` 等用 `ScriptArmor.material(...)` 声明材质。`.layers("server:armor/ruby")` 读取 `gdynworld/assets/armor/ruby_layer_1.png` 和 `ruby_layer_2.png`，也可引用 `minecraft:iron` 等内置穿戴贴图。已装备的盔甲在调整防御数值后可重新穿戴复核。
+专用物品仍用 `ScriptItem.define(...)`。`armor(material, ArmorItem.Type.HELMET)` 等用 `ScriptArmor.material(...)` 声明材质。`.layers("local:armor/ruby")` 读取 `gdynworld/packs/<包>/assets/armor/ruby_layer_1.png` 和 `ruby_layer_2.png`，也可引用 `minecraft:iron` 等内置穿戴贴图。已装备的盔甲在调整防御数值后可重新穿戴复核。
 
 - `.bow(28, 1.15F)`、`.crossbow(32, 1.1F)` 沿用原版发射流程，可声明三张 `.useFrames(...)`，并用 `.onShoot(projectile -> ...)` 调整射出的原版投射物。
 - `.shield()` 继承原版格挡逻辑，可用一张 `.useFrames(...)` 设置格挡外观。

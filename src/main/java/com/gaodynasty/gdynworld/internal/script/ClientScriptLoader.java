@@ -50,9 +50,6 @@ public final class ClientScriptLoader {
     /** 一个客户端脚本：稳定 ID（脚本 ID + 内部类名）和对象。 */
     public record Loaded(String id, ClientScript script) {}
 
-    static Path root() {
-        return net.neoforged.fml.loading.FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("client_scripts");
-    }
 
     public List<Loaded> loadBuiltin() {
         return load(Map.of(), true, false).scripts();
@@ -64,13 +61,9 @@ public final class ClientScriptLoader {
     /** scripts 为 null 表示源码未变化，保留现有实例。 */
     public synchronized Batch load(Map<String, String> remote, boolean force, boolean authoritative) {
         ClassLoader parent = ClientScriptLoader.class.getClassLoader();
-        Path local = root();
-        try {
-            java.nio.file.Files.createDirectories(local);
-        } catch (java.io.IOException ignored) {
-        }
         int prevCount = library.entries().size();
-        var dirty = library.reload(authoritative ? null : local, parent, remote);
+        // 可信服务器：只用它发来的；否则用本机的包
+        var dirty = library.reload(authoritative ? null : com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, parent, remote);
         if (!force && initialized && dirty.isEmpty() && library.entries().size() == prevCount) {
             return new Batch(null, lastErrors);
         }
@@ -91,7 +84,7 @@ public final class ClientScriptLoader {
         for (ScriptLibrary.Entry e : sorted.values()) {
             LOGGER.debug("Client scripts: {} compiled {} class(es)", e.id, e.classes.size());
             for (String name : new TreeMap<>(e.classes).keySet()) {
-                boolean builtin = !e.origin.equals(ScriptLibrary.SERVER);
+                boolean builtin = !ScriptLibrary.external(e.origin);
                 if (builtin && !name.contains("$")) {
                     continue;   // 内置的只加载内部类（外层是服务端脚本）
                 }

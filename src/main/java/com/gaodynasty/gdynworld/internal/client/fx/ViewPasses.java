@@ -31,6 +31,42 @@ public final class ViewPasses {
     private static final int MAX_VIEWS = 16;
     private static final long IDLE = 2_000_000_000L;
 
+    /** 深度数组（每层一个视图）。 */
+    static final class ArraySurface {
+        int fbo, depth, size, layers, users;
+        long used;
+
+        void ensure(int resolution, int count, int layer) {
+            if (fbo == 0 || size != resolution || layers != count) {
+                close();
+                fbo = glGenFramebuffers();
+                depth = glGenTextures();
+                int previous = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
+                glBindTexture(GL_TEXTURE_2D_ARRAY, depth);
+                glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, resolution, resolution, count, 0, GL_DEPTH_COMPONENT, GL_FLOAT, (java.nio.ByteBuffer) null);
+                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glBindTexture(GL_TEXTURE_2D_ARRAY, previous);
+                size = resolution;
+                layers = count;
+            }
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+            glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depth, 0, layer);
+            glDrawBuffer(GL_NONE);
+            PassState.check();
+        }
+
+        long bytes() { return fbo == 0 ? 0 : 4L * size * size * layers; }
+
+        void close() {
+            if (fbo != 0) glDeleteFramebuffers(fbo);
+            if (depth != 0) glDeleteTextures(depth);
+            fbo = depth = size = layers = 0;
+        }
+    }
+
     static final class Surface {
         int fbo, depth, color, size;
         boolean withColor;
@@ -96,6 +132,10 @@ public final class ViewPasses {
                 Surface a = atlases.get(spec.atlas);
                 if (a != null && --a.users <= 0) dispose(() -> { a.close(); atlases.remove(spec.atlas, a); });
             }
+            if (spec.array != null) {
+                ArraySurface a = arrays.get(spec.array);
+                if (a != null && --a.users <= 0) dispose(() -> { a.close(); arrays.remove(spec.array, a); });
+            }
             dispose(own::close);
         }
 
@@ -106,6 +146,7 @@ public final class ViewPasses {
 
     private static List<View> views = List.of();
     private static final Map<String, Surface> atlases = new HashMap<>();
+    private static final Map<String, ArraySurface> arrays = new HashMap<>();
     private static int frames, cursor;
     private static ViewActors actors;
     private static boolean actorsFailed, failed;
@@ -117,6 +158,12 @@ public final class ViewPasses {
     public static RenderViews.View add(RenderViews.Builder spec) {
         if (views.size() >= MAX_VIEWS) throw new IllegalStateException("At most " + MAX_VIEWS + " views");
         for (View v : views) if (v.spec.id.equals(spec.id)) throw new IllegalStateException("View " + spec.id + " already installed");
+        if (spec.array != null) {
+            ArraySurface a = arrays.computeIfAbsent(spec.array, k -> new ArraySurface());
+            for (View v : views) if (spec.array.equals(v.spec.array) && (v.spec.resolution != spec.resolution || v.spec.arrayLayers != spec.arrayLayers))
+                throw new IllegalStateException("Array " + spec.array + " size mismatch");
+            a.users++;
+        }
         if (spec.atlas != null) {
             Surface a = atlases.computeIfAbsent(spec.atlas, k -> new Surface());
             if (a.users > 0 && a.size != 0 && a.size != spec.atlasSize) throw new IllegalStateException("Atlas " + spec.atlas + " size mismatch");
@@ -131,10 +178,7 @@ public final class ViewPasses {
 
     @Nullable
     public static String unavailable() {
-        if (TerrainViews.replaced()) return "sodium";
-        if (RenderMode.shaderPack()) return "shader_pack";
-        if (!RenderMode.custom()) return "custom_rendering_off";
-        return null;
+        return RenderCapabilities.first(com.gaodynasty.gdynworld.api.render.RenderSupport.Feature.RENDER_VIEWS);
     }
 
     private static void dispose(Runnable gl) {
@@ -151,9 +195,8 @@ public final class ViewPasses {
         idle(now);
         if (failed || unavailable() != null) return;
         var mc = Minecraft.getInstance();
-        if (mc.level == null || !((Object) mc.levelRenderer instanceof WorldPass.TerrainSource source)) return;
-        var area = source.gdynworld$area();
-        if (area == null || area.sections == null) return;
+        TerrainAccess access = TerrainAccess.current();
+        if (mc.level == null || access.viewsUnavailable() != null) return;
         int pressure = RenderProfile.budget.level();
         boolean fast = mc.options.graphicsMode().get() == net.minecraft.client.GraphicsStatus.FAST;
         long budget = pressure >= 3 ? 0 : (4L << 20) >> ((fast ? 1 : 0) + pressure);
@@ -171,7 +214,7 @@ public final class ViewPasses {
                     if (v.valid && frames - v.frame < v.spec.every) continue;
                     long pixels = (long) v.spec.resolution * v.spec.resolution;
                     if (spent + pixels > budget && spent > 0) continue;     // 超预算：沿用旧图（至少画一个，免得大视图永远画不上）
-                    if (!draw(v, area, camera, fast)) continue;
+                    if (!draw(v, access, camera, fast)) continue;
                     spent += pixels;
                 }
             } finally {
@@ -186,7 +229,7 @@ public final class ViewPasses {
         cursor = (cursor + 1) % Math.max(1, n);
     }
 
-    private static boolean draw(View v, net.minecraft.client.renderer.ViewArea area, Vec3 camera, boolean fast) {
+    private static boolean draw(View v, TerrainAccess access, Vec3 camera, boolean fast) {
         var spec = v.spec;
         Vec3 origin;
         try {
@@ -200,12 +243,17 @@ public final class ViewPasses {
         }
         Surface target = v.surface();
         int x = 0, y = 0, size = spec.resolution;
-        if (spec.atlas != null) {
+        ArraySurface layered = spec.array == null ? null : arrays.get(spec.array);
+        if (layered != null) {
+            layered.ensure(size, spec.arrayLayers, spec.arrayLayer);
+            layered.used = System.nanoTime();
+            target = null;
+        } else if (spec.atlas != null) {
             target.ensure(spec.atlasSize, false);
             x = spec.atlasX;
             y = spec.atlasY;
         } else target.ensure(size, spec.color);
-        target.used = System.nanoTime();
+        if (target != null) target.used = System.nanoTime();
         glViewport(x, y, size, size);
         glEnable(GL_SCISSOR_TEST);
         glScissor(x, y, size, size);
@@ -213,11 +261,13 @@ public final class ViewPasses {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
         glClearBufferfv(GL_DEPTH, 0, new float[] {1});
-        if (target.withColor) glClearBufferfv(GL_COLOR, 0, new float[] {0.43f, 0.63f, 0.82f, 1});
+        if (target != null && target.withColor) glClearBufferfv(GL_COLOR, 0, new float[] {0.43f, 0.63f, 0.82f, 1});
         var frustum = new FrustumIntersection(scratch);
         blocks.clear();
-        if (spec.terrain) terrain(v, area, origin, frustum);
-        else if (spec.blockEntities) collectBlocks(area, origin, frustum);
+        if (spec.terrain || spec.blockEntities) {
+            Vector3f dir = spec.direction != null && spec.matrix == null ? spec.direction.get() : null;
+            access.drawOpaque(origin, scratch, dir, spec.terrain ? spec.terrainShader : null, spec.terrain, spec.blockEntities ? blocks : null);
+        }
         if (spec.entities || spec.blockEntities) actors(v, origin, frustum, fast);
         v.matrix.set(scratch);
         v.origin = origin;
@@ -251,74 +301,6 @@ public final class ViewPasses {
         return true;
     }
 
-    private static void collectBlocks(net.minecraft.client.renderer.ViewArea area, Vec3 origin, FrustumIntersection frustum) {
-        for (var section : area.sections) {
-            if (section == null) continue;
-            var p = section.getOrigin();
-            float x = (float) (p.getX() - origin.x), y = (float) (p.getY() - origin.y), z = (float) (p.getZ() - origin.z);
-            if (!frustum.testAab(x, y, z, x + 16, y + 16, z + 16)) continue;
-            for (var block : section.getCompiled().getRenderableBlockEntities())
-                if (ViewActors.sheet(block) != null) blocks.add(block);
-        }
-    }
-
-    private static void terrain(View v, net.minecraft.client.renderer.ViewArea area, Vec3 origin, FrustumIntersection frustum) {
-        var mc = Minecraft.getInstance();
-        ShaderInstance script = v.spec.terrainShader == null ? null : ShaderFx.blockShader(v.spec.terrainShader);
-        int program;
-        com.mojang.blaze3d.shaders.Uniform chunk = null;
-        if (script != null) {
-            program = script.getId();
-            glUseProgram(program);
-            set(script, "ProjMat", scratch);
-            set(script, "ModelViewMat", new Matrix4f());
-            var u = script.getUniform("ViewPass");
-            if (u != null) { u.set(1f); u.upload(); }
-            var color = script.getUniform("ColorModulator");
-            if (color != null) { color.set(1f, 1f, 1f, 1f); color.upload(); }
-            var fogStart = script.getUniform("FogStart");
-            if (fogStart != null) { fogStart.set(Float.MAX_VALUE); fogStart.upload(); }
-            chunk = script.getUniform("ChunkOffset");
-            glUniform1i(glGetUniformLocation(program, "Sampler0"), 0);
-            glUniform1i(glGetUniformLocation(program, "Sampler2"), 2);
-            glActiveTexture(GL_TEXTURE2);
-            mc.gameRenderer.lightTexture().turnOnLightLayer();   // 原版本来每帧就这样设，拿它的纹理号
-            glBindTexture(GL_TEXTURE_2D, com.mojang.blaze3d.systems.RenderSystem.getShaderTexture(2));
-        } else {
-            program = TerrainViews.program();
-            if (program == 0) return;
-            glUseProgram(program);
-            glUniformMatrix4fv(glGetUniformLocation(program, "transform"), false, scratch.get(new float[16]));
-        }
-        int offset = script == null ? glGetUniformLocation(program, "offset") : -1;
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getId());
-        for (var section : area.sections) {
-            if (section == null) continue;
-            var p = section.getOrigin();
-            float x = (float) (p.getX() - origin.x), y = (float) (p.getY() - origin.y), z = (float) (p.getZ() - origin.z);
-            if (!frustum.testAab(x, y, z, x + 16, y + 16, z + 16)) continue;
-            var compiled = section.getCompiled();
-            if (v.spec.blockEntities) for (var block : compiled.getRenderableBlockEntities())
-                if (ViewActors.sheet(block) != null) blocks.add(block);
-            for (var layer : TerrainViews.Vanilla.layers) {
-                if (compiled.isEmpty(layer)) continue;
-                var buffer = section.getBuffer(layer);
-                if (buffer == null || buffer.isInvalid()) continue;
-                if (chunk != null) { chunk.set(x, y, z); chunk.upload(); }
-                else if (offset >= 0) glUniform3f(offset, x, y, z);
-                buffer.bind();
-                buffer.draw();
-                RenderProfile.draw();
-            }
-        }
-        com.mojang.blaze3d.vertex.VertexBuffer.unbind();
-        if (script != null) {
-            var u = script.getUniform("ViewPass");
-            if (u != null) u.set(0f);   // 主画面下次 apply 时传 0
-        }
-    }
-
     private static void set(ShaderInstance s, String name, Matrix4f m) {
         var u = s.getUniform(name);
         if (u == null) return;
@@ -349,6 +331,7 @@ public final class ViewPasses {
 
     /** 给着色器填 publish 前缀的矩阵、范围、状态和纹理；读过就算「有人用」。 */
     static void bind(ShaderInstance shader) {
+        bindArrays(shader);
         List<View> list = views;
         if (list.isEmpty()) return;
         long now = System.nanoTime();
@@ -361,12 +344,14 @@ public final class ViewPasses {
             if (matrix == null && info == null) continue;
             v.used = now;
             Surface s = v.surface();
-            boolean ok = v.valid && s != null && s.depth != 0;
+            ArraySurface arr = v.spec.array == null ? null : arrays.get(v.spec.array);
+            boolean ok = v.valid && (arr != null ? arr.depth != 0 : s != null && s.depth != 0);
             if (matrix != null) {
                 v.published.set(v.matrix).translate((float) (camera.x - v.origin.x), (float) (camera.y - v.origin.y), (float) (camera.z - v.origin.z));
                 matrix.set(v.published);
             }
-            if (info != null) info.set(ok ? 1f : 0f, v.spec.resolution, ok ? frames - v.frame : 0f, v.spec.atlas == null ? v.spec.resolution : v.spec.atlasSize);
+            if (info != null) info.set(ok ? 1f : 0f, v.spec.resolution, ok ? frames - v.frame : 0f,
+                    arr != null ? v.spec.arrayLayer : v.spec.atlas == null ? v.spec.resolution : v.spec.atlasSize);
             var region = shader.getUniform(p + "Region");
             if (region != null) {
                 if (v.spec.atlas == null) region.set(0f, 0f, 1f, 1f);
@@ -375,8 +360,35 @@ public final class ViewPasses {
                     region.set(v.spec.atlasX / a, v.spec.atlasY / a, (v.spec.atlasX + v.spec.resolution) / a, (v.spec.atlasY + v.spec.resolution) / a);
                 }
             }
+            if (arr != null) continue;   // 数组按数组名绑（bindArrays）
             shader.setSampler(p + "Depth", ok ? s.depth : DepthCopy.far());
             if (v.spec.color) shader.setSampler(p + "Color", ok && s.color != 0 ? s.color : DepthCopy.far());
+        }
+    }
+
+    /** 深度数组：{@code uniform sampler2DArray <数组名>;}，占 GpuRes 之后的高位纹理单元（ShaderInstance 只会绑 2D 纹理）。 */
+    private static void bindArrays(ShaderInstance shader) {
+        if (arrays.isEmpty()) return;
+        int program = shader.getId(), i = 0;
+        int previousProgram = glGetInteger(GL_CURRENT_PROGRAM), previousUnit = glGetInteger(GL_ACTIVE_TEXTURE);
+        boolean switched = false;
+        long now = System.nanoTime();
+        for (var e : arrays.entrySet()) {
+            int unit = GpuRes.extraUnit(i++);
+            if (unit < 0) break;
+            ArraySurface a = e.getValue();
+            if (a.depth == 0) continue;
+            int loc = glGetUniformLocation(program, e.getKey());
+            if (loc < 0) continue;
+            for (View v : views) if (e.getKey().equals(v.spec.array)) v.used = now;
+            if (!switched) { glUseProgram(program); switched = true; }
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, a.depth);
+            glUniform1i(loc, unit);
+        }
+        if (switched) {
+            glActiveTexture(previousUnit);
+            glUseProgram(previousProgram);
         }
     }
 
@@ -390,16 +402,26 @@ public final class ViewPasses {
                 v.valid = false;
             }
         }
+        for (ArraySurface a : arrays.values()) if (a.fbo != 0 && now - a.used >= 2 * IDLE) {
+            a.close();
+            for (View v : views) if (v.spec.array != null && arrays.get(v.spec.array) == a) v.valid = false;
+        }
         for (Surface a : atlases.values()) if (a.fbo != 0 && now - a.used >= 2 * IDLE) {
             a.close();
             for (View v : views) if (v.spec.atlas != null && atlases.get(v.spec.atlas) == a) v.valid = false;
         }
     }
 
+    /** 光影所有权变了：旧图不再可信，下次重画前着色器读到无效。 */
+    static void invalidate() {
+        for (View v : views) v.valid = false;
+    }
+
     static long bytes() {
         long total = 0;
         for (View v : views) total += v.own.bytes();
         for (Surface a : atlases.values()) total += a.bytes();
+        for (ArraySurface a : arrays.values()) total += a.bytes();
         return total;
     }
 
@@ -419,7 +441,8 @@ public final class ViewPasses {
             v.valid = false;
         }
         for (Surface a : atlases.values()) a.close();
-        if (views.isEmpty()) atlases.clear();
+        for (ArraySurface a : arrays.values()) a.close();
+        if (views.isEmpty()) { atlases.clear(); arrays.clear(); }
         if (actors != null) actors.close();
         actors = null;
         actorsFailed = false;

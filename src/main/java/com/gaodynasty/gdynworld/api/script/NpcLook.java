@@ -10,14 +10,14 @@ import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
  * NpcLook.model(npc, "minecraft:bat");   // 用原版蝙蝠的模型和动画（任何原版实体类型 ID 都行）
  * NpcLook.size(npc, 0.5F, 0.9F);         // 碰撞箱跟着变小（碰撞、寻路、选取都按它）
  * MoveModes.set(npc, MoveModes.FLY);     // 再换成飞行的移动方式
- * NpcLook.skin(npc, "server:skins/knight");          // 外置皮肤：服务端 gdynworld/assets/skins/knight.png，自动分发
+ * NpcLook.skin(npc, "local:skins/knight");          // 外置皮肤：服务端 gdynworld/packs/local/assets/skins/knight.png，自动分发
  * NpcLook.skin(npc, "minecraft:entity/player/wide/alex");   // 内置：原版或任何模组、资源包里的贴图
- * NpcLook.cape(npc, "server:capes/red");             // 外置披风：gdynworld/assets/capes/red.png（原版披风贴图格式 64×32）
- * NpcLook.model(npc, "server:models/golem");         // 外置模型：gdynworld/assets/models/golem.geo.json（+ golem.png）
+ * NpcLook.cape(npc, "local:capes/red");             // 外置披风：gdynworld/packs/local/assets/capes/red.png（原版披风贴图格式 64×32）
+ * NpcLook.model(npc, "local:models/golem");         // 外置模型：gdynworld/packs/local/assets/models/golem.geo.json（+ golem.png）
  * NpcLook.reset(npc);                    // 回到人形
  * }</pre>
  * 模型 ID 怎么画由客户端决定，依次：客户端脚本 {@code ClientModels.register(id, 适配器)} 登记的；几何体模型
- * （外置 {@code server:models/x}，或资源包里的 {@code assets/命名空间/lordera_models/x.geo.json}）；实体类型 ID（原版和任何模组的实体，
+ * （外置 {@code local:models/x}，或资源包里的 {@code assets/命名空间/lordera_models/x.geo.json}）；实体类型 ID（原版和任何模组的实体，
  * 借那个实体的渲染器）；都不是就画默认人形。外置文件还没下载好时先画人形。
  */
 public final class NpcLook {

@@ -16,7 +16,7 @@ java {
 
 sourceSets {
     gameScripts {
-        java.srcDirs = ['run/gdynworld/server_scripts', 'src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
+        java.srcDirs = ['run/gdynworld/packs/local/server_scripts', 'run/gdynworld/packs/demo-lib/server_scripts', 'run/gdynworld/packs/demo-arena/server_scripts', 'src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
         java.exclude('**/.*/**', '**/out/**', '**/build/**')
         compileClasspath += sourceSets.main.output
     }
@@ -44,7 +44,14 @@ tasks.register('inheritCheck', JavaExec) {
     mainClass = 'com.gaodynasty.gdynworld.internal.script.InheritCheck'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
-tasks.named('check') { dependsOn 'clientSyncCheck', 'inheritCheck' }
+tasks.register('coroutineCheck', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.CoroutineCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn 'clientSyncCheck', 'inheritCheck', 'coroutineCheck' }
 
 neoForge {
     version = project.neo_version
@@ -108,6 +115,11 @@ tasks.named('processResources', ProcessResources) {
 // 会影响模块加载器，所以打包前移除它们。
 repositories {
     mavenCentral()
+    // Sodium 只用来编译它那一侧的挂点（compileOnly，不打包、不是运行依赖）
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
 }
 
 configurations {
@@ -116,6 +128,7 @@ configurations {
 
 dependencies {
     ecj 'org.eclipse.jdt:ecj:3.38.0'
+    compileOnly 'maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge'
 }
 
 def stripEcj = tasks.register('stripEcj', Jar) {

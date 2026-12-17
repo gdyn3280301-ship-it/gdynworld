@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.client.asset;
 
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import static com.gaodynasty.gdynworld.api.script.ScriptMaterial.Channel.*;
 import com.gaodynasty.gdynworld.internal.client.RenderMode;
 import com.gaodynasty.gdynworld.internal.client.fx.ShaderFx;
 import com.gaodynasty.gdynworld.internal.client.fx.PbrBuffer;
@@ -31,6 +32,7 @@ final class GlbGpu implements AutoCloseable {
     private final IdentityHashMap<GlbModel.Part,Mesh> meshes=new IdentityHashMap<>();
     private final IdentityHashMap<Object,Palette> palettes=new IdentityHashMap<>();
     private ShaderInstance shader;
+    String fallback;
 
     static boolean enabled(MultiBufferSource buffers) {
         return RenderSystem.isOnRenderThread() && buffers==Minecraft.getInstance().renderBuffers().bufferSource()
@@ -114,13 +116,16 @@ final class GlbGpu implements AutoCloseable {
     boolean draw(List<GlbModel.Part> parts,PoseStack.Pose pose,long version,int light,ResourceLocation override,
                  ScriptModel def,double seconds,Function<byte[],ResourceLocation> texture) {
         // Keep translucent sorting and special buffer providers on Minecraft's normal path.
-        for(var part:parts) if(part.material().translucent()) return false;
+        for(var part:parts) if(part.material().translucent()) { fallback="blend"; return false; }
         var program=ShaderFx.modelShader(PROGRAM);
-        if(program==null) return false;
+        if(program==null) { fallback="shader"; return false; }
         if(shader!=program) {
             close();
             int block=glGetUniformBlockIndex(program.getId(),"Bones");
-            if(block==GL_INVALID_INDEX || glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE)<PALETTE_BYTES) return false;
+            if(block==GL_INVALID_INDEX || glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE)<PALETTE_BYTES) {
+                fallback="palette";
+                return false;
+            }
             glUniformBlockBinding(program.getId(),block,0);
             shader=program;
         }
@@ -143,14 +148,21 @@ final class GlbGpu implements AutoCloseable {
                 previous=palette;
                 var material=part.material();
                 var style=def.materials().get(material.name());
-                var base=override==null?texture.apply(material.diffuse()):override;
+                var base=ClientAssets.materialMap(style,ALBEDO);
+                if(base==null) base=override==null?texture.apply(material.diffuse()):override;
                 double amount=material.intensity(style,seconds);
                 int glow=material.lightColor(style,seconds,amount);
-                var mask=glow==0?base:texture.apply(material.mask());
+                var mask=glow==0?base:ClientAssets.materialMap(style,EMISSION);
+                if(mask==null) mask=texture.apply(material.mask());
                 var surface=material.surface();
-                var mr=surface==null || surface.metallicRoughness()==null?base:texture.apply(surface.metallicRoughness());
-                var normal=surface==null || surface.normal()==null?base:texture.apply(surface.normal());
-                var ao=surface==null || surface.occlusion()==null?base:texture.apply(surface.occlusion());
+                var mr=ClientAssets.materialMap(style,METALLIC_ROUGHNESS);
+                var normal=ClientAssets.materialMap(style,NORMAL);
+                var ao=ClientAssets.materialMap(style,OCCLUSION);
+                if(surface!=null) {
+                    if(mr==null && surface.metallicRoughness()!=null) mr=texture.apply(surface.metallicRoughness());
+                    if(normal==null && surface.normal()!=null) normal=texture.apply(surface.normal());
+                    if(ao==null && surface.occlusion()!=null) ao=texture.apply(surface.occlusion());
+                }
                 var layer=RenderType.entityCutoutNoCull(base);
                 layer.setupRenderState();
                 try {
@@ -159,14 +171,15 @@ final class GlbGpu implements AutoCloseable {
                             RenderSystem.getProjectionMatrix(),mc.getWindow());
                     shader.setSampler("Sampler1",mc.getTextureManager().getTexture(mask));
                     var textures=mc.getTextureManager();
-                    shader.setSampler("Sampler3",textures.getTexture(mr));
-                    shader.setSampler("Sampler4",textures.getTexture(normal));
-                    shader.setSampler("Sampler5",textures.getTexture(ao));
-                    if(surface==null) shader.safeGetUniform("Surface").set(-1f,1f,0f,0f);
+                    shader.setSampler("Sampler3",textures.getTexture(mr==null?base:mr));
+                    shader.setSampler("Sampler4",textures.getTexture(normal==null?base:normal));
+                    shader.setSampler("Sampler5",textures.getTexture(ao==null?base:ao));
+                    if(surface==null) shader.safeGetUniform("Surface").set(mr!=null?1f:normal!=null || ao!=null?0f:-1f,
+                            1f,normal==null?0f:1f,ao==null?0f:1f);
                     else shader.safeGetUniform("Surface").set(surface.metal(),surface.rough(),
-                            surface.normal()==null?0f:surface.normalScale(),
-                            surface.occlusion()==null?0f:surface.aoStrength());
-                    shader.safeGetUniform("HasMetalMap").set(surface!=null && surface.metallicRoughness()!=null?1:0);
+                            normal==null?0f:surface.normalScale(),
+                            ao==null?0f:surface.aoStrength());
+                    shader.safeGetUniform("HasMetalMap").set(mr!=null?1:0);
                     shader.safeGetUniform("Pose").set(pose.pose());
                     shader.safeGetUniform("PoseNormal").set(pose.normal());
                     shader.safeGetUniform("PackedLight").set(light&65535,light>>>16);
@@ -177,7 +190,7 @@ final class GlbGpu implements AutoCloseable {
                     shader.apply();
                     glBindVertexArray(meshes.get(part).vao);
                     drawMesh(part);
-                    if(surface!=null && PbrBuffer.startPart(shader.getId())) {
+                    if((surface!=null || mr!=null || normal!=null || ao!=null) && PbrBuffer.startPart(shader.getId())) {
                         try { drawMesh(part); }
                         finally { PbrBuffer.endPart(); }
                     }

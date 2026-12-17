@@ -34,7 +34,7 @@ public final class ArmorSlots {
 
     /** 穿在身上的贴图 ID：外置的按文件路径（{@code gdynworld:script/路径}），和占的哪个空位无关，换世界不用重载资源。 */
     public static ResourceLocation textureId(String ref) {
-        return ref.startsWith("server:") ? ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script/" + ref.substring("server:".length()))
+        return com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(ref) ? ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "script/" + com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref))
                 : ResourceLocation.parse(ref);
     }
 

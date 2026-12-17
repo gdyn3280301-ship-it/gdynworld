@@ -38,5 +38,16 @@ public final class GdynEntities {
                     .noSummon()
                     .build("script_arrow"));
 
+    /**
+     * 原版自然刷怪用的占位：包里 {@code "mode": "vanilla"} 的刷怪规则把它登记进原版刷怪表，原版算好位置、光照和名额后，
+     * 在初始化这一步被取消，换成按模板生成的 NPC。它自己从不进世界（{@link com.gaodynasty.gdynworld.internal.world.NaturalSpawns}）。
+     */
+    public static final DeferredHolder<EntityType<?>, EntityType<com.gaodynasty.gdynworld.internal.world.SpawnMarker>> SPAWN_MARKER = REGISTER.register("natural_npc",
+            () -> EntityType.Builder.<com.gaodynasty.gdynworld.internal.world.SpawnMarker>of(com.gaodynasty.gdynworld.internal.world.SpawnMarker::new, MobCategory.MONSTER)
+                    .sized(0.6F, 1.8F)
+                    .noSave()
+                    .noSummon()
+                    .build("natural_npc"));
+
     private GdynEntities() {}
 }

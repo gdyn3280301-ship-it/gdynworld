@@ -169,7 +169,7 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
 
     @Unique
     private static ResourceLocation gdynworld$texture(ResourceLocation original, ResourceLocation chosen) {
-        if (!chosen.getNamespace().equals(com.gaodynasty.gdynworld.internal.asset.AssetSync.NAMESPACE)) return chosen;
+        if (!com.gaodynasty.gdynworld.internal.asset.AssetSync.external(chosen.getNamespace())) return chosen;
         var loaded = com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.texture(chosen.toString());
         return loaded == null ? original : loaded;
     }

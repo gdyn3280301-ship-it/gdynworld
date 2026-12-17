@@ -107,7 +107,7 @@ public final class Shaders {
 
         /**
          * 给着色器里的 {@code uniform sampler2D 名字;} 绑一张贴图：内置 {@code 命名空间:路径}（资源包 {@code textures/路径.png}，
-         * 也可写完整的 {@code .png} 路径），外置 {@code server:路径}（服务端 {@code gdynworld/assets/路径.png}，第一次用时下载）。
+         * 也可写完整的 {@code .png} 路径），外置 {@code local:路径}（服务端 {@code gdynworld/packs/local/assets/路径.png}，第一次用时下载）。
          * {@code SceneSampler}（当前画面）和 {@code DepthSampler}（深度）是内置的，不用绑。
          */
         public Look texture(String sampler, String id) {

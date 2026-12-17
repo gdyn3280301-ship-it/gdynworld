@@ -22,16 +22,11 @@ public class BasicLifesteal extends RuleScript {
 
     @Override
     public void onAttach(MinecraftServer server) {
-        double ratio = RATIO.get(this);
-        Damage.onDealt(ID, (hit, dealt) -> {
+        own(Damage.DEALT.on(d -> {   // 挂载摘掉时撤
+            var hit = d.hit();
             if (hit.attacker != null && hit.has(Parts.LIFESTEAL)) {
-                Lifesteal.of(hit.attacker, hit.victim, (float) (dealt * ratio), hit.tags());
+                Lifesteal.of(hit.attacker, hit.victim, (float) (d.dealt() * RATIO.get(this)), hit.tags());
             }
-        });
-    }
-
-    @Override
-    public void onDetach(MinecraftServer server) {
-        Damage.removeDealt(ID);
+        }));
     }
 }

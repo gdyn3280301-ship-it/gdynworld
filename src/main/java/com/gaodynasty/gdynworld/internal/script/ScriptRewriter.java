@@ -220,6 +220,10 @@ final class ScriptRewriter {
                     methodKey = a.key();
                     continue;
                 }
+                if (CO_CALL.matcher(a.call).matches()) {
+                    problem(problems, a, "suspension calls (Co.await / sleep / waitUntil / nextTick) cannot be anchors; anchor a named step instead");
+                    continue;
+                }
                 List<MessageSend> hits = findCalls(md, a, text);
                 if (hits.isEmpty()) {
                     problem(problems, a, "anchor not found");
@@ -252,7 +256,23 @@ final class ScriptRewriter {
                 inner.add(ed);
             }
             if (wrapMethod) {
-                edits.add(methodEdit(text, md, inner, methodKey, self, isStatic));
+                // 协程方法整个被改写：@Coroutine 跟着方法体搬到 $lordera 上，原方法只转发
+                String co = null;
+                if (md.annotations != null) {
+                    for (var an : md.annotations) {
+                        String t = text.substring(an.type.sourceStart, an.type.sourceEnd + 1);
+                        if (t.equals("Coroutine") || t.endsWith(".Coroutine")) {
+                            co = text.substring(an.sourceStart, an.declarationSourceEnd + 1);
+                            edits.add(new Edit(an.sourceStart, an.declarationSourceEnd + 1, ""));
+                        }
+                    }
+                }
+                Edit me = methodEdit(text, md, inner, methodKey, self, isStatic);
+                if (co != null) {
+                    String with = me.with.replace("\n    private ", "\n    " + qualify(co) + "\n    private ");
+                    me = new Edit(me.start, me.end, with);
+                }
+                edits.add(me);
             } else {
                 edits.addAll(inner);
             }
@@ -435,6 +455,14 @@ final class ScriptRewriter {
     }
 
     /** 整个方法：原来的方法体（已经改过里面的点）搬到 名字$lordera，原方法走 Patches。 */
+    private static final java.util.regex.Pattern CO_CALL =
+            java.util.regex.Pattern.compile("(?:(?:[\\w.]*\\.)?Co\\.)?(?:await|sleep|waitUntil|nextTick)");
+
+    private static String qualify(String annotation) {
+        return annotation.startsWith("@Coroutine")
+                ? "@com.gaodynasty.gdynworld.api.script.Coroutine" + annotation.substring("@Coroutine".length()) : annotation;
+    }
+
     private static Edit methodEdit(String text, MethodDeclaration md, List<Edit> inner, String key, String self, boolean isStatic) {
         int bodyStart = md.bodyStart;                    // '{' 之后
         int bodyEnd = text.lastIndexOf('}', md.declarationSourceEnd);   // 最后的 '}'

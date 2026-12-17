@@ -123,7 +123,52 @@ public final class ScriptCompiler {
         Compiler compiler = new Compiler(new Environment(loader, ownTypes, cached, serverOnly), DefaultErrorHandlingPolicies.proceedWithAllProblems(),
                 options, requestor, new DefaultProblemFactory(Locale.ENGLISH));
         compiler.compile(ecjUnits.toArray(new ICompilationUnit[0]));
+        coroutines(classes, errors, cached, loader);
         return new Result(classes, errors);
+    }
+
+    /** 协程方法改写成状态机（编译后、装类前）；类继承关系从这一批、没重编的脚本和类路径读。 */
+    private static void coroutines(Map<String, Map<String, byte[]>> classes, Map<String, List<String>> errors,
+                                   Map<String, byte[]> cached, ClassLoader loader) {
+        Map<String, byte[]> batch = new HashMap<>();
+        for (Map<String, byte[]> m : classes.values()) batch.putAll(m);
+        com.gaodynasty.gdynworld.internal.co.CoTransform.Classes lookup = internal -> {
+            byte[] b = batch.get(internal.replace('/', '.'));
+            return b != null ? b : readClass(internal + ".class", cached, loader);
+        };
+        for (Map.Entry<String, Map<String, byte[]>> e : classes.entrySet()) {
+            List<String> errs = new ArrayList<>();
+            for (Map.Entry<String, byte[]> c : e.getValue().entrySet()) {
+                try {
+                    c.setValue(com.gaodynasty.gdynworld.internal.co.CoTransform.transform(c.getValue(), lookup, errs));
+                } catch (RuntimeException ex) {
+                    errs.add(c.getKey() + ": coroutine rewrite failed: " + ex);
+                }
+            }
+            if (!errs.isEmpty()) errors.computeIfAbsent(e.getKey(), k -> new ArrayList<>()).addAll(errs);
+        }
+    }
+
+    static byte[] readClass(String resource, Map<String, byte[]> cached, ClassLoader loader) {
+        byte[] mine = cached.get(resource.substring(0, resource.length() - 6).replace('/', '.'));   // 没重编的脚本类
+        if (mine != null) {
+            return mine;
+        }
+        try (InputStream in = loader.getResourceAsStream(resource)) {
+            if (in != null) {
+                return in.readAllBytes();
+            }
+        } catch (IOException ignored) {
+        }
+        for (Module module : ModuleLayer.boot().modules()) {
+            try (InputStream in = module.getResourceAsStream(resource)) {
+                if (in != null) {
+                    return in.readAllBytes();
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return null;
     }
 
     private static String packageOf(String source) {
@@ -198,25 +243,7 @@ public final class ScriptCompiler {
         }
 
         private byte[] read(String resource) {
-            byte[] mine = cached.get(resource.substring(0, resource.length() - 6).replace('/', '.'));   // 没重编的脚本类
-            if (mine != null) {
-                return mine;
-            }
-            try (InputStream in = loader.getResourceAsStream(resource)) {
-                if (in != null) {
-                    return in.readAllBytes();
-                }
-            } catch (IOException ignored) {
-            }
-            for (Module module : ModuleLayer.boot().modules()) {
-                try (InputStream in = module.getResourceAsStream(resource)) {
-                    if (in != null) {
-                        return in.readAllBytes();
-                    }
-                } catch (IOException ignored) {
-                }
-            }
-            return null;
+            return readClass(resource, cached, loader);
         }
 
         @Override

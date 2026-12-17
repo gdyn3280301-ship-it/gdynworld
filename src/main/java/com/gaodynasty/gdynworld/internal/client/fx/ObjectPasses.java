@@ -100,9 +100,7 @@ public final class ObjectPasses {
 
     @Nullable
     public static String unavailable() {
-        if (RenderMode.shaderPack()) return "shader_pack";
-        if (!RenderMode.custom()) return "custom_rendering_off";
-        return null;
+        return RenderCapabilities.first(com.gaodynasty.gdynworld.api.render.RenderSupport.Feature.OBJECT_LAYERS);
     }
 
     // ---- 材质 ----
@@ -639,6 +637,7 @@ public final class ObjectPasses {
             RenderFrame.bindHistory(shader);
             SkyInputs.bind(shader);
             ViewPasses.bind(shader);
+            GpuRes.bind(shader);
             for (var e : pass.uniforms.entrySet()) {
                 float[] v;
                 try {

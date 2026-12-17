@@ -264,35 +264,13 @@ public final class Gdyn {
 
     // ---- 其他 ----
 
-    private record Later(long at, Runnable action) {}
-
-    private static final java.util.Map<ServerLevel, PriorityQueue<Later>> LATER = new java.util.HashMap<>();
-
-    /** {@code ticks} 刻之后在服务端执行（20 = 1 秒）。重载脚本、关服时没执行的就不执行了。 */
-    public static void later(ServerLevel level, int ticks, Runnable action) {
-        LATER.computeIfAbsent(level, l -> new PriorityQueue<>(Comparator.comparingLong(Later::at)))
-                .add(new Later(level.getGameTime() + Math.max(1, ticks), action));
-    }
-
-    /** 引擎调用：执行到点的。 */
-    public static void runLater(ServerLevel level) {
-        PriorityQueue<Later> q = LATER.get(level);
-        if (q == null) {
-            return;
-        }
-        long now = level.getGameTime();
-        while (!q.isEmpty() && q.peek().at() <= now) {
-            try {
-                q.poll().action().run();
-            } catch (Throwable t) {
-                log("Gdyn.later task failed: " + t);
-            }
-        }
-    }
-
-    /** 引擎调用：重载或关服时清空。 */
-    public static void clearLater() {
-        LATER.clear();
+    /**
+     * {@code ticks} 刻之后在服务端执行（20 = 1 秒），按游戏刻。返回的 {@link Job} 可以取消、可以 {@code Co.await}。
+     * 排它的脚本被热重载换掉、关服时没执行的就不执行了；要跟着一份挂载走（挂载摘掉就撤），写 {@code own(Gdyn.later(...))}。
+     * 要连着做好几步的，用协程（{@link Coroutine}）。
+     */
+    public static Job later(ServerLevel level, int ticks, Runnable action) {
+        return com.gaodynasty.gdynworld.internal.co.LaterJob.schedule(level, ticks, action);
     }
 
     /** 让 NPC 头顶冒一句话（附近的玩家看得到，客户端设置开了的也进聊天栏）。{@code text} 用语言键：{@code Component.translatable(...)}。 */

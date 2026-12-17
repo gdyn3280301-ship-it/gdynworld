@@ -25,7 +25,7 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("7")
+        event.registrar("8")
                 .playToServer(ServerSettingsReq.TYPE, ServerSettingsReq.CODEC, ServerSettingsReq::handle)
                 .playToClient(ServerSettingsSnapshot.TYPE, ServerSettingsSnapshot.CODEC, ServerSettingsSnapshot::handle)
                 .playToServer(ServerSettingsApplyReq.TYPE, ServerSettingsApplyReq.CODEC, ServerSettingsApplyReq::handle)
@@ -75,6 +75,7 @@ public final class GdynNetwork {
                         com.gaodynasty.gdynworld.api.script.ScriptEvents.Payload::handle)
                 .playToClient(AnimPayload.TYPE, AnimPayload.STREAM_CODEC, AnimPayload::handle)
                 .playToClient(PosePayload.TYPE, PosePayload.STREAM_CODEC, PosePayload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.PhysicsPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.PhysicsPayload.STREAM_CODEC, com.gaodynasty.gdynworld.internal.physics.PhysicsPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.api.script.Alerts.Payload.TYPE, com.gaodynasty.gdynworld.api.script.Alerts.Payload.STREAM_CODEC, com.gaodynasty.gdynworld.api.script.Alerts.Payload::handle)
                 .playToClient(com.gaodynasty.gdynworld.api.script.Badges.Payload.TYPE, com.gaodynasty.gdynworld.api.script.Badges.Payload.STREAM_CODEC, com.gaodynasty.gdynworld.api.script.Badges.Payload::handle)
                 .playToClient(com.gaodynasty.gdynworld.api.script.AnimationDefs.Reply.TYPE, com.gaodynasty.gdynworld.api.script.AnimationDefs.Reply.STREAM_CODEC, com.gaodynasty.gdynworld.api.script.AnimationDefs.Reply::handle)

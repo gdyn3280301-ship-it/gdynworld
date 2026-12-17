@@ -129,9 +129,10 @@ final class RenderFrame {
         shader.safeGetUniform("EnvironmentInfo").set(day,rain,thunder,hdr?1f:0f);
         SkyInputs.bind(shader);
         ViewPasses.bind(shader);
+        GpuRes.bind(shader);
     }
 
-    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes()+DepthCopy.OPAQUE.bytes()+DepthCopy.WORLD.bytes()+ViewPasses.bytes()+ObjectPasses.bytes(); }
+    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes()+DepthCopy.OPAQUE.bytes()+DepthCopy.WORLD.bytes()+ViewPasses.bytes()+ObjectPasses.bytes()+GpuRes.bytes(); }
 
     static int sceneTexture() {
         return enabled && !failed && mainBound() && copy(GL_COLOR_BUFFER_BIT) ? snapshot.color() : 0;
@@ -149,6 +150,14 @@ final class RenderFrame {
     static int streamColor() { return snapshot.color(); }
 
     static void invalidate() { snapshot.invalidate(); }
+
+    /** 光影包开关或自定义渲染开关变了（帧边界）：历史、命名目标历史和额外视图都不再可信，恢复后第一帧按无历史处理。 */
+    static void ownershipChanged() {
+        history.cut();
+        targets.invalidate();
+        snapshot.invalidate();
+        ViewPasses.invalidate();
+    }
     static void colorChanged() { snapshot.invalidateColor(); }
 
     static void finishParticles() {

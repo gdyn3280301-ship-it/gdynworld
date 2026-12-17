@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.gaodynasty.gdynworld.internal.mixin.sodium",
+  "plugin": "com.gaodynasty.gdynworld.internal.mixin.sodium.SodiumMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ShaderChunkRendererMixin",
+    "TerrainRenderPassAccess", "SodiumWorldRendererAccess", "RenderSectionManagerAccess",
+    "SodiumMeshingTaskMixin", "SodiumBlockRendererMixin", "SodiumFluidRendererMixin", "SodiumCompactVertexMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

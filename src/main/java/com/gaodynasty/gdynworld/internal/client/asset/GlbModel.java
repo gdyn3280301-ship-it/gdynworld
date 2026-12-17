@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 
 import com.google.gson.*;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import com.gaodynasty.gdynworld.api.script.ScriptMaterial;
 import net.minecraft.world.entity.LivingEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -120,13 +121,19 @@ final class GlbModel implements AutoCloseable {
 
     record Skin(int[] joints,Matrix4f[] inverse,Matrix4f[] palette) {}
     private Skin skin(int index) {
+        if(index<0 || !doc.has("skins") || index>=doc.getAsJsonArray("skins").size())
+            throw new IllegalArgumentException("GLB skin index "+index+" not found");
         var json=get("skins",index);
+        if(!json.has("joints") || !json.get("joints").isJsonArray())
+            throw new IllegalArgumentException("GLB skin "+index+" missing joints array");
         var list=json.getAsJsonArray("joints");
         int n=list.size();
-        check(n>0 && n<=256 && skins.size()<32);
+        if(n<1 || n>256) throw new IllegalArgumentException("GLB skin "+index+" has "+n+" joints (expected 1..256)");
+        if(skins.size()>=32) throw new IllegalArgumentException("GLB exceeds 32 referenced skins");
         var result=new Skin(new int[n],new Matrix4f[n],new Matrix4f[n]);
         Access acc=json.has("inverseBindMatrices")?access(num(json,"inverseBindMatrices",-1),16):null;
-        check(acc==null || acc.count>=n);
+        if(acc!=null && acc.count<n) throw new IllegalArgumentException("GLB skin "+index
+                +" inverseBindMatrices count "+acc.count+" expected at least "+n);
         for(int i=0;i<n;i++){
             result.joints[i]=list.get(i).getAsInt();
             result.palette[i]=new Matrix4f();
@@ -210,7 +217,8 @@ final class GlbModel implements AutoCloseable {
         };
     }
 
-    private void animate(LivingEntity entity,ScriptModel def,double now) {
+    private void animate(LivingEntity entity,ScriptModel def,double now,net.minecraft.client.model.HumanoidModel<?> model,
+                         boolean main,GlbDebug.Row debug) {
         String clip=def.animation();
         double rate=def.speed();
         if(entity==null) {
@@ -228,20 +236,68 @@ final class GlbModel implements AutoCloseable {
         var states=players.computeIfAbsent(entity,k->new LinkedHashMap<>());
         if(states.size()>=32 && !states.containsKey(def.id())) states.remove(states.keySet().iterator().next());
         Playback state=states.computeIfAbsent(def.id(),k->new Playback());
-        play(state,clip,rate,now,def.transition());
+        float partial=model==null && springs.isEmpty()?0:
+                net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        var control=GlbControllers.sample(def.id(),entity,model,partial);
+        if(control==null) play(state,clip,rate,now,def.transition());
+        else controlled(state,control,clip,rate,def.transition());
         if(!springs.isEmpty()) {
-            float partial=net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
             float bend=state.swing((entity.tickCount+(double)partial)/20,entity.getPosition(partial).y);
             for(Node joint:springs) joint.r.rotateX(joint.spring*bend);
+        }
+        finishPose(control);
+        if(main && (debug!=null || GlbSamples.wanted(def.id()))) {
+            String name=state.clip;
+            if(name.isEmpty() && !clips.isEmpty()) name=clips.keySet().iterator().next();
+            var playing=state.seconds<0?null:clips.get(name);
+            double duration=playing==null?0:playing.duration;
+            if(debug!=null) {
+                debug.skin=!skins.isEmpty();
+                debug.clip=playing==null?null:name;
+                debug.phase=duration<=0?0:state.action?state.seconds:state.seconds%duration;
+                debug.rate=playing==null?0:state.rate;
+            }
+            GlbSamples.publish(def.id(),entity,name,duration,state,(entity.tickCount+(double)partial)/20);
+        }
+    }
+
+    void finishPose(GlbControllers.State control) {
+        if(!springs.isEmpty() || control!=null && control.modified()) {
             updateMatrices();
             frame=-1; // Never reuse this entity's secondary motion as the next base pose.
+        }
+    }
+
+    void controlled(Playback state,GlbControllers.State c,String clip,double rate,double fade) {
+        if(c.loop!=null && clips.containsKey(c.loop)) clip=c.loop;
+        double seconds=c.advance(clip,rate);
+        if(rate==0 && (Double.isNaN(c.rate) || c.loop!=null && !c.loop.equals(clip))) seconds=-1;
+        var action=c.active?clips.get(c.action):null;
+        double elapsed=action==null?-1:c.elapsed(action.duration);
+        if(elapsed>=0) {
+            double entryFade=Math.min(fade,action.duration/(2*c.actionRate));
+            play(state,c.action,c.actionRate,c.sampled,entryFade,elapsed,true,c.event,c);
+        } else {
+            play(state,clip,c.previousRate,c.sampled,fade,seconds,false,0,c);
+        }
+        for(int i=0;i<c.count;i++) {
+            Node node=names.get(c.names[i]);
+            // ROOT flips Y and Z. Minecraft head rotations are already relative to the body.
+            if(node!=null && !node.fixed) node.r.rotateY(-c.yaw*c.weights[i*2]).rotateX(c.pitch*c.weights[i*2+1]);
+        }
+        for(int i=0;i<c.rotations;i++) {
+            Node node=names.get(c.joints[i]);
+            int j=3*i;
+            if(node!=null && !node.fixed) node.r.rotateZYX(c.angles[j+2],c.angles[j+1],c.angles[j]);
         }
     }
 
     // Store a snapshot only while fading. Never retain the mesh's shared mutable node objects.
     static final class Playback {
         String clip;
-        double rate,started,duration,lastSeen;
+        double rate,started,duration,lastSeen,seconds;
+        boolean action;
+        long event;
         float[] source;
         private double previousTime=Double.NaN,previousY;
         private float bend,velocity;
@@ -267,12 +323,19 @@ final class GlbModel implements AutoCloseable {
     }
 
     void play(Playback state,String clip,double rate,double now,double fade) {
+        play(state,clip,rate,now,fade,rate==0?-1:now*rate,false,0,null);
+    }
+
+    private void play(Playback state,String clip,double rate,double now,double fade,double seconds,boolean action,long event,
+                      GlbControllers.State control) {
         if(state.clip==null || now-state.lastSeen>1 || now<state.lastSeen) {
             state.source=null;
-        } else if(!clip.equals(state.clip) || rate!=state.rate) {
+        } else if(!clip.equals(state.clip) || action!=state.action || event!=state.event
+                || control==null && rate!=state.rate || (seconds<0)!=(state.seconds<0)) {
             if(fade>0) {
                 // Reconstruct this entity's visible pose even if another player rendered last.
-                evaluate(state,now);
+                if(state.seconds>=0) state.seconds+=(now-state.lastSeen)*state.rate;
+                evaluate(state,now,true);
                 float[] source=new float[nodes.size()*10];
                 int i=0;
                 for(Node n:nodes.values()) {
@@ -289,28 +352,32 @@ final class GlbModel implements AutoCloseable {
         state.lastSeen=now;
         state.clip=clip;
         state.rate=rate;
-        evaluate(state,now);
+        state.seconds=seconds;
+        state.action=action;
+        state.event=event;
+        evaluate(state,now,control!=null && control.modified());
     }
 
-    private void evaluate(Playback state,double now) {
+    private void evaluate(Playback state,double now,boolean deferMatrices) {
         if(now-state.started>=state.duration) state.source=null;
-        double time=state.rate==0?-1:now*state.rate;
-        if(state.source==null) { pose(state.clip,time); return; }
+        double time=state.seconds;
+        if(state.source==null) { pose(state.clip,time,null,0,state.action,deferMatrices); return; }
         float progress=(float)Math.clamp((now-state.started)/state.duration,0,1);
         float u=progress*progress*(3-2*progress);
-        pose(state.clip,time,state.source,1-u);
+        pose(state.clip,time,state.source,1-u,state.action,deferMatrices);
     }
 
-    private void pose(String name,double seconds) { pose(name,seconds,null,0); }
+    private void pose(String name,double seconds) { pose(name,seconds,null,0,false,false); }
 
-    private void pose(String name,double seconds,float[] source,float mix) {
+    private void pose(String name,double seconds,float[] source,float mix,boolean clamp,boolean deferMatrices) {
         Clip clip=seconds<0 || clips.isEmpty()?null:name.isEmpty()?clips.values().iterator().next():clips.get(name);
-        int tick=clip==null || clip.duration==0?0:(int)((seconds%clip.duration)*30);
+        boolean end=clamp && clip!=null && seconds>=clip.duration;
+        int tick=end?-2:clip==null || clip.duration==0?0:(int)((seconds%clip.duration)*30);
         if(source==null && last==clip && frame==tick) return;
         last=clip;
         frame=source==null?tick:-1;
         for(var node:nodes.values()) node.reset();
-        if(clip!=null) for(var track:clip.tracks) track.sample(tick/30f);
+        if(clip!=null) for(var track:clip.tracks) track.sample(end?clip.duration:tick/30f);
         if(source!=null) {
             var v=new Vector3f();
             var q=new Quaternionf();
@@ -322,7 +389,8 @@ final class GlbModel implements AutoCloseable {
                 i+=10;
             }
         }
-        updateMatrices();
+        if(deferMatrices) frame=-1;
+        else updateMatrices();
     }
 
     private void updateMatrices() {
@@ -357,6 +425,11 @@ final class GlbModel implements AutoCloseable {
         bin=b.slice().order(ByteOrder.LITTLE_ENDIAN);
         var scene=get("scenes",num(doc,"scene",0));
         for (var node:scene.getAsJsonArray("nodes")) visit(node.getAsInt(),null,0);
+        skins.forEach((id,skin)->{
+            for(int i=0;i<skin.joints.length;i++) if(!nodes.containsKey(skin.joints[i]))
+                throw new IllegalArgumentException("GLB skin "+id+" joints["+i+"] node "
+                        +skin.joints[i]+" missing from active scene");
+        });
         check(!parts.isEmpty());
         parts.sort(Comparator.comparing(part->part.material.translucent()));
         animations();
@@ -393,8 +466,17 @@ final class GlbModel implements AutoCloseable {
         }
         if (node.has("mesh")) {
             Skin skin=node.has("skin")?skins.computeIfAbsent(num(node,"skin",-1),this::skin):null;
-            var mesh=get("meshes",num(node,"mesh",-1));
-            for (var p:mesh.getAsJsonArray("primitives")) add(p.getAsJsonObject(),current,skin);
+            int meshId=num(node,"mesh",-1), primitive=0;
+            var mesh=get("meshes",meshId);
+            for (var p:mesh.getAsJsonArray("primitives")) {
+                try {
+                    add(p.getAsJsonObject(),current,skin);
+                } catch(RuntimeException ex) {
+                    throw new IllegalArgumentException("GLB node "+index+", mesh "+meshId+", primitive "
+                            +primitive+": "+ex.getMessage(),ex);
+                }
+                primitive++;
+            }
         }
         if (node.has("children")) for(var child:node.getAsJsonArray("children"))
             visit(child.getAsInt(),current,depth+1);
@@ -477,6 +559,32 @@ final class GlbModel implements AutoCloseable {
         dest[offset+2]=v.z;
     }
 
+    private Access skinAttribute(JsonObject attributes,String name,int vertexCount) {
+        if(!attributes.has(name)) throw new IllegalArgumentException("missing "+name+" on skinned mesh");
+        int id=num(attributes,name,-1);
+        String label=name+" accessor "+id;
+        if(id<0 || id>=doc.getAsJsonArray("accessors").size())
+            throw new IllegalArgumentException(label+" not found");
+        var a=get("accessors",id);
+        int type=num(a,"componentType",0);
+        if("JOINTS_0".equals(name) && type==5126)
+            throw new IllegalArgumentException("JOINTS_0 is FLOAT (5126). Export as UNSIGNED_BYTE (5121) or UNSIGNED_SHORT (5123).");
+        if(type!=5121 && type!=5123 && type!=5126)
+            throw new IllegalArgumentException(label+" componentType "+type+" expected "
+                    +("JOINTS_0".equals(name)?"5121 or 5123":"5121, 5123 or 5126"));
+        if(!a.has("type") || !"VEC4".equals(a.get("type").getAsString()))
+            throw new IllegalArgumentException(label+" type "+a.get("type")+" expected VEC4");
+        if(a.has("sparse")) throw new IllegalArgumentException(label+" sparse accessors unsupported");
+        int count=num(a,"count",0);
+        if(count!=vertexCount)
+            throw new IllegalArgumentException(label+" count "+count+" expected POSITION count "+vertexCount);
+        try {
+            return access(id,4);
+        } catch(RuntimeException ex) {
+            throw new IllegalArgumentException(label+" invalid bufferView, byteOffset or byteStride",ex);
+        }
+    }
+
     private void add(JsonObject p,Node node,Skin skin) {
         check(parts.size()<128 && num(p,"mode",4)==4);
         var a=p.getAsJsonObject("attributes");
@@ -513,9 +621,8 @@ final class GlbModel implements AutoCloseable {
             count=unique;
         }
         Binding binding=skin==null?null:new Binding(skin,new short[count*4],new float[count*4]);
-        var joints=skin==null?null:access(num(a,"JOINTS_0",-1),4);
-        var weights=skin==null?null:access(num(a,"WEIGHTS_0",-1),4);
-        check(skin==null || (joints.count==pos.count && weights.count==pos.count && joints.type!=5126));
+        var joints=skin==null?null:skinAttribute(a,"JOINTS_0",pos.count);
+        var weights=skin==null?null:skinAttribute(a,"WEIGHTS_0",pos.count);
         var v=new Vector3f();
         float[] values=new float[count*8];
         for (int i=0;i<count;i++) {
@@ -526,12 +633,16 @@ final class GlbModel implements AutoCloseable {
                 for(int m=0;m<4;m++){
                     int joint=(int)joints.value(j,m);
                     float w=weights.value(j,m);
-                    check(joint<skin.joints.length && w>=0);
+                    if(joint>=skin.joints.length) throw new IllegalArgumentException("JOINTS_0 vertex "+j
+                            +" lane "+m+" index "+joint+" outside skin palette 0.."+(skin.joints.length-1));
+                    if(!(w>=0 && Float.isFinite(w))) throw new IllegalArgumentException("WEIGHTS_0 vertex "+j
+                            +" lane "+m+" invalid weight "+w);
                     binding.joints[i*4+m]=(short)joint;
                     binding.weights[i*4+m]=w;
                     total+=w;
                 }
-                check(total>0 && Float.isFinite(total));
+                if(!(total>0 && Float.isFinite(total))) throw new IllegalArgumentException("WEIGHTS_0 vertex "
+                        +j+" total "+total+" expected positive finite sum");
                 for(int m=0;m<4;m++) binding.weights[i*4+m]/=total;
             }
             v.set(pos.value(j,0),pos.value(j,1),pos.value(j,2));
@@ -557,6 +668,11 @@ final class GlbModel implements AutoCloseable {
 
     void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
               ScriptModel def,LivingEntity entity) {
+        draw(stack,buffers,light,override,def,entity,null,null);
+    }
+
+    void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
+              ScriptModel def,LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model,GlbDebug.Row debug) {
         double seconds=net.minecraft.Util.getMillis()*0.001;
         if(buffers instanceof SecondaryBuffers view) {
             int vertices=0, materials=0;
@@ -565,23 +681,24 @@ final class GlbModel implements AutoCloseable {
                 materials++;
             }
             if(materials==0 || !view.fits(vertices,materials)) return;
-            animate(entity,def,seconds);
+            animate(entity,def,seconds,model,false,null);
             updateCpu();
             for(var part:parts) {
                 var mat=part.material;
                 if(view.shadow() && mat.translucent()) continue;
-                var tex=override!=null?override:texture(mat.diffuse());
                 var style=def.materials().get(mat.name());
+                var tex=albedo(style,override,mat);
                 int glow=view.shadow()?0:mat.lightColor(style,seconds);
-                var mask=glow==0?null:texture(mat.mask());
+                var mask=glow==0?null:emissionMask(style,mat);
                 emit(part,stack.last(),view.vertices(),mat.baseColor(style),light);
                 view.commit(tex,mat.translucent(),mask,glow);
             }
             return; // Do not publish secondary coordinates to GlbSockets or submit glow layers.
         }
-        animate(entity,def,seconds);
+        animate(entity,def,seconds,model,true,debug);
         if(entity!=null) {
             GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
+            GlbNodes.capture(entity,def.id(),stack.last().pose(),this);
             if(GlbLights.wanted(entity.getId()) && !entity.isInvisible() && !entity.isSpectator())
                 GlbLights.capture(entity.getId(),entity.getPosition(GlbLights.partial),stack.last().pose(),parts,def,seconds);
         }
@@ -591,25 +708,30 @@ final class GlbModel implements AutoCloseable {
             try {
                 if(gpu==null) gpu=new GlbGpu();
                 if(gpu.draw(parts,pose,poseVersion,light,override,def,seconds,this::texture)) {
+                    if(debug!=null) debug.path="gpu";
                     if(direct!=buffers) recordOnly(buffers,pose,override,def,light);
                     return;
                 }
+                if(debug!=null) debug.path=gpu.fallback;
             } catch (RuntimeException | LinkageError ex) {
                 com.mojang.logging.LogUtils.getLogger().warn("GLB GPU rendering unavailable for {}",def.id(),ex);
                 close();
                 gpuFailed=true;
             }
+        } else if(debug!=null) {
+            debug.path=com.gaodynasty.gdynworld.internal.client.RenderMode.custom()?"buffers":"disabled";
         }
+        if(debug!=null && gpuFailed) debug.path="failure";
         updateCpu();
         for(var part:parts) {
             var mat=part.material;
             var style=def.materials().get(mat.name());
-            var tex=override!=null?override:texture(mat.diffuse());
+            var tex=albedo(style,override,mat);
             var layer=mat.translucent()?RenderType.entityTranslucent(tex):RenderType.entityCutoutNoCull(tex);
             emit(part,pose,buffers.getBuffer(layer),mat.baseColor(style),light);
             int emission=mat.lightColor(style,seconds);
             if(emission!=0) {
-                var mask=texture(mat.mask());
+                var mask=emissionMask(style,mat);
                 var glow=emissionLayers.computeIfAbsent(mask,GlbEmission::layer);
                 emit(part,pose,buffers.getBuffer(glow),emission,net.minecraft.client.renderer.LightTexture.FULL_BRIGHT);
             }
@@ -621,12 +743,24 @@ final class GlbModel implements AutoCloseable {
         updateCpu();
         for(var part:parts) {
             var mat=part.material;
-            var tex=override!=null?override:texture(mat.diffuse());
+            var tex=albedo(def.materials().get(mat.name()),override,mat);
             var layer=mat.translucent()?RenderType.entityTranslucent(tex):RenderType.entityCutoutNoCull(tex);
             var sink=com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.recordOnly(buffers,layer);
             if(sink!=null) emit(part,pose,sink,mat.baseColor(def.materials().get(mat.name())),light);
         }
     }
+
+    private ResourceLocation albedo(ScriptMaterial style,ResourceLocation override,GlbMaterial mat) {
+        var map=ClientAssets.materialMap(style,ScriptMaterial.Channel.ALBEDO);
+        return map!=null?map:override!=null?override:texture(mat.diffuse());
+    }
+
+    private ResourceLocation emissionMask(ScriptMaterial style,GlbMaterial mat) {
+        var map=ClientAssets.materialMap(style,ScriptMaterial.Channel.EMISSION);
+        return map!=null?map:texture(mat.mask());
+    }
+
+    void clearEmissionLayers() { emissionLayers.clear(); }
 
     private ResourceLocation texture(byte[] png) {
         return textures.computeIfAbsent(png,ClientAssets::glbTexture);

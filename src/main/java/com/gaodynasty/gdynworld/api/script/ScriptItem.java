@@ -30,11 +30,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * 脚本物品：游戏运行中新加、热改的物品（占一个物品空位，见 {@code /lordera slots}）。写在任何脚本类里的静态常量：
  * <pre>{@code
  * static final ScriptItem WAND = ScriptItem.define("mypack:storm_wand")
- *         .geo("server:items/storm_wand")                 // 3D：gdynworld/assets/items/storm_wand.geo.json + .png
- *         .shader("server:wand_glow", 0xFF66CCFF)          // 再叠一层着色器特效（开光影包时不画）
+ *         .geo("local:items/storm_wand")                 // 3D：gdynworld/packs/local/assets/items/storm_wand.geo.json + .png
+ *         .shader("local:wand_glow", 0xFF66CCFF)          // 再叠一层着色器特效（开光影包时不画）
  *         .glint().stackSize(1).durability(300).rarity(Rarity.EPIC)
  *         .onUse((level, player, hand, stack) -> { ...; return InteractionResult.SUCCESS; });
- * static final ScriptItem RUBY = ScriptItem.define("mypack:ruby").texture("server:items/ruby");   // 平面贴图（有 .png.mcmeta 就是动画）
+ * static final ScriptItem RUBY = ScriptItem.define("mypack:ruby").texture("local:items/ruby");   // 平面贴图（有 .png.mcmeta 就是动画）
  * }</pre>
  * 外观（选一种）：{@link #texture} 平面（多张 = 多层）、{@link #handheld} 武器握法、{@link #model} Java 模型 json（Blockbench 导出，
  * 或内置模型 ID）、{@link #obj} OBJ、{@link #geo} 3D 几何体；可以加 {@link #emissive} 自发光、{@link #shader} 着色器、{@link #glint} 附魔光效。
@@ -167,7 +167,7 @@ public final class ScriptItem {
 
     // ---- 外观 ----
 
-    /** 平面贴图（原版 {@code item/generated}），多张就是多层。外置 {@code server:items/x}（{@code gdynworld/assets/items/x.png}）或内置贴图 ID。 */
+    /** 平面贴图（原版 {@code item/generated}），多张就是多层。外置 {@code local:items/x}（{@code gdynworld/packs/local/assets/items/x.png}）或内置贴图 ID。 */
     public ScriptItem texture(String... layers) {
         look = ContentSpec.FLAT;
         textures.clear();
@@ -181,14 +181,14 @@ public final class ScriptItem {
         return this;
     }
 
-    /** Java 版模型 json：外置 {@code server:items/x}（{@code x.json}，里面引用的外置贴图、父模型一起下发），或内置模型 ID（{@code minecraft:item/diamond_sword}）。 */
+    /** Java 版模型 json：外置 {@code local:items/x}（{@code x.json}，里面引用的外置贴图、父模型一起下发），或内置模型 ID（{@code minecraft:item/diamond_sword}）。 */
     public ScriptItem model(String ref) {
         look = ContentSpec.MODEL;
         model = ref;
         return this;
     }
 
-    /** OBJ 模型：外置 {@code server:items/x}（{@code x.obj}，材质 {@code .mtl} 放同目录，贴图写 {@code server:} 引用）。 */
+    /** OBJ 模型：外置 {@code local:items/x}（{@code x.obj}，材质 {@code .mtl} 放同目录，贴图写 {@code local:} 引用）。 */
     public ScriptItem obj(String ref) {
         look = ContentSpec.OBJ;
         model = ref;
@@ -223,7 +223,7 @@ public final class ScriptItem {
         return this;
     }
 
-    /** 叠一层着色器特效：服务端 {@code server:名字}（{@code gdynworld/shaders/名字.fsh}）或资源包的模型着色器，颜色 ARGB。写法同 {@code ModelFx}（进度在 UV1）。 */
+    /** 叠一层着色器特效：服务端 {@code local:名字}（{@code gdynworld/packs/local/shaders/名字.fsh}）或资源包的模型着色器，颜色 ARGB。写法同 {@code ModelFx}（进度在 UV1）。 */
     public ScriptItem shader(String shaderId, int argb) {
         shader = shaderId;
         shaderColor = argb;

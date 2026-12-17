@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.function.Function;
 
 /**
- * 一次 GPU 批处理：一个计算核（{@code assets/gdynworld/shaders/compute/<kernel>.comp}）、{@code groups} 个工作组（每组大小写在着色器里），
+ * 一次 GPU 批处理：一个计算核（{@code assets/gdynworld/packs/local/shaders/compute/<kernel>.comp}）、{@code groups} 个工作组（每组大小写在着色器里），
  * 4 个整数参数（着色器里 {@code layout(location = 0) uniform ivec4 Params}），和按 {@code binding} 号绑定的 SSBO：
  * <ul>
  *   <li>{@link #input}：这一次上传的数据，用完就删；</li>

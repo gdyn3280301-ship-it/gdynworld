@@ -27,20 +27,19 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 服务端写的着色器：放在 {@code <游戏目录>/gdynworld/shaders/} 下，{@code 名字.fsh}（必须）、{@code 名字.vsh}（可选，不写用内置的
- * {@code gdynworld:fx_quad}）、{@code 名字.json}（可选，不写由客户端按源码里声明的 uniform 生成）。子文件夹也行，ID 是 {@code server:相对路径}。
+ * 脚本包里的着色器：放在包的 {@code shaders/} 下，{@code 名字.fsh}（必须）、{@code 名字.vsh}（可选，不写用内置的
+ * {@code gdynworld:fx_quad}）、{@code 名字.json}（可选，不写由客户端按源码里声明的 uniform 生成）。子文件夹也行，ID 是 {@code 包ID:相对路径}。
  * <p>
  * 玩家进服时把全部源码发过去；之后每秒看一次文件，改了、加了、删了的只发那一个。客户端收到后热编译：成功替换，失败保留上一版并报错。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ShaderSync {
     private static final Logger LOGGER = LogUtils.getLogger();
-    public static final String NAMESPACE = "server";
     /** 一份源码最多多大（字符）。 */
     public static final int MAX_SOURCE = 65536;
     private static final int WATCH_INTERVAL = 20;
 
-    /** 一个着色器的源码（空字符串 = 没有这个文件）。{@code removed} 表示删掉了。 */
+    /** 一个着色器的源码（空字符串 = 没有这个文件）。{@code name} 是完整 ID（{@code 包ID:路径}），{@code removed} 表示删掉了。 */
     public record Source(String name, String fsh, String vsh, String json, boolean removed) {}
 
     private static final Map<String, Source> CURRENT = new LinkedHashMap<>();
@@ -48,27 +47,25 @@ public final class ShaderSync {
 
     private ShaderSync() {}
 
-    @org.jetbrains.annotations.Nullable
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch() {
-        if (watch == null) {
-            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("shaders", root());
-        }
-        return watch;
+    private static com.gaodynasty.gdynworld.internal.pack.Packs.Watcher watch() {
+        return WATCH;
     }
 
-    public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("shaders");
+    /**
+     * 外置（脚本包里）的命名空间：不是原版、不是装了的模组。客户端用它判断一个着色器 ID 要不要等服务端发源码，
+     * 不读资源包。
+     */
+    public static boolean external(String namespace) {
+        return com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(namespace);
     }
 
     /** 扫一遍目录：文件名 → 修改时间和大小（没变就不读内容）。 */
     private static Map<Path, Long> stamp() {
         Map<Path, Long> out = new HashMap<>();
-        Path root = root();
-        if (!Files.isDirectory(root)) {
-            return out;
-        }
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, true)) {
+        Path root = r.dir();
         try (var walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
                 String s = p.getFileName().toString();
@@ -79,6 +76,8 @@ public final class ShaderSync {
         } catch (IOException e) {
             LOGGER.warn("Could not scan script shaders", e);
         }
+        }
+        out.put(Path.of("packs"), (long) com.gaodynasty.gdynworld.internal.pack.Packs.active().hashCode());
         return out;
     }
 
@@ -144,9 +143,9 @@ public final class ShaderSync {
 
     /** 重新读所有源码，返回变了的（包括删掉的）。 */
     private static Map<String, Source> rescan() {
-        Path root = root();
         Map<String, Source> now = new LinkedHashMap<>();
-        if (Files.isDirectory(root)) {
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, true)) {
+            Path root = r.dir();
             try (var walk = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) walk::iterator) {
                     String file = p.getFileName().toString();
@@ -154,8 +153,8 @@ public final class ShaderSync {
                         continue;
                     }
                     String rel = root.relativize(p).toString().replace('\\', '/');
-                    String name = rel.substring(0, rel.length() - 4).toLowerCase(java.util.Locale.ROOT);
-                    if (!ResourceLocation.isValidPath(name)) {
+                    String name = r.namespace() + ":" + rel.substring(0, rel.length() - 4).toLowerCase(java.util.Locale.ROOT);
+                    if (ResourceLocation.tryParse(name) == null) {
                         LOGGER.warn("Script shader {} has an invalid name (use a-z 0-9 _ - / .)", rel);
                         continue;
                     }
@@ -221,7 +220,7 @@ public final class ShaderSync {
     private static void publish(Map<Path, Long> now) {
         lastStamp = now;
         for (Source s : rescan().values()) {
-            LOGGER.info("Script shader {}:{} {}", NAMESPACE, s.name(), s.removed() ? "removed" : "changed, sending to players");
+            LOGGER.info("Script shader {} {}", s.name(), s.removed() ? "removed" : "changed, sending to players");
             PacketDistributor.sendToAllPlayers(new Payload(s));
         }
     }
@@ -250,7 +249,7 @@ public final class ShaderSync {
                 .then(net.minecraft.commands.Commands.literal("shader").requires(src -> src.hasPermission(2))
                         .then(net.minecraft.commands.Commands.literal("list").executes(c -> {
                             c.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.translatable("shader.gdynworld.list",
-                                    CURRENT.isEmpty() ? "-" : String.join(", ", CURRENT.keySet().stream().map(n -> NAMESPACE + ":" + n).toList())), false);
+                                    CURRENT.isEmpty() ? "-" : String.join(", ", CURRENT.keySet())), false);
                             return CURRENT.size();
                         }))
                         .then(net.minecraft.commands.Commands.literal("play")

@@ -18,7 +18,7 @@ import java.util.Set;
  * 内置规则是 {@code @Script(cancels)} 的抵消。
  * <pre>{@code
  * // 被闪电击中：麻痹 15 刻（是一个原版药水效果，效果栏能看到，/effect clear 能清掉）
- * var effect = EffectScript.of(enemy.level(), "server:combat/LightningParalysis", 15);
+ * var effect = EffectScript.of(enemy.level(), "local:combat/LightningParalysis", 15);
  * if (effect != null) enemy.addEffect(effect, caster);
  * // 净化：摘掉全部 debuff
  * for (var rec : Mounts.withTag(npc, "debuff")) Mounts.remove(npc, rec, caster);

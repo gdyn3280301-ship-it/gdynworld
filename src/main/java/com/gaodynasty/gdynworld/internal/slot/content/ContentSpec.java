@@ -10,7 +10,7 @@ import java.util.List;
  * 一个脚本物品 / 方块发给客户端的全部描述（外观和客户端也要算的性质）。行为回调只在服务端的句柄里，不在这里。
  * <p>
  * 外观 {@code look}：{@link #FLAT} 平面贴图（{@code textures} 是各层）、{@link #HANDHELD} 手持握法的平面贴图、
- * {@link #MODEL} Java 模型 json（{@code model}，外置 {@code server:} 或内置模型 ID）、{@link #OBJ} OBJ 模型、
+ * {@link #MODEL} Java 模型 json（{@code model}，外置 {@code local:} 或内置模型 ID）、{@link #OBJ} OBJ 模型、
  * {@link #GEO} Bedrock 几何体（3D，自定义渲染器画，贴图 {@code textures[0]}）、{@link #CUBE} 方块六面（{@code textures}：
  * 一张 = 全部，三张 = 顶、侧、底）。
  * <p>
@@ -33,15 +33,15 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
 
     public static final int FLAT = 0, HANDHELD = 1, MODEL = 2, OBJ = 3, GEO = 4, CUBE = 5;
 
-    /** 用到的外置文件（不带扩展名的 {@code server:} 引用），客户端提前下齐。 */
+    /** 用到的外置文件（不带扩展名的 {@code local:} 引用），客户端提前下齐。 */
     public List<String> externalRefs() {
         List<String> out = new ArrayList<>();
         for (String t : textures) {
-            if (t.startsWith("server:")) {
+            if (com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(t)) {
                 out.add(t);
             }
         }
-        if (model.startsWith("server:")) {
+        if (com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(model)) {
             out.add(model);
         }
         for (ContentSpec s : stages) {

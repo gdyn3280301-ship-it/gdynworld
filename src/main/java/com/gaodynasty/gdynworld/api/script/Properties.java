@@ -19,24 +19,27 @@ import java.util.function.Consumer;
 /**
  * 建筑归 NPC 所有（私宅、私人作坊）。和阵营归属分开：张三的房子可以同时是红方阵营的建筑；所有者和住户也分开（房主可以不住、租给别人）。
  * <ul>
- *   <li>双向表：建筑 → 所有者（存在建筑存档里）；NPC → 它拥有的建筑（读档时重建）。都经 {@link #give} / {@link #take} 改，发 {@link #onChanged} 事件。</li>
+ *   <li>双向表：建筑 → 所有者（存在建筑存档里）；NPC → 它拥有的建筑（读档时重建）。都经 {@link #give} / {@link #take} 改，发 {@link #CHANGED} 事件。</li>
  *   <li>房子里的库存算房主的私人财产：阵营调度默认不从私宅搬东西；入住、存取默认只有房主（修改点 {@code lordera:property/access} 可改，比如租客、家人、搜查令）。</li>
- *   <li>房主死了：房子和东西原样留着，标成遗产（{@link #estate}），发 {@link #onOwnerDied}。继承、充公、变无主、被抢占都由附属处理；
+ *   <li>房主死了：房子和东西原样留着，标成遗产（{@link #estate}），发 {@link #OWNER_DIED}。继承、充公、变无主、被抢占都由附属处理；
  *       同一个 UUID 复活（墓档）时遗产标记自动撤掉，财产还在。</li>
  * </ul>
  * <pre>{@code
  * Properties.give(house, npc, "mymod:bought");
- * Properties.onOwnerDied("mymod:inherit", (level, dead, houses) -> houses.forEach(h -> Properties.give(h, heirOf(dead), "mymod:inherit")));
+ * Properties.OWNER_DIED.on(d -> d.buildings().forEach(h -> Properties.give(h, heirOf(d.npc()), "mymod:inherit")));
  * }</pre>
  */
 public final class Properties {
     /** 归属变了。{@code reason} 是附属给的原因 ID（{@code lordera:death} 不会出现：死亡不改归属，只标遗产）。 */
     public record Changed(BuildingInstance building, @Nullable UUID from, @Nullable UUID to, String reason) {}
 
-    @FunctionalInterface
-    public interface OwnerDied {
-        void died(ServerLevel level, UUID npc, List<BuildingInstance> buildings);
-    }
+    /** 房主死了：他名下的建筑（已标成遗产）。 */
+    public record OwnerDied(ServerLevel level, UUID npc, List<BuildingInstance> buildings) {}
+
+    /** 归属变了。 */
+    public static final Signal<Changed> CHANGED = new Signal<>("lordera:property_changed");
+    /** 房主死了。 */
+    public static final Signal<OwnerDied> OWNER_DIED = new Signal<>("lordera:property_owner_died");
 
     /** 谁要对私宅做什么（修改点 {@code lordera:property/access} 拿到的对象，改 {@link #allow}）。 */
     public static final class Access {
@@ -84,8 +87,6 @@ public final class Properties {
         }
     }
 
-    private static final Map<String, Consumer<Changed>> CHANGED = new LinkedHashMap<>();
-    private static final Map<String, OwnerDied> DIED = new LinkedHashMap<>();
 
     private Properties() {}
 
@@ -178,33 +179,8 @@ public final class Properties {
         });
     }
 
-    // ---- 事件 ----
-
-    public static synchronized void onChanged(String id, Consumer<Changed> listener) {
-        CHANGED.put(id, listener);
-    }
-
-    public static synchronized void onOwnerDied(String id, OwnerDied listener) {
-        DIED.put(id, listener);
-    }
-
-    public static synchronized void remove(String id) {
-        CHANGED.remove(id);
-        DIED.remove(id);
-    }
-
     private static void fire(Changed c) {
-        List<Consumer<Changed>> list;
-        synchronized (Properties.class) {
-            list = List.copyOf(CHANGED.values());
-        }
-        for (Consumer<Changed> l : list) {
-            try {
-                l.accept(c);
-            } catch (RuntimeException e) {
-                com.mojang.logging.LogUtils.getLogger().error("property listener failed", e);
-            }
-        }
+        if (CHANGED.listened()) CHANGED.emit(c);
     }
 
     /** 核心用：NPC 死了（标遗产、发事件）。 */
@@ -216,18 +192,7 @@ public final class Properties {
         for (BuildingInstance b : owned) {
             BuildingManager.get(b.level()).setPropertyOwner(b, npc, true);
         }
-        List<OwnerDied> list;
-        synchronized (Properties.class) {
-            list = List.copyOf(DIED.values());
-        }
-        ServerLevel level = owned.get(0).level();
-        for (OwnerDied l : list) {
-            try {
-                l.died(level, npc, owned);
-            } catch (RuntimeException e) {
-                com.mojang.logging.LogUtils.getLogger().error("property listener failed", e);
-            }
-        }
+        if (OWNER_DIED.listened()) OWNER_DIED.emit(new OwnerDied(owned.get(0).level(), npc, owned));
     }
 
     /** 核心用：这个 UUID 的 NPC 回到世界（复活）：撤掉遗产标记。 */

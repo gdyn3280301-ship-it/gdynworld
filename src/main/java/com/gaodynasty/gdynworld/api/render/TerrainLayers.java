@@ -11,13 +11,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
-import static org.lwjgl.opengl.GL32C.*;
 
 /**
  * 客户端脚本用：按区块层换地形着色器、多输出几张图、给方块分材质 ID。默认什么都不改；登记了才生效，{@code close()} 撤掉，重载脚本自动撤。
  * <pre>{@code
  * var pass = TerrainLayers.pass(TerrainLayers.Layer.CUTOUT_MIPPED)       // 草、树叶这一层
- *         .shader("server:my_terrain")                                    // gdynworld/shaders/my_terrain.vsh + .fsh
+ *         .shader("local:my_terrain")                                    // gdynworld/packs/local/shaders/my_terrain.vsh + .fsh
  *         .output("normal", TerrainLayers.Format.RGBA16F)                 // 片元 layout(location = 1)
  *         .output("material", TerrainLayers.Format.R16UI)                 // 片元 layout(location = 2)，后处理读 terrain:material
  *         .uniform("GrassId", () -> new float[] {TerrainLayers.materialIndex("mypack:grass")})
@@ -25,7 +24,7 @@ import static org.lwjgl.opengl.GL32C.*;
  * var grass = TerrainLayers.material("mypack:grass", List.of("minecraft:short_grass", "#minecraft:flowers"), List.of());
  * }</pre>
  * 着色器写法：原版 {@code BLOCK} 顶点格式（Position、Color、UV0、UV2、Normal），要 {@code #version 330}；材质编号
- * {@code layout(location = 5) in uint MaterialId;}（1～255，0 = 没声明；没有任何材质规则时值无意义）。区块偏移 {@code uniform vec3 ChunkOffset;}，
+ * {@code layout(location = 5) in uint MaterialId;}（1～{@link #materialLimit()}，0 = 没声明；没有任何材质规则时值无意义）。区块偏移 {@code uniform vec3 ChunkOffset;}，
  * 图集 Sampler0、光照纹理 Sampler2（UV2 是方块光 / 天空光），雾 FogStart / FogEnd / FogColor、ModelViewMat、ProjMat 都由原版填。
  * 输出目标和画面同尺寸，每帧第一次写时清零；后画的原版实体不写它们，要判断像素有没有被挡，就把 {@code gl_FragCoord.z} 也写进一张输出，后处理和场景深度比。
  * 读不透明场景深度：着色器声明 {@code uniform sampler2D OpaqueDepthSampler;}，半透明层画的时候是这一帧不透明物体画完时的深度
@@ -40,19 +39,17 @@ public final class TerrainLayers {
 
     /** 输出目标格式。{@code *UI} 是整数，后处理用 {@code usampler2D}。 */
     public enum Format {
-        RGBA8(GL_RGBA8, 4, false), RGBA16F(GL_RGBA16F, 8, false), RG16F(GL_RG16F, 4, false), R16F(GL_R16F, 2, false),
-        R32F(GL_R32F, 4, false), R16UI(GL_R16UI, 2, true), R32UI(GL_R32UI, 4, true), RGBA16UI(GL_RGBA16UI, 8, true);
+        RGBA8(4, false), RGBA16F(8, false), RG16F(4, false), R16F(2, false),
+        R32F(4, false), R16UI(2, true), R32UI(4, true), RGBA16UI(8, true);
 
-        private final int internal, bytes;
+        private final int bytes;
         private final boolean integer;
 
-        Format(int internal, int bytes, boolean integer) {
-            this.internal = internal;
+        Format(int bytes, boolean integer) {
             this.bytes = bytes;
             this.integer = integer;
         }
 
-        public int internal() { return internal; }
         public int bytes() { return bytes; }
         public boolean integer() { return integer; }
     }
@@ -69,7 +66,7 @@ public final class TerrainLayers {
 
     /** 图集旁路输入，见 {@link Builder#atlasRects()}、{@link Builder#spriteMaterials()}、{@link Builder#atlasData}。 */
     public record AtlasInput(String sampler, Kind kind, String suffix, int fallback) {
-        public enum Kind { RECTS, MATERIAL, DATA }
+        public enum Kind { RECTS, MATERIAL, FRAMES, DATA }
     }
 
     public static Builder pass(Layer layer) {
@@ -90,6 +87,23 @@ public final class TerrainLayers {
      */
     public static RenderHooks.Binding waterlogged(String key, List<String> fluids) {
         return TerrainMaterials.define(key, List.of(), fluids, true);
+    }
+
+    /**
+     * 逐面 / 逐贴图材质：这些方块（ID 或 {@code #标签}）里朝 {@code faces}（空 = 所有面）、贴图匹配 {@code sprites}
+     * （贴图 ID 或前缀{@code *}，空 = 不限）的面写这个材质键，盖过 {@link #material} 给整块的编号。和 {@link #material} 共用编号。
+     * 例：草方块顶面单独一种 {@code faceMaterial("mypack:grass_top", List.of("minecraft:grass_block"), Set.of(Direction.UP), List.of())}。
+     */
+    public static RenderHooks.Binding faceMaterial(String key, List<String> blocks, java.util.Set<net.minecraft.core.Direction> faces, List<String> sprites) {
+        return TerrainMaterials.defineFaces(key, blocks, faces, sprites);
+    }
+
+    /**
+     * 当前地形后端能写进顶点的最大材质编号：原版 255，Sodium 31（它的紧凑顶点只空出 5 位）。编号超出的方块按 0 画；
+     * 要更多种类时，用 {@link #spriteMaterial}（不受后端限制）或在着色器里按编号再查表。
+     */
+    public static int materialLimit() {
+        return com.gaodynasty.gdynworld.internal.client.RenderMode.terrainBackend() == com.gaodynasty.gdynworld.internal.client.RenderMode.TerrainBackend.SODIUM ? 31 : 255;
     }
 
     /** 显卡支不支持 REPLACE 以外的 {@link Blend}（逐目标混合）。 */
@@ -114,7 +128,7 @@ public final class TerrainLayers {
         return TerrainMaterials.index(key);
     }
 
-    /** 不能用的原因：{@code "sodium"}（Sodium / Embeddium 接管了区块渲染，装 Iris 时就是这样）、{@code "shader_pack"}（Iris 光影包开着）；能用返回 null。 */
+    /** 不能用的第一条原因（代号见 {@link RenderSupport}）；能用返回 null。 */
     @Nullable
     public static String unavailable() {
         return TerrainPasses.unavailable();
@@ -185,6 +199,16 @@ public final class TerrainLayers {
         /** {@code uniform usampler2D AtlasMaterial;}：{@link TerrainLayers#spriteMaterial} 的编号，取法同矩形表。 */
         public Builder spriteMaterials() {
             atlas.add(new AtlasInput("AtlasMaterial", AtlasInput.Kind.MATERIAL, "", 0));
+            return this;
+        }
+
+        /**
+         * {@code uniform usampler2D AtlasFrames;}：动画贴图的帧号，取法同矩形表。{@code r} 当前帧在贴图条里的序号、{@code g} 下一帧、
+         * {@code b} 插值进度（0～65535）、{@code a} 帧数（0 = 不是动画）。用来做帧间插值、按帧号去
+         * {@link GpuResources#layers} 的纹理数组里取逐帧数据（法线、高光），或让效果和贴图动画同步。
+         */
+        public Builder atlasFrames() {
+            atlas.add(new AtlasInput("AtlasFrames", AtlasInput.Kind.FRAMES, "", 0));
             return this;
         }
 

@@ -1,6 +1,9 @@
 package com.gaodynasty.gdynworld.api.render;
 
 import com.gaodynasty.gdynworld.internal.client.RenderMode;
+import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.world.entity.HumanoidArm;
 import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.renderer.FogRenderer;
@@ -58,12 +61,34 @@ public final class RenderHooks {
     public static final Channel<Fog, Range> FOG_RANGE = new Channel<>("fogRange",
             v -> Float.isFinite(v.near) && Float.isFinite(v.far) && v.far > v.near && v.shape != null);
     public static final Channel<Entity, Boolean> ENTITY = new Channel<>("entity", Objects::nonNull);
+    /**
+     * 原版光照开关：返回 false 时光照图填白，原版程序画的东西（实体、粒子、方块实体、手）不再按方块光 / 天空光和夜晚变暗，
+     * 脚本在自己的地形 / 对象 / 后处理里按 {@code UV2}（原始方块光、天空光）自己算。原版雾的开关用 {@link #FOG_RANGE}
+     * （把 near / far 推到很远就等于没有雾）。
+     */
+    public static final Channel<Frame, Boolean> VANILLA_LIGHT = new Channel<>("vanillaLight", Objects::nonNull);
 
     public record Layer(Entity entity, RenderLayer<?, ?> renderer) {}
     public record Hand(InteractionHand side, ItemStack stack, float partialTick, float swing, float equip) {}
     /** Translation in hand space, rotation in degrees about X/Y/Z, uniform scale. */
     public record Pose(Vec3 offset, Vec3 degrees, float scale) {
         public static final Pose IDENTITY = new Pose(Vec3.ZERO, Vec3.ZERO, 1);
+    }
+
+    /** 手的逻辑槽位见 hand.side，物理左右手见 arm。 */
+    public record ArmFrame(AbstractClientPlayer player, HumanoidArm arm, Hand hand) {}
+
+    /** 只影响第一人称。单独的 pose 仅变换替换模型，物品继续使用 HAND_POSE。 */
+    public record HandAppearance(ScriptModel model, Pose pose, boolean keepItem) {
+        /** 不提供模型时显式隐藏原版手臂。保留物品仍走原版使用动画。 */
+        public static final HandAppearance HIDE_ARM = new HandAppearance(null, Pose.IDENTITY, true);
+        public static final HandAppearance HIDE_ALL = new HandAppearance(null, Pose.IDENTITY, false);
+
+        public HandAppearance {
+            if (model != null && !model.geometry().endsWith(".glb"))
+                throw new IllegalArgumentException("Expected GLB hand model");
+            if (!validPose(pose)) throw new IllegalArgumentException("Invalid hand pose");
+        }
     }
 
     public static final Channel<Frame, ResourceLocation> SUN_TEXTURE = new Channel<>("sunTexture", Objects::nonNull);
@@ -75,8 +100,14 @@ public final class RenderHooks {
     public static final Channel<Vec3, Optional<ParticleOptions>> RAIN_HIT = new Channel<>("rainHit", Objects::nonNull);
     public static final Channel<Layer, Boolean> LIVING_LAYER = new Channel<>("livingLayer", Objects::nonNull);
     public static final Channel<Hand, Boolean> HAND = new Channel<>("hand", Objects::nonNull);
-    public static final Channel<Hand, Pose> HAND_POSE = new Channel<>("handPose",
-            p -> color(p.offset) && color(p.degrees) && p.scale > 0 && Float.isFinite(p.scale));
+    public static final Channel<Hand, Pose> HAND_POSE = new Channel<>("handPose", RenderHooks::validPose);
+    /** 空值使用原版。地图和望远镜交由原版处理。 */
+    public static final Channel<ArmFrame,Optional<HandAppearance>> HAND_APPEARANCE =
+            new Channel<>("handAppearance",Objects::nonNull);
+
+    private static boolean validPose(Pose p) {
+        return color(p.offset) && color(p.degrees) && p.scale > 0 && Float.isFinite(p.scale);
+    }
 
     private static boolean radius(float value) { return value >= 0 && Float.isFinite(value); }
 
@@ -160,12 +191,18 @@ public final class RenderHooks {
 
     /** Engine lifecycle. Old bindings cannot unregister listeners from a new script generation. */
     public static void clearAll() {
+        com.gaodynasty.gdynworld.internal.client.fx.ParticlePasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.ComputePasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderPackManager.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.GpuRes.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.SceneLightTable.clear();
         for (var channel : channels) channel.clear();
         listeners = 0;
         TerrainTints.clear();
         com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.clearAll();
         com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.clear();
         com.gaodynasty.gdynworld.internal.client.fx.ViewPasses.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.RenderCapabilities.clear();
         com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.clear();
         com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.clear();
         com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials.clear();
@@ -174,11 +211,22 @@ public final class RenderHooks {
 
     /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
     public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        com.gaodynasty.gdynworld.internal.client.fx.ShaderPackManager.purge(stale);
+        purgeResources(stale);
+    }
+
+    /** 引擎用：撤掉这些脚本登记的全部渲染内容（不动光影包定义；光影包撤下时也走这里）。 */
+    public static void purgeResources(java.util.function.Predicate<Class<?>> stale) {
+        com.gaodynasty.gdynworld.internal.client.fx.ParticlePasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.ComputePasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.GpuRes.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.SceneLightTable.purge(stale);
         for (var channel : channels) channel.purge(stale);
         TerrainTints.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.FeedbackStream.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.ViewPasses.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.fx.RenderCapabilities.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials.purge(stale);

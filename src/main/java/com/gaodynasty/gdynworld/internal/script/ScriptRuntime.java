@@ -106,15 +106,7 @@ public final class ScriptRuntime {
     private static Map<Path, List<String>> errors = Map.of();
     private static int generation;
     private static long lastStamp;
-    @org.jetbrains.annotations.Nullable
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
-
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch() {
-        if (watch == null) {
-            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("server_scripts", ScriptFiles.root());
-        }
-        return watch;
-    }
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
     private record Due(long at, ScriptHost host, ScriptHost.SkillEntry entry) {}
 
@@ -167,10 +159,9 @@ public final class ScriptRuntime {
         PREWARM = java.util.concurrent.CompletableFuture.runAsync(() -> {
             synchronized (ScriptRuntime.class) {
                 try {
-                    Path root = ScriptFiles.root();
-                    ScriptFiles.ensure(root);
+                    ScriptFiles.ensure();
                     long start = System.currentTimeMillis();
-                    LIBRARY.reload(root, ScriptRuntime.class.getClassLoader());
+                    LIBRARY.reload(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, ScriptRuntime.class.getClassLoader());
                     LOGGER.info("Pre-compiled scripts in the background in {} ms", System.currentTimeMillis() - start);
                 } catch (Throwable ex) {
                     LOGGER.warn("Background script pre-compile failed; scripts compile when the world loads", ex);
@@ -210,7 +201,6 @@ public final class ScriptRuntime {
                 p.sendSystemMessage(Component.translatable("message.gdynworld.scripts_compiling").withStyle(net.minecraft.ChatFormatting.GRAY));   // 开始编了（编完有「已加载」）
             }
         }
-        Path root = ScriptFiles.root();
         // 这个服务器第一次加载（或者换了存档）：全建；之后只换受影响的脚本
         boolean full = ruleHost == null || ruleHost.owner != server;
         if (full) LIBRARY.forgetLoaded();
@@ -219,8 +209,8 @@ public final class ScriptRuntime {
         Map<String, ScriptType> loaded = new LinkedHashMap<>();
         Map<Path, List<String>> problems = new LinkedHashMap<>();
         try {
-            ScriptFiles.ensure(root);
-            Set<String> rebuilt = LIBRARY.reload(root, ScriptRuntime.class.getClassLoader());
+            ScriptFiles.ensure();
+            Set<String> rebuilt = LIBRARY.reload(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, ScriptRuntime.class.getClassLoader());
             timer.mark(LIBRARY.lastReloadPrepared() ? "scan" : "scan+compile");
             com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.beginCollect();
             com.gaodynasty.gdynworld.internal.slot.data.DataSlots.beginCollect();
@@ -280,10 +270,10 @@ public final class ScriptRuntime {
             }
             timer.mark(loader.preloaded() ? "load classes (preloaded)" : "load classes");
             LOGGER.info("Scripts: {} recompiled, {} total", rebuilt.size(), LIBRARY.entries().size());
-            lastStamp = ScriptFiles.stamp(root);
+            lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, false);
         } catch (Exception e) {
             LOGGER.error("Loading scripts failed", e);
-            problems.computeIfAbsent(root, p -> new ArrayList<>()).add(e.toString());
+            problems.computeIfAbsent(ScriptFiles.root(), p -> new ArrayList<>()).add(e.toString());
         }
         if (!accept.test(problems)) {
             return false;
@@ -295,7 +285,8 @@ public final class ScriptRuntime {
         generation++;
         if (full) {
             com.gaodynasty.gdynworld.internal.fx.FxLibrary.clearCustom(); // 脚本挂载时重新注册视觉效果
-            com.gaodynasty.gdynworld.api.script.ScriptEvents.engineClearClientHandlers();   // 客户端事件的接收由脚本重新登记
+            com.gaodynasty.gdynworld.internal.physics.PhysicsEngine.purge(LIBRARY::stale);   // 物理来源由脚本重新登记
+            purgeScriptOwned(ScriptClasses.serverOwned());   // 订阅、延时、协程由脚本重新登记
             List<LivingEntity> hosted = List.copyOf(LIVING_HOSTED);
             detachAll(server);
             timer.mark("detach");
@@ -316,7 +307,8 @@ public final class ScriptRuntime {
         } else {
             // 只清被换掉的脚本登记的；没改的脚本不会重新登记
             com.gaodynasty.gdynworld.internal.fx.FxLibrary.clearCustom(LIBRARY::stale);
-            com.gaodynasty.gdynworld.api.script.ScriptEvents.engineClearClientHandlers(LIBRARY::stale);
+            com.gaodynasty.gdynworld.internal.physics.PhysicsEngine.purge(LIBRARY::stale);
+            purgeScriptOwned(LIBRARY::stale);
             com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.finishCollect(server);
             com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.finishCollect(server);
             timer.mark("slots");
@@ -348,7 +340,7 @@ public final class ScriptRuntime {
         return true;
     }
 
-    /** 报错时显示的文件名：外置的相对脚本目录，内置的就是「来源/路径」。 */
+    /** 报错时显示的文件名：包里的相对包目录，内置的就是「来源/路径」。 */
     private static String shown(Path file) {
         return file.isAbsolute() && file.startsWith(ScriptFiles.root()) ? ScriptFiles.root().relativize(file).toString() : file.toString();
     }
@@ -485,6 +477,14 @@ public final class ScriptRuntime {
         return true;
     }
 
+    /** 撤掉这些脚本类登记的订阅、延时任务；协程搬到新类上、重来或取消。 */
+    private static void purgeScriptOwned(java.util.function.Predicate<Class<?>> stale) {
+        com.gaodynasty.gdynworld.internal.co.Signals.purge(stale);
+        com.gaodynasty.gdynworld.internal.co.LaterJob.purge(stale);
+        com.gaodynasty.gdynworld.internal.co.CoTask.afterReload(stale);
+        com.gaodynasty.gdynworld.internal.co.CoTask.scriptsReady();
+    }
+
     /** 摘掉宿主上的一份挂载：调它的 onDetach，放回参数槽位，冷却存回挂载实例，摘掉它的技能。 */
     private static void detachInstance(ScriptHost host, ScriptHost.Attached a) {
         if (a.type().has(ScriptType.DETACH)) {
@@ -494,6 +494,7 @@ public final class ScriptRuntime {
                 LOGGER.error("Script {} failed in onDetach", a.type().name, t);
             }
         }
+        a.script().engineCloseOwned();
         ScriptParams.release(a);
         for (java.util.Iterator<ScriptHost.SkillEntry> it = host.skills.iterator(); it.hasNext(); ) {
             ScriptHost.SkillEntry e = it.next();
@@ -973,6 +974,7 @@ public final class ScriptRuntime {
         }
         call(host, ScriptType.DETACH, a -> detachHook(host, a));
         for (ScriptHost.Attached a : host.attached) {
+            a.script().engineCloseOwned();
             ScriptParams.release(a);
         }
     }
@@ -2122,7 +2124,6 @@ public final class ScriptRuntime {
         level.getProfiler().push("lordera:script_updates");   // 服务端性能采样
         UpdateScheduler.tick(level, types);
         level.getProfiler().pop();
-        com.gaodynasty.gdynworld.api.script.Gdyn.runLater(level);
         if (level.getGameTime() % BUILDING_SCAN_INTERVAL == 0) {
             scanBuildings(level);
         }
@@ -2131,8 +2132,8 @@ public final class ScriptRuntime {
     @SubscribeEvent
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
-        if (server.getTickCount() % WATCH_INTERVAL == 0 && watch().changed()) {   // 系统通知目录变了才看（不每次遍历目录）
-            long stamp = ScriptFiles.stamp(ScriptFiles.root());
+        if (server.getTickCount() % WATCH_INTERVAL == 0 && WATCH.changed()) {   // 系统通知包目录变了才看（不每次遍历目录）
+            long stamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, false);
             if (stamp != lastStamp) {
                 ScriptImports.prepare(server, List.of(), () -> reload(server));
             }
@@ -2458,7 +2459,6 @@ public final class ScriptRuntime {
         ENTRY_TYPES.clear();
         LIBRARY.forgetLoaded();
         com.gaodynasty.gdynworld.api.script.Param.bindGlobalStore(null, null);
-        com.gaodynasty.gdynworld.api.script.Gdyn.clearLater();
         TICKERS.clear();
         QUEUE.clear();
         BUILDINGS.clear();

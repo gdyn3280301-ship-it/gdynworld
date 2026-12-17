@@ -25,11 +25,11 @@ import java.util.Locale;
  * 脚本方块：游戏运行中新加、热改的方块（占一个方块空位，带同名的方块物品）。写在任何脚本类里的静态常量：
  * <pre>{@code
  * static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
- *         .cube("server:blocks/glow_ore").emissive().light(9)
+ *         .cube("local:blocks/glow_ore").emissive().light(9)
  *         .hardness(3).tool("pickaxe").needsTool().sound("stone")
  *         .drops(b -> List.of(RUBY.stack(2)));
  * static final ScriptBlock ALTAR = ScriptBlock.define("mypack:altar")
- *         .model("server:blocks/altar").shape(0, 0, 0, 16, 12, 16).facing()
+ *         .model("local:blocks/altar").shape(0, 0, 0, 16, 12, 16).facing()
  *         .onUse((state, level, pos, player, hit) -> { ...; return InteractionResult.SUCCESS; });
  * }</pre>
  * 方块有些性质原版启动时就按方块定死了，所以空位分四个池子，按声明自动选：
@@ -41,8 +41,8 @@ import java.util.Locale;
  * 上面写的外观、亮度、形状、信号是状态 0，{@link #stage} 给别的状态改其中几项，没改的跟状态 0 一样：
  * <pre>{@code
  * static final ScriptBlock LAMP = ScriptBlock.define("mypack:lamp")
- *         .cube("server:blocks/lamp_off")
- *         .stage(1, s -> s.cube("server:blocks/lamp_on").emissive().light(15).signal(15))
+ *         .cube("local:blocks/lamp_off")
+ *         .stage(1, s -> s.cube("local:blocks/lamp_on").emissive().light(15).signal(15))
  *         .onUse((state, level, pos, player, hit) -> {
  *             ScriptBlock.setStage(level, pos, 1 - ScriptBlock.stageOf(state));   // 开关
  *             return InteractionResult.SUCCESS;
@@ -195,7 +195,7 @@ public final class ScriptBlock {
         return this;
     }
 
-    /** 方块六面贴图：一张 = 全部，三张 = 顶、侧、底。外置 {@code server:blocks/x} 或内置 {@code minecraft:block/stone}。 */
+    /** 方块六面贴图：一张 = 全部，三张 = 顶、侧、底。外置 {@code local:blocks/x} 或内置 {@code minecraft:block/stone}。 */
     public ScriptBlock cube(String... faces) {
         if (faces.length != 1 && faces.length != 3) {
             throw new IllegalArgumentException("cube takes 1 or 3 textures");
@@ -206,14 +206,14 @@ public final class ScriptBlock {
         return this;
     }
 
-    /** Java 版方块模型 json（外置 {@code server:blocks/x} 或内置模型 ID）。 */
+    /** Java 版方块模型 json（外置 {@code local:blocks/x} 或内置模型 ID）。 */
     public ScriptBlock model(String ref) {
         look = ContentSpec.MODEL;
         model = ref;
         return this;
     }
 
-    /** OBJ 模型（外置 {@code server:blocks/x}）。 */
+    /** OBJ 模型（外置 {@code local:blocks/x}）。 */
     public ScriptBlock obj(String ref) {
         look = ContentSpec.OBJ;
         model = ref;

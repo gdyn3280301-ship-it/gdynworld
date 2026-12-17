@@ -13,7 +13,7 @@ import org.joml.Vector3f;
 import static org.lwjgl.opengl.GL32C.*;
 
 /** Read-only render of already compiled terrain, independent of the main section list. */
-final class TerrainViews {
+public final class TerrainViews {
     private static final Target shadow=new Target(), camera=new Target();
     private static final Matrix4f sunMatrix=new Matrix4f();
     private static final Target directional=new Target();
@@ -28,9 +28,12 @@ final class TerrainViews {
     private static ViewActors actors;
     private static boolean actorsFailed;
     private static boolean failed;
+    /** 方块实体有没有副视图能画的模型（给 Sodium 接入层用）。 */
+    public static boolean hasSheet(net.minecraft.world.level.block.entity.BlockEntity block) { return ViewActors.sheet(block) != null; }
+
     static final class Vanilla {
-        static final boolean replaced=ModList.get().isLoaded("sodium") || ModList.get().isLoaded("embeddium")
-                || ModList.get().isLoaded("rubidium");
+        static final boolean replaced=com.gaodynasty.gdynworld.internal.client.RenderMode.terrainBackend()
+                != com.gaodynasty.gdynworld.internal.client.RenderMode.TerrainBackend.VANILLA;
         static final RenderType[] layers={RenderType.solid(),RenderType.cutoutMipped(),RenderType.cutout()};
     }
 
@@ -177,8 +180,9 @@ final class TerrainViews {
 
     private static boolean draw(Target target,Vec3 origin,Matrix4f matrix,int size,Vector3f sun) {
         var mc=Minecraft.getInstance();
-        if(failed || Vanilla.replaced || !RenderMode.custom() || mc.level==null ||
-                !((Object)mc.levelRenderer instanceof WorldPass.TerrainSource source)) return false;
+        if(failed || !RenderMode.custom() || mc.level==null) return false;
+        if(Vanilla.replaced) return drawThrough(target,origin,matrix,size,sun);
+        if(!((Object)mc.levelRenderer instanceof WorldPass.TerrainSource source)) return false;
         ViewArea area=source.gdynworld$area();
         if(area==null || area.sections==null) return false;
         long now=System.nanoTime();
@@ -215,6 +219,25 @@ final class TerrainViews {
                 }
             }
             target.cache.store(area,now,origin.x,origin.y,origin.z,matrix,sun);
+            return true;
+        } catch(RuntimeException error) {
+            release();
+            failed=true;
+            com.mojang.logging.LogUtils.getLogger().warn("Terrain views disabled",error);
+            return false;
+        }
+    }
+
+    /** 非原版地形后端：经地形接入层画（没有原版 ViewArea，不走复用缓存）。 */
+    private static boolean drawThrough(Target target,Vec3 origin,Matrix4f matrix,int size,Vector3f sun) {
+        var access=TerrainAccess.current();
+        if(access.viewsUnavailable()!=null) return false;
+        target.used=System.nanoTime();
+        RenderProfile.terrain(false);
+        try(var state=new PassState()) {
+            target.bind(size,sun!=null);
+            target.blocks.clear();
+            access.drawOpaque(origin,matrix,sun,null,true,target.blocks);
             return true;
         } catch(RuntimeException error) {
             release();

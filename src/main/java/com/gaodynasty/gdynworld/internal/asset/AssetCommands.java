@@ -33,7 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
 /**
- * 外置资源的 OP 命令（下载好直接放进 {@code gdynworld/assets/}，{@link AssetSync} 一秒内发现并分发给客户端）：
+ * 外置资源的 OP 命令（下载好直接放进 {@code gdynworld/packs/local/assets/}，{@link AssetSync} 一秒内发现并分发给客户端）：
  * <ul>
  *   <li>{@code /lordera asset skin <名字> <正版玩家名>}：按原版查玩家档案的做法（和玩家头颅一样）取他的皮肤，存成 {@code skins/<名字>.png}；
  *       有披风的同时存 {@code capes/<名字>.png}。</li>
@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
  *   <li>{@code /lordera asset list}、{@code /lordera asset delete <路径>}。</li>
  *   <li>{@code /lordera look <NPC> skin|cape|model <ID>}、{@code /lordera look <NPC> chain <节数>}（试多体节）、{@code /lordera look <NPC> reset}：直接给 NPC 换上（测试用，脚本里用 {@code NpcLook}）。</li>
  * </ul>
- * 下载在后台线程，不卡服务器；单个文件最多 {@link AssetSync#MAX_BYTES} 字节，PNG 查文件头，模型查是不是几何体 JSON。
+ * 下载在后台线程，文件大小沿用 {@link AssetSync#limit}，PNG 查文件头与尺寸，模型查是不是几何体 JSON。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class AssetCommands {
@@ -64,7 +64,7 @@ public final class AssetCommands {
         }
 
         String id(String name) {
-            return AssetSync.NAMESPACE + ":" + dir + name;
+            return com.gaodynasty.gdynworld.internal.pack.Packs.LOCAL + ":" + dir + name;
         }
     }
 
@@ -101,11 +101,11 @@ public final class AssetCommands {
 
     private static int list(CommandContext<CommandSourceStack> ctx) {
         var src = ctx.getSource();
-        src.sendSystemMessage(Component.translatable("message.gdynworld.asset.folder", AssetSync.root().toString()));
+        src.sendSystemMessage(Component.translatable("message.gdynworld.asset.folder", com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS).toString()));
         for (String f : files()) {
             long size = 0;
             try {
-                size = Files.size(AssetSync.root().resolve(f));
+                size = Files.size(com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS).resolve(f));
             } catch (IOException ignored) {
             }
             src.sendSystemMessage(Component.translatable("message.gdynworld.asset.entry", f, (size + 1023) / 1024));
@@ -115,7 +115,7 @@ public final class AssetCommands {
 
     private static int delete(CommandContext<CommandSourceStack> ctx) {
         String rel = StringArgumentType.getString(ctx, "path");
-        Path root = AssetSync.root().toAbsolutePath().normalize();
+        Path root = com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS).toAbsolutePath().normalize();
         Path p = root.resolve(rel).normalize();
         if (!p.startsWith(root) || !Files.isRegularFile(p)) {
             ctx.getSource().sendFailure(Component.translatable("message.gdynworld.asset.missing", rel));
@@ -157,7 +157,7 @@ public final class AssetCommands {
         }
         src.sendSystemMessage(Component.translatable("message.gdynworld.asset.downloading", uri.toString()));
         MinecraftServer server = src.getServer();
-        download(uri).thenApply(bytes -> save(kind, name, bytes)).whenComplete((id, err) -> server.execute(() -> report(src, id, err)));
+        download(uri,kind).thenApply(bytes -> save(kind, name, bytes)).whenComplete((id, err) -> server.execute(() -> report(src, id, err)));
         return 1;
     }
 
@@ -183,8 +183,8 @@ public final class AssetCommands {
             }
             boolean slim = "slim".equals(skin.getMetadata("model"));
             CompletableFuture<String> cape = textures.cape() == null ? CompletableFuture.completedFuture(null)
-                    : download(URI.create(textures.cape().getUrl())).thenApply(b -> save(Kind.CAPE, name, b));
-            return download(URI.create(skin.getUrl())).thenApply(b -> save(Kind.SKIN, name, b))
+                    : download(URI.create(textures.cape().getUrl()),Kind.CAPE).thenApply(b -> save(Kind.CAPE, name, b));
+            return download(URI.create(skin.getUrl()),Kind.SKIN).thenApply(b -> save(Kind.SKIN, name, b))
                     .thenCombine(cape, (s, c) -> new String[] {s, c, slim ? "slim" : ""});
         }).whenComplete((ids, err) -> server.execute(() -> {
             if (err != null) {
@@ -252,21 +252,22 @@ public final class AssetCommands {
         }
     }
 
-    private static CompletableFuture<byte[]> download(URI uri) {
+    private static CompletableFuture<byte[]> download(URI uri,Kind kind) {
+        int limit=AssetSync.limit(kind.ext);
         HttpRequest req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20)).header("User-Agent", "LordEra").GET().build();
         return HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofInputStream()).thenApply(resp -> {
-            if (resp.statusCode() / 100 != 2) {
-                throw new Failure("message.gdynworld.asset.http", resp.statusCode());
-            }
             try (InputStream in = resp.body()) {
+                if (resp.statusCode() / 100 != 2) {
+                    throw new Failure("message.gdynworld.asset.http", resp.statusCode());
+                }
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
                 int r;
                 while ((r = in.read(buf)) > 0) {
-                    out.write(buf, 0, r);
-                    if (out.size() > AssetSync.MAX_SOUND_BYTES) {
-                        throw new Failure("message.gdynworld.asset.too_big", AssetSync.MAX_SOUND_BYTES / 1024);
+                    if (out.size()+r > limit) {
+                        throw new Failure("message.gdynworld.asset.too_big", limit / 1024);
                     }
+                    out.write(buf, 0, r);
                 }
                 return out.toByteArray();
             } catch (IOException e) {
@@ -277,7 +278,7 @@ public final class AssetCommands {
 
     /** 查内容、写进外置资源目录（先写临时文件再改名，监视那边不会读到一半），返回资源 ID。 */
     private static String save(Kind kind, String name, byte[] data) {
-        int limit = kind.ext.equals(".ogg") ? AssetSync.MAX_SOUND_BYTES : AssetSync.MAX_BYTES;
+        int limit = AssetSync.limit(kind.ext);
         if (data.length > limit) {
             throw new Failure("message.gdynworld.asset.too_big", limit / 1024);
         }
@@ -286,7 +287,7 @@ public final class AssetCommands {
                 throw new Failure("message.gdynworld.asset.not_ogg");
             }
         } else if (kind.ext.equals(".png")) {
-            if (data.length < 8 || (data[0] & 0xFF) != 0x89 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G') {
+            if (!AssetSync.validPng(data)) {
                 throw new Failure("message.gdynworld.asset.not_png");
             }
         } else {
@@ -298,7 +299,7 @@ public final class AssetCommands {
                 throw e instanceof Failure f ? f : new Failure("message.gdynworld.asset.not_geo");
             }
         }
-        Path file = AssetSync.root().resolve(kind.dir + name + kind.ext);
+        Path file = com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS).resolve(kind.dir + name + kind.ext);
         try {
             Files.createDirectories(file.getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".part");
@@ -324,7 +325,7 @@ public final class AssetCommands {
     }
 
     private static java.util.List<String> files() {
-        Path root = AssetSync.root();
+        Path root = com.gaodynasty.gdynworld.internal.pack.Packs.writable(com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS);
         if (!Files.isDirectory(root)) {
             return java.util.List.of();
         }

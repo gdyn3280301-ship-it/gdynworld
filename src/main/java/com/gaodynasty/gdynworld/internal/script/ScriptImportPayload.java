@@ -66,8 +66,9 @@ public record ScriptImportPayload(List<Entry> entries) implements CustomPacketPa
     public static void handle(ScriptImportPayload payload, IPayloadContext context) {
         if (!(context.player() instanceof ServerPlayer player)) return;
         context.enqueueWork(() -> {
-            if (!player.hasPermissions(2)) {
-                player.sendSystemMessage(Component.translatable("message.gdynworld.ops_only"));
+            var denied = ScriptImport.denied(player, payload.entries());
+            if (!denied.isEmpty()) {
+                player.sendSystemMessage(Component.translatable("message.gdynworld.packs.denied", String.join(", ", denied)));
                 return;
             }
             var result = ScriptImport.apply(player.server, payload.entries());

@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  *   <li><b>自己的上下文</b>：第一次用时在渲染线程建一个看不见的 1×1 窗口（GLFW 要求在主线程建窗口），不和 Minecraft 的上下文共享，
  *       然后交给专门的「Lordera GPU」线程用。渲染完全不受影响，GPU 线程也不碰 Minecraft 的渲染状态。</li>
  *   <li><b>流水线</b>：每个任务上传 → 派发 → 插一个栅栏（fence）就去做下一个，不原地等；栅栏到了再取回结果。这样传输和计算能叠起来。</li>
- *   <li><b>计算核</b>从 jar 里的 {@code assets/gdynworld/shaders/compute/<名字>.comp} 读，编译一次缓存。</li>
+ *   <li><b>计算核</b>从 jar 里的 {@code assets/gdynworld/packs/local/shaders/compute/<名字>.comp} 读，编译一次缓存。</li>
  * </ul>
  * 需要 OpenGL 4.3（Windows / Linux 的独显和近几年的核显都有；macOS 只有 4.1，会标记失败退回 CPU）。
  * 现在每个任务新建、删除缓冲；以后可以按大小留着复用（省掉分配）。
@@ -247,7 +247,7 @@ public final class GlComputeBackend implements GpuBackend {
         if (cached != null) {
             return cached;
         }
-        String path = "/assets/gdynworld/shaders/compute/" + kernel + ".comp";
+        String path = "/assets/gdynworld/packs/local/shaders/compute/" + kernel + ".comp";
         String src;
         try (InputStream in = GlComputeBackend.class.getResourceAsStream(path)) {
             if (in == null) {

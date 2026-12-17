@@ -19,7 +19,7 @@ import java.util.function.BiPredicate;
  *         .color(0xFFFF4020);                                     // 默认外观：地面红圈从里往外填满
  * static final IntentSpec BOLT = IntentSpec.of("mymod:bolt")
  *         .shape(IntentShapes.line(20, 0.5)).tags(Parts.RANGED, Parts.PROJECTILE)
- *         .look("server:my_bolt_warn", Shaders.beam(0.5).color(0x40C0FF));   // 自己的着色器（Progress = 预告进度）
+ *         .look("local:my_bolt_warn", Shaders.beam(0.5).color(0x40C0FF));   // 自己的着色器（Progress = 预告进度）
  * static final IntentSpec AMBUSH = IntentSpec.of("mymod:ambush")
  *         .shape(IntentShapes.circle(3)).visibleTo(IntentSpec.Visible.CASTER_SIDE);  // 只有自己人看得见，AI 照样知道
  * }</pre>

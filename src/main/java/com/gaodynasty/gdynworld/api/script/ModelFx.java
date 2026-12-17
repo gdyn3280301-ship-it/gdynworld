@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * ModelFx.dissolve(npc, 1.5, 0xFF7A1A);                 // 1.5 秒烧着溶解掉（死亡演出）
  * long h = ModelFx.outline(boss, 0xFFD60A);             // 一直描金边（精英怪）
  * ModelFx.remove(boss, h);
- * ModelFx.apply(npc, "server:my_fx", ModelFx.Mode.OVERLAY, 2.0, 0x34C759, 0.5);   // 自己写的模型着色器
+ * ModelFx.apply(npc, "local:my_fx", ModelFx.Mode.OVERLAY, 2.0, 0x34C759, 0.5);   // 自己写的模型着色器
  * }</pre>
  * <ul>
  *   <li>三种画法：{@link Mode#OVERLAY} 在原模型上叠一层（冻结、闪白、石化、着色）；{@link Mode#REPLACE} 用它代替皮肤（溶解、幽灵，
@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>一直挂着的（{@code seconds <= 0}）服务端记着，后来走近的玩家也看得到；实体没了自动清掉。</li>
  * </ul>
  * 自己写模型着色器：顶点着色器用内置的 {@code gdynworld:model_fx}，json 写 {@code "attributes": ["Position","Color","UV0","UV1","UV2","Normal"]}，
- * 采样器 {@code Sampler0}、{@code Sampler2}（参考内置的 {@code gdynworld:model_frozen}）。服务端 {@code gdynworld/shaders/} 下的也行。
+ * 采样器 {@code Sampler0}、{@code Sampler2}（参考内置的 {@code gdynworld:model_frozen}）。服务端 {@code gdynworld/packs/local/shaders/} 下的也行。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ModelFx {

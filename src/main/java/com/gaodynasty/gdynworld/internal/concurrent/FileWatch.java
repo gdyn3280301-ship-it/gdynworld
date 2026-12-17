@@ -24,6 +24,7 @@ public final class FileWatch {
 
     private final Path root;
     private volatile boolean changed;
+    private Thread thread;
 
     private FileWatch(Path root) {
         this.root = root;
@@ -35,8 +36,14 @@ public final class FileWatch {
         Thread t = new Thread(w::run, "Lordera watch " + name);
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
+        w.thread = t;
         t.start();
         return w;
+    }
+
+    /** 不再盯（换世界时撤掉存档目录的监听）。 */
+    public void close() {
+        thread.interrupt();
     }
 
     /** 上次问以来有没有变过（问了就清掉）。 */

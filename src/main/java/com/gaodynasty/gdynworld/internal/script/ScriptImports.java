@@ -67,7 +67,7 @@ public final class ScriptImports {
             throw new IllegalStateException("Script compile queue full");
         }
         queue.add(()->com.gaodynasty.gdynworld.internal.concurrent.Workers.background().execute(
-                ScriptRuntime.library().prepare(ScriptFiles.root(),edits,server,()->{
+                ScriptRuntime.library().prepare(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS,edits,server,()->{
                     if (QUEUES.get(server)!=queue) return;
                     try {
                         if (server.isRunning()) commit.run();
@@ -223,25 +223,42 @@ public final class ScriptImports {
         if (roots.contains(Root.ASSETS)) AssetSync.requestRefresh();
     }
 
+    /** 编译诊断的键是「包ID/相对路径」：换成包里的真实文件。 */
     @Nullable
     private static Path scriptPathOfDiagnostic(Path key) {
-        return key.getNameCount() > 1 && key.getName(0).toString().equals(ScriptLibrary.SERVER)
-                ? root(Root.SCRIPTS).resolve(key.subpath(1, key.getNameCount())).normalize() : null;
+        if (key.getNameCount() < 2) return null;
+        var pack = com.gaodynasty.gdynworld.internal.pack.Packs.get(key.getName(0).toString());
+        return pack == null ? null : pack.dir(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS)
+                .resolve(key.subpath(1, key.getNameCount()).toString()).toAbsolutePath().normalize();
     }
 
-    private static Path root(Root root) {
-        return (switch (root) {
-            case SCRIPTS -> ScriptFiles.root();
-            case CLIENT_SCRIPTS -> ClientScriptLoader.root();
-            case SHADERS -> ShaderSync.root();
-            case ASSETS -> AssetSync.root();
-            case LANG -> ScriptFiles.langRoot();
-        }).toAbsolutePath().normalize();
+    private static String kindDir(Root root) {
+        return switch (root) {
+            case SCRIPTS -> com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS;
+            case CLIENT_SCRIPTS -> com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS;
+            case SHADERS -> com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS;
+            case ASSETS -> com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS;
+            case LANG -> com.gaodynasty.gdynworld.internal.pack.Packs.LANG;
+        };
+    }
+
+    /** 包里这一种子目录：只能写文件夹形式的包，{@code local} 没有就建。 */
+    private static Path root(Root kind, String packId) throws IOException {
+        if (packId.equals(com.gaodynasty.gdynworld.internal.pack.Packs.LOCAL)) {
+            return com.gaodynasty.gdynworld.internal.pack.Packs.writable(kindDir(kind)).toAbsolutePath().normalize();
+        }
+        var pack = com.gaodynasty.gdynworld.internal.pack.Packs.get(packId);
+        if (pack == null) throw new IOException("No loaded script pack '" + packId + "'");
+        if (pack.zipped()) throw new IOException("Script pack '" + packId + "' is a zip and read-only");
+        return pack.dir(kindDir(kind)).toAbsolutePath().normalize();
     }
 
     private static Path target(Root kind, String name, @Nullable byte[] data) throws IOException {
-        Path root = root(kind);
-        String relative = name.replace('\\', '/');
+        String full = name.replace('\\', '/');
+        int slash = full.indexOf('/');
+        if (slash <= 0) throw new IOException("Expected <pack id>/<path>");
+        Path root = root(kind, full.substring(0, slash));
+        String relative = full.substring(slash + 1);
         if (relative.length() > 240 || relative.isBlank() || relative.startsWith("/") || relative.indexOf(':') >= 0) {
             throw new IOException("Expected a relative file path");
         }
@@ -265,7 +282,7 @@ public final class ScriptImports {
         if (data != null) {
             int limit = kind == Root.ASSETS && relative.endsWith(".glb") ? AssetSync.MAX_GLB
                     : kind == Root.ASSETS && relative.endsWith(".ogg") ? AssetSync.MAX_SOUND_BYTES
-                    : kind == Root.ASSETS && relative.endsWith(".png") ? AssetSync.MAX_BYTES : TEXT_LIMIT;
+                    : kind == Root.ASSETS && relative.endsWith(".png") ? AssetSync.MAX_PNG : TEXT_LIMIT;
             if (data.length > limit) throw new IOException("File exceeds " + limit + " bytes");
             if (relative.endsWith(".png")) {
                 validatePng(data);
@@ -296,14 +313,7 @@ public final class ScriptImports {
     }
 
     private static void validatePng(byte[] data) throws IOException {
-        ByteBuffer header = ByteBuffer.wrap(data); // PNG uses big-endian integers.
-        if (data.length < 24 || header.getLong(0) != 0x89504E470D0A1A0AL
-                || header.getInt(12) != 0x49484452) {
-            throw new IOException("Invalid or oversized PNG image");
-        }
-        int width = header.getInt(16);
-        int height = header.getInt(20);
-        if (width < 1 || width > 1024 || height < 1 || height > 1024) {
+        if (!AssetSync.validPng(data)) {
             throw new IOException("Invalid or oversized PNG image");
         }
     }

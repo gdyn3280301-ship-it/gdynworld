@@ -30,7 +30,6 @@ public final class ClientScriptSync {
     private static final int MAX_FILES = ClientManifest.MAX_FILES;
     private static final int WATCH_INTERVAL = 20;
     @org.jetbrains.annotations.Nullable
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
     private static long lastStamp;
     /** {@link #current} 是按哪个目录时间戳读的。 */
     private static long releaseStamp;
@@ -90,7 +89,7 @@ public final class ClientScriptSync {
 
     /** 进服、重发用：目录变了由 {@link #onServerTick} 的文件监听发现并重新发布，这里不读目录。 */
     private static Release readRelease() {
-        return current != null ? current : readRelease(ScriptFiles.stamp(ClientScriptLoader.root()));
+        return current != null ? current : readRelease(ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true));
     }
 
     /** 按修改时间戳判断：没变就复用上次的清单，不读文件、不算哈希。 */
@@ -104,9 +103,10 @@ public final class ClientScriptSync {
 
     private ClientScriptSync() {}
 
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch() {
-        if (watch == null) watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("client_scripts", ClientScriptLoader.root());
-        return watch;
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
+
+    private static com.gaodynasty.gdynworld.internal.pack.Packs.Watcher watch() {
+        return WATCH;
     }
 
     @SubscribeEvent
@@ -115,10 +115,7 @@ public final class ClientScriptSync {
         waiting.clear();
         confirmed.clear();
         current = null;
-        try {
-            Files.createDirectories(ClientScriptLoader.root());
-        } catch (IOException ignored) {}
-        lastStamp = ScriptFiles.stamp(ClientScriptLoader.root());
+        lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
         watch().changed();
     }
 
@@ -126,7 +123,7 @@ public final class ClientScriptSync {
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (server.getTickCount() % WATCH_INTERVAL != 0) return;
-        if (watch().changed() && ScriptFiles.stamp(ClientScriptLoader.root()) != lastStamp) {
+        if (watch().changed() && ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true) != lastStamp) {
             try {
                 broadcast(server);
             } catch (UncheckedIOException e) {
@@ -141,7 +138,7 @@ public final class ClientScriptSync {
     }
 
     public static void broadcast(MinecraftServer server) {
-        lastStamp = ScriptFiles.stamp(ClientScriptLoader.root());
+        lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
         Release release = readRelease(lastStamp);
         for (var player : server.getPlayerList().getPlayers()) send(player, release, 0);
     }
@@ -272,20 +269,19 @@ public final class ClientScriptSync {
         }
     }
 
+    /** 所有要发给客户端的包的客户端脚本，路径是「包ID/相对路径」。 */
     private static Map<String, String> snapshot() {
-        var root = ClientScriptLoader.root();
         var files = new TreeMap<String, String>();
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            return files;
-        }
         long bytes = 0;
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true)) {
+        var root = r.dir();
         try (var walk = Files.walk(root)) {
             for (var file : (Iterable<java.nio.file.Path>) walk::iterator) {
                 if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !file.toString().endsWith(".java")
                         || ScriptFiles.isIgnored(root, file)) {
                     continue;
                 }
-                String path = root.relativize(file).toString().replace('\\', '/');
+                String path = r.namespace() + "/" + root.relativize(file).toString().replace('\\', '/');
                 long length = Files.size(file);
                 bytes += length;
                 if (path.length() > 240 || length > ScriptImports.TEXT_LIMIT || bytes > MAX_TOTAL || files.size() >= MAX_FILES) {
@@ -295,6 +291,7 @@ public final class ClientScriptSync {
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        }
         }
         return files;
     }

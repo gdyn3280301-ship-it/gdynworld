@@ -16,13 +16,13 @@ import net.minecraft.world.entity.LivingEntity;
  * @Script(tags = "debuff")   // 进减益池：药水提示是红色，算「坏效果」
  * public class Bleed extends EffectScript<LivingEntity> {
  *     @Override public int color() { return 0xAA0000; }
- *     @Override public String icon() { return "minecraft:redstone"; }   // 物品 ID，或者贴图 ID（外置放 gdynworld/assets/ 下，写 server:路径）
+ *     @Override public String icon() { return "minecraft:redstone"; }   // 物品 ID，或者贴图 ID（外置放 gdynworld/packs/local/assets/ 下，写 包ID:路径）
  *
  *     @Override public void onStart(LivingEntity e, MobEffectInstance effect) { ... }
  *     @Update(interval = 20) public void bleed(LivingEntity e) { e.hurt(e.damageSources().magic(), 1); }
  *     @Override public void onEnd(LivingEntity e, MobEffectInstance effect, boolean expired) { ... }
  * }
- * // 施加：var effect = EffectScript.of(target.level(), "server:combat/Bleed", 100);
+ * // 施加：var effect = EffectScript.of(target.level(), "local:combat/Bleed", 100);
  * // if (effect != null) target.addEffect(effect, caster);
  * }</pre>
  * 计时归原版效果：脚本自己不计时，效果开始时挂上、结束时摘掉（原版所有移除方式都算）。
@@ -66,7 +66,7 @@ public abstract class EffectScript<E extends LivingEntity> extends LivingScript<
         return 0;
     }
 
-    /** 图标：物品 ID、贴图 ID（内置 {@code minecraft:textures/mob_effect/poison.png}，外置 {@code server:路径}），空的画色块。 */
+    /** 图标：物品 ID、贴图 ID（内置 {@code minecraft:textures/mob_effect/poison.png}，外置 {@code local:路径}），空的画色块。 */
     public String icon() {
         return "";
     }

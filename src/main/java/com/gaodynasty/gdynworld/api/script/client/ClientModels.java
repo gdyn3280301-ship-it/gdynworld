@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * NPC 外观模型的适配器（客户端）。服务端 {@code NpcLook.model(npc, id)} 只同步一个 ID，这里决定这个 ID 怎么画：
  * <ol>
  *   <li>客户端脚本 {@link #register} 登记了这个 ID：交给它画（自己的模型、贴图、动画）；</li>
- *   <li>几何体模型：外置 {@code server:models/x}（服务端分发），或资源包 / 模组里的 {@code assets/命名空间/lordera_models/x.geo.json}；
+ *   <li>几何体模型：外置 {@code local:models/x}（服务端分发），或资源包 / 模组里的 {@code assets/命名空间/lordera_models/x.geo.json}；
  *       贴图用模型同名的 {@code .png}，没有就用 NPC 的皮肤。外置的还没下载好先画人形；</li>
  *   <li>没登记、而 ID 是原版实体类型（比如 {@code minecraft:bat}）：借一个只在客户端的同类实体当替身，
  *       每刻抄 NPC 的位置、朝向、走路摆动、受伤闪红，用原版那个实体的渲染器画（模型、贴图、动画全是原版的）；</li>
@@ -49,12 +49,12 @@ public final class ClientModels {
     /** Squared camera distance in blocks, for automatic GLB detail selection. */
     public static boolean draw(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
                                MultiBufferSource buffers, int light,double distanceSquared) {
-        return drawAttached(def,pose,buffers,light,distanceSquared,null);
+        return drawAttached(def,pose,buffers,light,distanceSquared,null,null);
     }
 
     static boolean drawAttached(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
                                 MultiBufferSource buffers,int light,double distanceSquared,
-                                net.minecraft.world.entity.LivingEntity entity) {
+                                net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model) {
         pose.pushPose();
         try {
             var p = def.offset();
@@ -65,7 +65,7 @@ public final class ClientModels {
             float scale = (float)def.scale();
             pose.scale(scale, scale, scale);
             if (def.geometry().endsWith(".glb"))
-                return com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.drawGlb(def,pose,buffers,light,distanceSquared,entity);
+                return com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.drawGlb(def,pose,buffers,light,distanceSquared,entity,model);
             var geo=com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.model(def.geometry());
             if (geo==null) return false;
             String texture=def.texture().isEmpty() ? geo.texture() : def.texture();
@@ -104,7 +104,8 @@ public final class ClientModels {
                     tex != null ? tex : com.gaodynasty.gdynworld.internal.client.npc.NpcRenderer.skin(npc));
             return true;
         }
-        if (id.startsWith(com.gaodynasty.gdynworld.internal.asset.AssetSync.NAMESPACE + ":")) {
+        ResourceLocation parsed = ResourceLocation.tryParse(id);
+        if (parsed != null && com.gaodynasty.gdynworld.internal.asset.AssetSync.external(parsed.getNamespace())) {
             return false;   // 外置模型还在下载：先画人形
         }
         Entity proxy = proxy(npc, id);

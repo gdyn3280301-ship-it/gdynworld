@@ -30,12 +30,6 @@ import static org.lwjgl.opengl.GL32C.*;
  */
 public final class TerrainPasses {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static Boolean replaced;
-
-    private static boolean replaced() {
-        if (replaced == null) replaced = ModList.get().isLoaded("sodium") || ModList.get().isLoaded("embeddium");
-        return replaced;
-    }
 
     public static final class Pass implements RenderHooks.Binding {
         final TerrainLayers.Layer layer;
@@ -82,9 +76,7 @@ public final class TerrainPasses {
 
     @Nullable
     public static String unavailable() {
-        if (replaced()) return "sodium";
-        if (RenderMode.shaderPack()) return "shader_pack";
-        return null;
+        return RenderCapabilities.first(com.gaodynasty.gdynworld.api.render.RenderSupport.Feature.TERRAIN_LAYERS);
     }
 
     /** OpenGL 4.0 或 ARB_draw_buffers_blend：逐目标的混合函数和方程。只在渲染线程第一次问时查。 */
@@ -136,14 +128,40 @@ public final class TerrainPasses {
 
     public static ShaderInstance choose(RenderType type, ShaderInstance original) {
         current = null;
-        if (passes.isEmpty() || replaced() || RenderMode.shaderPack()) return original;
-        TerrainLayers.Layer layer = layerOf(type);
-        if (layer == null) return original;
-        Pass pass = null;
-        for (Pass p : passes) if (p.layer == layer && !p.closed) pass = p;   // 后登记的生效
+        Pass pass = passFor(type);
         if (pass == null) return original;
         ShaderInstance s = ShaderFx.blockShader(pass.shader);
-        if (s == null) return original;
+        if (s == null || !prepare(pass, s, pass.layer)) return original;
+        current = pass;
+        return s;
+    }
+
+    /**
+     * Sodium 后端：这一层有脚本通道就返回准备好 uniform 的 Sodium 版程序（同一份着色器加前置代码），没有返回 null。
+     * 之后照原版路径的顺序：程序绑好后 {@link #beginDraw}，画完 {@link #endDraw}。
+     */
+    @Nullable
+    public static ShaderInstance sodiumChoose(RenderType type) {
+        current = null;
+        Pass pass = passFor(type);
+        if (pass == null) return null;
+        ShaderInstance s = ShaderFx.sodiumBlockShader(pass.shader);
+        if (s == null || !prepare(pass, s, pass.layer)) return null;
+        current = pass;
+        return s;
+    }
+
+    @Nullable
+    private static Pass passFor(RenderType type) {
+        if (passes.isEmpty() || unavailable() != null) return null;   // 和 unavailable() 同一套规则（含自定义渲染总开关）
+        TerrainLayers.Layer layer = layerOf(type);
+        if (layer == null) return null;
+        Pass pass = null;
+        for (Pass p : passes) if (p.layer == layer && !p.closed) pass = p;   // 后登记的生效
+        return pass;
+    }
+
+    private static boolean prepare(Pass pass, ShaderInstance s, TerrainLayers.Layer layer) {
         for (var e : pass.uniforms.entrySet()) {
             float[] v;
             try {
@@ -151,7 +169,7 @@ public final class TerrainPasses {
             } catch (Throwable t) {
                 LOGGER.error("Terrain pass uniform {} failed; pass removed", e.getKey(), t);
                 pass.close();
-                return original;
+                return false;
             }
             var u = s.getUniform(e.getKey());
             if (u == null || v == null) continue;
@@ -167,6 +185,7 @@ public final class TerrainPasses {
             int texture = switch (in.kind()) {
                 case RECTS -> TerrainAtlas.rects();
                 case MATERIAL -> TerrainAtlas.material();
+                case FRAMES -> TerrainAtlas.frames();
                 case DATA -> TerrainAtlas.data(in.suffix(), in.fallback());
             };
             s.setSampler(in.sampler(), texture);
@@ -177,9 +196,9 @@ public final class TerrainPasses {
         }
         SkyInputs.bind(s);
         ViewPasses.bind(s);
+        GpuRes.bind(s);
         RenderFrame.bindHistory(s);   // 上一帧矩阵（PrevViewProjMat、PrevCameraDelta、FrameJitter），地形算速度用
-        current = pass;
-        return s;
+        return true;
     }
 
     /** 程序 apply 之后、画区块之前。 */
@@ -329,7 +348,7 @@ public final class TerrainPasses {
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         t.texture = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, t.texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, f.internal(), w, h, 0, f.integer() ? GL_RED_INTEGER : GL_RGBA,
+        glTexImage2D(GL_TEXTURE_2D, 0, glFormat(f), w, h, 0, f.integer() ? GL_RED_INTEGER : GL_RGBA,
                 f.integer() ? GL_UNSIGNED_INT : GL_FLOAT, 0L);
         int filter = f.integer() ? GL_NEAREST : GL_LINEAR;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
@@ -392,5 +411,19 @@ public final class TerrainPasses {
         mrtFbo = 0;
         attached = 0;
         TerrainAtlas.release();
+    }
+
+    /** 执行层：公共格式到 OpenGL 内部格式（换后端只改这里）。 */
+    static int glFormat(TerrainLayers.Format f) {
+        return switch (f) {
+            case RGBA8 -> GL_RGBA8;
+            case RGBA16F -> GL_RGBA16F;
+            case RG16F -> GL_RG16F;
+            case R16F -> GL_R16F;
+            case R32F -> GL_R32F;
+            case R16UI -> GL_R16UI;
+            case R32UI -> GL_R32UI;
+            case RGBA16UI -> GL_RGBA16UI;
+        };
     }
 }

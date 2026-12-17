@@ -23,6 +23,11 @@ public abstract class BufferBuilderMixin implements MaterialSink {
     @Unique private int gdynworld$material = -1;
 
     @Override
+    public int gdynworld$material() {
+        return gdynworld$material;
+    }
+
+    @Override
     public void gdynworld$material(int id) {
         gdynworld$material = format == DefaultVertexFormat.BLOCK ? id : -1;
     }

@@ -35,6 +35,8 @@ public class ClientScriptsScreen extends Screen {
     private boolean showBuiltin = true;
     @Nullable
     private String group;
+    private String sub;
+    private List<String> subs = List.of();
     private int scroll;
     /** 上一帧的点击区域：x0, y0, x1, y1, 种类（0 内置 1 外置 2 分组 3 开关 4 参数）, 下标。 */
     private final List<int[]> hits = new ArrayList<>();
@@ -87,7 +89,7 @@ public class ClientScriptsScreen extends Screen {
             return net.neoforged.fml.ModList.get().getModContainerById(g).map(c -> Component.literal(c.getModInfo().getDisplayName()))
                     .orElse(Component.literal(g));
         }
-        return g.isEmpty() ? Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_root") : Component.literal(g + "/");
+        return Component.literal(g);   // 外置第一级：包 ID
     }
 
     private int chip(GuiGraphics g, Component label, int x, int y, boolean on, int mouseX, int mouseY, int kind, int index, int maxX) {
@@ -128,15 +130,29 @@ public class ClientScriptsScreen extends Screen {
         chip(g, Component.translatable("gui." + GdynWorld.MOD_ID + ".client_scripts.tab_local", all.size() - builtin), cx, top, !showBuiltin,
                 mouseX, mouseY, 1, 0, x + w);
         TreeSet<String> gs = new TreeSet<>();
-        all.stream().filter(i -> i.builtin() == showBuiltin).forEach(i -> gs.add(i.group()));
+        all.stream().filter(i -> i.builtin() == showBuiltin).forEach(i -> gs.add(ScriptGroups.top(i.group())));
         groups = List.copyOf(gs);
         int gx = chip(g, Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_all"), x, top + 15, group == null, mouseX, mouseY, 2, -1, x + w);
         for (int i = 0; i < groups.size(); i++) {
             gx = chip(g, groupName(groups.get(i)), gx, top + 15, groups.get(i).equals(group), mouseX, mouseY, 2, i, x + w);
         }
-        int listTop = top + 31, listBottom = window.contentY() + window.contentHeight() - PAD;
+        TreeSet<String> ss = new TreeSet<>();
+        if (!showBuiltin && group != null) {
+            all.stream().filter(i -> !i.builtin() && group.equals(ScriptGroups.top(i.group()))).forEach(i -> ss.add(ScriptGroups.sub(i.group())));
+        }
+        subs = ss.size() > 1 || ss.size() == 1 && !ss.first().isEmpty() ? List.copyOf(ss) : List.of();
+        if (!subs.isEmpty()) {
+            int sx = chip(g, Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_all"), x + 6, top + 30, sub == null, mouseX, mouseY, 5, -1, x + w);
+            for (int i = 0; i < subs.size(); i++) {
+                String f = subs.get(i);
+                sx = chip(g, f.isEmpty() ? Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.group_root") : Component.literal(f + "/"),
+                        sx, top + 30, f.equals(sub), mouseX, mouseY, 5, i, x + w);
+            }
+        }
+        int listTop = top + 31 + (subs.isEmpty() ? 0 : 15), listBottom = window.contentY() + window.contentHeight() - PAD;
         UiDraw.sunken(g, x, listTop, w, listBottom - listTop, UiTheme.WELL, 1.0F);
-        rows = all.stream().filter(i -> i.builtin() == showBuiltin && (group == null || group.equals(i.group()))).toList();
+        rows = all.stream().filter(i -> i.builtin() == showBuiltin && (group == null || group.equals(ScriptGroups.top(i.group())))
+                && (sub == null || sub.equals(ScriptGroups.sub(i.group())))).toList();
         params = ClientScriptParams.all();
         g.enableScissor(x + 1, listTop + 1, x + w - 1, listBottom - 1);
         int y = listTop + 3 - scroll;
@@ -193,10 +209,16 @@ public class ClientScriptsScreen extends Screen {
                 case 0, 1 -> {
                     showBuiltin = hit[4] == 0;
                     group = null;
+                    sub = null;
                     scroll = 0;
                 }
                 case 2 -> {
                     group = hit[5] < 0 ? null : groups.get(hit[5]);
+                    sub = null;
+                    scroll = 0;
+                }
+                case 5 -> {
+                    sub = hit[5] < 0 ? null : subs.get(hit[5]);
                     scroll = 0;
                 }
                 case 3 -> {

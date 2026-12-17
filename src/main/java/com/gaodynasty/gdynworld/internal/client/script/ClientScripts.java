@@ -118,11 +118,10 @@ public final class ClientScripts {
         for (Entry e : scripts == null ? List.<Entry>of() : scripts) {
             String id = e.loaded.id();
             String origin = id.contains(":") ? id.substring(0, id.indexOf(':')) : "";
-            boolean builtin = !origin.equals("server");
-            String rel = id.substring(id.indexOf(':') + 1);
-            String path = rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/')) : "";   // 去掉最后的类名
-            String group = builtin ? origin : path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
-            out.add(new Info(id, builtin, group, !OFF.contains(id)));
+            boolean builtin = origin.equals("core") || net.neoforged.fml.ModList.get().isLoaded(origin);
+            String path = id.substring(id.indexOf(':') + 1);
+            String folder = path.lastIndexOf('/') < 0 ? "" : path.substring(0, path.lastIndexOf('/'));
+            out.add(new Info(id, builtin, builtin ? origin : origin + "/" + folder, !OFF.contains(id)));   // 内置按模组、外置按包分组
         }
         return out;
     }
@@ -158,6 +157,8 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
         com.gaodynasty.gdynworld.api.render.RenderHooks.clearAll();
+        com.gaodynasty.gdynworld.internal.co.CoTask.purgeClient(c -> true);
+        com.gaodynasty.gdynworld.internal.co.Signals.purge(com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned());
         for (Entry e : list) {
             start(e);
         }
@@ -194,6 +195,8 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.purge(stale);
         com.gaodynasty.gdynworld.api.render.RenderHooks.purge(stale);
+        com.gaodynasty.gdynworld.internal.co.CoTask.purgeClient(stale);
+        com.gaodynasty.gdynworld.internal.co.Signals.purge(stale);
     }
 
     private static void closeAll(@org.jetbrains.annotations.Nullable List<Entry> list) {
@@ -503,6 +506,7 @@ public final class ClientScripts {
 
     @SubscribeEvent
     static void onTick(ClientTickEvent.Post event) {
+        com.gaodynasty.gdynworld.internal.co.CoTask.tickClient(Minecraft.getInstance());
         if (scripts == null && Minecraft.getInstance().level != null) {
             scripts();   // 进了世界：后台编好了就在主线程 init（没编好下一刻再看）
         }

@@ -388,8 +388,8 @@ public final class Hooks {
         return table;
     }
 
-    /** 来源的优先级：外置 &gt; 附属 &gt; 本体。 */
+    /** 来源的优先级：脚本包 &gt; 附属 &gt; 本体。 */
     static int originRank(String origin) {
-        return origin.equals(ScriptLibrary.SERVER) ? 2 : origin.equals(ScriptLibrary.CORE) ? 0 : 1;
+        return origin.equals(ScriptLibrary.CORE) ? 0 : ScriptLibrary.external(origin) ? 2 : 1;
     }
 }

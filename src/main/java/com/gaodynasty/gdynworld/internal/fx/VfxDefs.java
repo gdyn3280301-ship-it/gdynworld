@@ -45,7 +45,7 @@ import java.util.function.ToDoubleFunction;
  * 组合特效的定义（数据驱动）：
  * <ul>
  *   <li><b>内置</b>：数据包 {@code data/<命名空间>/lordera_vfx/<名字>.json} → {@code 命名空间:名字}（模组、数据包都能加，{@code /reload} 重载）。</li>
- *   <li><b>外置</b>：服务端 {@code gdynworld/vfx/<名字>.json} → {@code server:名字}，改了自动重载。</li>
+ *   <li><b>外置</b>：服务端 {@code gdynworld/vfx/<名字>.json} → {@code local:名字}，改了自动重载。</li>
  * </ul>
  * 格式见脚本说明「组合特效」。每个定义是一串层（着色器、光束、粒子、音效、震屏），数值可以写表达式。
  */
@@ -54,8 +54,7 @@ public final class VfxDefs {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static volatile Map<String, Def> builtin = Map.of();
     private static volatile Map<String, Def> external = Map.of();
-    @Nullable
-    private static com.gaodynasty.gdynworld.internal.concurrent.FileWatch watch;
+    private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
     private VfxDefs() {}
 
@@ -70,10 +69,6 @@ public final class VfxDefs {
         out.addAll(external.keySet());
         out.sort(null);
         return out;
-    }
-
-    public static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("vfx");
     }
 
     // ---- 加载 ----
@@ -106,10 +101,7 @@ public final class VfxDefs {
         if (event.getServer().getTickCount() % 20 != 7) {
             return;
         }
-        if (watch == null) {
-            watch = com.gaodynasty.gdynworld.internal.concurrent.FileWatch.of("vfx", root());
-        }
-        if (watch.changed()) {
+        if (WATCH.changed()) {
             com.gaodynasty.gdynworld.internal.concurrent.Workers.io(VfxDefs::readExternal)
                     .thenAccept(m -> com.gaodynasty.gdynworld.internal.concurrent.Workers.onServer(() -> {
                         external = m;
@@ -120,17 +112,15 @@ public final class VfxDefs {
 
     private static Map<String, Def> readExternal() {
         Map<String, Def> out = new HashMap<>();
-        Path root = root();
-        if (!Files.isDirectory(root)) {
-            return out;
-        }
+        for (var pack : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.VFX, false)) {
+        Path root = pack.dir();
         try (var walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
                 String rel = root.relativize(p).toString().replace('\\', '/').toLowerCase(Locale.ROOT);
                 if (!Files.isRegularFile(p) || !rel.endsWith(".json")) {
                     continue;
                 }
-                String id = "server:" + rel.substring(0, rel.length() - 5);
+                String id = pack.namespace() + ":" + rel.substring(0, rel.length() - 5);
                 try {
                     out.put(id, Def.parse(JsonParser.parseString(Files.readString(p, StandardCharsets.UTF_8)).getAsJsonObject()));
                 } catch (RuntimeException e) {
@@ -139,6 +129,7 @@ public final class VfxDefs {
             }
         } catch (IOException e) {
             LOGGER.warn("Could not read external vfx", e);
+        }
         }
         return Map.copyOf(out);
     }

@@ -21,6 +21,7 @@ public final class NpcCommonEvents {
     @SubscribeEvent
     static void onAttributes(EntityAttributeCreationEvent event) {
         event.put(GdynEntities.NPC.get(), GdynNpc.createAttributes().build());
+        event.put(GdynEntities.SPAWN_MARKER.get(), net.minecraft.world.entity.Mob.createMobAttributes().build());
     }
 
     /** 通过标准物品处理能力开放背包，供其他模组、漏斗和管道访问。 */

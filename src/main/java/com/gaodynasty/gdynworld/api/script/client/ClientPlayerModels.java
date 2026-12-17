@@ -13,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import com.gaodynasty.gdynworld.internal.client.asset.GlbControllers;
 
 /** 在 ClientScript.init 中注册。模型随玩家脚本独立启停，客户端重载时自动清除旧画法。 */
 public final class ClientPlayerModels {
@@ -42,12 +43,28 @@ public final class ClientPlayerModels {
         renderers.put(OWNERS.tag(id), java.util.Objects.requireNonNull(renderer));
     }
 
-    public static void clearRenderers() { renderers.clear(); OWNERS.clear(); }
+    public static void clearRenderers() {
+        renderers.clear();
+        OWNERS.clear();
+        GlbControllers.clear();
+        GlbEquipment.clear();
+        GlbArmPose.clear();
+    }
     /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
-    public static void purge(java.util.function.Predicate<Class<?>> stale) { OWNERS.purge(stale, renderers::remove); }
+    public static void purge(java.util.function.Predicate<Class<?>> stale) {
+        OWNERS.purge(stale, renderers::remove);
+        GlbControllers.purge(stale);
+        GlbEquipment.purge(stale);
+        GlbArmPose.purge(stale);
+    }
     private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<String> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();
     private static final Map<UUID, java.util.List<ScriptModel>> geometry = new HashMap<>();
-    public static void clearPlayers() { players.clear(); geometry.clear(); }
+    public static void clearPlayers() {
+        players.clear();
+        geometry.clear();
+        GlbControllers.clearPlayers();
+        com.gaodynasty.gdynworld.internal.client.asset.GlbNodes.end();
+    }
     public static boolean attached(LivingEntity entity,String id) {
         var parts=geometry.get(entity.getUUID());
         if(parts!=null) for(var part:parts) if(part.id().equals(id)) return true;
@@ -64,29 +81,44 @@ public final class ClientPlayerModels {
             var bone = switch (part.bone()) {
                 case HEAD -> model.head;
                 case BODY -> model.body;
-                case LEFT_ARM -> model.leftArm;
-                case RIGHT_ARM -> model.rightArm;
+                case LEFT_ARM, LEFT_HAND -> model.leftArm;
+                case RIGHT_ARM, RIGHT_HAND -> model.rightArm;
                 case LEFT_LEG -> model.leftLeg;
                 case RIGHT_LEG -> model.rightLeg;
             };
             if (!bone.visible) continue;
             pose.pushPose();
             try {
-                bone.translateAndRotate(pose);
-                ClientModels.drawAttached(part, pose, buffers, light,distanceSquared,entity);
+                boolean right=part.bone()==ScriptModel.Bone.RIGHT_HAND;
+                if (right || part.bone()==ScriptModel.Bone.LEFT_HAND) {
+                    model.translateToHand(right?net.minecraft.world.entity.HumanoidArm.RIGHT:
+                            net.minecraft.world.entity.HumanoidArm.LEFT,pose);
+                    grip(pose,right);
+                    GlbControllers.wrist(part.id(),entity,model,pose);
+                } else bone.translateAndRotate(pose);
+                if(ClientModels.drawAttached(part, pose, buffers, light,distanceSquared,entity,model)
+                        && !(buffers instanceof com.gaodynasty.gdynworld.internal.client.asset.SecondaryBuffers))
+                    GlbEquipment.drawn(entity,part.id());
             } finally { pose.popPose(); }
         }
+    }
+    /** Same grip position as ItemInHandLayer. GLB's root already flips Y and Z. */
+    static void grip(PoseStack pose,boolean right) {
+        pose.translate((right?-1:1)/16f,10f/16,-2f/16);
+        pose.mulPose(com.mojang.math.Axis.XP.rotationDegrees(-90));
     }
     public static void receive(CompoundTag tag) {
         if (!tag.hasUUID("player")) return;
         var uuid = tag.getUUID("player");
         var list = tag.getList("geometry", 10);
+        var previous=geometry.get(uuid);
         if (list.isEmpty()) geometry.remove(uuid);
         else {
             var parts = new java.util.ArrayList<ScriptModel>();
             for (int i = 0; i < list.size(); i++) parts.add(ScriptModel.load(list.getCompound(i)));
             geometry.put(uuid, parts);
         }
+        if(previous!=null) GlbControllers.detach(uuid,previous,geometry.getOrDefault(uuid,java.util.List.of()));
         var ids = tag.getString("models");
         if (ids.isEmpty()) players.remove(uuid);
         else players.put(uuid, ids.split(","));

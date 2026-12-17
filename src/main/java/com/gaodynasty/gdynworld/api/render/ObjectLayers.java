@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  * 写进自己的输出图（对象号、材质、逐像素速度……）。默认什么都不做：登记了通道才记录，{@code close()} 撤掉，重载脚本自动撤。
  * <pre>{@code
  * var pass = ObjectLayers.pass()
- *         .shader("server:object_motion")                       // object_motion.vsh + .fsh
+ *         .shader("local:object_motion")                       // object_motion.vsh + .fsh
  *         .output("velocity", TerrainLayers.Format.RG16F)        // 片元 layout(location = 0)，后处理读 object:velocity
  *         .output("object", TerrainLayers.Format.R16UI)          // layout(location = 1)
  *         .entities(e -> e instanceof LivingEntity).maxDistance(48).budget(128)

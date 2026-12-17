@@ -65,7 +65,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     /** 外观模型 ID（空 = 默认人形）。客户端按 ID 找模型适配器（见 {@code ClientModels}）。 */
     private static final EntityDataAccessor<String> DATA_MODEL = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
     /** 碰撞箱宽、高（0 = 默认人形大小）。服务端和客户端同一份，原版按它算碰撞、寻路、选取。 */
-    /** 皮肤贴图 ID（空 = 默认）：内置资源 ID 或外置 {@code server:skins/名字}。 */
+    /** 皮肤贴图 ID（空 = 默认）：内置资源 ID 或外置 {@code local:skins/名字}。 */
     private static final EntityDataAccessor<String> DATA_SKIN = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
     /** 披风贴图 ID（空 = 没有）。 */
     private static final EntityDataAccessor<String> DATA_CAPE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);

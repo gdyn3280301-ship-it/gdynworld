@@ -14,56 +14,35 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import com.gaodynasty.gdynworld.internal.pack.Packs;
+
 /**
- * 脚本目录为 {@code <game dir>/gdynworld/server_scripts}。首次使用会生成语言文件和 README（示例脚本暂存在源码仓库的 test/script-staging/）。启动时会重新生成 IntelliJ 项目配置，并引用当前游戏的 JAR，
- * 以便在 IntelliJ 中打开目录后使用代码补全。
+ * 外置脚本都在脚本包里（{@link Packs}）。首次使用生成 {@code packs/README.md} 和可写包 {@code packs/local/}（带语言文件）。
+ * 启动时在 {@code packs/} 下重新生成 IntelliJ 项目配置（每个包的 {@code server_scripts/}、{@code client_scripts/} 是源码目录，
+ * 依赖指向当前游戏的 JAR），在 IntelliJ 里打开 {@code packs/} 就有代码补全。
  */
 final class ScriptFiles {
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** 内置起步文件仅在缺失时复制，保留用户已有的文件。 */
-    private static final String[] STARTER = {
-            "README.md",
-            "lang/zh_cn.json",
-            "lang/en_us.json"
-    };
 
     private ScriptFiles() {}
 
     static Path root() {
-        return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("server_scripts");
-    }
-
-    static Path langRoot() {
-        return root().resolve("lang");
+        return Packs.globalRoot();
     }
 
     /** 跳过隐藏目录和工具输出目录。 */
     static boolean isIgnored(Path root, Path file) {
-        for (Path part : root.relativize(file)) {
-            if (part.toString().startsWith(".") || part.toString().equals("out") || part.toString().equals("build")) {
-                return true;
-            }
-        }
-        return false;
+        return Packs.ignored(root, file);
     }
 
-    static void ensure(Path root) throws IOException {
-        boolean newRoot = Files.notExists(root);
+    static void ensure() throws IOException {
+        Path root = root();
         Files.createDirectories(root);
-        for (String name : STARTER) {
-            if (!newRoot && name.startsWith("lang/")) {
-                continue; // 已初始化的目录允许用户删除语言文件
-            }
-            Path target = root.resolve(name);
-            if (Files.exists(target)) {
-                continue;
-            }
-            try (InputStream in = ScriptFiles.class.getResourceAsStream("/gdynworld_scripts/" + name)) {
-                if (in != null) {
-                    Files.createDirectories(target.getParent());
-                    Files.copy(in, target);
-                }
-            }
+        copyIfMissing("README.md", root.resolve("README.md"));
+        Path local = Packs.writable();
+        if (Files.notExists(local.resolve(Packs.LANG))) {
+            copyIfMissing("lang/zh_cn.json", local.resolve("lang/zh_cn.json"));
+            copyIfMissing("lang/en_us.json", local.resolve("lang/en_us.json"));
         }
         try {
             writeIdeProject(root);
@@ -72,22 +51,21 @@ final class ScriptFiles {
         }
     }
 
-    /** 脚本或语言文件新增、删除、修改时，文件指纹随之变化。 */
-    static long stamp(Path root) {
-        if (!Files.isDirectory(root)) {
-            return 0L;
-        }
-        long stamp = 17L;
-        try (var walk = Files.walk(root)) {
-            for (Path p : (Iterable<Path>) walk::iterator) {
-                String s = p.toString();
-                if ((s.endsWith(".java") || s.endsWith(".json")) && !isIgnored(root, p)) {
-                    stamp = stamp * 31 + Files.getLastModifiedTime(p).toMillis() + s.hashCode();
-                }
+    private static void copyIfMissing(String name, Path target) throws IOException {
+        if (Files.exists(target)) return;
+        try (InputStream in = ScriptFiles.class.getResourceAsStream("/gdynworld_scripts/" + name)) {
+            if (in != null) {
+                Files.createDirectories(target.getParent());
+                Files.copy(in, target);
             }
-        } catch (IOException ignored) {
         }
-        return stamp;
+    }
+
+    /** 有效包的这一种脚本和所有语言文件的指纹，加上有效包的集合：变了才重载。 */
+    static long stamp(String kind, boolean clientSide) {
+        long h = Packs.active().hashCode();
+        h = h * 31 + Packs.stamp(kind, clientSide, ".java");
+        return h * 31 + Packs.stamp(Packs.LANG, false, ".json");
     }
 
     // ---- IntelliJ 项目配置 ----
@@ -123,9 +101,8 @@ final class ScriptFiles {
                     <output url="file://$MODULE_DIR$/.out" />
                     <exclude-output />
                     <content url="file://$MODULE_DIR$">
-                      <sourceFolder url="file://$MODULE_DIR$" isTestSource="false" />
+""" + sources(root) + """
                       <excludeFolder url="file://$MODULE_DIR$/.idea" />
-                      <excludeFolder url="file://$MODULE_DIR$/lang" />
                     </content>
                     <orderEntry type="inheritedJdk" />
                     <orderEntry type="sourceFolder" forTests="false" />
@@ -155,6 +132,23 @@ final class ScriptFiles {
                     </project>
                     """, StandardCharsets.UTF_8);
         }
+    }
+
+    /** 每个包（文件夹形式的）的 server_scripts / client_scripts 各是一个源码目录。 */
+    private static String sources(Path root) throws IOException {
+        StringBuilder out = new StringBuilder();
+        try (var list = Files.list(root)) {
+            for (Path p : list.sorted().toList()) {
+                if (!Files.isDirectory(p) || p.getFileName().toString().startsWith(".")) continue;
+                for (String kind : new String[] {Packs.SERVER_SCRIPTS, Packs.CLIENT_SCRIPTS}) {
+                    if (Files.isDirectory(p.resolve(kind))) {
+                        out.append("      <sourceFolder url=\"file://$MODULE_DIR$/").append(xml(p.getFileName() + "/" + kind))
+                                .append("\" isTestSource=\"false\" />\n");
+                    }
+                }
+            }
+        }
+        return out.toString();
     }
 
     private static String xml(String s) {

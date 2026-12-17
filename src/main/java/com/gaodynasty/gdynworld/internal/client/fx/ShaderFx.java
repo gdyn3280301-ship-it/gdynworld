@@ -43,7 +43,7 @@ import java.util.Set;
  * 客户端：脚本着色器效果（{@link Shaders} / {@code ClientShaders}）。每个效果是一块四边形，用资源 ID 指定的核心着色器画。
  * <ul>
  *   <li>着色器第一次用时加载（{@code POSITION_TEX_COLOR}），缓存；资源重载时全部关掉重来；加载失败的记一次日志，之后不再试。</li>
- *   <li>{@code server:} 开头的是服务端发来的源码（{@link com.gaodynasty.gdynworld.internal.fx.ShaderSync}）：收到就在渲染线程热编译，
+ *   <li>{@code local:} 开头的是服务端发来的源码（{@link com.gaodynasty.gdynworld.internal.fx.ShaderSync}）：收到就在渲染线程热编译，
  *       成功替换旧版，失败保留旧版、记日志并提示 OP。程序名带版本号，新旧两版能同时存在，编好了才放掉旧的。</li>
  *   <li>每帧只画看得见的：超过 {@link Shaders#RANGE} 格、不在视野里的跳过，最多 {@value #MAX_DRAWN} 个（近的优先）。
  *       名额和距离边界都带滞回：上一帧画了的要被明显更近的挤掉才让出来，不会在名额边上、距离边上一帧有一帧没（远处弹幕闪）。
@@ -89,9 +89,7 @@ public final class ShaderFx {
     private static boolean allowedPost(Instance effect) {
         var limit=effect.uniforms.get("MaxPressure");
         return worldPass(effect) && (limit==null || limit.length==1 && RenderProfile.budget.level()<=limit[0])
-                && com.gaodynasty.gdynworld.internal.client.RenderMode.custom()
-                && (!effect.uniforms.containsKey("RequiresReflections")
-                || com.gaodynasty.gdynworld.internal.config.GdynClientConfig.reflections());
+                && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
     }
 
     static boolean needsMaterials() {
@@ -115,12 +113,9 @@ public final class ShaderFx {
     private static final ResourceLocation VIEW = ResourceLocation.fromNamespaceAndPath("gdynworld","world_view");
     private static int viewTexture;
     private static long viewOwner;
-    private static final ResourceLocation SURFACE = ResourceLocation.fromNamespaceAndPath("gdynworld","surface_post");
-    private static final float[] NO_PARAMS = new float[4];
-    private static final ResourceLocation FOCUS = ResourceLocation.fromNamespaceAndPath("gdynworld","depth_focus");
-    private static final ResourceLocation GRADE = ResourceLocation.fromNamespaceAndPath("gdynworld","color_grade");
-    private static final ResourceLocation MIST = ResourceLocation.fromNamespaceAndPath("gdynworld","volume_mist");
-    private static final ResourceLocation ENERGY = ResourceLocation.fromNamespaceAndPath("gdynworld","energy_field");
+    private static final float[] FLAG_ONE = {1f};
+    private static final float[] ORDER_FOCUS = {100f};
+    private static final float[] ORDER_GRADE = {200f};
     private static final ResourceLocation SWARM = ResourceLocation.fromNamespaceAndPath("gdynworld","swarm");
     private static int swarmVao;
     private static final ResourceLocation LIGHT = ResourceLocation.fromNamespaceAndPath("gdynworld","point_light");
@@ -159,7 +154,7 @@ public final class ShaderFx {
             RenderSystem.recordRenderCall(() -> receive(src));
             return;
         }
-        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, src.name());
+        ResourceLocation id = ResourceLocation.parse(src.name());
         if (src.removed()) {
             SOURCES.remove(src.name());
             forget(id);
@@ -168,7 +163,9 @@ public final class ShaderFx {
         SOURCES.put(src.name(), src);
         if (MODEL_CACHE.containsKey(id) || MODEL_FAILED.contains(id)) compileServer(id, src, MODEL);
         if (BLOCK_CACHE.containsKey(id) || BLOCK_FAILED.contains(id)) compileServer(id, src, BLOCK);
+        if (PARTICLE_CACHE.containsKey(id) || PARTICLE_FAILED.contains(id)) compileServer(id, src, PARTICLE);
         if (CACHE.containsKey(id) || FAILED.contains(id)) compileServer(id, src, QUAD);
+        if (SODIUM_CACHE.containsKey(id) || SODIUM_FAILED.contains(id)) compileSodium(id);
     }
 
     private static void forget(ResourceLocation id) {
@@ -182,6 +179,12 @@ public final class ShaderFx {
         FAILED.remove(id);
         MODEL_FAILED.remove(id);
         BLOCK_FAILED.remove(id);
+        var particle = PARTICLE_CACHE.remove(id);
+        if (particle != null) particle.close();
+        PARTICLE_FAILED.remove(id);
+        var sodium = SODIUM_CACHE.remove(id);
+        if (sodium != null) sodium.close();
+        SODIUM_FAILED.remove(id);
         NEEDS_SCENE.remove(id);
         NEEDS_DEPTH.remove(id);
         NEEDS_VIEW.remove(id);
@@ -195,7 +198,30 @@ public final class ShaderFx {
     private static final Set<ResourceLocation> MODEL_FAILED = new HashSet<>();
     private static final Map<ResourceLocation, ShaderInstance> BLOCK_CACHE = new HashMap<>();
     private static final Set<ResourceLocation> BLOCK_FAILED = new HashSet<>();
-    private static final int QUAD = 0, MODEL = 1, BLOCK = 2;
+    private static final int QUAD = 0, MODEL = 1, BLOCK = 2, PARTICLE = 3;
+    private static final Map<ResourceLocation, ShaderInstance> PARTICLE_CACHE = new HashMap<>();
+    private static final Set<ResourceLocation> PARTICLE_FAILED = new HashSet<>();
+
+    /** 粒子 / 天气着色器（原版 {@code PARTICLE} 顶点格式：Position、UV0、Color、UV2）。服务端的要自带 .vsh。 */
+    @Nullable
+    public static ShaderInstance particleShader(ResourceLocation id) {
+        ShaderInstance s = PARTICLE_CACHE.get(id);
+        if (s != null || PARTICLE_FAILED.contains(id)) return s;
+        if (com.gaodynasty.gdynworld.internal.fx.ShaderSync.external(id.getNamespace())) {
+            var src = SOURCES.get(id.toString());
+            if (src != null) compileServer(id, src, PARTICLE);
+            else PARTICLE_FAILED.add(id);
+            return PARTICLE_CACHE.get(id);
+        }
+        try {
+            s = new ShaderInstance(Minecraft.getInstance().getResourceManager(), id, DefaultVertexFormat.PARTICLE);
+            PARTICLE_CACHE.put(id, s);
+        } catch (Exception e) {
+            PARTICLE_FAILED.add(id);
+            LOGGER.error("Particle shader {} could not be loaded (expected assets/{}/shaders/core/{}.json)", id, id.getNamespace(), id.getPath(), e);
+        }
+        return s;
+    }
 
     /**
      * 地形着色器（原版 {@code BLOCK} 顶点格式，区块分层绘制用）。服务端的用源码现场编，资源包的按资源 ID 加载。
@@ -207,8 +233,8 @@ public final class ShaderFx {
         if (s != null || BLOCK_FAILED.contains(id)) {
             return s;
         }
-        if (id.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
-            var src = SOURCES.get(id.getPath());
+        if (com.gaodynasty.gdynworld.internal.fx.ShaderSync.external(id.getNamespace())) {
+            var src = SOURCES.get(id.toString());
             if (src != null) {
                 compileServer(id, src, BLOCK);
             } else {
@@ -226,6 +252,104 @@ public final class ShaderFx {
         return s;
     }
 
+    // ---- Sodium 版地形着色器：同一份 BLOCK 着色器加前置代码，读 Sodium 的压缩顶点 ----
+
+    private static final Map<ResourceLocation, ShaderInstance> SODIUM_CACHE = new HashMap<>();
+    private static final Set<ResourceLocation> SODIUM_FAILED = new HashSet<>();
+    private static final String SODIUM_NS = "gdynsodium";
+
+    /**
+     * 地形着色器的 Sodium 版（「游戏与地形接入」层用）。脚本写的仍是原版 BLOCK 格式的契约：Position / Color / UV0 / UV2 / Normal /
+     * MaterialId、ChunkOffset、Sampler0 / Sampler2、雾 uniform；这里在编译前把它们接到 Sodium 的属性和 uniform 上，脚本自己的
+     * uniform 和采样器照旧经 {@link ShaderInstance} 设。编不出来返回 null（这一层照 Sodium 原样画）。
+     */
+    @Nullable
+    public static ShaderInstance sodiumBlockShader(ResourceLocation id) {
+        ShaderInstance s = SODIUM_CACHE.get(id);
+        if (s != null || SODIUM_FAILED.contains(id)) return s;
+        compileSodium(id);
+        return SODIUM_CACHE.get(id);
+    }
+
+    private static void compileSodium(ResourceLocation id) {
+        Minecraft mc = Minecraft.getInstance();
+        var rm = mc.getResourceManager();
+        var packs = rm.listPacks().findFirst();
+        if (packs.isEmpty()) return;
+        int version = VERSIONS.merge(id + "#sodium", 1, Integer::sum);
+        String base = id.getNamespace() + "/" + id.getPath() + "__s" + version;
+        try {
+            boolean server = com.gaodynasty.gdynworld.internal.fx.ShaderSync.external(id.getNamespace());
+            var src = server ? SOURCES.get(id.toString()) : null;
+            if (server && src == null) throw new IllegalStateException("no source");
+            String json = server ? (src.json().isBlank() ? generatedJson(src, id, id.getPath(), BLOCK) : src.json())
+                    : readText(rm, id.withPath("shaders/core/" + id.getPath() + ".json"));
+            var d = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            String vsh = stageText(rm, id, src, d.get("vertex").getAsString(), ".vsh");
+            String fsh = stageText(rm, id, src, d.get("fragment").getAsString(), ".fsh");
+            d.addProperty("vertex", SODIUM_NS + ":" + base);
+            d.addProperty("fragment", SODIUM_NS + ":" + base);
+            Map<String, String> files = Map.of(
+                    "shaders/core/" + base + ".json", d.toString(),
+                    "shaders/core/" + base + ".vsh", SodiumGlsl.main(vsh, true),
+                    "shaders/core/" + base + ".fsh", SodiumGlsl.main(fsh, false));
+            net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
+                if (loc.getNamespace().equals(SODIUM_NS)) {
+                    String text = files.get(loc.getPath());
+                    return text == null ? java.util.Optional.empty() : java.util.Optional.of(textResource(packs.get(), text));
+                }
+                var r = rm.getResource(loc);
+                if (r.isEmpty() || !loc.getPath().endsWith(".glsl")) return r;
+                String text;
+                try (var in = r.get().open()) {
+                    text = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                } catch (java.io.IOException e) {
+                    return r;
+                }
+                return java.util.Optional.of(textResource(r.get().source(), SodiumGlsl.include(text)));   // #moj_import 的公共文件也去掉被接管的声明
+            };
+            ShaderInstance fresh = new ShaderInstance(provider, ResourceLocation.fromNamespaceAndPath(SODIUM_NS, base), DefaultVertexFormat.BLOCK);
+            if (org.lwjgl.opengl.GL20C.glGetProgrami(fresh.getId(), org.lwjgl.opengl.GL20C.GL_LINK_STATUS) == 0) {
+                String reason = org.lwjgl.opengl.GL20C.glGetProgramInfoLog(fresh.getId());
+                fresh.close();
+                throw new IllegalStateException(reason);
+            }
+            ShaderInstance old = SODIUM_CACHE.put(id, fresh);
+            mark(NEEDS_OPAQUE, id, json.contains(OPAQUE_DEPTH));
+            if (old != null) old.close();
+            SODIUM_FAILED.remove(id);
+            LOGGER.info("Terrain shader {} compiled for Sodium (version {})", id, version);
+        } catch (Exception e) {
+            LOGGER.error("Terrain shader {} failed to compile for Sodium; Sodium keeps drawing this layer", id, e);
+            if (mc.player != null && mc.player.hasPermissions(2)) {
+                mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
+                        id + " (Sodium)", String.valueOf(e.getMessage())).withColor(0xFF6A5F), false);
+            }
+            if (!SODIUM_CACHE.containsKey(id)) SODIUM_FAILED.add(id);
+        }
+    }
+
+    private static String stageText(net.minecraft.server.packs.resources.ResourceManager rm, ResourceLocation id,
+                                    @Nullable com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src, String name, String ext) throws java.io.IOException {
+        if (src != null && name.equals(id.toString())) {
+            String t = ext.equals(".vsh") ? src.vsh() : src.fsh();
+            if (!t.isBlank()) return t;
+        }
+        ResourceLocation n = ResourceLocation.parse(name);
+        return readText(rm, n.withPath("shaders/core/" + n.getPath() + ext));
+    }
+
+    private static String readText(net.minecraft.server.packs.resources.ResourceManager rm, ResourceLocation loc) throws java.io.IOException {
+        try (var in = rm.getResourceOrThrow(loc).open()) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    private static net.minecraft.server.packs.resources.Resource textResource(net.minecraft.server.packs.PackResources pack, String text) {
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return new net.minecraft.server.packs.resources.Resource(pack, () -> new java.io.ByteArrayInputStream(bytes));
+    }
+
     /** 模型着色器（{@code NEW_ENTITY} 格式）：资源包的按资源 ID 加载，服务端的用源码现场编。加载失败返回 null。 */
     @Nullable
     public static ShaderInstance modelShader(ResourceLocation id) {
@@ -233,8 +357,8 @@ public final class ShaderFx {
         if (s != null || MODEL_FAILED.contains(id)) {
             return s;
         }
-        if (id.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
-            var src = SOURCES.get(id.getPath());
+        if (com.gaodynasty.gdynworld.internal.fx.ShaderSync.external(id.getNamespace())) {
+            var src = SOURCES.get(id.toString());
             if (src != null) {
                 compileServer(id, src, MODEL);
             }
@@ -254,9 +378,9 @@ public final class ShaderFx {
     private static void compileServer(ResourceLocation id, com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src, int kind) {
         boolean model = kind == MODEL;
         int version = VERSIONS.merge(src.name(), 1, Integer::sum);
-        String program = src.name() + (kind == MODEL ? "__m" : kind == BLOCK ? "__b" : "__v") + version;
-        Map<ResourceLocation, ShaderInstance> cache = kind == MODEL ? MODEL_CACHE : kind == BLOCK ? BLOCK_CACHE : CACHE;
-        Set<ResourceLocation> failed = kind == MODEL ? MODEL_FAILED : kind == BLOCK ? BLOCK_FAILED : FAILED;
+        String program = id.getPath() + (kind == MODEL ? "__m" : kind == BLOCK ? "__b" : kind == PARTICLE ? "__p" : "__v") + version;
+        Map<ResourceLocation, ShaderInstance> cache = kind == MODEL ? MODEL_CACHE : kind == BLOCK ? BLOCK_CACHE : kind == PARTICLE ? PARTICLE_CACHE : CACHE;
+        Set<ResourceLocation> failed = kind == MODEL ? MODEL_FAILED : kind == BLOCK ? BLOCK_FAILED : kind == PARTICLE ? PARTICLE_FAILED : FAILED;
         Minecraft mc = Minecraft.getInstance();
         var packs = mc.getResourceManager().listPacks().findFirst();
         if (packs.isEmpty()) {
@@ -264,7 +388,7 @@ public final class ShaderFx {
         }
         try {
             String json;
-            if(src.json().isBlank()) json=generatedJson(src,program,kind);
+            if(src.json().isBlank()) json=generatedJson(src,id,program,kind);
             else {
                 var descriptor=com.google.gson.JsonParser.parseString(src.json()).getAsJsonObject();
                 // The files refer to their stable ID. Only this compilation uses the versioned program.
@@ -275,7 +399,7 @@ public final class ShaderFx {
                 json=descriptor.toString();
             }
             net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
-                if (loc.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
+                if (loc.getNamespace().equals(id.getNamespace())) {
                     String path = loc.getPath();
                     String text = path.equals("shaders/core/" + program + ".json") ? json
                             : path.equals("shaders/core/" + program + ".fsh") ? src.fsh()
@@ -290,9 +414,9 @@ public final class ShaderFx {
                 return mc.getResourceManager().getResource(loc);   // 内置顶点着色器、#moj_import 走资源包
             };
             ShaderInstance fresh = new ShaderInstance(provider,
-                    ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, program),
+                    ResourceLocation.fromNamespaceAndPath(id.getNamespace(), program),
                     kind == MODEL ? DefaultVertexFormat.NEW_ENTITY : kind == BLOCK ? DefaultVertexFormat.BLOCK
-                            : DefaultVertexFormat.POSITION_TEX_COLOR);
+                            : kind == PARTICLE ? DefaultVertexFormat.PARTICLE : DefaultVertexFormat.POSITION_TEX_COLOR);
             // Minecraft can log a link failure and still return a ShaderInstance.
             if (org.lwjgl.opengl.GL20C.glGetProgrami(fresh.getId(),org.lwjgl.opengl.GL20C.GL_LINK_STATUS)==0) {
                 String reason=org.lwjgl.opengl.GL20C.glGetProgramInfoLog(fresh.getId());
@@ -326,11 +450,11 @@ public final class ShaderFx {
     }
 
     /** 没写 json 时按源码里声明的 uniform 生成（顶点着色器不写就用内置的 gdynworld:fx_quad）。 */
-    private static String generatedJson(com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src, String program, int kind) {
+    private static String generatedJson(com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src, ResourceLocation id, String program, int kind) {
         boolean model = kind == MODEL;
         boolean ownVertex = !src.vsh().isBlank();
-        if (kind == BLOCK && !ownVertex) {
-            throw new IllegalStateException("Terrain shader " + src.name() + " needs its own .vsh");
+        if ((kind == BLOCK || kind == PARTICLE) && !ownVertex) {
+            throw new IllegalStateException((kind == BLOCK ? "Terrain" : "Particle") + " shader " + src.name() + " needs its own .vsh");
         }
         Map<String, String> uniforms = new java.util.LinkedHashMap<>();
         if (!ownVertex) {
@@ -368,12 +492,13 @@ public final class ShaderFx {
                 }
             });
         }
-        String ns = com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE;
+        String ns = id.getNamespace();
         return "{\"blend\":{\"func\":\"add\",\"srcrgb\":\"srcalpha\",\"dstrgb\":\"1-srcalpha\"},"
                 + "\"vertex\":\"" + (ownVertex ? ns + ":" + program : GdynWorld.MOD_ID + (model ? ":model_fx" : ":fx_quad")) + "\","
                 + "\"fragment\":\"" + ns + ":" + program + "\","
                 + (model ? "\"attributes\":[\"Position\",\"Color\",\"UV0\",\"UV1\",\"UV2\",\"Normal\"],"
                          : kind == BLOCK ? "\"attributes\":[\"Position\",\"Color\",\"UV0\",\"UV2\",\"Normal\"],"
+                         : kind == PARTICLE ? "\"attributes\":[\"Position\",\"UV0\",\"Color\",\"UV2\"],"
                          : "\"attributes\":[\"Position\",\"UV0\",\"Color\"],")
                 + "\"samplers\":[" + samplers + "],\"uniforms\":[" + u + "]}";
     }
@@ -421,7 +546,7 @@ public final class ShaderFx {
         };
         var effect = new Instance(handle, shader, shape, size, Shaders.yOf(look), Shaders.ticksOf(look),
                 Shaders.colorOf(look), Shaders.paramsOf(look).clone(), pos, entity, pos2, entity2, start,
-                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), Map.copyOf(Shaders.uniformsOf(look)), mesh, reach);
+                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), defaultUniforms(shader, shape, Shaders.uniformsOf(look)), mesh, reach);
         register(effect);
         if (handle > 0) {
             CLIENT_OWNERS.tag(handle);
@@ -458,16 +583,31 @@ public final class ShaderFx {
             earlyRegistered=true;
     }
 
-    private static int postRank(Instance effect) {
-        if (effect.shape != Shaders.Shape.SCREEN) return Integer.MAX_VALUE;
-        if (worldPass(effect)) {
-            var order = effect.uniforms.get("PostOrder");
-            return order != null && order.length == 1 && Float.isFinite(order[0])
-                    ? Math.clamp((int)order[0], -32768, 32767) : 0;
+    private static Map<String, float[]> defaultUniforms(ResourceLocation shader, Shaders.Shape shape, Map<String, float[]> source) {
+        if (!GdynWorld.MOD_ID.equals(shader.getNamespace())) {
+            return Map.copyOf(source);
         }
-        if (FOCUS.equals(effect.shader)) return 100;
-        if (GRADE.equals(effect.shader)) return 200;
-        return Integer.MAX_VALUE;
+        String path = shader.getPath();
+        if (shape == Shaders.Shape.SCREEN && ("depth_focus".equals(path) || "color_grade".equals(path))) {
+            Map<String, float[]> map = new HashMap<>(source);
+            map.putIfAbsent("WorldPost", FLAG_ONE);
+            map.putIfAbsent("PostOrder", "depth_focus".equals(path) ? ORDER_FOCUS : ORDER_GRADE);
+            return Map.copyOf(map);
+        }
+        if ("volume_mist".equals(path) || "energy_field".equals(path)) {
+            if (source.containsKey("VolumePass")) return Map.copyOf(source);
+            Map<String, float[]> map = new HashMap<>(source);
+            map.put("VolumePass", FLAG_ONE);
+            return Map.copyOf(map);
+        }
+        return Map.copyOf(source);
+    }
+
+    private static int postRank(Instance effect) {
+        if (!worldPass(effect)) return Integer.MAX_VALUE;
+        var order = effect.uniforms.get("PostOrder");
+        return order != null && order.length == 1 && Float.isFinite(order[0])
+                ? Math.clamp((int)order[0], -32768, 32767) : 0;
     }
 
     private static float meshReach(com.gaodynasty.gdynworld.api.script.client.Mesh mesh) {
@@ -518,8 +658,8 @@ public final class ShaderFx {
         if (s != null || FAILED.contains(id)) {
             return s;
         }
-        if (id.getNamespace().equals(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE)) {
-            var src = SOURCES.get(id.getPath());   // 服务端的：还没收到就先不画
+        if (com.gaodynasty.gdynworld.internal.fx.ShaderSync.external(id.getNamespace())) {
+            var src = SOURCES.get(id.toString());   // 服务端的：还没收到就先不画
             if (src != null) {
                 compileServer(id, src, QUAD);
             }
@@ -561,6 +701,12 @@ public final class ShaderFx {
         BLOCK_CACHE.values().forEach(ShaderInstance::close);
         BLOCK_CACHE.clear();
         BLOCK_FAILED.clear();
+        PARTICLE_CACHE.values().forEach(ShaderInstance::close);
+        PARTICLE_CACHE.clear();
+        PARTICLE_FAILED.clear();
+        SODIUM_CACHE.values().forEach(ShaderInstance::close);
+        SODIUM_CACHE.clear();
+        SODIUM_FAILED.clear();
         NEEDS_SCENE.clear();
         NEEDS_DEPTH.clear();
         NEEDS_VIEW.clear();
@@ -572,7 +718,7 @@ public final class ShaderFx {
 
     @SubscribeEvent
     static void onReloadListeners(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(ShaderFx::clearCache));
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(() -> { ShaderFx.clearCache(); ComputePasses.onResourceReload(); }));
     }
 
     @SubscribeEvent
@@ -586,7 +732,7 @@ public final class ShaderFx {
             RenderFrame.release();
             PassState.forgetSources();
             for (String name : SOURCES.keySet()) {
-                forget(ResourceLocation.fromNamespaceAndPath(com.gaodynasty.gdynworld.internal.fx.ShaderSync.NAMESPACE, name));
+                forget(ResourceLocation.parse(name));
             }
             SOURCES.clear();
             VERSIONS.clear();
@@ -611,7 +757,7 @@ public final class ShaderFx {
     }
 
     private static boolean medium(Instance effect) {
-        return effect.uniforms.containsKey("VolumePass") || MIST.equals(effect.shader) || ENERGY.equals(effect.shader);
+        return effect.uniforms.containsKey("VolumePass");
     }
 
     private static boolean bind(Instance i, double now, Vec3 center) {
@@ -783,6 +929,7 @@ public final class ShaderFx {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         int candidates=com.gaodynasty.gdynworld.internal.client.asset.GlbLights.finish();
         modelLightLastFrame=candidates>0;
+        SceneLightTable.models(candidates);
         if (ACTIVE.isEmpty() && candidates==0) return;
         Minecraft mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
@@ -1071,7 +1218,7 @@ public final class ShaderFx {
                 if (phase==PostStages.HAND) continue;   // 手持物阶段在帧外单独跑
                 if (phase>0 && phase<PostStages.FINAL) earlyRegistered=true;
                 if (allowedPost(effect)) stages.add(phase,effect);
-            } else if (FOCUS.equals(effect.shader) || GRADE.equals(effect.shader) || VIEW.equals(effect.shader)) {
+            } else if (VIEW.equals(effect.shader)) {
                 stages.add(PostStages.FINAL,effect);
             }
         }
@@ -1149,8 +1296,14 @@ public final class ShaderFx {
             for (var i : List.copyOf(ACTIVE)) {
                 if (!allowedPost(i) || PostStages.stage(i.uniforms.get("PostStage")) != PostStages.HAND) continue;
                 if (i.textures.containsKey(PostTargets.OUTPUT) || !bind(i, time, Vec3.ZERO)) continue;
-                RenderFrame.bindPost(CACHE.get(i.shader), PostStages.HAND);
-                drawPost(i.shader, i.color);
+                var handShader = CACHE.get(i.shader);
+                RenderFrame.bindPost(handShader, PostStages.HAND);
+                var ts = handShader.getUniform("TargetSize");
+                if (ts != null) {
+                    var main = Minecraft.getInstance().getMainRenderTarget();
+                    ts.set((float) main.width, (float) main.height);
+                }
+                drawPost(i.color);
             }
         } finally {
             RenderSystem.setShader(()->before);
@@ -1164,11 +1317,11 @@ public final class ShaderFx {
     private static void early(int phase) {
         if (!frameReady || !stages.take(phase) || stages.at(phase).isEmpty()) return;
         boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
-        drawGroup(phase,fast,false,false,0,null,null);
+        drawGroup(phase,fast);
     }
 
     private static int shadow(boolean fast) {
-        if (!shadowAttempted && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows()) {
+        if (!shadowAttempted) {
             shadowAttempted=true;
             RenderProfile.begin(RenderTimers.Stage.SHADOW);
             try { shadowTexture=RenderFrame.shadow(fast); }
@@ -1181,18 +1334,13 @@ public final class ShaderFx {
         RenderFrame.invalidate();
         if (ACTIVE.isEmpty() && !stages.planned) RenderFrame.targets.close();
         else if (!stages.planned) plan(event);
-        boolean ao=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.contactAO();
         boolean scripted=false;
-        boolean shadows=com.gaodynasty.gdynworld.internal.config.GdynClientConfig.sunShadows();
-        boolean surface=(ao || shadows) && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
-        Instance focus=null,grade=null,view=null;
+        Instance view=null;
         for (var i:stages.at(PostStages.FINAL)) {
             if (worldPass(i)) scripted=true;
             else if (VIEW.equals(i.shader)) view=i;
-            else if (FOCUS.equals(i.shader)) focus=i;
-            else if (GRADE.equals(i.shader)) grade=i;
         }
-        if(!surface && !scripted && focus==null && grade==null && view==null) return;
+        if(!scripted && view==null) return;
         boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
         if(view!=null) {
             viewOwner=view.handle;
@@ -1200,23 +1348,19 @@ public final class ShaderFx {
             try { viewTexture=RenderFrame.view(view.uniforms.get("ViewOrigin"),view.params,fast); }
             finally { RenderProfile.end(RenderTimers.Stage.VIEW); }
         }
-        int shadow=surface && shadows ? shadow(fast) : 0;
         if (!TerrainViews.available()) viewTexture=0;
-        surface=surface && (ao || shadow!=0);
-        if(!surface && !scripted && focus==null && grade==null) return;
-        drawGroup(PostStages.FINAL,fast,surface,ao,shadow,focus,grade);
+        if(!scripted) return;
+        drawGroup(PostStages.FINAL,fast);
     }
 
-    private static void drawGroup(int phase,boolean fast,boolean surface,boolean ao,int shadow,
-                                  Instance focus,Instance grade) {
+    private static void drawGroup(int phase,boolean fast) {
         if (!RenderFrame.beginGroup()) return;
         try {
-            drawChecked(phase,fast,surface,ao,shadow,focus,grade);
+            drawChecked(phase,fast);
         } finally { RenderFrame.endGroup(); }
     }
 
-    private static void drawChecked(int phase,boolean fast,boolean surface,boolean ao,int shadow,
-                                    Instance focus,Instance grade) {
+    private static void drawChecked(int phase,boolean fast) {
         boolean depth=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
         boolean blend=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
         boolean cull=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_CULL_FACE);
@@ -1225,25 +1369,12 @@ public final class ShaderFx {
         RenderSystem.disableDepthTest();
         RenderSystem.disableCull();
         try {
-            if(surface) {
-                RenderProfile.begin(RenderTimers.Stage.SURFACE);
-                try {
-                    if(bindShader(SURFACE,0,0,0,NO_PARAMS,Vec3.ZERO,Map.of(),Map.of())) {
-                        var pass=CACHE.get(SURFACE);
-                        pass.setSampler("ShadowMap",shadow!=0?shadow:RenderFrame.depthTexture());
-                        pass.safeGetUniform("SunMatrix").set(TerrainViews.lightMatrix());
-                        pass.safeGetUniform("SurfaceFlags").set((ao?1:0) | (shadow!=0?4:0));
-                        drawPost(SURFACE,-1);
-                    }
-                } finally { RenderProfile.end(RenderTimers.Stage.SURFACE); }
-            }
             if (stages.at(phase).isEmpty()) return;
             boolean finalGroup=phase==PostStages.FINAL;
             if (finalGroup) RenderProfile.begin(RenderTimers.Stage.POST);
             try {
                 for (var effect:stages.at(phase)) {
-                    if (effect==focus || effect==grade) post(effect,postTime);
-                    else if (worldPass(effect)) scriptedPass(effect,phase,fast);
+                    if (worldPass(effect)) scriptedPass(effect,phase,fast);
                 }
             } finally {
                 if (finalGroup) RenderProfile.end(RenderTimers.Stage.POST);
@@ -1301,7 +1432,7 @@ public final class ShaderFx {
         }
         boolean timing = RenderProfile.beginPass(output, effect.shader);
         try {
-            if (output == null) drawPost(effect.shader,effect.color);
+            if (output == null) drawPost(effect.color);
             else targets.draw(output, effect.handle, () -> quad(IDENTITY,1,1,effect.color));
         } finally {
             if (timing) RenderProfile.endPass();
@@ -1309,16 +1440,7 @@ public final class ShaderFx {
         }
     }
 
-    private static void post(Instance i,double time) {
-        if(!bind(i,time,Vec3.ZERO)) return;
-        drawPost(i.shader,i.color);
-    }
-
-    private static void drawPost(ResourceLocation id,int color) {
-        if(FOCUS.equals(id) || SURFACE.equals(id)) {
-            boolean fast=Minecraft.getInstance().options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST;
-            CACHE.get(id).safeGetUniform("TapCount").set(RenderProfile.budget.taps(fast?(SURFACE.equals(id)?6:4):12));
-        }
+    private static void drawPost(int color) {
         quad(IDENTITY,1,1,color);
         RenderFrame.colorChanged();
     }
@@ -1336,7 +1458,7 @@ public final class ShaderFx {
         RenderSystem.disableDepthTest();
         try {
             for (Instance i : List.copyOf(ACTIVE)) {
-                if (i.shape != Shaders.Shape.SCREEN || worldPass(i) || SURFACE.equals(i.shader) || FOCUS.equals(i.shader) || GRADE.equals(i.shader) || !bind(i, now, Vec3.ZERO)) {
+                if (i.shape != Shaders.Shape.SCREEN || worldPass(i) || !bind(i, now, Vec3.ZERO)) {
                     continue;
                 }
                 if(VIEW.equals(i.shader)) {

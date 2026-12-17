@@ -46,7 +46,7 @@ public final class ClientEvents {
         }
     }
 
-    /** 发给服务端（服务端脚本用 {@code ScriptEvents.onClient(频道, ...)} 接）。 */
+    /** 发给服务端（服务端脚本用 {@code ScriptEvents.client(频道).on(...)} 接）。 */
     public static void toServer(ScriptEvents.Data data) {
         if (Minecraft.getInstance().getConnection() == null) return;
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(new ScriptEvents.ToServer(data.channel(), data.tag()));

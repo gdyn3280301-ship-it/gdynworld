@@ -40,7 +40,7 @@ public final class SlotEffect extends MobEffect {
         return boundId;
     }
 
-    /** 图标：物品 ID、贴图 ID（内置或外置 {@code server:...}），空字符串画色块。 */
+    /** 图标：物品 ID、贴图 ID（内置或外置 {@code local:...}），空字符串画色块。 */
     public String icon() {
         return boundIcon;
     }

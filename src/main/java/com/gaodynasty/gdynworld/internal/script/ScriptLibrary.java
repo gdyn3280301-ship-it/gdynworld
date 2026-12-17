@@ -22,9 +22,10 @@ import java.util.regex.Pattern;
 /**
  * 所有脚本的源码和编译产物。
  * <ul>
- *   <li>来源：本体内置（{@code core}）、附属模组内置（模组 ID）、服务器外置（{@code server}）。内置脚本以源码放在模组的
- *       {@code lordera_scripts/} 下，外置放在 {@code <游戏目录>/gdynworld/server_scripts}。</li>
- *   <li>脚本 ID：{@code 来源:相对路径}（不带 .java），比如 {@code core:Builder}、{@code server:custom/BackpackTnt}。</li>
+ *   <li>来源：本体内置（{@code core}）、附属模组内置（模组 ID）、脚本包（包 ID，见 {@link com.gaodynasty.gdynworld.internal.pack.Packs}）。
+ *       内置脚本以源码放在模组的 {@code lordera_scripts/} 下，包里的放在包的 {@code server_scripts/} 或 {@code client_scripts/}。</li>
+ *   <li>脚本 ID：{@code 来源:相对路径}（不带 .java），比如 {@code core:Builder}、{@code local:custom/BackpackTnt}。</li>
+ *   <li>包的代码只能用到自己声明过的依赖包里的类，编译后按字节码引用检查。</li>
  *   <li>增量：只重编哈希变了的、引用了它们的（按类名粗查，宁多勿漏）。没变的直接用上次的字节码。</li>
  *   <li>编译失败的脚本保留上一份能用的字节码，只报错。</li>
  * </ul>
@@ -33,7 +34,11 @@ import java.util.regex.Pattern;
 final class ScriptLibrary {
     private static final Logger LOGGER = LogUtils.getLogger();
     static final String CORE = "core";
-    static final String SERVER = "server";
+    /** 不是模组内置的来源就是脚本包（来源 = 包 ID）。 */
+    static boolean external(String origin) {
+        ModList mods = ModList.get();
+        return !CORE.equals(origin) && (mods == null || !mods.isLoaded(origin));
+    }
     private static final String RESOURCE_DIR = "lordera_scripts";
 
     /** 一个脚本源文件和它上次编译成功的结果。 */
@@ -81,17 +86,17 @@ final class ScriptLibrary {
     private boolean lastPrepared;
 
     // Snapshot on the server thread. Only the detached copy is mutated by the worker.
-    Runnable prepare(Path root, Map<String,String> edits, java.util.concurrent.Executor main, Runnable commit) {
+    Runnable prepare(String kind, Map<String,String> edits, java.util.concurrent.Executor main, Runnable commit) {
         long version=generation;
         ScriptLibrary copy=fork();
         return () -> {
             Prepared result=null;
             try {
-                var sources=copy.scan(root);
+                var sources=copy.scan(kind);
                 edits.forEach((file,text)->{
-                    String id=SERVER+":"+file.substring(0,file.length()-5);
-                    if (text==null) sources.remove(id);
-                    else sources.put(id,new Found(id,SERVER,SERVER+"/"+file,text));
+                    Found f=packFile(file,text==null?"":text);
+                    if (text==null) sources.remove(f.id());
+                    else sources.put(f.id(),f);
                 });
                 var dirty=copy.compileSources(sources,ScriptLibrary.class.getClassLoader());
                 result=new Prepared(version,sources,copy,dirty,copy.preload(ScriptLibrary.class.getClassLoader()));
@@ -152,16 +157,17 @@ final class ScriptLibrary {
     }
 
     /** 重新扫描所有来源，增量编译，返回这次重编了哪些脚本。 */
-    Set<String> reload(Path serverRoot, ClassLoader parent) {
-        return reload(serverRoot, parent, Map.of());
+    /** @param kind 包里的哪一种子目录（{@code server_scripts} / {@code client_scripts}），null 表示不读本机的包 */
+    Set<String> reload(@Nullable String kind, ClassLoader parent) {
+        return reload(kind, parent, Map.of());
     }
 
-    Set<String> reload(Path serverRoot, ClassLoader parent, Map<String, String> remote) {
-        Map<String, Found> found = scan(serverRoot);
+    Set<String> reload(@Nullable String kind, ClassLoader parent, Map<String, String> remote) {
+        Map<String, Found> found = scan(kind);
         remote.forEach((file, text) -> {
-            // 远端清单单独构建，使用与本机相同的逻辑 ID。
-            String id = SERVER + ":" + file.substring(0, file.length() - 5);
-            found.put(id, new Found(id, SERVER, SERVER + "/" + file, text));
+            // 远端清单的路径是「包ID/相对路径」，和本机同样的逻辑 ID。
+            Found f = packFile(file, text);
+            found.put(f.id(), f);
         });
         long version=generation++;
         preloaded=null;
@@ -251,9 +257,11 @@ final class ScriptLibrary {
             }
         }
         ScriptCompiler.Result r = ScriptCompiler.compile(units, cached, parent);
+        Map<String, List<String>> leaks = dependencyLeaks(r);
         for (String id : dirty) {
             Entry e = entries.get(id);
-            List<String> errs = r.errors().getOrDefault(id, List.of());
+            List<String> errs = new ArrayList<>(r.errors().getOrDefault(id, List.of()));
+            errs.addAll(leaks.getOrDefault(id, List.of()));
             e.errors = List.copyOf(errs);
             if (errs.isEmpty()) {
                 e.classes = Map.copyOf(r.classes().getOrDefault(id, Map.of()));
@@ -263,6 +271,36 @@ final class ScriptLibrary {
             }
         }
         return dirty;
+    }
+
+    /**
+     * 包只能用自己、声明过的依赖（和装了的可选依赖）里的类。按这次编出来的字节码里引用的类名查，
+     * 引用了别的包的类就报错（这个脚本这次不换）。内置脚本不查。
+     */
+    private Map<String, List<String>> dependencyLeaks(ScriptCompiler.Result r) {
+        Map<String, String> classOrigin = new HashMap<>();
+        for (Entry e : entries.values()) {
+            Map<String, byte[]> cls = r.classes().containsKey(e.id) ? r.classes().get(e.id) : e.classes;
+            for (String n : cls.keySet()) classOrigin.put(n, e.origin);
+        }
+        Map<String, List<String>> out = new HashMap<>();
+        for (var x : r.classes().entrySet()) {
+            Entry e = entries.get(x.getKey());
+            if (e == null) continue;
+            Set<String> allowed = null;   // 只有真引用了别的包才去问包的依赖
+            Set<String> bad = new java.util.TreeSet<>();
+            for (String ref : refs(x.getValue())) {
+                String o = classOrigin.get(ref);
+                if (o == null || o.equals(e.origin) || !external(e.origin) || !external(o)) continue;
+                if (allowed == null) allowed = com.gaodynasty.gdynworld.internal.pack.Packs.visibleFrom(e.origin);
+                if (!allowed.contains(o)) bad.add(o);
+            }
+            for (String o : bad) {
+                out.computeIfAbsent(e.id, k -> new ArrayList<>()).add(
+                        "uses classes from script pack '" + o + "', which is not in this pack's \"depends\" or \"optionalDepends\"");
+            }
+        }
+        return out;
     }
 
     /** 这次 {@link #reload} 用的是后台编好的结果（主线程没编译）。 */
@@ -292,6 +330,23 @@ final class ScriptLibrary {
     boolean stale(Class<?> c) {
         Class<?> host = c.getNestHost();
         return host.getClassLoader() instanceof ScriptClassLoader l && classOwner.get(host.getName()) != l;
+    }
+
+    /** 现在这一代里叫这个名字的脚本类；没有返回 null。 */
+    @org.jetbrains.annotations.Nullable
+    public Class<?> current(String name) {
+        ScriptClassLoader l = classOwner.get(name);
+        if (l == null) return null;
+        try {
+            return l.loadClass(name);
+        } catch (ClassNotFoundException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /** 这个类（lambda 按它所在的类算）是不是这个库装的脚本类。 */
+    boolean owns(Class<?> c) {
+        return c.getNestHost().getClassLoader() instanceof ScriptClassLoader l && l.library == this;
     }
 
     /** 换世界（服务器停了）：下一次全换，静态状态不带到别的存档。 */
@@ -381,6 +436,7 @@ final class ScriptLibrary {
             }
         }
         ScriptClassLoader loader = new ScriptClassLoader(own, others, parent);
+        loader.library = this;
         Map<String, ScriptClassLoader> owners = new HashMap<>(others);
         for (String n : own.keySet()) owners.put(n, loader);
         classOwner = owners;
@@ -419,7 +475,17 @@ final class ScriptLibrary {
 
     private record Found(String id, String origin, String fileName, String text) {}
 
-    private Map<String, Found> scan(Path serverRoot) {
+    /** 远端或改动列表里的一个文件：{@code 包ID/相对路径.java}。 */
+    private static Found packFile(String file, String text) {
+        int slash = file.indexOf('/');
+        if (slash <= 0) throw new IllegalArgumentException("script path must start with the pack id: " + file);
+        String pack = file.substring(0, slash);
+        String rel = file.substring(slash + 1);
+        String id = pack + ":" + rel.substring(0, rel.length() - 5);
+        return new Found(id, pack, pack + "/" + rel, text);
+    }
+
+    private Map<String, Found> scan(@Nullable String kind) {
         Map<String, Found> out = new LinkedHashMap<>();
         langDirs.clear();
         // 模组内置：每个模组 JAR 的 lordera_scripts/
@@ -431,24 +497,29 @@ final class ScriptLibrary {
             String origin = modId.equals(GdynWorld.MOD_ID) ? CORE : modId;
             Path dir = info.getFile().findResource(RESOURCE_DIR);
             if (Files.isDirectory(dir)) {
-                collect(dir, origin, out);
+                collect(dir, origin, out, dir.resolve("lang"));
             }
         }
-        // 服务器外置
-        if (serverRoot != null && Files.isDirectory(serverRoot)) {
-            collect(serverRoot, SERVER, out);
+        // 脚本包（按依赖顺序）
+        if (kind != null) {
+            for (var pack : com.gaodynasty.gdynworld.internal.pack.Packs.active()) {
+                if (!server && !pack.client()) continue;
+                Path dir = pack.dir(kind);
+                Path lang = pack.dir(com.gaodynasty.gdynworld.internal.pack.Packs.LANG);
+                if (Files.isDirectory(dir)) collect(dir, pack.id(), out, lang);
+                else if (Files.isDirectory(lang)) langDirs.add(lang);
+            }
         }
         return out;
     }
 
-    private void collect(Path root, String origin, Map<String, Found> out) {
-        Path lang = root.resolve("lang");
+    private void collect(Path root, String origin, Map<String, Found> out, Path lang) {
         if (Files.isDirectory(lang)) {
             langDirs.add(lang);
         }
         try (var walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
-                if (!p.toString().endsWith(".java") || ScriptFiles.isIgnored(root, p)) {
+                if (!p.toString().endsWith(".java") || com.gaodynasty.gdynworld.internal.pack.Packs.ignored(root, p)) {
                     continue;
                 }
                 String rel = root.relativize(p).toString().replace('\\', '/');

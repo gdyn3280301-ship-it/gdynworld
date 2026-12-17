@@ -18,4 +18,17 @@ final class GlbLod {
         if(distance>=(double)middle*middle) return medium;
         return near;
     }
+
+    String[] order(int tier) {
+        return switch(tier) {
+            case 0 -> near;
+            case 1 -> medium;
+            case 2 -> far;
+            default -> throw new IllegalArgumentException("Invalid GLB tier");
+        };
+    }
+
+    int tier(String path) {
+        return path.equals(near[0])?0:path.equals(medium[0])?1:2;
+    }
 }
