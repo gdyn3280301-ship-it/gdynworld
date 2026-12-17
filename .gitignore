@@ -26,3 +26,6 @@ out/
 *.pfx
 *.p12
 *.jks
+web-admin/users.json
+web-admin/audit.jsonl
+web-admin/snapshots/

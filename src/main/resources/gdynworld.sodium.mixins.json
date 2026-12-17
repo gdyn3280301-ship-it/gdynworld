@@ -5,7 +5,7 @@
   "plugin": "com.gaodynasty.gdynworld.internal.mixin.sodium.SodiumMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "ShaderChunkRendererMixin",
+    "ShaderChunkRendererMixin", "SodiumSectionDirtyMixin",
     "TerrainRenderPassAccess", "SodiumWorldRendererAccess", "RenderSectionManagerAccess",
     "SodiumMeshingTaskMixin", "SodiumBlockRendererMixin", "SodiumFluidRendererMixin", "SodiumCompactVertexMixin"
   ],

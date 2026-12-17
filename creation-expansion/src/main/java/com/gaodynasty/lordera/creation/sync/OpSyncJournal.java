@@ -85,6 +85,26 @@ final class OpSyncJournal {
             if (old != null) OpSyncFiles.write(undo(edits.size()), old);
             edits.add(new Edit(key.toString(), hash(old), hash(next)));
         }
+        writeIntent(tx, rev, newIndex, edits);
+    }
+
+    /** 增量准备日志：仅读取与备份本次实际变动的文件，避免全量读盘卡住服务器主线程。 */
+    void prepareIncremental(Tx tx, int rev, byte[] newIndex, Map<Key, byte[]> beforeChanged,
+                            Map<Key, byte[]> afterChanged) throws IOException {
+        requireClean();
+        var paths = new TreeSet<>(beforeChanged.keySet());
+        paths.addAll(afterChanged.keySet());
+        var edits = new ArrayList<Edit>();
+        for (Key key : paths) {
+            byte[] old = beforeChanged.get(key), next = afterChanged.get(key);
+            if (Arrays.equals(old, next)) continue;
+            if (old != null) OpSyncFiles.write(undo(edits.size()), old);
+            edits.add(new Edit(key.toString(), hash(old), hash(next)));
+        }
+        writeIntent(tx, rev, newIndex, edits);
+    }
+
+    private void writeIntent(Tx tx, int rev, byte[] newIndex, List<Edit> edits) throws IOException {
         var intent = new Intent(tx, rev, hash(OpSyncFiles.read(index, 65536)), hash(newIndex), edits);
         var encoded = encode(intent);
         if (encoded.length > 512 * 1024 || newIndex.length > 65536) throw new IOException("Journal size exceeded");

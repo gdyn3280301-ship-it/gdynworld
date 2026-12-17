@@ -35,10 +35,17 @@ public final class BuildingSync {
         }
     }
 
-    public record BuildingsPayload(List<ClientBuildings.View> buildings) implements CustomPacketPayload {
+    /**
+     * 维度里的建筑。{@code full}：整份替换（进服、换维度、归属等整体变化）；否则 {@code buildings} 是变了的（有就换、没有就加），
+     * {@code removed} 是没了的。
+     */
+    public record BuildingsPayload(boolean full, List<ClientBuildings.View> buildings, List<java.util.UUID> removed) implements CustomPacketPayload {
         public static final Type<BuildingsPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "buildings"));
-        public static final StreamCodec<RegistryFriendlyByteBuf, BuildingsPayload> STREAM_CODEC =
-                ClientBuildings.View.STREAM_CODEC.apply(ByteBufCodecs.list()).map(BuildingsPayload::new, BuildingsPayload::buildings);
+        public static final StreamCodec<RegistryFriendlyByteBuf, BuildingsPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, BuildingsPayload::full,
+                ClientBuildings.View.STREAM_CODEC.apply(ByteBufCodecs.list()), BuildingsPayload::buildings,
+                net.minecraft.core.UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list()), BuildingsPayload::removed,
+                BuildingsPayload::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -76,7 +83,30 @@ public final class BuildingSync {
     }
 
     public static void onBuildings(BuildingsPayload payload, IPayloadContext context) {
-        ClientBuildings.setBuildings(payload.buildings());
+        if (payload.full()) {
+            ClientBuildings.setBuildings(payload.buildings());
+            return;
+        }
+        java.util.Map<java.util.UUID, ClientBuildings.View> changed = new java.util.HashMap<>();
+        for (ClientBuildings.View v : payload.buildings()) {
+            changed.put(v.id(), v);
+        }
+        java.util.Set<java.util.UUID> removed = new java.util.HashSet<>(payload.removed());
+        List<ClientBuildings.View> now = ClientBuildings.buildings();
+        List<ClientBuildings.View> out = new ArrayList<>(now.size() + changed.size());
+        for (ClientBuildings.View v : now) {   // 原来的顺序不变：变了的原地换，没了的去掉
+            if (removed.contains(v.id())) {
+                continue;
+            }
+            ClientBuildings.View fresh = changed.remove(v.id());
+            out.add(fresh != null ? fresh : v);
+        }
+        for (ClientBuildings.View v : payload.buildings()) {   // 新的接在后面
+            if (changed.containsKey(v.id())) {
+                out.add(v);
+            }
+        }
+        ClientBuildings.setBuildings(out);
     }
 
     // ---- 服务器侧 ----
@@ -97,20 +127,43 @@ public final class BuildingSync {
         return new BlueprintsPayload(list);
     }
 
+    /** 整维度重发给维度里的玩家（归属、阵营这类可能影响所有建筑的变化用）。 */
     public static void sendBuildings(ServerLevel level) {
+        if (level.players().isEmpty()) {
+            return;
+        }
         PacketDistributor.sendToPlayersInDimension(level, buildingsPayload(level));
+    }
+
+    /** 只发变了的和没了的建筑（{@link BuildingManager} 攒一轮发一次）。 */
+    static void sendChanges(ServerLevel level, List<BuildingInstance> changed, List<java.util.UUID> removed) {
+        if (level.players().isEmpty()) {
+            for (BuildingInstance b : changed) {
+                b.sentInteractions = Interactions.available(level, b);   // 下一次全量时按最新的发
+            }
+            return;
+        }
+        List<ClientBuildings.View> views = new ArrayList<>(changed.size());
+        for (BuildingInstance b : changed) {
+            views.add(view(level, b));
+        }
+        PacketDistributor.sendToPlayersInDimension(level, new BuildingsPayload(false, views, removed));
     }
 
     private static BuildingsPayload buildingsPayload(ServerLevel level) {
         List<ClientBuildings.View> views = new ArrayList<>();
         for (BuildingInstance b : BuildingManager.get(level).all()) {
-            b.sentInteractions = Interactions.available(level, b);
-            views.add(new ClientBuildings.View(b.id(), b.typeId(), b.bounds(), b.completeness(), b.activated(),
-                    b.origin(), b.rotation().ordinal(), b.residents().size(), b.demolishing(), b.sentInteractions,
-                    b.residents().stream().map(r -> ResidentInfo.of(level, r)).toList(),
-                    java.util.Objects.requireNonNullElse(b.ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer())), "")));
+            views.add(view(level, b));
         }
-        return new BuildingsPayload(views);
+        return new BuildingsPayload(true, views, List.of());
+    }
+
+    private static ClientBuildings.View view(ServerLevel level, BuildingInstance b) {
+        b.sentInteractions = Interactions.available(level, b);
+        return new ClientBuildings.View(b.id(), b.typeId(), b.bounds(), b.completeness(), b.activated(),
+                b.origin(), b.rotation().ordinal(), b.residents().size(), b.demolishing(), b.sentInteractions,
+                b.residents().stream().map(r -> ResidentInfo.of(level, r)).toList(),
+                java.util.Objects.requireNonNullElse(b.ownerKey(com.gaodynasty.gdynworld.internal.faction.Factions.get(level.getServer())), ""));
     }
 
     private static void sendAllTo(ServerPlayer player) {

@@ -49,8 +49,19 @@ public final class ClientAssets {
 
     /** 外置：路径（带扩展名）→ 哈希。 */
     private static final Map<String, String> INDEX = new HashMap<>();
-    /** 哈希 → 内容（内存里的）。 */
-    private static final Map<String, byte[]> DATA = new HashMap<>();
+    /**
+     * 哈希 → 内容（内存里的）。按最近使用排序，总量超过 {@link #DATA_BUDGET} 时放掉最久没用、已经落盘的；
+     * 贴图上传成纹理、音效落盘后直接放掉，之后要用再从本机缓存后台读。
+     */
+    private static final Map<String, byte[]> DATA = new java.util.LinkedHashMap<>(16, 0.75f, true);
+    private static final long DATA_BUDGET = 48L << 20;
+    private static long dataBytes;
+    /** 正在后台写本机缓存的哈希（写完前不放掉内容）。 */
+    private static final Set<String> WRITING = new HashSet<>();
+    /** 正在后台读本机缓存的哈希。 */
+    private static final Set<String> READING = new HashSet<>();
+    /** 本机缓存里没有（或坏了）的哈希：直接去要，不再读盘。 */
+    private static final Set<String> NOT_CACHED = new HashSet<>();
     /** 已经发过请求的哈希（一份只要一次）。 */
     private static final Set<String> PENDING = new HashSet<>();
     /** 外置贴图：哈希 → 注册好的贴图。 */
@@ -65,10 +76,104 @@ public final class ClientAssets {
 
     private static final Map<String,Optional<GlbModel>> GLB=new HashMap<>();
     private static final Set<String> LOADING=new HashSet<>();
-    private static final Map<String,java.nio.ByteBuffer> INCOMING=new HashMap<>();
+    /**
+     * 正在分片下载的大文件（哈希 → 进度）。一个文件同时最多 {@link #WINDOW} 片在途，收到一片补一片；
+     * 片可以乱序到达，按 offset 写到对应位置。
+     */
+    private static final Map<String,Incoming> INCOMING=new HashMap<>();
+    /** 名额满时先到的第一片（哈希 → 那一片），空出名额再接着下，不丢已下载的数据。 */
+    private static final Map<String,Incoming> WAITING=new java.util.LinkedHashMap<>();
+    /** 同时分片下载几个大文件。 */
+    private static final int MAX_INCOMING=4;
+    /** 一个文件同时最多几片在途。 */
+    private static final int WINDOW=3;
+    /** 已经在聊天栏报过的坏哈希（同一个只报一次）。 */
+    private static final Set<String> REPORTED=new HashSet<>();
     private static long epoch;
 
+    // ---- 热更新提示 ----
+    /** 本客户端要过的外置路径（只对这些提示「已更新」）。 */
+    private static final Set<String> USED = new HashSet<>();
+    /** 服务端换了内容、等新内容加载好的路径 → 新哈希。 */
+    private static final Map<String, String> WATCH = new HashMap<>();
+    /** 进 {@link #WATCH} 的时刻（毫秒），超时就不等了。 */
+    private static final Map<String, Long> WATCH_SINCE = new HashMap<>();
+    private static final long WATCH_TIMEOUT = 120_000L;
+    /** 非贴图、非 GLB 的内容已经下载落盘或从缓存核对过的哈希。 */
+    private static final Set<String> SETTLED = new HashSet<>();
+
+    private static final class Incoming {
+        final String path;
+        final int total;
+        final byte[] bytes;
+        final java.util.BitSet received;
+        final int chunks;
+        int count;
+        int next;   // 下一片要请求的 offset
+
+        Incoming(String path,int total) {
+            this.path=path;
+            this.total=total;
+            this.bytes=new byte[total];
+            this.chunks=(total+AssetSync.MAX_BYTES-1)/AssetSync.MAX_BYTES;
+            this.received=new java.util.BitSet(chunks);
+        }
+
+        /** 写一片；重复的返回 false。 */
+        boolean accept(int offset,byte[] data) {
+            int index=offset/AssetSync.MAX_BYTES;
+            if(received.get(index)) return false;
+            System.arraycopy(data,0,bytes,offset,data.length);
+            received.set(index);
+            count++;
+            return true;
+        }
+
+        boolean done() {
+            return count==chunks;
+        }
+
+        /** 补请求到窗口满（在途 = 已请求 - 已收到）。 */
+        void fill(String hash) {
+            while(next<total && next/AssetSync.MAX_BYTES-count<WINDOW) {
+                PacketDistributor.sendToServer(new AssetSync.Request(path,hash,next));
+                next+=AssetSync.MAX_BYTES;
+            }
+        }
+    }
+
+    /** 有名额就把等着的第一片转成正式下载。 */
+    private static void promote() {
+        for(var it=WAITING.entrySet().iterator();it.hasNext() && INCOMING.size()<MAX_INCOMING;) {
+            var e=it.next();
+            it.remove();
+            if(!PENDING.contains(e.getKey()) || !e.getKey().equals(INDEX.get(e.getValue().path))) continue;
+            INCOMING.put(e.getKey(),e.getValue());
+            e.getValue().fill(e.getKey());
+        }
+    }
+
+    private static void abort(String hash) {
+        INCOMING.remove(hash);
+        WAITING.remove(hash);
+        PENDING.remove(hash);
+        promote();
+    }
+
+    /** 在聊天栏给自己报一次（黄字），同一个哈希只报一次。 */
+    private static void warnOnce(String hash,String key,String path) {
+        if(!REPORTED.add(hash)) return;
+        var mc=Minecraft.getInstance();
+        if(mc.gui!=null) mc.gui.getChat().addMessage(net.minecraft.network.chat.Component.translatable(key,path).withStyle(net.minecraft.ChatFormatting.YELLOW));
+    }
+
+    /** loadMesh 里刚下载的数据哈希不对。 */
+    private static final class HashMismatch extends RuntimeException {
+        HashMismatch() { super(null,null,false,false); }
+    }
+
     private static void loadMesh(String path,String hash) {
+        USED.add(path);
         if (PENDING.contains(hash) || (!DATA.containsKey(hash) && INCOMING.size()+LOADING.size()>=4) || LOADING.size()>=2 || !LOADING.add(hash)) return;
         if(!hash.matches("[0-9a-f]{40}")) {
             LOADING.remove(hash);
@@ -87,7 +192,10 @@ public final class ClientAssets {
                     data=Files.readAllBytes(cache);
                 } catch (IOException ex) { return null; }
             }
-            if (!hash.equals(AssetSync.hashOf(data))) return null;
+            if (!hash.equals(AssetSync.hashOf(data))) {
+                if (source!=null) throw new HashMismatch();   // 刚下载的就不对：再要一次也一样
+                return null;
+            }
             if (source!=null) try {
                 Files.createDirectories(cache.getParent());
                 Files.write(cache,data);
@@ -96,10 +204,13 @@ public final class ClientAssets {
         },com.gaodynasty.gdynworld.internal.concurrent.Workers.background()).whenCompleteAsync((model,error)->{
             if (session!=epoch) return;
             LOADING.remove(hash);
-            DATA.remove(hash);
+            dropData(hash);
             if (!hash.equals(INDEX.get(path))) return;
             if (error!=null) {
-                LOGGER.warn("Cannot load GLB {}",path,error);
+                if (error instanceof HashMismatch || error.getCause() instanceof HashMismatch) {
+                    LOGGER.warn("External asset {} arrived with a wrong hash, ignored", path);
+                    warnOnce(hash,"message.gdynworld.asset.skipped.client_hash",path);
+                } else LOGGER.warn("Cannot load GLB {}",path,error);
                 GLB.put(hash,Optional.empty());
             } else if (model==null) {
                 if (PENDING.add(hash)) PacketDistributor.sendToServer(new AssetSync.Request(path,hash,0));
@@ -183,9 +294,57 @@ public final class ClientAssets {
         return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("asset_cache");
     }
 
+    private static void putData(String hash, byte[] data) {
+        byte[] old = DATA.put(hash, data);
+        if (old != null) {
+            dataBytes -= old.length;
+        }
+        dataBytes += data.length;
+        if (dataBytes <= DATA_BUDGET) {
+            return;
+        }
+        for (var it = DATA.entrySet().iterator(); it.hasNext() && dataBytes > DATA_BUDGET; ) {
+            var e = it.next();
+            if (e.getKey().equals(hash) || WRITING.contains(e.getKey()) || LOADING.contains(e.getKey())) {
+                continue;
+            }
+            dataBytes -= e.getValue().length;
+            it.remove();
+        }
+    }
+
+    private static void dropData(String hash) {
+        byte[] old = DATA.remove(hash);
+        if (old != null) {
+            dataBytes -= old.length;
+        }
+    }
+
+    private static void retainData(Set<String> live) {
+        DATA.keySet().retainAll(live);
+        dataBytes = 0;
+        for (byte[] d : DATA.values()) {
+            dataBytes += d.length;
+        }
+    }
+
     // ---- 网络 ----
 
     public static void onIndex(List<AssetSync.Entry> entries, boolean full) {
+        Map<String, String> before = full && !USED.isEmpty() ? new HashMap<>(INDEX) : INDEX;
+        if (!USED.isEmpty()) {
+            long now = net.minecraft.Util.getMillis();
+            for (AssetSync.Entry e : entries) {
+                String old = before.get(e.path());
+                if (!e.hash().matches("[0-9a-f]{40}")) {
+                    WATCH.remove(e.path());
+                    WATCH_SINCE.remove(e.path());
+                } else if (old != null && !old.equals(e.hash()) && USED.contains(e.path())) {
+                    WATCH.put(e.path(), e.hash());
+                    WATCH_SINCE.put(e.path(), now);
+                }
+            }
+        }
         if (full) {
             INDEX.clear();
         }
@@ -200,8 +359,12 @@ public final class ClientAssets {
         MATERIAL_MAPS.clear();
         MISSING_MAPS.clear();
         INVALID_PNG.retainAll(live);
+        NOT_CACHED.retainAll(live);
+        SETTLED.retainAll(live);
         PENDING.retainAll(live);
-        INCOMING.keySet().retainAll(live);
+        INCOMING.keySet().retainAll(PENDING);
+        WAITING.keySet().retainAll(PENDING);
+        promote();
         GLB.entrySet().removeIf(entry->{
             if(live.contains(entry.getKey())) return false;
             entry.getValue().ifPresent(GlbModel::close);
@@ -219,7 +382,7 @@ public final class ClientAssets {
                 Minecraft.getInstance().getTextureManager().release(e.getValue());
             return true;
         });
-        DATA.keySet().retainAll(live);
+        retainData(live);
         if (!full && !entries.isEmpty()) {
             com.gaodynasty.gdynworld.internal.client.slot.SlotAssets.markDirty();   // 服务端改了文件：脚本物品、方块可能用到（没变化时什么都不做）
         }
@@ -231,55 +394,131 @@ public final class ClientAssets {
         if (!hash.equals(INDEX.get(path)) || total<=0 || total>AssetSync.limit(path)
                 || offset<0 || offset>=total || offset%AssetSync.MAX_BYTES!=0
                 || data.length!=Math.min(AssetSync.MAX_BYTES,total-offset)) {
-            INCOMING.remove(hash);
-            PENDING.remove(hash);
+            abort(hash);
             return;
         }
         if (total>AssetSync.MAX_BYTES) {
-            if (offset==0 && (INCOMING.size()>=4 || INCOMING.containsKey(hash))) {
-                INCOMING.remove(hash);
-                PENDING.remove(hash);
+            var in=INCOMING.get(hash);
+            if (in==null) in=WAITING.get(hash);
+            if (in==null) {
+                if (offset!=0) return;   // 已经放弃的下载迟到的片
+                in=new Incoming(path,total);
+                in.next=AssetSync.MAX_BYTES;
+                in.accept(0,data);
+                if (INCOMING.size()<MAX_INCOMING) {
+                    INCOMING.put(hash,in);
+                    in.fill(hash);
+                } else WAITING.put(hash,in);   // 名额满：先留着这一片，空出来再接着下
                 return;
             }
-            if (offset==0) INCOMING.put(hash,java.nio.ByteBuffer.allocate(total));
-            var buf=INCOMING.get(hash);
-            if (buf==null || buf.capacity()!=total || buf.position()!=offset) {
-                INCOMING.remove(hash);
-                PENDING.remove(hash);
+            if (in.total!=total || !in.path.equals(path)) {
+                abort(hash);
                 return;
             }
-            buf.put(data);
-            if (buf.hasRemaining()) {
-                PacketDistributor.sendToServer(new AssetSync.Request(path,hash,buf.position()));
+            if (!in.accept(offset,data) || !in.done()) {
+                if (INCOMING.get(hash)==in) in.fill(hash);
                 return;
             }
-            data=buf.array();
+            data=in.bytes;
             INCOMING.remove(hash);
+            promote();
         }
         if (glb) {
             PENDING.remove(hash);
-            DATA.put(hash,data);
+            putData(hash,data);
             loadMesh(path,hash);
             return;
         }
         PENDING.remove(hash);
         if (!hash.equals(AssetSync.hashOf(data))) {
             LOGGER.warn("External asset {} arrived with a wrong hash, ignored", path);
+            INVALID_PNG.add(hash);   // 不再反复重下；服务端换了内容会发新哈希
+            warnOnce(hash,"message.gdynworld.asset.skipped.client_hash",path);
             return;
         }
         if (path.endsWith(".png") && !AssetSync.validPng(data)) {
             LOGGER.warn("Invalid external PNG or dimensions over 2048 x 2048: {}",path);
             INVALID_PNG.add(hash);
+            warnOnce(hash,"message.gdynworld.asset.skipped.client_png",path);
             return;
         }
-        DATA.put(hash, data);
+        putData(hash, data);
+        NOT_CACHED.remove(hash);
         com.gaodynasty.gdynworld.internal.client.slot.SlotAssets.onAssetArrived();   // 脚本物品、方块在等它
-        try {
-            Files.createDirectories(cacheDir());
-            Files.write(cacheDir().resolve(hash), data);
-        } catch (IOException e) {
-            LOGGER.warn("Could not cache external asset {}", path, e);
+        writeCache(path, hash, data);
+    }
+
+    /** 后台写本机缓存；写完后音效、已上传成纹理的贴图放掉内存里的内容（以后从缓存读）。 */
+    private static void writeCache(String path, String hash, byte[] data) {
+        long session = epoch;
+        WRITING.add(hash);
+        Path dir = cacheDir();
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.io(() -> {
+            try {
+                Files.createDirectories(dir);
+                Files.write(dir.resolve(hash), data);   // 读的时候按哈希核对，写一半的文件会当成没缓存
+                return Boolean.TRUE;
+            } catch (IOException e) {
+                LOGGER.warn("Could not cache external asset {}", path, e);
+                return Boolean.FALSE;
+            }
+        }).whenCompleteAsync((ok, error) -> {
+            if (session != epoch) {
+                return;
+            }
+            WRITING.remove(hash);
+            if (Boolean.TRUE.equals(ok)) {
+                SETTLED.add(hash);
+            }
+            if (Boolean.TRUE.equals(ok) && (path.endsWith(".ogg") || TEXTURES.containsKey(hash))) {
+                dropData(hash);
+            }
+        }, Minecraft.getInstance());
+    }
+
+    /** 后台读本机缓存并核对哈希；读到了放进内存，没有就去服务端要。 */
+    private static void readCache(String path, String hash) {
+        if (!READING.add(hash)) {
+            return;
         }
+        long session = epoch;
+        Path cached = cacheDir().resolve(hash);
+        long limit = AssetSync.limit(path);
+        boolean png = path.endsWith(".png");
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.io(() -> {
+            try {
+                if (!Files.isRegularFile(cached) || Files.size(cached) > limit) {
+                    return null;
+                }
+                byte[] d = Files.readAllBytes(cached);
+                if (d.length > limit || !hash.equals(AssetSync.hashOf(d))) {
+                    return null;
+                }
+                return png && !AssetSync.validPng(d) ? new byte[0] : d;   // 空数组 = 坏 PNG
+            } catch (IOException e) {
+                return null;   // 坏了就重新下载
+            }
+        }).whenCompleteAsync((d, error) -> {
+            if (session != epoch) {
+                return;
+            }
+            READING.remove(hash);
+            if (!hash.equals(INDEX.get(path))) {
+                return;
+            }
+            if (d == null || error != null) {
+                NOT_CACHED.add(hash);
+                return;   // 下一次 bytes() 去要
+            }
+            if (d.length == 0) {
+                INVALID_PNG.add(hash);
+                warnOnce(hash, "message.gdynworld.asset.skipped.client_png", path);
+                return;
+            }
+            putData(hash, d);
+            SETTLED.add(hash);
+            com.gaodynasty.gdynworld.internal.client.slot.SlotAssets.onAssetArrived();
+        }, Minecraft.getInstance());
     }
 
     /** 外置资源的内容（没有这个文件、或者还在下载返回 null；缺了就去要）。路径带扩展名，比如 {@code sounds/boom.ogg}。 */
@@ -289,26 +528,17 @@ public final class ClientAssets {
         if (hash == null || INVALID_PNG.contains(hash)) {
             return null;
         }
+        USED.add(path);
         byte[] d = DATA.get(hash);
         if (d != null) {
             return d.length<=AssetSync.limit(path) && (!path.endsWith(".png") || AssetSync.validPng(d)) ? d : null;
         }
-        Path cached = cacheDir().resolve(hash);
-        if (Files.isRegularFile(cached)) {
-            try {
-                if (Files.size(cached)>AssetSync.limit(path)) throw new IOException("Oversized cached asset");
-                d = Files.readAllBytes(cached);
-                if (d.length<=AssetSync.limit(path) && hash.equals(AssetSync.hashOf(d))) {
-                    if (path.endsWith(".png") && !AssetSync.validPng(d)) {
-                        INVALID_PNG.add(hash);
-                        return null;
-                    }
-                    DATA.put(hash, d);
-                    return d;
-                }
-            } catch (IOException ignored) {
-                // 坏了就重新下载
-            }
+        if (READING.contains(hash) || PENDING.contains(hash)) {
+            return null;
+        }
+        if (!NOT_CACHED.contains(hash)) {
+            readCache(path, hash);   // 不在渲染线程读盘：读好了下一次就有
+            return null;
         }
         if (path.endsWith(".png") && PENDING.size()>=4) return null;
         if (PENDING.add(hash)) {
@@ -363,17 +593,18 @@ public final class ClientAssets {
             }
             if(error!=null) {
                 INVALID_PNG.add(hash);
-                LOGGER.warn("Failed to decode GLB material {}",path,error);
+                LOGGER.warn("Failed to decode external texture {}",path,error);
                 return;
             }
             try {
                 var loc=ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID,"external/"+hash);
                 Minecraft.getInstance().getTextureManager().register(loc,new DynamicTexture(image));
                 TEXTURES.put(hash,loc);
+                if(!WRITING.contains(hash)) dropData(hash);   // 纹理在显存里了；别处要原文件再从缓存读
             } catch(RuntimeException e) {
                 image.close();
                 INVALID_PNG.add(hash);
-                LOGGER.warn("Failed to upload GLB material {}",path,e);
+                LOGGER.warn("Failed to upload external texture {}",path,e);
             }
         },Minecraft.getInstance());
     }
@@ -397,21 +628,14 @@ public final class ClientAssets {
         if (done != null) {
             return done;
         }
+        if (INVALID_PNG.contains(hash) || DECODING.contains(hash) || DECODING.size() >= 4) {
+            return null;
+        }
         byte[] d = bytes(path);
-        if (d == null) {
-            return null;
+        if (d != null) {
+            decodeMap(path, hash, d);   // 后台解码，好了在主线程上传；之前调用方先画默认的
         }
-        try {
-            NativeImage image = NativeImage.read(new ByteArrayInputStream(d));
-            ResourceLocation loc = ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "external/" + hash);
-            Minecraft.getInstance().getTextureManager().register(loc, new DynamicTexture(image));
-            TEXTURES.put(hash, loc);
-            return loc;
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("External texture {} is not a valid PNG", path, e);
-            INVALID_PNG.add(hash);
-            return null;
-        }
+        return null;
     }
 
     /** 外置资源有没有这个文件（不下载）。 */
@@ -476,6 +700,10 @@ public final class ClientAssets {
         INDEX.clear();
         PENDING.clear();
         DATA.clear();   // 本机缓存目录还在
+        dataBytes = 0;
+        WRITING.clear();
+        READING.clear();
+        NOT_CACHED.clear();
         MODELS.clear();
         GLB.values().forEach(m->m.ifPresent(GlbModel::close));
         GLB.clear();
@@ -483,6 +711,8 @@ public final class ClientAssets {
         epoch++;
         LOADING.clear();
         INCOMING.clear();
+        WAITING.clear();
+        REPORTED.clear();
         var tm = Minecraft.getInstance().getTextureManager();
         TEXTURES.values().stream().filter(t->!t.equals(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation())).forEach(tm::release);
         TEXTURES.clear();
@@ -490,5 +720,134 @@ public final class ClientAssets {
         MISSING_MAPS.clear();
         DECODING.clear();
         INVALID_PNG.clear();
+        USED.clear();
+        WATCH.clear();
+        WATCH_SINCE.clear();
+        SETTLED.clear();
+    }
+
+    // ---- 热更新：等新内容加载好、强制重新加载 ----
+
+    /**
+     * 每隔几刻调一次（渲染线程）：推进还在等的热更新（主动去要新内容），返回这一轮新内容已经加载好的路径。
+     * 贴图要上传成纹理、GLB 要后台解析完、其余（声音、几何体 JSON）要下载落盘或从缓存核对过。
+     */
+    static List<String> pollUpdates() {
+        if (WATCH.isEmpty()) {
+            return List.of();
+        }
+        long now = net.minecraft.Util.getMillis();
+        List<String> ready = new java.util.ArrayList<>();
+        for (var it = WATCH.entrySet().iterator(); it.hasNext(); ) {
+            var e = it.next();
+            String path = e.getKey(), hash = e.getValue();
+            Long since = WATCH_SINCE.get(path);
+            if (!hash.equals(INDEX.get(path)) || INVALID_PNG.contains(hash) || since == null || now - since > WATCH_TIMEOUT) {
+                it.remove();
+                WATCH_SINCE.remove(path);
+                continue;
+            }
+            boolean done;
+            if (path.endsWith(".png")) {
+                done = TEXTURES.containsKey(hash);
+                if (!done && !DECODING.contains(hash) && DECODING.size() < 4) {
+                    byte[] d = bytes(path);
+                    if (d != null) {
+                        decodeMap(path, hash, d);
+                    }
+                }
+            } else if (path.endsWith(".glb")) {
+                var mesh = GLB.get(hash);
+                if (mesh != null && mesh.isEmpty()) {   // 新内容坏了：已经报过，不提示
+                    it.remove();
+                    WATCH_SINCE.remove(path);
+                    continue;
+                }
+                done = mesh != null;
+                if (!done) {
+                    loadMesh(path, hash);
+                }
+            } else {
+                done = SETTLED.contains(hash);
+                if (!done) {
+                    bytes(path);
+                }
+            }
+            if (done) {
+                it.remove();
+                WATCH_SINCE.remove(path);
+                ready.add(path);
+            }
+        }
+        return ready;
+    }
+
+    /**
+     * 放掉内存里所有外置素材（贴图、GLB、声音和模型数据），之后按当前清单重新读本机缓存（核对哈希）或重新下载。
+     * 在渲染线程调。返回放掉了多少项。
+     */
+    static int forceReload() {
+        int count = DATA.size() + GLB.size();
+        var tm = Minecraft.getInstance().getTextureManager();
+        var missing = net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation();
+        for (ResourceLocation t : TEXTURES.values()) {
+            if (!t.equals(missing)) {
+                tm.release(t);
+            }
+            count++;
+        }
+        TEXTURES.clear();
+        GLB.values().forEach(m -> m.ifPresent(GlbModel::close));
+        GLB.clear();
+        for (String key : MODELS.keySet()) {
+            if (key.contains("#")) {
+                count++;   // 外置几何体模型（键带哈希）
+            }
+        }
+        MODELS.clear();
+        LEVELS.clear();
+        DATA.clear();
+        dataBytes = 0;
+        epoch++;   // 在途的后台读写、解码、下载结果全部作废
+        PENDING.clear();
+        WRITING.clear();
+        READING.clear();
+        NOT_CACHED.clear();   // 本机缓存重新读盘核对哈希
+        SETTLED.clear();
+        LOADING.clear();
+        INCOMING.clear();
+        WAITING.clear();
+        REPORTED.clear();
+        MATERIAL_MAPS.clear();
+        MISSING_MAPS.clear();
+        DECODING.clear();
+        INVALID_PNG.clear();
+        com.gaodynasty.gdynworld.internal.client.slot.SlotAssets.markDirty();
+        return count;
+    }
+
+    /** 删掉本机缓存目录里的文件（后台线程）。返回删掉的文件数。 */
+    static java.util.concurrent.CompletableFuture<Integer> purgeCache() {
+        Path dir = cacheDir();
+        return com.gaodynasty.gdynworld.internal.concurrent.Workers.io(() -> {
+            int removed = 0;
+            if (!Files.isDirectory(dir)) {
+                return 0;
+            }
+            try (var files = Files.list(dir)) {
+                for (Path f : (Iterable<Path>) files::iterator) {
+                    try {
+                        if (Files.isRegularFile(f) && Files.deleteIfExists(f)) {
+                            removed++;
+                        }
+                    } catch (IOException e) {
+                        LOGGER.warn("Could not delete cached asset {}", f, e);
+                    }
+                }
+            } catch (IOException e) {
+                LOGGER.warn("Could not list asset cache {}", dir, e);
+            }
+            return removed;
+        });
     }
 }

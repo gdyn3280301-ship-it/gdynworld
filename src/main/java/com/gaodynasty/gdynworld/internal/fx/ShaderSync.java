@@ -81,19 +81,33 @@ public final class ShaderSync {
         return out;
     }
 
+    /** 读过的源码：文件 → 修改时间、大小和内容（太大的记成空串）。时间和大小没变就不再读。只在主线程用。 */
+    private record Cached(long mtime, long size, String text) {}
+    private static final Map<Path, Cached> TEXTS = new HashMap<>();
+    /** 这一轮 {@link #rescan} 用到的文件，扫完把没用到的从 {@link #TEXTS} 去掉。 */
+    private static final java.util.Set<Path> USED = new java.util.HashSet<>();
+
     private static String read(Path p) {
         try {
             if (!Files.isRegularFile(p)) {
                 return "";
             }
+            USED.add(p);
+            long mtime = Files.getLastModifiedTime(p).toMillis(), size = Files.size(p);
+            Cached last = TEXTS.get(p);
+            if (last != null && last.mtime() == mtime && last.size() == size) {
+                return last.text();
+            }
             String s = Files.readString(p, StandardCharsets.UTF_8);
             if (s.length() > MAX_SOURCE) {
                 LOGGER.warn("Script shader {} is larger than {} characters and is skipped", p, MAX_SOURCE);
-                return "";
+                s = "";
             }
+            TEXTS.put(p, new Cached(mtime, size, s));
             return s;
         } catch (IOException e) {
             LOGGER.warn("Could not read script shader {}", p, e);
+            TEXTS.remove(p);
             return "";
         }
     }
@@ -144,6 +158,7 @@ public final class ShaderSync {
     /** 重新读所有源码，返回变了的（包括删掉的）。 */
     private static Map<String, Source> rescan() {
         Map<String, Source> now = new LinkedHashMap<>();
+        USED.clear();
         for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, true)) {
             Path root = r.dir();
             try (var walk = Files.walk(root)) {
@@ -170,6 +185,8 @@ public final class ShaderSync {
                 LOGGER.warn("Could not scan script shaders", e);
             }
         }
+        TEXTS.keySet().retainAll(USED);
+        USED.clear();
         Map<String, Source> changed = new LinkedHashMap<>();
         for (Source s : now.values()) {
             if (!Objects.equals(CURRENT.get(s.name()), s)) {

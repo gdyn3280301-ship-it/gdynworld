@@ -1,6 +1,7 @@
 package com.gaodynasty.lordera.creation.sync;
 
 import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
+import com.gaodynasty.gdynworld.internal.pack.Packs;
 import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 import com.gaodynasty.lordera.creation.CreationExpansion;
 import com.gaodynasty.lordera.creation.sync.OpSyncFiles.FileMeta;
@@ -37,6 +38,29 @@ public final class OpSyncNetwork {
     private static final int PULL_BYTES = 900 * 1024;
     private static final int SLICE_BYTES = 880 * 1024;
     private static final OpSyncFiles.ManifestHashes MANIFEST_HASHES = new OpSyncFiles.ManifestHashes();
+    // 清单扫描和拉取读盘不占服务端主线程；单线程按请求顺序执行
+    private static final java.util.concurrent.ExecutorService IO = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "lordera-opsync-io");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * 请求 ID 的这一位标记「按包上传」（{@code sync upload}）：清单带上包里的多段语言键，推送不改道到 local，
+     * 包所有者（非 OP）也能用，只能看到、改动自己能改的包。旧客户端的 ID 从 1 递增，碰不到这一位，协议不变。
+     */
+    static final int UPLOAD = 1 << 30;
+
+    static boolean upload(int id) {
+        return (id & UPLOAD) != 0;
+    }
+
+    /** 文件键的第一段是包 ID（{@code 包ID/相对路径}）。 */
+    static String packOf(Key key) {
+        String path = key.path();
+        int slash = path.indexOf('/');
+        return slash > 0 ? path.substring(0, slash) : path;
+    }
 
     private OpSyncNetwork() {}
 
@@ -87,6 +111,12 @@ public final class OpSyncNetwork {
         @Override public Type<PushReq> type() { return TYPE; }
     }
 
+    /** 服务端收到第 {@code nextPart - 1} 片后回执，客户端据此推进发送窗口。最后一片的回执是 {@link PushResp}。 */
+    record PushAck(int id, UUID transferId, int nextPart) implements Message {
+        static final Type<PushAck> TYPE = payload("push_ack");
+        @Override public Type<PushAck> type() { return TYPE; }
+    }
+
     record PushResp(int id, boolean ok, int rev, String code, List<String> errors, int moreErrors) implements Message {
         static final Type<PushResp> TYPE = payload("push_resp");
         @Override public Type<PushResp> type() { return TYPE; }
@@ -121,7 +151,7 @@ public final class OpSyncNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("4");
+        var registrar = event.registrar("5");
         registrar.playToServer(ManifestReq.TYPE, codec((b, p) -> b.writeVarInt(p.id()), b -> new ManifestReq(b.readVarInt())),
                 (p, ctx) -> server(p, ctx, OpSyncNetwork::manifest));
         registrar.playToClient(ManifestResp.TYPE, codec((b, p) -> {
@@ -145,6 +175,11 @@ public final class OpSyncNetwork {
         }, b -> new PullResp(b.readVarInt(), b.readVarInt(), list(b,
                 buf -> new Slice(key(buf), buf.readVarInt(), bytes(buf, SLICE_BYTES))), b.readBoolean())), OpSyncNetwork::client);
         registrar.playToServer(PushReq.TYPE, pushCodec(), (p, ctx) -> server(p, ctx, OpSyncNetwork::push));
+        registrar.playToClient(PushAck.TYPE, codec((b, p) -> {
+            b.writeVarInt(p.id());
+            b.writeUUID(p.transferId());
+            b.writeVarInt(p.nextPart());
+        }, b -> new PushAck(b.readVarInt(), b.readUUID(), b.readVarInt())), OpSyncNetwork::client);
         registrar.playToClient(PushResp.TYPE, codec((b, p) -> {
             revision(b, p, p.rev());
             b.writeBoolean(p.ok());
@@ -286,7 +321,7 @@ public final class OpSyncNetwork {
     private static <T extends Message> void server(T packet, IPayloadContext context, Action<T> action) {
         if (!(context.player() instanceof ServerPlayer player)) return;
         context.enqueueWork(() -> {
-            if (!player.hasPermissions(2)) {
+            if (!permitted(player, packet)) {
                 reply(player, packet, Outcome.error(0, "denied"));
                 return;
             }
@@ -299,18 +334,82 @@ public final class OpSyncNetwork {
         });
     }
 
+    /**
+     * OP（二级）什么都能做。包所有者只能用按包上传：要清单（只列自己能改的包）、推送（逐片按包查 {@code Packs.mayEdit}），
+     * 以及查自己发起的事务结果。
+     */
+    private static boolean permitted(ServerPlayer player, Message packet) {
+        if (player.hasPermissions(2)) return true;
+        return switch (packet) {
+            case ResultReq request -> true;
+            case ManifestReq request -> upload(request.id()) && !Packs.ownedBy(player.getUUID()).isEmpty();
+            case PushReq request -> upload(request.id());
+            default -> false;
+        };
+    }
+
     private static void client(Message packet, IPayloadContext context) {
         context.enqueueWork(() -> OpSyncClient.receive(packet));
     }
 
+    @FunctionalInterface
+    private interface IoWork<T> {
+        T run() throws IOException;
+    }
+
+    /** 在后台线程跑 {@code work}，结果回服务端主线程交给 {@code then}；玩家已离线或失去 OP 时丢弃。 */
+    private static <T> void background(ServerPlayer player, Message req, IoWork<T> work, Action<T> then) {
+        var server = player.server;
+        IO.execute(() -> {
+            T result = null;
+            Exception failure = null;
+            try {
+                result = work.run();
+            } catch (IOException | RuntimeException e) {
+                failure = e;
+            }
+            T done = result;
+            Exception error = failure;
+            server.execute(() -> {
+                if (server.getPlayerList().getPlayer(player.getUUID()) != player) return;
+                if (!permitted(player, req)) {
+                    reply(player, req, Outcome.error(0, "denied"));
+                    return;
+                }
+                try {
+                    if (error != null) throw error;
+                    then.run(player, done);
+                } catch (Exception e) {
+                    LogUtils.getLogger().warn("OP sync {} failed for {}", req.type().id(), player.getScoreboardName(), e);
+                    reply(player, req, new Outcome(false, 0, "uncertain", List.of(String.valueOf(e.getMessage()))));
+                }
+            });
+        });
+    }
+
     private static void manifest(ServerPlayer player, ManifestReq req) throws IOException {
         int rev = OpSyncHistory.index().rev();
-        var files = List.copyOf(MANIFEST_HASHES.scan(OpSyncFiles.gameRoot()).values());
-        for (int start = 0; start < files.size(); start += MAX_ENTRIES) {
-            int end = Math.min(start + MAX_ENTRIES, files.size());
-            PacketDistributor.sendToPlayer(player, new ManifestResp(req.id(), rev, files.subList(start, end), end == files.size()));
-        }
-        if (files.isEmpty()) PacketDistributor.sendToPlayer(player, new ManifestResp(req.id(), rev, List.of(), true));
+        var root = OpSyncFiles.gameRoot();
+        boolean upload = upload(req.id());
+        // 非 OP 只看自己能改的包；所有者表在主线程取一份
+        java.util.Set<String> editable = player.hasPermissions(2) ? null : java.util.Set.copyOf(Packs.ownedBy(player.getUUID()));
+        background(player, req, () -> MANIFEST_HASHES.scan(root).values().stream()
+                // 兼容 0.3.4 旧客户端：旧客户端 Key 校验禁止 LANG 路径包含斜杠，ManifestResp 先过滤多段 LANG 键。
+                // 按包上传的新客户端要包里的语言文件哈希，不过滤
+                .filter(m -> upload || m.key().root() != Root.LANG || !m.key().path().contains("/"))
+                .filter(m -> editable == null || editable.contains(packOf(m.key())))
+                .toList(), (target, files) -> {
+            // 扫描期间有人提交了新版本：重扫，保证清单和版本号一致
+            if (OpSyncHistory.index().rev() != rev) {
+                manifest(target, req);
+                return;
+            }
+            for (int start = 0; start < files.size(); start += MAX_ENTRIES) {
+                int end = Math.min(start + MAX_ENTRIES, files.size());
+                PacketDistributor.sendToPlayer(target, new ManifestResp(req.id(), rev, files.subList(start, end), end == files.size()));
+            }
+            if (files.isEmpty()) PacketDistributor.sendToPlayer(target, new ManifestResp(req.id(), rev, List.of(), true));
+        });
     }
 
     private static void pull(ServerPlayer player, PullReq req) throws IOException {
@@ -324,7 +423,19 @@ public final class OpSyncNetwork {
         for (var meta : req.files()) {
             if (files.putIfAbsent(meta.key(), meta) != null) throw new IOException("Duplicate pull file: " + meta.key());
         }
-        var data = OpSyncFiles.snapshot(OpSyncFiles.gameRoot(), files);
+        var root = OpSyncFiles.gameRoot();
+        background(player, req, () -> slices(req, rev, OpSyncFiles.snapshot(root, files)), (target, packets) -> {
+            int now = OpSyncHistory.index().rev();
+            if (now != rev) {
+                reply(target, req, Outcome.error(now, "remote_changed"));
+                return;
+            }
+            for (var packet : packets) PacketDistributor.sendToPlayer(target, packet);
+        });
+    }
+
+    private static List<PullResp> slices(PullReq req, int rev, java.util.Map<Key, byte[]> data) {
+        var packets = new ArrayList<PullResp>();
         var packet = new ArrayList<Slice>();
         int packetBytes = 32;
         for (var file : data.entrySet()) {
@@ -334,7 +445,7 @@ public final class OpSyncNetwork {
                 int end = Math.min(start + SLICE_BYTES, content.length);
                 int bytes = end - start + file.getKey().path().length() * 3 + 20;
                 if (packet.size() == MAX_ENTRIES || packetBytes + bytes > PULL_BYTES) {
-                    PacketDistributor.sendToPlayer(player, new PullResp(req.id(), rev, List.copyOf(packet), false));
+                    packets.add(new PullResp(req.id(), rev, List.copyOf(packet), false));
                     packet.clear();
                     packetBytes = 32;
                 }
@@ -343,10 +454,21 @@ public final class OpSyncNetwork {
                 start = end;
             } while (start < content.length);
         }
-        PacketDistributor.sendToPlayer(player, new PullResp(req.id(), rev, packet, true));
+        packets.add(new PullResp(req.id(), rev, List.copyOf(packet), true));
+        return packets;
     }
 
     private static void push(ServerPlayer player, PushReq req) throws IOException {
+        boolean upload = upload(req.id());
+        if (!player.hasPermissions(2)) {
+            for (var fragment : req.fragments()) {
+                if (!Packs.mayEdit(player, packOf(fragment.key()))) {
+                    OpSyncTransfers.abort(player.getUUID());
+                    reply(player, req, new Outcome(false, 0, "denied", List.of(packOf(fragment.key()))));
+                    return;
+                }
+            }
+        }
         List<PushChange> changes;
         try {
             changes = OpSyncTransfers.accept(player.getUUID(), req, System.nanoTime());
@@ -362,7 +484,20 @@ public final class OpSyncNetwork {
             if (received == 1 || received % step == 0) {
                 announce(player, "receiving", ChatFormatting.AQUA, true, author, received, req.partCount());
             }
+            PacketDistributor.sendToPlayer(player, new PushAck(req.id(), req.transferId(), received));
             return;
+        }
+        if (upload) {
+            // 按包上传只写已有的文件夹包，不改道到 local
+            var missing = new java.util.TreeSet<String>();
+            for (var change : changes) {
+                var pack = Packs.get(packOf(change.key()));
+                if (pack == null || pack.zipped()) missing.add(packOf(change.key()));
+            }
+            if (!missing.isEmpty()) {
+                reply(player, req, new Outcome(false, OpSyncHistory.index().rev(), "pack_missing", List.copyOf(missing)));
+                return;
+            }
         }
         var tx = OpSyncJournal.push(player.getUUID(), req.transferId(), req.force(), changes);
         if (answered(player, req, tx)) return;
@@ -376,7 +511,7 @@ public final class OpSyncNetwork {
         }
         com.gaodynasty.gdynworld.api.script.ScriptImport.prepare(server,scripts,()->{
             if (server.getPlayerList().getPlayer(player.getUUID())!=player) return;
-            if (!player.hasPermissions(2)) { reply(player,req,Outcome.error(0,"denied")); return; }
+            if (!permitted(player,req)) { reply(player,req,Outcome.error(0,"denied")); return; }
             try {
                 if (!answered(player,req,tx)) commitPush(player,req,changes,author,tx);
             } catch (IOException | RuntimeException e) {
@@ -387,9 +522,60 @@ public final class OpSyncNetwork {
     }
 
     private static void commitPush(ServerPlayer player,PushReq req,List<PushChange> changes,String author,OpSyncJournal.Tx tx) throws IOException {
-        Outcome result = published(player, () -> OpSyncHistory.push(player.server, changes, author, tx));
+        Outcome result = published(player, () -> OpSyncHistory.push(player.server, changes, author, tx, !upload(req.id())));
         for (var change : changes) MANIFEST_HASHES.invalidate(OpSyncFiles.file(OpSyncFiles.gameRoot(), change.key()));
+        if (result.ok()) {
+            result = withPushReport(changes, result);
+        }
         reply(player, req, result);
+    }
+
+    /** 推完后收集本次涉及包的脚本编译数/报错和被跳过素材，附在 PushResp 里回给发起人。 */
+    private static Outcome withPushReport(List<PushChange> changes, Outcome result) {
+        var packs = new java.util.LinkedHashSet<String>();
+        var skipped = new ArrayList<String>();
+        for (var change : changes) {
+            packs.add(packOf(change.key()));
+            if (change.key().root() == Root.ASSETS && change.content() != null) {
+                String rel = change.key().path().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+                byte[] data = change.content();
+                int limit = com.gaodynasty.gdynworld.internal.asset.AssetSync.limit(rel);
+                if (!net.minecraft.resources.ResourceLocation.isValidPath(rel)) {
+                    skipped.add(rel + ": 非法文件名（仅允许小写字母、数字、_ - / .）");
+                } else if (data.length > limit) {
+                    skipped.add(rel + ": 超过上限 " + (limit / (1024 * 1024)) + " MB");
+                } else if (rel.endsWith(".png") && !com.gaodynasty.gdynworld.internal.asset.AssetSync.validPng(data)) {
+                    skipped.add(rel + ": PNG 格式无效或尺寸超过 2048×2048");
+                }
+            }
+        }
+        int loadedScripts = 0;
+        for (var id : ScriptRuntime.types().keySet()) {
+            int colon = id.indexOf(':');
+            if (colon > 0 && packs.contains(id.substring(0, colon))) loadedScripts++;
+        }
+        var scriptErrors = new ArrayList<String>();
+        var root = Packs.globalRoot().toAbsolutePath().normalize();
+        for (var entry : ScriptRuntime.errors().entrySet()) {
+            var p = entry.getKey().toAbsolutePath().normalize();
+            String rel = p.startsWith(root) ? root.relativize(p).toString().replace('\\', '/') : p.getFileName().toString();
+            boolean relevant = packs.isEmpty();
+            for (String pack : packs) {
+                if (rel.startsWith(pack + "/")) {
+                    relevant = true;
+                    break;
+                }
+            }
+            if (!relevant) continue;
+            for (String msg : entry.getValue()) {
+                scriptErrors.add(rel + ": " + msg);
+            }
+        }
+        var report = new ArrayList<String>();
+        report.add("SUMMARY|" + loadedScripts + "|" + scriptErrors.size() + "|" + skipped.size());
+        for (String err : scriptErrors) report.add("ERR|" + err);
+        for (String sk : skipped) report.add("SKIP|" + sk);
+        return new Outcome(true, result.rev(), result.code(), report);
     }
 
     private static boolean answered(ServerPlayer player, Message request, OpSyncJournal.Tx tx) throws IOException {

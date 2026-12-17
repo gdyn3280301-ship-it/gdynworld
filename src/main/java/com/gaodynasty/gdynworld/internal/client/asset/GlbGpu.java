@@ -6,6 +6,7 @@ import com.gaodynasty.gdynworld.internal.client.RenderMode;
 import com.gaodynasty.gdynworld.internal.client.fx.ShaderFx;
 import com.gaodynasty.gdynworld.internal.client.fx.PbrBuffer;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
@@ -32,6 +33,8 @@ final class GlbGpu implements AutoCloseable {
     private final IdentityHashMap<GlbModel.Part,Mesh> meshes=new IdentityHashMap<>();
     private final IdentityHashMap<Object,Palette> palettes=new IdentityHashMap<>();
     private ShaderInstance shader;
+    /** Context limit, queried once. */
+    private static int maxBlock=-1;
     String fallback;
 
     static boolean enabled(MultiBufferSource buffers) {
@@ -122,7 +125,8 @@ final class GlbGpu implements AutoCloseable {
         if(shader!=program) {
             close();
             int block=glGetUniformBlockIndex(program.getId(),"Bones");
-            if(block==GL_INVALID_INDEX || glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE)<PALETTE_BYTES) {
+            if(maxBlock<0) maxBlock=glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE);
+            if(block==GL_INVALID_INDEX || maxBlock<PALETTE_BYTES) {
                 fallback="palette";
                 return false;
             }
@@ -130,11 +134,12 @@ final class GlbGpu implements AutoCloseable {
             shader=program;
         }
 
-        int vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),array=glGetInteger(GL_ARRAY_BUFFER_BINDING);
-        int uniform=glGetInteger(GL_UNIFORM_BUFFER_BINDING);
-        int slot=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,0);
-        long start=slot==0?0:glGetInteger64i(GL_UNIFORM_BUFFER_START,0);
-        long size=slot==0?0:glGetInteger64i(GL_UNIFORM_BUFFER_SIZE,0);
+        // No glGet* round trips here. Vanilla tracks its immediate VAO in BufferUploader and binds its own
+        // buffers before every upload; nothing else in the game uses uniform buffer binding 0.
+        var mc=Minecraft.getInstance();
+        var textures=mc.getTextureManager();
+        RenderType active=null;
+        boolean defaults=false;
         try {
             for(var part:parts) {
                 var mesh=meshes.computeIfAbsent(part,k->new Mesh());
@@ -163,50 +168,53 @@ final class GlbGpu implements AutoCloseable {
                     if(normal==null && surface.normal()!=null) normal=texture.apply(surface.normal());
                     if(ao==null && surface.occlusion()!=null) ao=texture.apply(surface.occlusion());
                 }
+                // Render types are cached per texture: parts sharing a base texture share one state setup.
                 var layer=RenderType.entityCutoutNoCull(base);
-                layer.setupRenderState();
-                try {
-                    var mc=Minecraft.getInstance();
-                    shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES,RenderSystem.getModelViewMatrix(),
-                            RenderSystem.getProjectionMatrix(),mc.getWindow());
-                    shader.setSampler("Sampler1",mc.getTextureManager().getTexture(mask));
-                    var textures=mc.getTextureManager();
-                    shader.setSampler("Sampler3",textures.getTexture(mr==null?base:mr));
-                    shader.setSampler("Sampler4",textures.getTexture(normal==null?base:normal));
-                    shader.setSampler("Sampler5",textures.getTexture(ao==null?base:ao));
-                    if(surface==null) shader.safeGetUniform("Surface").set(mr!=null?1f:normal!=null || ao!=null?0f:-1f,
-                            1f,normal==null?0f:1f,ao==null?0f:1f);
-                    else shader.safeGetUniform("Surface").set(surface.metal(),surface.rough(),
-                            normal==null?0f:surface.normalScale(),
-                            ao==null?0f:surface.aoStrength());
-                    shader.safeGetUniform("HasMetalMap").set(mr!=null?1:0);
-                    shader.safeGetUniform("Pose").set(pose.pose());
-                    shader.safeGetUniform("PoseNormal").set(pose.normal());
-                    shader.safeGetUniform("PackedLight").set(light&65535,light>>>16);
-                    color("BaseColor",material.baseColor(style));
-                    // RGB is display-referred for the base pass. W restores emission energy for bloom.
-                    float gain=glow==0?0:(float)(amount/-Math.expm1(-amount));
-                    shader.safeGetUniform("Emission").set((glow>>16&255)/255f,(glow>>8&255)/255f,(glow&255)/255f,gain);
-                    shader.apply();
-                    glBindVertexArray(meshes.get(part).vao);
-                    drawMesh(part);
-                    if((surface!=null || mr!=null || normal!=null || ao!=null) && PbrBuffer.startPart(shader.getId())) {
-                        try { drawMesh(part); }
-                        finally { PbrBuffer.endPart(); }
-                    }
-                    if(glow!=0) GlbBloom.capture(shader.getId(),part);
-                } finally {
-                    shader.clear();
-                    layer.clearRenderState();
+                if(layer!=active) {
+                    if(active!=null) active.clearRenderState();
+                    active=layer;
+                    layer.setupRenderState();
+                    if(!defaults) {
+                        shader.setDefaultUniforms(VertexFormat.Mode.TRIANGLES,RenderSystem.getModelViewMatrix(),
+                                RenderSystem.getProjectionMatrix(),mc.getWindow());
+                        shader.safeGetUniform("Pose").set(pose.pose());
+                        shader.safeGetUniform("PoseNormal").set(pose.normal());
+                        shader.safeGetUniform("PackedLight").set(light&65535,light>>>16);
+                        defaults=true;
+                    } else shader.setSampler("Sampler0",RenderSystem.getShaderTexture(0));
                 }
+                shader.setSampler("Sampler1",textures.getTexture(mask));
+                shader.setSampler("Sampler3",textures.getTexture(mr==null?base:mr));
+                shader.setSampler("Sampler4",textures.getTexture(normal==null?base:normal));
+                shader.setSampler("Sampler5",textures.getTexture(ao==null?base:ao));
+                if(surface==null) shader.safeGetUniform("Surface").set(mr!=null?1f:normal!=null || ao!=null?0f:-1f,
+                        1f,normal==null?0f:1f,ao==null?0f:1f);
+                else shader.safeGetUniform("Surface").set(surface.metal(),surface.rough(),
+                        normal==null?0f:surface.normalScale(),
+                        ao==null?0f:surface.aoStrength());
+                shader.safeGetUniform("HasMetalMap").set(mr!=null?1:0);
+                color("BaseColor",material.baseColor(style));
+                // RGB is display-referred for the base pass. W restores emission energy for bloom.
+                float gain=glow==0?0:(float)(amount/-Math.expm1(-amount));
+                shader.safeGetUniform("Emission").set((glow>>16&255)/255f,(glow>>8&255)/255f,(glow&255)/255f,gain);
+                shader.apply();
+                glBindVertexArray(meshes.get(part).vao);
+                drawMesh(part);
+                if((surface!=null || mr!=null || normal!=null || ao!=null) && PbrBuffer.startPart(shader.getId())) {
+                    try { drawMesh(part); }
+                    finally { PbrBuffer.endPart(); }
+                }
+                if(glow!=0) GlbBloom.capture(shader.getId(),part);
             }
             return true;
         } finally {
-            glBindVertexArray(vao);
-            glBindBuffer(GL_ARRAY_BUFFER,array);
-            if(size>0) glBindBufferRange(GL_UNIFORM_BUFFER,0,slot,start,size);
-            else glBindBufferBase(GL_UNIFORM_BUFFER,0,slot);
-            glBindBuffer(GL_UNIFORM_BUFFER,uniform);
+            if(defaults) shader.clear();
+            if(active!=null) active.clearRenderState();
+            glBindVertexArray(0);
+            BufferUploader.invalidate();
+            glBindBuffer(GL_ARRAY_BUFFER,0);
+            glBindBufferBase(GL_UNIFORM_BUFFER,0,0);
+            glBindBuffer(GL_UNIFORM_BUFFER,0);
         }
     }
 

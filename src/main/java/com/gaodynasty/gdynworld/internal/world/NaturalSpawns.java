@@ -98,21 +98,34 @@ public final class NaturalSpawns {
         }
     }
 
-    private static List<Rule> rules = List.of();
+    private static volatile List<Rule> rules = List.of();
     private static final Packs.Watcher WATCH = Packs.watcher();
     private static long stamp = Long.MIN_VALUE;
+    private static volatile long lastCheckMs;
     /** 玩家 → 规则 → 下次试的刻。 */
     private static final Map<UUID, Map<String, Long>> NEXT = new HashMap<>();
 
     private NaturalSpawns() {}
 
-    public static synchronized List<Rule> rules() {
-        long s = Packs.stamp(Packs.SPAWNS, false, ".json");
-        if (s != stamp || WATCH.changed()) {
-            stamp = s;
-            rules = load();
+    public static List<Rule> rules() {
+        long now = System.currentTimeMillis();
+        if (stamp != Long.MIN_VALUE && now - lastCheckMs < 1000L) {
+            return rules;
         }
-        return rules;
+        synchronized (NaturalSpawns.class) {
+            if (stamp != Long.MIN_VALUE && now - lastCheckMs < 1000L) {
+                return rules;
+            }
+            lastCheckMs = now;
+            if (stamp == Long.MIN_VALUE || WATCH.changed()) {
+                long s = Packs.stamp(Packs.SPAWNS, false, ".json");
+                if (s != stamp) {
+                    stamp = s;
+                    rules = load();
+                }
+            }
+            return rules;
+        }
     }
 
     private static List<Rule> load() {

@@ -334,8 +334,8 @@ public final class ScriptRuntime {
         com.gaodynasty.gdynworld.internal.slot.data.DataSlots.finishCollect(server);
         com.gaodynasty.gdynworld.internal.slot.dimension.DimensionSlots.finishCollect(server);
         timer.mark("data slots");
-        DataEdits.reapply(server);   // 规则脚本改的配方、标签（含脚本方块的挖掘工具标签）
-        timer.mark("recipes+tags");
+        // 规则脚本改的配方、标签（含脚本方块的挖掘工具标签）；输入没变（纯逻辑改动）就连算都不算
+        timer.mark(DataEdits.reapply(server, full) ? "recipes+tags" : "recipes+tags (skipped)");
         report(server);
         return true;
     }

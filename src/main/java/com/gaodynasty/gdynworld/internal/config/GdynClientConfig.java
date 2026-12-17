@@ -21,6 +21,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.IntValue TARGET_FPS;
     private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
     private static final ModConfigSpec.BooleanValue SELECT_MOBS;
+    private static final ModConfigSpec.BooleanValue ASSET_NOTICES;
     private static final ModConfigSpec.BooleanValue CUSTOM_RENDERING;
     private static final ModConfigSpec.BooleanValue MODEL_BLOOM, MODEL_LIGHTS;
     private static final ModConfigSpec.BooleanValue WORLD_HDR, AUTO_EXPOSURE;
@@ -37,6 +38,7 @@ public final class GdynClientConfig {
         SHOW_FPS = b.comment("Show FPS in the top-left corner of control mode").define("showFps", true);
         SHOW_PAUSE_BUTTON = b.comment("Show the compact Lord Era settings emblem button next to Options on the pause menu").define("showPauseButton", true);
         SELECT_MOBS = b.comment("Control mode can box-select and command vanilla and modded mobs (your own side's, or any if you are OP)").define("selectMobs", false);
+        ASSET_NOTICES = b.comment("Show a toast when the server replaces an external asset this client has used").define("assetNotices", true);
         CUSTOM_RENDERING = b.comment("Batch NPC draws and draw model effects with Lord Era's own shaders (turned off automatically while a shader pack is in use)")
                 .define("customRendering", true);
         MODEL_BLOOM = b.define("modelBloom", true);
@@ -126,5 +128,13 @@ public final class GdynClientConfig {
 
     public static void setSelectMobs(boolean value) {
         set(SELECT_MOBS, value);
+    }
+
+    public static boolean assetNotices() {
+        return get(ASSET_NOTICES, true);
+    }
+
+    public static void setAssetNotices(boolean value) {
+        set(ASSET_NOTICES, value);
     }
 }

@@ -70,7 +70,7 @@ public final class BuildingManager extends SavedData {
         if (npc != null && buildings.get(b.id()) == b) {
             link(ownedBy, npc, b.id(), true);
         }
-        changed();
+        changed(b);
         com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);
     }
 
@@ -89,7 +89,7 @@ public final class BuildingManager extends SavedData {
         } else if (buildings.get(b.id()) == b) {
             link(depositsBy, npc, b.id(), true);
         }
-        changed();
+        changed(b);
     }
 
     private void index(BuildingInstance b, boolean add) {
@@ -163,7 +163,10 @@ public final class BuildingManager extends SavedData {
     @Nullable
     private ServerLevel level;
     private int cursor;
-    private boolean syncDirty = true;
+    /** 要整维度重发（刚建管理器）；否则只发 {@link #syncDirty} 里变了的和 {@link #syncRemoved} 里没了的。 */
+    private boolean syncAll = true;
+    private final java.util.Set<UUID> syncDirty = new java.util.LinkedHashSet<>();
+    private final java.util.Set<UUID> syncRemoved = new java.util.LinkedHashSet<>();
 
     public static BuildingManager get(ServerLevel level) {
         BuildingManager manager = level.getDataStorage().computeIfAbsent(
@@ -207,15 +210,20 @@ public final class BuildingManager extends SavedData {
 
     private void hook(BuildingInstance b) {
         b.onChange = () -> {
-            changed();
+            changed(b);
             com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);   // 住户、归属、拆除：供需可能变了
         };
     }
 
-    /** 建筑数据变化 (存储，居民):保存和重新同步。 */
-    void changed() {
+    /** 建筑数据变化 (存储，居民):保存，下一次同步只重发这一座。 */
+    void changed(BuildingInstance b) {
+        syncRemoved.remove(b.id());
+        syncDirty.add(b.id());
+        touched();
+    }
+
+    private void touched() {
         setDirty();
-        syncDirty = true;
         if (level != null) {
             com.gaodynasty.gdynworld.internal.territory.Territory.invalidate(level);
         }
@@ -234,7 +242,7 @@ public final class BuildingManager extends SavedData {
         }
         index(building, true);
         urgent.add(building.id());
-        changed();
+        changed(building);
     }
 
     @Nullable
@@ -292,7 +300,9 @@ public final class BuildingManager extends SavedData {
             dropAll(level, b, b.resizeStorage(0)); // 只有旧保存物品：真正的容器保存它们的物品
             BuildingStorage.forget(id);
         }
-        changed();
+        syncDirty.remove(id);
+        syncRemoved.add(id);
+        touched();
     }
 
     private static void dropAll(ServerLevel level, BuildingInstance b, List<ItemStack> items) {
@@ -344,7 +354,7 @@ public final class BuildingManager extends SavedData {
             setDirty();
         }
         if (value >= 0.0F && b.setCompleteness(value)) {
-            changed();
+            changed(b);
             com.gaodynasty.gdynworld.internal.economy.Logistics.touch(b);
         }
     }
@@ -438,7 +448,7 @@ public final class BuildingManager extends SavedData {
                 }
                 // 它所提供的内容 (容器破碎，脚本的状态...) 改变了：客户需要新的菜单。
                 if (!Interactions.available(level, b).equals(b.sentInteractions)) {
-                    syncDirty = true;
+                    syncDirty.add(b.id());
                 }
                 // 不能运作（损坏 / 没建完）：住户出来。容量缩小不赶人（已有住户和职位保留，只是不再收新的）。
                 while (!b.residents().isEmpty() && !b.functional()) {
@@ -446,9 +456,31 @@ public final class BuildingManager extends SavedData {
                 }
             }
         }
-        if (syncDirty) {
-            syncDirty = false;
+        flushSync(level);
+    }
+
+    /** 把攒下的变化发出去：第一次整维度，之后只发变了的和没了的（每 {@link #CHECK_INTERVAL} 刻最多一次）。 */
+    private void flushSync(ServerLevel level) {
+        if (syncAll) {
+            syncAll = false;
+            syncDirty.clear();
+            syncRemoved.clear();
             BuildingSync.sendBuildings(level);
+            return;
         }
+        if (syncDirty.isEmpty() && syncRemoved.isEmpty()) {
+            return;
+        }
+        List<BuildingInstance> changed = new ArrayList<>(syncDirty.size());
+        for (UUID id : syncDirty) {
+            BuildingInstance b = buildings.get(id);
+            if (b != null) {
+                changed.add(b);
+            }
+        }
+        List<UUID> gone = List.copyOf(syncRemoved);
+        syncDirty.clear();
+        syncRemoved.clear();
+        BuildingSync.sendChanges(level, changed, gone);
     }
 }

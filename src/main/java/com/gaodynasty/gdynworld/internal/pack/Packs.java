@@ -75,6 +75,7 @@ public final class Packs {
     private static Map<String, Set<String>> visible = Map.of();
     private static List<String> problems = List.of();
     private static long stamp = Long.MIN_VALUE;
+    private static long lastScanMs;
     @Nullable private static Path worldRoot;
     @Nullable private static FileWatch globalWatch, worldWatch;
     private static long changes;
@@ -103,6 +104,7 @@ public final class Packs {
         if (worldWatch != null) worldWatch.close();
         worldWatch = next == null ? null : FileWatch.of("world packs", next);
         stamp = Long.MIN_VALUE;
+        lastScanMs = 0L;
         changes++;
     }
 
@@ -182,6 +184,7 @@ public final class Packs {
                         """.formatted(API_VERSION), StandardCharsets.UTF_8);
                 synchronized (Packs.class) {
                     stamp = Long.MIN_VALUE;
+                    lastScanMs = 0L;
                 }
             } catch (IOException e) {
                 LOGGER.error("Could not create the local script pack", e);
@@ -273,10 +276,14 @@ public final class Packs {
     /** 马上重新扫（命令、重载前调）。 */
     public static synchronized void refresh() {
         stamp = Long.MIN_VALUE;
+        lastScanMs = 0L;
         refreshIfChanged();
     }
 
     private static void refreshIfChanged() {
+        long nowMs = System.currentTimeMillis();
+        if (stamp != Long.MIN_VALUE && nowMs - lastScanMs < 500L) return;
+        lastScanMs = nowMs;
         long now = topStamp();
         if (now == stamp) return;
         stamp = now;
@@ -541,6 +548,7 @@ public final class Packs {
             throw new IllegalStateException("Could not write " + base.resolve("packs.json"), e);
         }
         stamp = Long.MIN_VALUE;
+        lastScanMs = 0L;
         changes++;
     }
 

@@ -11,7 +11,8 @@ import org.objectweb.asm.tree.MethodInsnNode;
 /** Run with assertions enabled on the development classpath. Does not launch Minecraft. */
 public final class VanillaHooksCheck {
     public static void main(String[] args) throws Exception {
-        targets("LevelRendererMixin", "LevelRenderer", 19);
+        targets("LevelRendererMixin", "LevelRenderer", 16);
+        targets("LevelRendererVanillaTerrainMixin", "LevelRenderer", 3);
         targets("SectionCompilerMixin", "chunk/SectionCompiler", 2);
         targets("LivingEntityRendererMixin", "entity/LivingEntityRenderer", 1);
         targets("ItemInHandRendererMixin", "ItemInHandRenderer", 1);

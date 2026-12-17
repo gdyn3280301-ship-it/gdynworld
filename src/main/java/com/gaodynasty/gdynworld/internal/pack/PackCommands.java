@@ -31,6 +31,10 @@ final class PackCommands {
                 .executes(PackCommands::list)
                 .then(Commands.literal("list").executes(PackCommands::list))
                 .then(Commands.literal("mine").executes(PackCommands::mine))
+                .then(Commands.literal("diff")
+                        .executes(c -> diff(c, null))
+                        .then(Commands.argument("pack", StringArgumentType.word()).suggests(PackCommands::suggest)
+                                .executes(c -> diff(c, StringArgumentType.getString(c, "pack")))))
                 .then(Commands.literal("create").then(Commands.argument("id", StringArgumentType.word())
                         .executes(c -> create(c, false))
                         .then(Commands.literal("world").executes(c -> create(c, true)))))
@@ -51,6 +55,14 @@ final class PackCommands {
     private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggest(
             CommandContext<CommandSourceStack> c, com.mojang.brigadier.suggestion.SuggestionsBuilder b) {
         return SharedSuggestionProvider.suggest(known(), b);
+    }
+
+    /** 对比本机与服务端的包差异。 */
+    private static int diff(CommandContext<CommandSourceStack> c, @org.jetbrains.annotations.Nullable String packId)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var player = c.getSource().getPlayerOrException();
+        PackDiff.sendTo(player, packId);
+        return 1;
     }
 
     /** 我是哪些包的所有者。 */

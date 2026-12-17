@@ -27,6 +27,13 @@ import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 final class OpSyncHistory {
     static int keep() { return OpSyncConfig.historyKeep(); }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final OpSyncFiles.ManifestHashes LIVE_CACHE = new OpSyncFiles.ManifestHashes();
+    private static final java.util.concurrent.ExecutorService PRUNE_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "lordera-opsync-prune");
+                t.setDaemon(true);
+                return t;
+            });
 
     record Version(int rev, long timestampMs, String authorName, int summaryCount, String action, String clientVersion) {
         String shortVersion() {
@@ -59,16 +66,24 @@ final class OpSyncHistory {
 
     static Outcome push(MinecraftServer server, List<OpSyncNetwork.PushChange> changes, String author, OpSyncJournal.Tx tx)
             throws IOException {
+        return push(server, changes, author, tx, true);
+    }
+
+    /** {@code remap} 为 false 时（按包上传）路径照原样写，不按旧客户端规则改道到 local 等包。 */
+    static Outcome push(MinecraftServer server, List<OpSyncNetwork.PushChange> changes, String author, OpSyncJournal.Tx tx,
+                        boolean remap) throws IOException {
         Index index = index();
         Path live = OpSyncFiles.gameRoot();
-        Map<Key, FileMeta> manifest = OpSyncFiles.scan(live);
+        Map<Key, FileMeta> manifest = LIVE_CACHE.scan(live);
         var destinations = new java.util.HashSet<Path>();
         var byPath = new java.util.HashMap<Path, FileMeta>();
         manifest.values().forEach(meta -> byPath.put(OpSyncFiles.file(live, meta.key()), meta));
         var conflicts = new ArrayList<String>();
         var entries = new ArrayList<Entry>();
         for (var change : changes) {
-            Key key = change.key();
+            Key rawKey = change.key();
+            Key key = remap ? OpSyncFiles.resolveIncomingKey(rawKey) : rawKey;
+            boolean remapped = !key.equals(rawKey);
             Path file = OpSyncFiles.file(live, key);
             if (!destinations.add(file)) throw new IOException("Duplicate push destination: " + key);
             OpSyncFiles.check(file, false);
@@ -77,7 +92,8 @@ final class OpSyncHistory {
                 throw new IOException("Path casing must match the server file: " + current.key());
             }
             String hash = current == null ? null : current.sha256();
-            if (!java.util.Objects.equals(hash, change.expectedServerHash())) {
+            if (!(remapped && change.expectedServerHash() == null)
+                    && !java.util.Objects.equals(hash, change.expectedServerHash())) {
                 conflicts.add(key.toString());
             }
             entries.add(new Entry(key.root(), key.path(), change.content()));
@@ -85,7 +101,7 @@ final class OpSyncHistory {
         if (!conflicts.isEmpty()) {
             return new Outcome(false, index.rev(), "conflict", conflicts);
         }
-        return commit(server, index, OpSyncFiles.snapshot(live, manifest), entries, author, "push", tx);
+        return commitIncremental(server, index, live, manifest, entries, author, "push", tx);
     }
 
     static Outcome rollback(MinecraftServer server, int targetRev, String author, OpSyncJournal.Tx tx) throws IOException {
@@ -101,97 +117,151 @@ final class OpSyncHistory {
             throw new IOException("Snapshot #" + targetRev + " is incomplete or damaged");
         }
         Path live = OpSyncFiles.gameRoot();
-        var before = OpSyncFiles.snapshot(live, OpSyncFiles.scan(live));
-        var wanted = OpSyncFiles.snapshot(snapshot, archived);
-        List<Entry> changes = difference(before, wanted);
-        long bytes = changes.stream().filter(e -> e.content() != null).mapToLong(e -> e.content().length).sum();
-        if (changes.size() > OpSyncTransfers.maxUploadFiles() || bytes > OpSyncTransfers.maxUploadBytes()) {
-            return Outcome.error(index.rev(), "rollback_large");
-        }
-        return commit(server, index, before, changes, author, "rollback", tx);
-    }
-
-    private static List<Entry> difference(Map<Key, byte[]> before, Map<Key, byte[]> wanted) {
-        var keys = new TreeSet<>(before.keySet());
-        keys.addAll(wanted.keySet());
-        var entries = new ArrayList<Entry>();
+        // 先按 SHA-256 比对清单，只读快照里与现役不同的文件；删除项不读内容
+        Map<Key, FileMeta> current = LIVE_CACHE.scan(live);
+        var keys = new TreeSet<>(current.keySet());
+        keys.addAll(archived.keySet());
+        var changes = new ArrayList<Entry>();
+        long bytes = 0;
         for (Key key : keys) {
-            byte[] target = wanted.get(key);
-            if (!Arrays.equals(before.get(key), target)) entries.add(new Entry(key.root(), key.path(), target));
+            FileMeta now = current.get(key);
+            FileMeta then = archived.get(key);
+            if (now != null && then != null && now.sha256().equals(then.sha256())) continue;
+            if (then != null) bytes += then.sizeBytes();
+            if (changes.size() >= OpSyncTransfers.maxUploadFiles() || bytes > OpSyncTransfers.maxUploadBytes()) {
+                return Outcome.error(index.rev(), "rollback_large");
+            }
+            changes.add(new Entry(key.root(), key.path(), then == null ? null : OpSyncFiles.readMatching(snapshot, then)));
         }
-        return entries;
+        return commitIncremental(server, index, live, current, changes, author, "rollback", tx);
     }
 
-    private static Outcome commit(MinecraftServer server, Index index, Map<Key, byte[]> before, List<Entry> changes,
-                                  String author, String action, OpSyncJournal.Tx tx) throws IOException {
+    /**
+     * 增量推送提交：未改动的文件通过硬链接复用上一版快照 / 现役文件，仅读写本次变动的极少数文件，
+     * 避免单次推 1 个文件却在服务器主线程全量读写 50+ MB 造成 10 秒卡顿与玩家拉回。
+     */
+    private static Outcome commitIncremental(MinecraftServer server, Index index, Path live, Map<Key, FileMeta> liveManifest,
+                                             List<Entry> changes, String author, String action, OpSyncJournal.Tx tx) throws IOException {
         int previous = index.rev();
         int rev = Math.incrementExact(previous);
-        var expected = new LinkedHashMap<>(before);
+        var beforeChanged = new LinkedHashMap<Key, byte[]>();
+        var afterChanged = new LinkedHashMap<Key, byte[]>();
+        var nextMeta = new LinkedHashMap<Key, FileMeta>(liveManifest);
+
         for (Entry change : changes) {
             var key = new Key(change.root(), change.path());
-            if (change.content() == null) expected.remove(key);
-            else expected.put(key, change.content());
+            FileMeta curMeta = liveManifest.get(key);
+            byte[] oldBytes = curMeta == null ? null : OpSyncFiles.readMatching(live, curMeta);
+            beforeChanged.put(key, oldBytes);
+            if (change.content() == null) {
+                afterChanged.put(key, null);
+                nextMeta.remove(key);
+            } else {
+                afterChanged.put(key, change.content());
+                nextMeta.put(key, new FileMeta(key, OpSyncFiles.hash(change.content()), change.content().length));
+            }
         }
+
+        if (nextMeta.size() > OpSyncFiles.maxFiles()
+                || nextMeta.values().stream().mapToLong(FileMeta::sizeBytes).sum() > OpSyncFiles.maxTreeBytes()) {
+            throw new IOException("Revision snapshot exceeds the history size limit");
+        }
+
         Path old = directory().resolve("rev_" + previous);
         Path next = directory().resolve("rev_" + rev);
-        var versions = new ArrayList<Version>();
+
+        // 只读取客户端脚本（通常仅几十 KB）算客户端清单版本
         var clientSources = new java.util.TreeMap<String, String>();
-        expected.forEach((key, bytes) -> {
-            if (key.root() == ScriptImport.Root.CLIENT_SCRIPTS)
-                clientSources.put(key.path(), new String(bytes, StandardCharsets.UTF_8));
-        });
+        for (var entry : nextMeta.entrySet()) {
+            Key key = entry.getKey();
+            if (key.root() != ScriptImport.Root.CLIENT_SCRIPTS) continue;
+            byte[] bytes = afterChanged.containsKey(key) ? afterChanged.get(key) : OpSyncFiles.readMatching(live, entry.getValue());
+            if (bytes != null) clientSources.put(key.path(), new String(bytes, StandardCharsets.UTF_8));
+        }
         String clientVersion = com.gaodynasty.gdynworld.internal.script.ClientManifest.of(clientSources).version();
-        versions.add(new Version(rev, System.currentTimeMillis(), author, difference(before, expected).size(), action, clientVersion));
+
+        int actualChanges = 0;
+        for (Key key : afterChanged.keySet()) {
+            if (!Arrays.equals(beforeChanged.get(key), afterChanged.get(key))) actualChanges++;
+        }
+        var versions = new ArrayList<Version>();
+        versions.add(new Version(rev, System.currentTimeMillis(), author, actualChanges, action, clientVersion));
         versions.addAll(index.history().stream().limit(keep() - 1).toList());
 
-        // Reserve and verify history storage before changing live files.
         boolean initial = !OpSyncFiles.check(old, true);
-        if (initial) saveSnapshot(old, before);
+        if (initial) saveIncrementalSnapshot(old, live, null, liveManifest, Map.of());
         removeSnapshot(next);
-        saveSnapshot(next, expected);
-        var journal = new OpSyncJournal(OpSyncFiles.gameRoot());
+        saveIncrementalSnapshot(next, live, old, nextMeta, afterChanged);
+
+        var journal = new OpSyncJournal(live);
         byte[] newIndex = JSON.toJson(new Index(rev, versions)).getBytes(StandardCharsets.UTF_8);
-        journal.prepare(tx, rev, newIndex, before, expected);
+        journal.prepareIncremental(tx, rev, newIndex, beforeChanged, afterChanged);
         ScriptImport.Result result;
         try {
             result = ScriptImport.apply(server, changes, () -> journal.publish(newIndex));
         } finally {
-            // 同一恢复逻辑处理正常结束、导入异常以及下次启动。恢复失败时保留日志，拒绝后续写入。
             journal.recover();
         }
         if (!result.ok()) return new Outcome(false, previous, "", result.errors());
-        prune(rev);
+        for (Entry change : changes) {
+            LIVE_CACHE.invalidate(OpSyncFiles.file(live, new Key(change.root(), change.path())));
+        }
+        pruneAsync(rev);
         return new Outcome(true, rev, result.errors().isEmpty() ? "" : "distribution_failed", result.errors());
     }
 
-    private static void saveSnapshot(Path path, Map<Key, byte[]> files) throws IOException {
-        if (files.size() > OpSyncFiles.maxFiles() || files.values().stream().mapToLong(data -> data.length).sum() > OpSyncFiles.maxTreeBytes()) {
-            throw new IOException("Revision snapshot exceeds the history size limit");
-        }
-        Path root = path.getParent();
+    private static void saveIncrementalSnapshot(Path target, Path live, @org.jetbrains.annotations.Nullable Path baseSnapshot,
+                                                Map<Key, FileMeta> manifest, Map<Key, byte[]> overrides) throws IOException {
+        Path root = target.getParent();
         OpSyncFiles.check(root, true);
         Files.createDirectories(root);
         Path staged = Files.createTempDirectory(root, ".snapshot-");
         try {
-            var manifest = new LinkedHashMap<Key, FileMeta>();
-            for (var file : files.entrySet()) {
-                Key key = file.getKey();
-                byte[] data = file.getValue();
-                OpSyncFiles.write(OpSyncFiles.file(staged, key), data);
-                manifest.put(key, new FileMeta(key, OpSyncFiles.hash(data), data.length));
+            if (OpSyncFiles.isPacksLayout(live)) {
+                Files.createDirectories(staged.resolve("packs"));
+            }
+            for (var entry : manifest.entrySet()) {
+                Key key = entry.getKey();
+                Path dst = OpSyncFiles.file(staged, key);
+                if (overrides.containsKey(key)) {
+                    byte[] data = overrides.get(key);
+                    if (data != null) OpSyncFiles.write(dst, data);
+                } else {
+                    Path src = null;
+                    if (baseSnapshot != null) {
+                        Path candidate = OpSyncFiles.file(baseSnapshot, key);
+                        if (Files.isRegularFile(candidate)) src = candidate;
+                    }
+                    if (src == null) src = OpSyncFiles.file(live, key);
+                    linkOrCopy(src, dst);
+                }
             }
             OpSyncFiles.write(staged.resolve(".manifest"), OpSyncFiles.manifestHash(manifest).getBytes(StandardCharsets.US_ASCII));
-            Files.move(staged, path, ATOMIC_MOVE);
+            Files.move(staged, target, ATOMIC_MOVE);
         } finally {
             cleanup(staged);
         }
     }
 
-    private static void prune(int rev) {
+    private static void linkOrCopy(Path src, Path dst) throws IOException {
+        Files.createDirectories(dst.getParent());
+        try {
+            Files.createLink(dst, src);
+        } catch (UnsupportedOperationException | IOException ignored) {
+            Files.copy(src, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void pruneAsync(int rev) {
+        int keepCount = keep();
+        PRUNE_EXEC.execute(() -> prune(rev, keepCount));
+    }
+
+    private static void prune(int rev, int keepCount) {
         try (var paths = Files.list(directory())) {
             for (Path path : (Iterable<Path>) paths::iterator) {
                 String name = path.getFileName().toString();
-                if (name.matches("rev_[0-9]{1,10}") && Long.parseLong(name.substring(4)) <= rev - keep()) {
+                if (name.matches("rev_[0-9]{1,10}") && Long.parseLong(name.substring(4)) <= rev - keepCount) {
                     cleanup(path);
                 }
             }

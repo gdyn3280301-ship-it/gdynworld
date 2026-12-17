@@ -25,7 +25,10 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("8")
+        event.registrar("10")
+                .playToClient(com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot.TYPE,
+                        com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot.STREAM_CODEC,
+                        com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot::handle)
                 .playToServer(ServerSettingsReq.TYPE, ServerSettingsReq.CODEC, ServerSettingsReq::handle)
                 .playToClient(ServerSettingsSnapshot.TYPE, ServerSettingsSnapshot.CODEC, ServerSettingsSnapshot::handle)
                 .playToServer(ServerSettingsApplyReq.TYPE, ServerSettingsApplyReq.CODEC, ServerSettingsApplyReq::handle)

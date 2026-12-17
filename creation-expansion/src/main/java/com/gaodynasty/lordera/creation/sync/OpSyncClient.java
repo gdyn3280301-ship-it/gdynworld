@@ -34,17 +34,21 @@ import java.util.TreeSet;
 final class OpSyncClient {
     private static final String LANG = "message.lordera_creation.sync.";
     private static final int PULL_PAGE = 12;
+    // 在途上传分片数（约 1.8 MB）。收到服务端回执才发下一片，发送缓冲不会堵住原版 KeepAlive
+    private static final int PUSH_WINDOW = 2;
+    private static final Map<Path, OpSyncFiles.ManifestHashes> MIRROR_HASHES = new java.util.HashMap<>();
+    private static final OpSyncFiles.ManifestHashes UPLOAD_HASHES = new OpSyncFiles.ManifestHashes();
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static int nextId;
     private static Operation pending;
 
-    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK, RESULT }
+    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK, RESULT, UPLOAD }
 
     record Task(Map<String,String> hashes,Map<String,String> bases,Map<String,com.google.gson.JsonObject> additions,
                 java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> ack) {}
 
     private static final class Operation {
-        final int id = ++nextId;
+        final int id;
         final String server;
         final Action action;
         final boolean force;
@@ -58,11 +62,27 @@ final class OpSyncClient {
         final Map<Key, byte[]> received = new LinkedHashMap<>();
         final Map<Key, byte[]> mergedLang = new LinkedHashMap<>();
         final Map<Key, Integer> offsets = new LinkedHashMap<>();
+        List<PushReq> parts;
+        int sent;
+        int acked;
         int rev = -1;
         int pageEnd;
         long lastPacket = System.nanoTime();
+        // 按包上传（sync upload）：本机包目录直接读，按服务端清单分批推送
+        String pack;
+        Path base;
+        Map<Key, FileMeta> local;
+        List<List<Key>> batches;
+        int batch;
+        int batchFiles;
+        long batchBytes;
+        int uploadedFiles;
+        long uploadedBytes;
+        int kept;
+        long started;
 
         Operation(String server, Action action, boolean force, boolean delete, String prefix) {
+            this.id = (++nextId & (OpSyncNetwork.UPLOAD - 1)) | (action == Action.UPLOAD ? OpSyncNetwork.UPLOAD : 0);
             this.server = server;
             this.action = action;
             this.force = force;
@@ -173,9 +193,184 @@ final class OpSyncClient {
                 .anyMatch(root -> prefix.equals(root) || prefix.startsWith(root + "/"));
     }
 
+    /**
+     * {@code sync upload <包> [delete]}：直接读本机全局包目录 {@code packs/<包>/}，不经过镜像，也不动镜像和它的基线。
+     * 以本机为准覆盖服务端（每个文件带当前清单里的服务端哈希，服务端仍按它防并发覆盖），超过单次上限自动分批，
+     * 每批确认后重新要清单再发下一批。
+     */
+    static int upload(String packId, boolean delete) {
+        var minecraft = Minecraft.getInstance();
+        String key = OpSyncState.serverKey(minecraft);
+        if (key == null || minecraft.getConnection() == null) {
+            say(ChatFormatting.RED, "offline");
+            return 0;
+        }
+        if (pending != null && System.nanoTime() - pending.lastPacket < java.util.concurrent.TimeUnit.SECONDS.toNanos(30)) {
+            say(ChatFormatting.YELLOW, "busy");
+            return 0;
+        }
+        if (!com.gaodynasty.gdynworld.internal.pack.Packs.ID.matcher(packId).matches()) {
+            say(ChatFormatting.RED, "upload_bad_pack", packId);
+            return 0;
+        }
+        Path packs = com.gaodynasty.gdynworld.internal.pack.Packs.globalRoot().toAbsolutePath().normalize();
+        Path dir = packs.resolve(packId);
+        if (!java.nio.file.Files.isDirectory(dir)) {
+            if (java.nio.file.Files.isRegularFile(packs.resolve(packId + ".zip"))) say(ChatFormatting.RED, "upload_zipped", packId);
+            else say(ChatFormatting.RED, "upload_missing", packId, dir.toString());
+            return 0;
+        }
+        if (!java.nio.file.Files.isRegularFile(dir.resolve("pack.json"))) {
+            say(ChatFormatting.RED, "upload_missing", packId, dir.toString());
+            return 0;
+        }
+        if (pending != null) pending.finish("timeout");
+        var op = new Operation(key, Action.UPLOAD, true, delete, "");
+        op.pack = packId;
+        op.base = packs.getParent();
+        pending = op;
+        try {
+            // 上一次推送（含上传）的结果还没确认：先查结果，不开始新的上传
+            var last = OpSyncState.ticket(key);
+            if (last != null && last.pending()) {
+                op.ticket = last;
+                say(ChatFormatting.YELLOW, "tx_check");
+                PacketDistributor.sendToServer(new ResultReq(op.id, last.id(), last.digest()));
+                return 1;
+            }
+            String prefix = packId + "/";
+            op.local = UPLOAD_HASHES.scan(op.base, k -> k.path().startsWith(prefix));
+            PacketDistributor.sendToServer(new ManifestReq(op.id));
+            return 1;
+        } catch (IOException | RuntimeException e) {
+            pending = null;
+            fail(e);
+            return 0;
+        }
+    }
+
+    private static void planUpload(Operation op) throws IOException {
+        var keys = new TreeSet<>(op.local.keySet());
+        for (Key key : op.remote.keySet()) {
+            if (!OpSyncNetwork.packOf(key).equals(op.pack) || op.local.containsKey(key)) continue;
+            if (op.delete) keys.add(key);
+            else op.kept++;
+        }
+        int maxFiles = OpSyncTransfers.maxUploadFiles();
+        long maxBytes = OpSyncTransfers.maxUploadBytes();
+        var batches = new ArrayList<List<Key>>();
+        var current = new ArrayList<Key>();
+        long bytes = 0;
+        for (Key key : keys) {
+            FileMeta meta = op.local.get(key);
+            if (Objects.equals(meta == null ? null : meta.sha256(), hash(op.remote, key))) continue;
+            long size = meta == null ? 0 : meta.sizeBytes();
+            if (size > maxBytes) {
+                pending = null;
+                say(ChatFormatting.RED, "upload_file_large", key.toString(), mb(maxBytes));
+                return;
+            }
+            if (!current.isEmpty() && (current.size() >= maxFiles || bytes + size > maxBytes)) {
+                batches.add(current);
+                current = new ArrayList<>();
+                bytes = 0;
+            }
+            current.add(key);
+            bytes += size;
+        }
+        if (!current.isEmpty()) batches.add(current);
+        if (batches.isEmpty()) {
+            pending = null;
+            say(ChatFormatting.GRAY, "upload_empty", op.pack);
+            if (op.kept > 0) say(ChatFormatting.YELLOW, "upload_kept", op.kept);
+            return;
+        }
+        op.batches = batches;
+        op.started = System.nanoTime();
+        sendBatch(op);
+    }
+
+    /** 发第 {@code op.batch} 批。期望的服务端哈希取最新清单，本批里已经和服务端一样的跳过。 */
+    private static void sendBatch(Operation op) throws IOException {
+        var changes = new ArrayList<PushChange>();
+        long bytes = 0;
+        for (Key key : op.batches.get(op.batch)) {
+            FileMeta meta = op.local.get(key);
+            String there = hash(op.remote, key);
+            if (Objects.equals(meta == null ? null : meta.sha256(), there)) continue;
+            if (meta == null && there == null) continue;
+            byte[] data = meta == null ? null : OpSyncFiles.readMatching(op.base, meta);
+            if (data != null) bytes += data.length;
+            changes.add(new PushChange(key, there, data));
+        }
+        op.batchFiles = changes.size();
+        op.batchBytes = bytes;
+        if (changes.isEmpty()) {
+            batchDone(op);
+            return;
+        }
+        var packets = OpSyncTransfers.split(op.id, true, changes);
+        var tx = OpSyncJournal.push(Minecraft.getInstance().player.getUUID(), packets.getFirst().transferId(), true, changes);
+        // 不记逐文件哈希：上传不经过镜像，确认后也不改镜像基线
+        op.ticket = new OpSyncState.Ticket(tx.id(), tx.digest(), Map.of(), true);
+        OpSyncState.saveTicket(op.server, op.ticket);
+        op.parts = packets;
+        op.sent = 0;
+        op.acked = 0;
+        sendWindow(op);
+    }
+
+    private static void batchDone(Operation op) {
+        int total = op.batches.size();
+        op.uploadedFiles += op.batchFiles;
+        op.uploadedBytes += op.batchBytes;
+        say(ChatFormatting.GRAY, "upload_batch", op.batch + 1, total, op.batchFiles, mb(op.batchBytes));
+        op.batch++;
+        if (op.batch < total) {
+            // 下一批按新版本的清单算期望哈希
+            op.remote.clear();
+            op.rev = -1;
+            op.parts = null;
+            op.ticket = null;
+            pending = op;
+            PacketDistributor.sendToServer(new ManifestReq(op.id));
+            return;
+        }
+        pending = null;
+        double seconds = (System.nanoTime() - op.started) / 1e9;
+        say(ChatFormatting.GREEN, "upload_done", op.pack, op.uploadedFiles, mb(op.uploadedBytes), total,
+                String.format(java.util.Locale.ROOT, "%.1f", seconds));
+        if (op.kept > 0) say(ChatFormatting.YELLOW, "upload_kept", op.kept);
+    }
+
+    private static void uploaded(Operation op, PushResp response) throws IOException {
+        if (!response.ok()) {
+            if (op.ticket != null && !response.code().equals("uncertain") && !response.code().equals("denied")
+                    && !response.code().equals("tx_mismatch")) resolve(op);
+            explain(response);
+            say(ChatFormatting.RED, "upload_stopped", op.batch, op.batches.size());
+            return;
+        }
+        if (op.ticket == null) throw new IOException("Unexpected transaction response");
+        resolve(op);
+        if (response.code().equals("distribution_failed")) say(ChatFormatting.RED, "distribution_failed");
+        boolean lastBatch = op.batch + 1 >= op.batches.size();
+        batchDone(op);
+        if (lastBatch) {
+            showReport(response);
+        } else {
+            showReportIssuesOnly(response);
+        }
+    }
+
+    private static String mb(long bytes) {
+        return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
+    }
+
     @SubscribeEvent
     static void timeout(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
-        if (pending != null && System.nanoTime() - pending.lastPacket >= java.util.concurrent.TimeUnit.SECONDS.toNanos(30)) {
+        if (pending == null) return;
+        if (System.nanoTime() - pending.lastPacket >= OpSyncConfig.transferTimeoutNanos()) {
             var op = pending;
             pending = null;
             op.finish("timeout");
@@ -197,6 +392,7 @@ final class OpSyncClient {
             switch (packet) {
                 case ManifestResp response -> manifest(op, response);
                 case PullResp response -> download(op, response);
+                case PushAck ack -> acknowledged(op, ack);
                 case PushResp response -> {
                     boolean uploaded=op.ticket!=null;
                     pushed(op,response);
@@ -232,8 +428,13 @@ final class OpSyncClient {
         }
         if (!response.done()) return;
 
+        if (op.action == Action.UPLOAD) {
+            if (op.batches == null) planUpload(op);
+            else sendBatch(op);
+            return;
+        }
         var baseline = OpSyncState.load(op.server);
-        var local = OpSyncFiles.scan(OpSyncState.mirror(), op::includes);
+        var local = scanMirror(op);
         switch (op.action) {
             case STATUS -> status(op, baseline, local);
             case PULL -> {
@@ -330,9 +531,9 @@ final class OpSyncClient {
         if (op.pageEnd < op.wanted.size()) {
             requestPage(op, op.pageEnd);
         } else if (merging) {
-            preparePush(op, OpSyncState.load(op.server), OpSyncFiles.scan(OpSyncState.mirror(),op::includes));
+            preparePush(op, OpSyncState.load(op.server), scanMirror(op));
         } else {
-            finishPull(op, OpSyncState.load(op.server), OpSyncFiles.scan(OpSyncState.mirror(), op::includes));
+            finishPull(op, OpSyncState.load(op.server), scanMirror(op));
         }
     }
 
@@ -508,25 +709,48 @@ final class OpSyncClient {
                 edits.put(edit.key().toString(), edit.content() == null ? "-" : OpSyncFiles.hash(edit.content()));
             op.ticket = new OpSyncState.Ticket(tx.id(), tx.digest(), edits, true);
             OpSyncState.saveTicket(op.server, op.ticket);
-            for (var packet : packets) PacketDistributor.sendToServer(packet);
+            op.parts = packets;
+            sendWindow(op);
         }
+    }
+
+    private static void sendWindow(Operation op) {
+        while (op.sent < op.parts.size() && op.sent - op.acked < PUSH_WINDOW) {
+            PacketDistributor.sendToServer(op.parts.get(op.sent++));
+        }
+    }
+
+    private static void acknowledged(Operation op, PushAck ack) throws IOException {
+        if (op.parts == null || !ack.transferId().equals(op.parts.getFirst().transferId())
+                || ack.nextPart() <= op.acked || ack.nextPart() > op.sent) {
+            throw new IOException("Unexpected upload acknowledgement");
+        }
+        op.acked = ack.nextPart();
+        sendWindow(op);
+    }
+
+    /**
+     * 镜像清单按 (mtime, size) 复用上次的哈希，只重读改过的文件。推送前 {@link OpSyncFiles#readMatching} 仍按实际字节校验；
+     * 带锁的任务（AI 草稿按哈希加锁）范围很小，直接读实际文件。
+     */
+    private static Map<Key, FileMeta> scanMirror(Operation op) throws IOException {
+        Path mirror = OpSyncState.mirror();
+        if (op.taskHashes != null) return OpSyncFiles.scan(mirror, op::includes);
+        return MIRROR_HASHES.computeIfAbsent(mirror.toAbsolutePath().normalize(), path -> new OpSyncFiles.ManifestHashes())
+                .scan(mirror, op::includes);
     }
 
     private static void pushed(Operation op, PushResp response) throws IOException {
         pending = null;
+        if (op.action == Action.UPLOAD && op.batches != null) {
+            uploaded(op, response);
+            return;
+        }
         var ticket = op.ticket;
         if (!response.ok()) {
             if (ticket != null && !response.code().equals("uncertain") && !response.code().equals("denied")
                     && !response.code().equals("tx_mismatch")) resolve(op);
-            say(ChatFormatting.RED, "failed");
-            switch (response.code()) {
-                case "tx_missing", "tx_aborted", "tx_mismatch", "uncertain", "conflict", "denied", "missing_revision", "rollback_large", "upload_invalid" ->
-                        say(ChatFormatting.RED, "response_" + response.code(), response.rev());
-                case "remote_changed" -> say(ChatFormatting.YELLOW, "remote_changed");
-                default -> { }
-            }
-            response.errors().forEach(error -> say(ChatFormatting.GRAY, "detail", error));
-            if (response.moreErrors() > 0) say(ChatFormatting.GRAY, "more_errors", response.moreErrors());
+            explain(response);
             return;
         }
         if (ticket == null) throw new IOException("Unexpected transaction response");
@@ -554,6 +778,63 @@ final class OpSyncClient {
         else if (op.action == Action.ROLLBACK) say(ChatFormatting.GREEN, "rollback_done", response.rev());
         else say(ChatFormatting.GREEN, "push_done", ticket.edits().size(), response.rev());
         if (response.code().equals("distribution_failed")) say(ChatFormatting.RED, "distribution_failed");
+        showReport(response);
+    }
+
+    private static void showReport(PushResp response) {
+        if (response.errors().isEmpty()) return;
+        int loaded = -1, errCount = 0, skipCount = 0;
+        for (String line : response.errors()) {
+            if (line.startsWith("SUMMARY|")) {
+                String[] parts = line.split("\\|");
+                if (parts.length == 4) {
+                    try {
+                        loaded = Integer.parseInt(parts[1]);
+                        errCount = Integer.parseInt(parts[2]);
+                        skipCount = Integer.parseInt(parts[3]);
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        if (loaded >= 0) {
+            ChatFormatting color = (errCount == 0 && skipCount == 0) ? ChatFormatting.GREEN : ChatFormatting.YELLOW;
+            say(color, "report_summary", loaded, errCount, skipCount);
+        }
+        showReportIssuesOnly(response);
+    }
+
+    private static void showReportIssuesOnly(PushResp response) {
+        for (String line : response.errors()) {
+            if (line.startsWith("ERR|")) {
+                sayCopyable(ChatFormatting.RED, "report_error", line.substring(4));
+            } else if (line.startsWith("SKIP|")) {
+                sayCopyable(ChatFormatting.YELLOW, "report_skipped", line.substring(5));
+            }
+        }
+    }
+
+    private static void explain(PushResp response) {
+        say(ChatFormatting.RED, "failed");
+        switch (response.code()) {
+            case "tx_missing", "tx_aborted", "tx_mismatch", "uncertain", "conflict", "denied", "missing_revision", "rollback_large",
+                 "upload_invalid", "pack_missing" ->
+                    say(ChatFormatting.RED, "response_" + response.code(), response.rev());
+            case "remote_changed" -> say(ChatFormatting.YELLOW, "remote_changed");
+            default -> { }
+        }
+        response.errors().forEach(error -> sayCopyable(ChatFormatting.GRAY, "detail", error));
+        if (response.moreErrors() > 0) say(ChatFormatting.GRAY, "more_errors", response.moreErrors());
+    }
+
+    private static void sayCopyable(ChatFormatting color, String key, String raw) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return;
+        player.displayClientMessage(Component.translatable(LANG + key, raw)
+                .withStyle(style -> style.withColor(color)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, raw))
+                        .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
+                                net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable(LANG + "click_copy")))), false);
     }
 
     static boolean containsLocalTranslations(byte[] merged, byte[] original) {

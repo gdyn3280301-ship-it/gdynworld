@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LordEra Cloud · 领主纪元控制平台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- ================= 现代分屏登录 / 注册门户 ================= -->
+  <div id="login-view" class="auth-shell hidden">
+    <div class="auth-ambient"></div>
+    <div class="auth-grid"></div>
+
+    <div class="auth-container">
+      <!-- 左侧品牌展示面板 -->
+      <div class="auth-hero">
+        <div class="hero-badge"><i class="pulse-dot"></i> NeoForge 1.21.1 · Dedicated Control Plane</div>
+        <div class="hero-logo-row">
+          <div class="brand-logo xl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+              <path d="M12 22V12M12 12L3 7M12 12l9-5"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="hero-title">LordEra Cloud</h1>
+            <p class="hero-sub">领主纪元服务器与外置脚本包管理平台</p>
+          </div>
+        </div>
+
+        <div class="hero-features">
+          <div class="hero-feat">
+            <div class="feat-ico blue">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <div>
+              <strong>高速 HTTP 大文件直传</strong>
+              <span>几十 MB 的 GLB 模型与贴图直写服务器，不再占满 MC 心跳通道导致掉线</span>
+            </div>
+          </div>
+          <div class="hero-feat">
+            <div class="feat-ico purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <div>
+              <strong>多创作者分包权限隔离</strong>
+              <span>邀请码自动开通专属包，每位成员只改自己的包，互不干扰</span>
+            </div>
+          </div>
+          <div class="hero-feat">
+            <div class="feat-ico cyan">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </div>
+            <div>
+              <strong>实时日志流与一键热重载</strong>
+              <span>毫秒级追踪编译报错、贴图同步状态，改完代码即刻生效</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧玻璃表单卡片 -->
+      <div class="auth-card">
+        <div class="auth-card-head">
+          <h2 id="auth-heading">欢迎回来</h2>
+          <p id="auth-desc">登录你的创作者或管理员账号</p>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tab-btn-login" type="button" class="auth-tab active">登录账号</button>
+          <button id="tab-btn-register" type="button" class="auth-tab">注册新账号</button>
+        </div>
+
+        <!-- 登录表单 -->
+        <form id="login-form" class="auth-form">
+          <label class="field">
+            <span>用户名</span>
+            <input id="login-user" type="text" autocomplete="username" placeholder="如 admin / myh / raccoon" required />
+          </label>
+          <label class="field">
+            <span>密码</span>
+            <div class="pw-wrap">
+              <input id="login-pass" type="password" autocomplete="current-password" placeholder="请输入密码" required />
+              <button type="button" class="pw-toggle" data-target="login-pass" title="显示/隐藏密码">显示</button>
+            </div>
+          </label>
+          <div id="login-error" class="alert alert-error hidden"></div>
+          <button type="submit" class="btn btn-primary btn-block btn-lg">进入控制台</button>
+        </form>
+
+        <!-- 注册表单 -->
+        <form id="register-form" class="auth-form hidden">
+          <div class="field-row">
+            <label class="field">
+              <span>用户名 *</span>
+              <input id="reg-user" type="text" autocomplete="username" placeholder="小写字母/数字" required />
+            </label>
+            <label class="field">
+              <span>游戏 ID / 昵称</span>
+              <input id="reg-display" type="text" placeholder="选填" />
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>密码 *</span>
+              <input id="reg-pass" type="password" autocomplete="new-password" placeholder="至少 6 位" required />
+            </label>
+            <label class="field">
+              <span>确认密码 *</span>
+              <input id="reg-pass2" type="password" autocomplete="new-password" placeholder="再次输入" required />
+            </label>
+          </div>
+          <label class="field">
+            <span>邀请码 <em>（填邀请码秒激活；留空则提交审核）</em></span>
+            <input id="reg-invite" type="text" class="mono" placeholder="如 LE-A1B2C3（选填）" />
+          </label>
+          <label class="field">
+            <span>申请备注 <em>（选填）</em></span>
+            <input id="reg-note" type="text" placeholder="例如：我是建模/脚本成员，申请专属包" />
+          </label>
+          <div id="reg-error" class="alert alert-error hidden"></div>
+          <div id="reg-success" class="alert alert-success hidden"></div>
+          <button type="submit" class="btn btn-primary btn-block btn-lg">创建账号</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 主工作台壳 ================= -->
+  <div id="app-view" class="app-shell hidden">
+    <div class="workspace-glow"></div>
+
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="brand-logo sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+            <path d="M12 22V12M12 12L3 7M12 12l9-5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">LordEra Cloud</div>
+          <div class="brand-sub">Server 1.21.1</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <div class="nav-group">工作台</div>
+        <button class="nav-item active" data-tab="dashboard">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span>仪表盘</span>
+        </button>
+        <button class="nav-item" data-tab="packs">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+          <span>资源包与上传</span>
+        </button>
+        <button class="nav-item" data-tab="console">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>实时日志终端</span>
+        </button>
+
+        <div class="nav-group admin-only">系统管理</div>
+        <button class="nav-item admin-only" data-tab="users">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>账号与邀请码</span>
+          <span id="nav-pending-badge" class="pill-count hidden">0</span>
+        </button>
+        <button class="nav-item admin-only" data-tab="deploy">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+          <span>部署与配置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="user-card">
+          <div id="me-avatar" class="avatar">A</div>
+          <div class="user-meta">
+            <div id="me-name" class="user-name">-</div>
+            <div id="me-role" class="user-role">-</div>
+          </div>
+        </div>
+        <div class="user-actions">
+          <button id="btn-change-pw" class="btn btn-ghost btn-xs" style="flex:1;">改密码</button>
+          <button id="btn-logout" class="btn btn-ghost btn-xs" style="flex:1;">退出</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h2 id="page-title">仪表盘</h2>
+          <span id="page-sub" class="topbar-sub"></span>
+        </div>
+        <div class="topbar-actions">
+          <span id="rcon-badge" class="status-pill muted"><i class="dot"></i><span>检测中...</span></span>
+          <button id="btn-quick-reload" class="btn btn-primary btn-sm">
+            <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <span>热重载脚本</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- 1. 仪表盘（Bento 现代卡片布局） -->
+      <section id="tab-dashboard" class="tab-panel">
+        <div class="hero-banner">
+          <div>
+            <div id="greeting-title" class="banner-title">你好，欢迎回到 LordEra Cloud</div>
+            <div class="banner-sub">所有外置脚本、着色器与高精度 GLB 模型均可通过网页高速直传并一键热重载。</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" id="btn-go-packs">打开资源包上传</button>
+            <button class="btn btn-secondary btn-sm" id="btn-go-console">查看实时日志</button>
+          </div>
+        </div>
+
+        <div class="grid-4">
+          <div class="card stat-card glow-blue">
+            <div class="stat-top">
+              <span class="stat-label">RCON 联动状态</span>
+              <span class="stat-ico blue">⚡</span>
+            </div>
+            <div id="stat-rcon" class="stat-value">-</div>
+            <div id="stat-rcon-sub" class="stat-sub">-</div>
+          </div>
+          <div class="card stat-card glow-purple">
+            <div class="stat-top">
+              <span class="stat-label">可管理资源包</span>
+              <span class="stat-ico purple">📦</span>
+            </div>
+            <div id="stat-packs" class="stat-value">-</div>
+            <div id="stat-packs-sub" class="stat-sub">-</div>
+          </div>
+          <div class="card stat-card glow-cyan">
+            <div class="stat-top">
+              <span class="stat-label">宿主机可用内存</span>
+              <span class="stat-ico cyan">🧠</span>
+            </div>
+            <div id="stat-mem" class="stat-value">-</div>
+            <div class="mini-bar"><div id="stat-mem-bar" class="mini-bar-fill"></div></div>
+            <div id="stat-mem-sub" class="stat-sub">-</div>
+          </div>
+          <div class="card stat-card glow-ok">
+            <div class="stat-top">
+              <span class="stat-label">HTTP 单文件上限</span>
+              <span class="stat-ico ok">🚀</span>
+            </div>
+            <div id="stat-upload" class="stat-value">-</div>
+            <div class="stat-sub">直传落盘 · 绕开 MC 心跳通道</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>快捷控制指令</h3>
+            <span id="stat-dir" class="muted mono" style="font-size:12px;"></span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" data-cmd="lordera scripts reload">热重载脚本 (/lordera scripts reload)</button>
+            <button class="btn btn-secondary admin-only" data-cmd="list">在线玩家 (/list)</button>
+            <button class="btn btn-secondary admin-only" data-cmd="save-all">立即存档 (/save-all)</button>
+            <button class="btn btn-ghost" id="btn-refresh-status">刷新状态</button>
+          </div>
+          <pre id="quick-cmd-out" class="cmd-output hidden"></pre>
+        </div>
+      </section>
+
+      <!-- 2. 资源包与大文件上传 -->
+      <section id="tab-packs" class="tab-panel hidden">
+        <div class="packs-layout">
+          <div class="card packs-sidebar">
+            <div class="card-head">
+              <h3>资源包</h3>
+              <button id="btn-refresh-packs" class="btn btn-ghost btn-xs">刷新</button>
+            </div>
+            <div id="pack-list" class="pack-list"></div>
+          </div>
+
+          <div class="card packs-main">
+            <div class="card-head">
+              <div id="breadcrumb" class="breadcrumb">请选择左侧资源包</div>
+              <div class="btn-row">
+                <label class="btn btn-primary btn-sm">
+                  上传文件
+                  <input id="file-input" type="file" multiple hidden />
+                </label>
+                <label class="btn btn-secondary btn-sm">
+                  导入 ZIP
+                  <input id="zip-input" type="file" accept=".zip" hidden />
+                </label>
+                <button id="btn-mkdir" class="btn btn-ghost btn-sm">新建文件夹</button>
+                <button id="btn-new-template" class="btn btn-ghost btn-sm">新建脚本</button>
+                <button id="btn-audit-pack" class="btn btn-ghost btn-sm">资源体检</button>
+                <button id="btn-snapshots" class="btn btn-ghost btn-sm">快照回滚</button>
+                <button id="btn-pack-reload" class="btn btn-secondary btn-sm">热重载</button>
+              </div>
+            </div>
+
+            <div id="dropzone" class="dropzone">
+              <div class="dropzone-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <div class="dropzone-title">拖拽单个文件或整个文件夹到此处，保留目录结构极速直传</div>
+              <div class="dropzone-sub">支持 .glb / .png / .ogg / .java / .fsh / .json · 点击 .glb 可直接 3D 旋转预览与对比 LOD</div>
+            </div>
+
+            <div id="upload-progress-wrap" class="progress-wrap hidden">
+              <div class="progress-meta">
+                <span id="upload-progress-text">正在上传...</span>
+                <span id="upload-progress-pct" class="mono">0%</span>
+              </div>
+              <div class="progress-track"><div id="upload-progress-bar" class="progress-fill"></div></div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="file-table">
+                <thead>
+                  <tr>
+                    <th>文件 / 目录</th>
+                    <th>类型</th>
+                    <th>大小</th>
+                    <th>修改时间</th>
+                    <th style="text-align:right;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="file-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 实时日志终端 -->
+      <section id="tab-console" class="tab-panel hidden">
+        <div class="card console-card">
+          <div class="terminal-head">
+            <div class="term-dots"><i></i><i></i><i></i><span>logs/latest.log</span></div>
+            <div class="btn-row">
+              <button class="btn btn-xs filter-btn active" data-filter="ALL">全部</button>
+              <button class="btn btn-xs filter-btn" data-filter="WARN">WARN / ERROR</button>
+              <button class="btn btn-xs filter-btn" data-filter="SYNC">Sync / 脚本</button>
+              <span id="sse-status" class="status-pill muted"><i class="dot"></i><span>未连接</span></span>
+              <button id="btn-clear-log" class="btn btn-ghost btn-xs">清屏</button>
+            </div>
+          </div>
+          <div id="log-box" class="log-box"></div>
+          <div class="quick-chips">
+            <span class="muted" style="font-size:11.5px;">常用：</span>
+            <button type="button" class="chip" data-fill="lordera scripts reload">/lordera scripts reload</button>
+            <button type="button" class="chip admin-only" data-fill="list">/list</button>
+            <button type="button" class="chip admin-only" data-fill="lordera workers">/lordera workers</button>
+            <button type="button" class="chip admin-only" data-fill="save-all">/save-all</button>
+          </div>
+          <form id="cmd-form" class="cmd-bar">
+            <span class="cmd-prompt mono">&gt;</span>
+            <input id="cmd-input" class="mono" type="text" placeholder="输入服务器命令并回车执行..." />
+            <button type="submit" class="btn btn-primary btn-sm">执行</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 4. 账号、注册审批与邀请码（管理员） -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div id="pending-card" class="card card-amber hidden">
+          <div class="card-head">
+            <h3>待审核注册申请</h3>
+            <span class="muted" style="font-size:12px;">通过时可一键为其自动创建 <code>friends_用户名</code> 专属包</span>
+          </div>
+          <div id="pending-list" class="pending-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>注册邀请码</h3>
+            <button id="btn-new-invite" class="btn btn-primary btn-sm">+ 生成邀请码</button>
+          </div>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th>邀请码</th>
+                  <th>授予资源包</th>
+                  <th>使用次数</th>
+                  <th>备注</th>
+                  <th style="text-align:right;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="invites-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>已激活账号与分包隔离</h3>
+            <button id="btn-new-user" class="btn btn-secondary btn-sm">+ 手动新建账号</button>
+          </div>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th>用户名</th>
+                  <th>显示名</th>
+                  <th>角色</th>
+                  <th>允许访问的资源包</th>
+                  <th style="text-align:right;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 部署与配置（已全部接通） -->
+      <section id="tab-deploy" class="tab-panel hidden">
+        <div class="grid-2">
+          <!-- 一键开启 RCON -->
+          <div class="card">
+            <div class="card-head">
+              <h3>一键配置 RCON 远程控制</h3>
+              <span id="ops-rcon-pill" class="badge">未配置</span>
+            </div>
+            <p class="muted" style="margin:0 0 12px;font-size:12.5px;">自动写入 <code>server.properties</code>（<code>enable-rcon=true</code>）并同步到 <code>web-admin/config.json</code>，重启一次 MC 服务器即可生效。</p>
+            <form id="ops-rcon-form" class="btn-row">
+              <input id="ops-rcon-pw" type="password" placeholder="设置 RCON 强密码（至少 6 位）" style="flex:1;" required />
+              <button type="submit" class="btn btn-primary btn-sm">写入配置</button>
+            </form>
+          </div>
+
+          <!-- Jar 一键热备部署 -->
+          <div class="card">
+            <div class="card-head">
+              <h3>Mod Jar 一键部署</h3>
+              <label class="btn btn-primary btn-sm">
+                上传 .jar 部署
+                <input id="jar-input" type="file" accept=".jar" hidden />
+              </label>
+            </div>
+            <p class="muted" style="margin:0 0 10px;font-size:12.5px;">自动备份旧版本到 <code>mods_backup/</code>；若运行中文件被锁定，将自动暂存至 <code>mods_pending/</code> 等停服替换。</p>
+            <div id="ops-mods-list" class="mods-list"></div>
+          </div>
+        </div>
+
+        <!-- 同步配置可视化 -->
+        <div class="card">
+          <div class="card-head">
+            <h3>OP 同步上限配置（lordera_creation_sync.json）</h3>
+            <button id="btn-save-sync-cfg" class="btn btn-primary btn-sm">保存配置</button>
+          </div>
+          <div id="ops-sync-grid" class="grid-4"></div>
+        </div>
+
+        <!-- 操作审计日志 -->
+        <div class="card">
+          <div class="card-head">
+            <h3>操作审计日志（最近 60 条）</h3>
+            <button id="btn-refresh-ops" class="btn btn-ghost btn-xs">刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>操作人</th>
+                  <th>动作</th>
+                  <th>目标</th>
+                  <th>备注</th>
+                </tr>
+              </thead>
+              <tbody id="ops-audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 代码编辑器弹窗（带行号、Tab缩进、Ctrl+S、热重载诊断） -->
+  <div id="editor-modal" class="modal hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-head">
+        <span id="editor-title" class="mono"></span>
+        <span id="editor-status" class="muted mono" style="font-size:11.5px;"></span>
+        <button id="editor-close" class="btn btn-ghost btn-xs">关闭 (Esc)</button>
+      </div>
+      <div class="editor-shell">
+        <pre id="editor-gutter" class="editor-gutter mono">1</pre>
+        <textarea id="editor-area" class="code-area" spellcheck="false"></textarea>
+      </div>
+      <pre id="editor-diag" class="editor-diag hidden"></pre>
+      <div class="modal-foot">
+        <span class="muted" style="margin-right:auto;font-size:12px;">快捷键：Ctrl+S 保存 · Tab 缩进</span>
+        <button id="editor-save" class="btn btn-primary btn-sm">保存文件</button>
+        <button id="editor-save-reload" class="btn btn-secondary btn-sm">保存并热重载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D GLB 在线视口弹窗 -->
+  <div id="glb-modal" class="modal hidden">
+    <div class="modal-dialog modal-xl">
+      <div class="modal-head">
+        <span id="glb-title" class="mono"></span>
+        <button id="glb-close" class="btn btn-ghost btn-xs">关闭 (Esc)</button>
+      </div>
+      <div id="glb-container" class="glb-container"></div>
+    </div>
+  </div>
+
+  <!-- 资源包体检报告弹窗 -->
+  <div id="audit-modal" class="modal hidden">
+    <div class="modal-dialog modal-md">
+      <div class="modal-head">
+        <span id="audit-title">资源包体检报告</span>
+        <button id="audit-close" class="btn btn-ghost btn-xs">关闭 (Esc)</button>
+      </div>
+      <div id="audit-body" class="modal-body" style="max-height:70vh;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- 快照与一键回滚弹窗 -->
+  <div id="snapshot-modal" class="modal hidden">
+    <div class="modal-dialog modal-md">
+      <div class="modal-head">
+        <span id="snapshot-title">资源包硬链接快照</span>
+        <div class="btn-row">
+          <button id="btn-create-snapshot" class="btn btn-primary btn-xs">+ 立即拍快照</button>
+          <button id="snapshot-close" class="btn btn-ghost btn-xs">关闭</button>
+        </div>
+      </div>
+      <div id="snapshot-body" class="modal-body" style="max-height:65vh;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- 新建脚本模板弹窗 -->
+  <div id="template-modal" class="modal hidden">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span>新建脚本 / 着色器模板</span>
+        <button id="template-close" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <form id="template-form" class="modal-body">
+        <label class="field">
+          <span>模板类型</span>
+          <select id="tpl-kind">
+            <option value="item">物品脚本（ItemScript · 服务端）</option>
+            <option value="client">客户端脚本（ClientScript · HUD/特效）</option>
+            <option value="rule">世界规则脚本（RuleScript · 服务端）</option>
+            <option value="shader">片元着色器（GLSL .fsh）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>相对路径（如 server_scripts/items/MySword.java）</span>
+          <input id="tpl-path" class="mono" placeholder="server_scripts/items/MyItem.java" required />
+        </label>
+        <div class="modal-foot" style="margin:12px -16px -16px;">
+          <button type="submit" class="btn btn-primary btn-sm">创建并打开编辑</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 媒体预览弹窗 -->
+  <div id="preview-modal" class="modal hidden">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span id="preview-title" class="mono"></span>
+        <button id="preview-close" class="btn btn-ghost btn-xs">关闭 (Esc)</button>
+      </div>
+      <div id="preview-body" class="modal-body preview-body"></div>
+    </div>
+  </div>
+
+  <!-- 新建/编辑账号弹窗 -->
+  <div id="user-modal" class="modal hidden">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span>新建 / 编辑账号</span>
+        <button id="user-modal-close" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <form id="user-form" class="modal-body">
+        <label class="field"><span>用户名（小写字母/数字）</span><input id="u-username" required /></label>
+        <label class="field"><span>显示名</span><input id="u-display" /></label>
+        <label class="field">
+          <span>角色</span>
+          <select id="u-role">
+            <option value="creator">创作者（仅限勾选的资源包）</option>
+            <option value="admin">管理员（全部权限）</option>
+          </select>
+        </label>
+        <label class="field"><span>密码（编辑留空则不修改，新建至少 6 位）</span><input id="u-password" type="password" /></label>
+        <div id="u-packs-wrap">
+          <div class="stat-label" style="margin-bottom:8px;">允许管理的资源包</div>
+          <div id="u-packs-checks" class="checks-grid"></div>
+        </div>
+        <div class="modal-foot" style="margin:12px -16px -16px;">
+          <button type="submit" class="btn btn-primary btn-sm">保存账号</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 生成邀请码弹窗 -->
+  <div id="invite-modal" class="modal hidden">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span>生成注册邀请码</span>
+        <button id="invite-modal-close" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <form id="invite-form" class="modal-body">
+        <label class="check-inline">
+          <input id="inv-auto-pack" type="checkbox" checked />
+          <span>注册时自动创建并绑定专属包（<code>friends_用户名</code>）</span>
+        </label>
+        <label class="field" style="margin-top:12px;">
+          <span>最大使用次数（0 = 不限）</span>
+          <input id="inv-max" type="number" min="0" value="1" />
+        </label>
+        <label class="field">
+          <span>备注（选填）</span>
+          <input id="inv-note" type="text" placeholder="例如：给新来的建模师" />
+        </label>
+        <div>
+          <div class="stat-label" style="margin-bottom:8px;">额外附加已有资源包（可选）</div>
+          <div id="inv-packs-checks" class="checks-grid"></div>
+        </div>
+        <div class="modal-foot" style="margin:12px -16px -16px;">
+          <button type="submit" class="btn btn-primary btn-sm">生成并复制邀请码</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 修改自己密码弹窗 -->
+  <div id="pw-modal" class="modal hidden">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span>修改登录密码</span>
+        <button id="pw-modal-close" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <form id="pw-form" class="modal-body">
+        <label class="field"><span>当前密码</span><input id="pw-old" type="password" required /></label>
+        <label class="field"><span>新密码（至少 6 位）</span><input id="pw-new" type="password" required /></label>
+        <label class="field"><span>确认新密码</span><input id="pw-new2" type="password" required /></label>
+        <div class="modal-foot" style="margin:12px -16px -16px;">
+          <button type="submit" class="btn btn-primary btn-sm">更新密码</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

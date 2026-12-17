@@ -22,6 +22,9 @@ final class RenderFrame {
     private static final SceneSnapshot snapshot=new SceneSnapshot();
     static final PostTargets targets = new PostTargets();
     private static boolean enabled,failed,hdr,postGroup;
+    /** HUD 屏幕通道正在画、并且光影包接管了世界：只许只读拷一份最终画面颜色给 SceneSampler。 */
+    private static boolean hudScene;
+    private static long hudUsed;
     private static final Matrix4f viewRotation = new Matrix4f();
     private static Vec3 secondaryOrigin=Vec3.ZERO;
     private static float day,rain,thunder;
@@ -36,7 +39,7 @@ final class RenderFrame {
         hdr=WorldPass.hdr();
         enabled=RenderMode.custom() && mc.level!=null;
         long now=System.nanoTime();
-        snapshot.begin(enabled,now);
+        snapshot.begin(enabled || now-hudUsed<2_000_000_000L,now);
         DepthCopy.OPAQUE.idle(now);
         DepthCopy.WORLD.idle(now);
         TerrainViews.begin(enabled,now);
@@ -191,10 +194,26 @@ final class RenderFrame {
         return SceneSnapshot.compatible(main.frameBufferId,main.width,main.height);
     }
 
+    /**
+     * HUD 屏幕效果开始 / 结束。光影包开着时世界通道全部让出（{@code enabled == false}），但到 HUD 这一层光影包已经把
+     * 世界合成回主画面，这里只读拷一份颜色给 {@code SceneSampler}；深度不是我们的，照旧不给。
+     */
+    static void beginScreen() {
+        hudScene=!enabled && !failed && Minecraft.getInstance().level!=null && RenderMode.shaderPack();
+        snapshot.invalidate();
+    }
+
+    static void endScreen() {
+        hudScene=false;
+        snapshot.invalidate();
+    }
+
     static boolean bind(ShaderInstance shader,boolean color,boolean depth) {
         int mask=(color?GL_COLOR_BUFFER_BIT:0)|(depth?GL_DEPTH_BUFFER_BIT:0);
         if(mask!=0) {
-            if(!enabled || failed || !mainBound() || !copy(mask)) return false;
+            boolean allowed=enabled || hudScene && !depth;
+            if(!allowed || failed || !mainBound() || !copy(mask)) return false;
+            if(hudScene) hudUsed=System.nanoTime();
             if(color) shader.setSampler(SCENE,snapshot.color());
             if(depth) shader.setSampler(DEPTH,snapshot.depth());
         }
@@ -229,7 +248,8 @@ final class RenderFrame {
         DepthCopy.releaseAll();
         ViewPasses.release();
         published=null;
-        enabled=failed=hdr=postGroup=false;
+        enabled=failed=hdr=postGroup=hudScene=false;
+        hudUsed=0;
         history.clear();
         targets.close();
         snapshot.close();

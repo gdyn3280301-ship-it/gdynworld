@@ -26,9 +26,25 @@ final class OpSyncCommands {
                 .then(filter("push", Action.PUSH, false, false)
                         .then(filter("force", Action.PUSH, true, false).then(filter("delete", Action.PUSH, true, true)))
                         .then(filter("delete", Action.PUSH, false, true).then(filter("force", Action.PUSH, true, true))))
+                .then(Commands.literal("upload").then(Commands.argument("pack", StringArgumentType.word())
+                        .suggests((c, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(localPacks(), builder))
+                        .executes(c -> OpSyncClient.upload(StringArgumentType.getString(c, "pack"), false))
+                        .then(Commands.literal("delete")
+                                .executes(c -> OpSyncClient.upload(StringArgumentType.getString(c, "pack"), true)))))
                 .then(Commands.literal("log").executes(c -> OpSyncClient.start(Action.LOG, false, false, "", 0)))
                 .then(Commands.literal("rollback").then(Commands.argument("rev", IntegerArgumentType.integer(0))
                         .executes(c -> OpSyncClient.start(Action.ROLLBACK, false, false, "", IntegerArgumentType.getInteger(c, "rev")))))));
+    }
+
+    /** 本机全局包目录下的文件夹包，给 upload 补全。 */
+    private static java.util.List<String> localPacks() {
+        var root = com.gaodynasty.gdynworld.internal.pack.Packs.globalRoot();
+        try (var paths = java.nio.file.Files.list(root)) {
+            return paths.filter(p -> java.nio.file.Files.isRegularFile(p.resolve("pack.json")))
+                    .map(p -> p.getFileName().toString()).sorted().toList();
+        } catch (java.io.IOException | RuntimeException e) {
+            return java.util.List.of();
+        }
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> filter(String literal, Action action, boolean force, boolean delete) {

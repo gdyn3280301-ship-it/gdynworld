@@ -1456,6 +1456,7 @@ public final class ShaderFx {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableDepthTest();
+        RenderFrame.beginScreen();
         try {
             for (Instance i : List.copyOf(ACTIVE)) {
                 if (i.shape != Shaders.Shape.SCREEN || worldPass(i) || !bind(i, now, Vec3.ZERO)) {
@@ -1469,8 +1470,10 @@ public final class ShaderFx {
                     if(rect==null || rect.length!=4) s.safeGetUniform("ViewRect").set(.96f-.28f*h/w,.04f,.28f*h/w,.28f);
                 }
                 quad(m,w,h,i.color);
+                RenderFrame.colorChanged();   // 下一个屏幕效果要看到这一个画上去的
             }
         } finally {
+            RenderFrame.endScreen();
             RenderSystem.enableDepthTest();
             RenderSystem.disableBlend();
         }

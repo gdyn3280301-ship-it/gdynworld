@@ -82,7 +82,7 @@ final class OpSyncTransfers {
             throw new IllegalArgumentException("Invalid upload part");
         }
         Incoming upload = ACTIVE.get(player);
-        if (upload != null && now - upload.started >= timeoutNanos()) {
+        if (upload != null && now - upload.last >= timeoutNanos()) {
             ACTIVE.remove(player);
             upload = null;
         }
@@ -100,6 +100,7 @@ final class OpSyncTransfers {
             }
             for (PushFragment fragment : req.fragments()) upload.append(fragment);
             upload.next++;
+            upload.last = now;
             if (upload.next < count) return null;
             if (upload.file != null) throw new IllegalArgumentException("Incomplete upload file");
             ACTIVE.remove(player);
@@ -115,7 +116,8 @@ final class OpSyncTransfers {
         final int id;
         final boolean force;
         final int count;
-        final long started;
+        // 超时按最后一次收到分片算：分片按客户端收到确认才继续发，慢链路上整个传输可以超过超时时长
+        long last;
         final List<PushChange> entries = new ArrayList<>();
         final HashSet<Key> seen = new HashSet<>();
         int next;
@@ -127,7 +129,7 @@ final class OpSyncTransfers {
             id = req.id();
             force = req.force();
             count = req.partCount();
-            started = now;
+            last = now;
         }
 
         void append(PushFragment fragment) {
@@ -177,10 +179,15 @@ final class OpSyncTransfers {
         }
     }
 
+    /** 丢掉这个玩家正在收的上传（例如中途发现没有权限）。 */
+    static void abort(UUID player) {
+        ACTIVE.remove(player);
+    }
+
     static List<UUID> expire(long now) {
         var expired = new ArrayList<UUID>();
         ACTIVE.forEach((id, upload) -> {
-            if (now - upload.started >= timeoutNanos()) expired.add(id);
+            if (now - upload.last >= timeoutNanos()) expired.add(id);
         });
         expired.forEach(ACTIVE::remove);
         return expired;

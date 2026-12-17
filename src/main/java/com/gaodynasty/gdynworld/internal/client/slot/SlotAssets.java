@@ -72,6 +72,14 @@ public final class SlotAssets {
     private static int quietTicks, waitedTicks;
     /** 上次因为没下完而先用了占位的：文件到了再算一次。 */
     private static boolean incomplete;
+    /**
+     * 上一次生成时有外置文件还没读到 / 下到，先沿用了上次包里同一条的内容（键不变，不重载）；它到了再生成一次，
+     * 像素变了走原地写图集。只改 GLB、脚本逻辑时外置贴图可能被挤出内存缓存、或排在大文件下载后面，没有这条会等
+     * {@link #WAIT_LIMIT} 后换成占位贴图、改了模型 JSON，白重载两次资源。
+     */
+    private static boolean stale;
+    private static final int STALE_INTERVAL = 40, STALE_RETRIES = 30;
+    private static int staleRetries;
     /** 上次画区块时方块空位的绑定（ID 和朝向）；变了要重建区块网格。 */
     private static String blockSignature = "";
 
@@ -83,7 +91,7 @@ public final class SlotAssets {
         if (c == null) {
             c = loadCache();
             if (c == null) {
-                c = build(new boolean[1]);
+                c = build(new boolean[2], Map.of());
             }
             content = c;
         }
@@ -101,8 +109,8 @@ public final class SlotAssets {
 
     /** 外置文件下好了一份。 */
     public static void onAssetArrived() {
-        if (incomplete) {
-            incomplete = false;
+        if (incomplete || stale) {
+            incomplete = stale = false;
             markDirty();
         }
     }
@@ -120,14 +128,21 @@ public final class SlotAssets {
         if (mc.getOverlay() instanceof LoadingOverlay) {
             return;   // 正在重载资源：等它完
         }
-        boolean[] missing = new boolean[1];
-        Map<ResourceLocation, byte[]> next = build(missing);
+        boolean[] missing = new boolean[2];   // [0] 新文件还没到（要等）；[1] 沿用了上次的内容
+        Map<ResourceLocation, byte[]> next = build(missing, content());
         if (missing[0] && ++waitedTicks < WAIT_LIMIT) {
             return;   // 还在下载：下一刻再看（请求已经发出去了）
         }
         incomplete = missing[0];
+        stale = missing[1];
         waitedTicks = 0;
         dirty = false;
+        if (stale && ++staleRetries <= STALE_RETRIES) {
+            dirty = true;   // 大文件下载占着请求名额时它可能没被要到、也就不会有「到了」的通知：隔一会儿再看
+            quietTicks = DEBOUNCE - STALE_INTERVAL;
+        } else if (!stale) {
+            staleRetries = 0;
+        }
         boolean reloaded = apply(merge(content(), next));
         SlotModels.invalidate();
         String signature = blockSignature();
@@ -168,7 +183,7 @@ public final class SlotAssets {
         }
         boolean patched = tryPatchAtlas(now, next);
         content = next;
-        if (!incomplete) {
+        if (!incomplete && !stale) {
             saveCache(next);
         }
         if (patched) {
@@ -355,9 +370,9 @@ public final class SlotAssets {
 
     // ---- 生成 ----
 
-    private static Map<ResourceLocation, byte[]> build(boolean[] missing) {
+    private static Map<ResourceLocation, byte[]> build(boolean[] missing, Map<ResourceLocation, byte[]> previous) {
         Map<ResourceLocation, byte[]> out = new HashMap<>();
-        Builder b = new Builder(out, missing);
+        Builder b = new Builder(out, missing, previous);
         out.put(rl("textures/item/slot_empty.png"), EMPTY_PNG);
         for (SlotItem item : ContentSlots.items()) {
             b.item(item);
@@ -407,15 +422,23 @@ public final class SlotAssets {
         EMPTY_PNG = png;
     }
 
-    private record Builder(Map<ResourceLocation, byte[]> out, boolean[] missing) {
-        /** 外置文件内容；没下完记下并去要，没有这个文件返回 null。 */
+    private record Builder(Map<ResourceLocation, byte[]> out, boolean[] missing, Map<ResourceLocation, byte[]> previous) {
+        /**
+         * 外置文件内容；没有这个文件返回 null。还没读到 / 下完时去要：上次包里有它生成的那一条（{@code key}）就先沿用那份
+         * （生成结果和上次一样，不触发重载），否则记下要等。
+         */
         @Nullable
-        byte[] ext(String path) {
+        byte[] ext(String path, @Nullable ResourceLocation key) {
             if (!ClientAssets.exists(path)) {
                 return null;
             }
             byte[] d = ClientAssets.bytes(path);
             if (d == null) {
+                byte[] kept = key == null ? null : previous.get(key);
+                if (kept != null) {
+                    missing[1] = true;
+                    return kept;
+                }
                 missing[0] = true;
             }
             return d;
@@ -427,15 +450,16 @@ public final class SlotAssets {
                 return ref;
             }
             String path = com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref);
-            byte[] png = ext(path + ".png");
+            ResourceLocation id = extSprite(path);
+            ResourceLocation pngKey = rl("textures/" + id.getPath() + ".png"), metaKey = rl("textures/" + id.getPath() + ".png.mcmeta");
+            byte[] png = ext(path + ".png", pngKey);
             if (png == null) {
                 return NS + ":item/slot_empty";
             }
-            ResourceLocation id = extSprite(path);
-            out.put(rl("textures/" + id.getPath() + ".png"), png);
-            byte[] meta = ext(path + ".png.mcmeta");
+            out.put(pngKey, png);
+            byte[] meta = ext(path + ".png.mcmeta", metaKey);
             if (meta != null) {
-                out.put(rl("textures/" + id.getPath() + ".png.mcmeta"), meta);
+                out.put(metaKey, meta);
             }
             return id.toString();
         }
@@ -444,7 +468,8 @@ public final class SlotAssets {
         @Nullable
         String model(String ref, int depth) {
             String path = com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref);
-            byte[] data = ext(path + ".json");
+            // 沿用上次时拿到的是改写过的 json：里面的引用已经不是外置的，再改写一遍结果不变
+            byte[] data = ext(path + ".json", rl("models/ext/" + path + ".json"));
             if (data == null || depth > 8) {
                 return null;
             }
@@ -483,7 +508,7 @@ public final class SlotAssets {
             }
             String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
             String base = "models/ext/" + dir;
-            byte[] objData = ext(path + ".obj");
+            byte[] objData = ext(path + ".obj", rl(base + path.substring(dir.length()) + ".obj"));
             if (objData == null) {
                 o.addProperty("parent", "minecraft:item/generated");
                 o.add("textures", tex("layer0", NS + ":item/slot_empty"));
@@ -494,7 +519,7 @@ public final class SlotAssets {
             for (String line : text.split("\\R")) {
                 if (line.startsWith("mtllib ")) {
                     String lib = line.substring(7).trim();
-                    byte[] mtl = ext(dir + lib);
+                    byte[] mtl = ext(dir + lib, rl(base + lib));
                     if (mtl != null) {
                         StringBuilder sb = new StringBuilder();
                         for (String m : new String(mtl, StandardCharsets.UTF_8).split("\\R")) {
@@ -628,8 +653,9 @@ public final class SlotAssets {
                     if (!com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(ref)) continue;
                     String model = ArmorSlots.textureId(ref).getPath();
                     for (int layer = 1; layer <= 2; layer++) {
-                        byte[] png = ext(com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref) + "_layer_" + layer + ".png");
-                        if (png != null) out.put(rl("textures/models/armor/" + model + "_layer_" + layer + ".png"), png);
+                        ResourceLocation key = rl("textures/models/armor/" + model + "_layer_" + layer + ".png");
+                        byte[] png = ext(com.gaodynasty.gdynworld.internal.pack.Packs.refKey(ref) + "_layer_" + layer + ".png", key);
+                        if (png != null) out.put(key, png);
                     }
                 }
             }
@@ -712,7 +738,8 @@ public final class SlotAssets {
             o.addProperty("gui_light", flatLook ? "front" : "side");
             JsonElement customDisplay = null;
             if (s.look() == ContentSpec.MODEL && com.gaodynasty.gdynworld.internal.pack.Packs.externalRef(s.model())) {
-                byte[] raw = ext(com.gaodynasty.gdynworld.internal.pack.Packs.refKey(s.model()) + ".json");
+                String srcPath = com.gaodynasty.gdynworld.internal.pack.Packs.refKey(s.model());
+                byte[] raw = ext(srcPath + ".json", rl("models/ext/" + srcPath + ".json"));
                 if (raw != null) {
                     try {
                         JsonObject src = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();

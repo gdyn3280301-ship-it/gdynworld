@@ -91,6 +91,7 @@ public final class DataEdits {
     /** 在 {@code manager} 上按脚本改（从原来的配方算）。返回有没有动过（这次或者上次）。 */
     private static boolean editRecipes(RecipeManager manager, RegistryAccess access) {
         List<RuleScript> scripts = ScriptRuntime.rules(ScriptType.RECIPES);
+        lastRecipeScripts = scripts;
         if (baseRecipes == null || scripts.isEmpty() && !recipesEdited) {
             return false;
         }
@@ -158,6 +159,8 @@ public final class DataEdits {
         TagEdits edits = new TagEdits();
         com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.miningTags(edits);   // 脚本方块用什么工具挖
         com.gaodynasty.gdynworld.internal.slot.data.DataSlots.tags(edits);                // 脚本附魔、伤害类型的标签
+        lastTagScripts = scripts;
+        lastSlotTags = fingerprint(edits);
         if (scripts.isEmpty() && edits.isEmpty() && TOUCHED.isEmpty()) {
             return false;
         }
@@ -213,8 +216,21 @@ public final class DataEdits {
 
     // ---- 脚本重载 ----
 
-    /** 脚本重载以后：重新算配方和标签，有变化就发给所有玩家（和原版 {@code /reload} 发的一样）。 */
-    static void reapply(MinecraftServer server) {
+    /** 上次算配方、标签时用的规则脚本（按对象比）和空位内容带来的标签改动。 */
+    private static List<RuleScript> lastRecipeScripts, lastTagScripts;
+    private static List<Object> lastSlotTags;
+
+    /**
+     * 脚本重载以后：输入可能变了就重新算配方和标签，有变化发给所有玩家（和原版 {@code /reload} 发的一样）。
+     * 不强制时，写了配方、标签的规则脚本还是同一批对象（没被换掉、没增删挂载），空位内容（脚本方块的挖掘工具、
+     * 脚本附魔和伤害类型）带来的标签改动也一样，就连算都不算。返回这次算了没有。
+     */
+    static boolean reapply(MinecraftServer server, boolean force) {
+        if (!force && sameScripts(lastRecipeScripts, ScriptRuntime.rules(ScriptType.RECIPES))
+                && sameScripts(lastTagScripts, ScriptRuntime.rules(ScriptType.TAGS))
+                && lastSlotTags != null && lastSlotTags.equals(slotTags())) {
+            return false;
+        }
         RegistryAccess access = server.registryAccess();
         boolean recipes = editRecipes(server.getRecipeManager(), access);
         boolean tags = editTags(access);
@@ -229,6 +245,31 @@ public final class DataEdits {
                 p.getRecipeBook().sendInitialRecipeBook(p);
             }
         }
+        return true;
+    }
+
+    private static boolean sameScripts(List<RuleScript> last, List<RuleScript> now) {
+        if (last == null || last.size() != now.size()) return false;
+        for (int i = 0; i < now.size(); i++) {
+            if (last.get(i) != now.get(i)) return false;
+        }
+        return true;
+    }
+
+    private static List<Object> slotTags() {
+        TagEdits edits = new TagEdits();
+        com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.miningTags(edits);
+        com.gaodynasty.gdynworld.internal.slot.data.DataSlots.tags(edits);
+        return fingerprint(edits);
+    }
+
+    /** 标签改动的可比较形式（{@link TagEdits.Op} 里的数组按内容比）。 */
+    private static List<Object> fingerprint(TagEdits edits) {
+        List<Object> out = new java.util.ArrayList<>(edits.ops().size());
+        for (TagEdits.Op op : edits.ops()) {
+            out.add(java.util.Arrays.asList(op.registry(), op.tag(), op.kind(), java.util.Arrays.asList(op.values())));
+        }
+        return out;
     }
 
     // ---- 掉落 ----

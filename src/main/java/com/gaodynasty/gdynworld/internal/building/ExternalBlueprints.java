@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.building;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.internal.concurrent.Workers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -29,6 +30,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -79,6 +82,7 @@ public final class ExternalBlueprints {
         NbtIo.writeCompressed(template.save(new CompoundTag()), part);
         Files.move(part, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         LOADED.put(id, stamp(f));
+        generation++;   // 正在后台扫的结果可能读的是旧文件：交回时作废并重扫
     }
 
     /** 写旁边的类型描述（法杖保存）。 */
@@ -98,7 +102,16 @@ public final class ExternalBlueprints {
             return false;
         }
         try {
-            CompoundTag tag = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
+            return apply(server, id, NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap()), stamp(f));
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("Bad blueprint {}: {}", id, e.toString());
+            return false;
+        }
+    }
+
+    /** 主线程：把读好的结构 NBT 校验后放进原版模板管理器。 */
+    private static boolean apply(MinecraftServer server, ResourceLocation id, CompoundTag tag, Loaded stamp) {
+        try {
             StructureTemplate fresh = new StructureTemplate();
             fresh.load(server.registryAccess().lookupOrThrow(Registries.BLOCK), tag);
             Vec3i size = fresh.getSize();
@@ -106,9 +119,9 @@ public final class ExternalBlueprints {
                 return false;
             }
             server.getStructureManager().getOrCreate(id).load(server.registryAccess().lookupOrThrow(Registries.BLOCK), tag);
-            LOADED.put(id, stamp(f));
+            LOADED.put(id, stamp);
             return true;
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             LOGGER.error("Bad blueprint {}: {}", id, e.toString());
             return false;
         }
@@ -125,6 +138,10 @@ public final class ExternalBlueprints {
     @SubscribeEvent
     static void onStarted(ServerStartedEvent event) {
         LOADED.clear();
+        META_STAMPS.clear();
+        scanning = false;
+        again = false;
+        generation++;
         scan(event.getServer());
     }
 
@@ -138,17 +155,69 @@ public final class ExternalBlueprints {
         }
     }
 
-    /** 对一遍目录：新的、改了的读进来并登记类型，删掉的撤掉类型。只读变了的文件。 */
+    // ---- 扫描：遍历目录、读 NBT 和描述在后台，登记类型在主线程 ----
+
+    /** 后台读到的一个蓝图。{@code tag} 为 null 表示文件没变、没读（或读坏了）。 */
+    private record Found(ResourceLocation id, Path meta, Loaded stamp, long metaStamp, @org.jetbrains.annotations.Nullable CompoundTag tag,
+                         @org.jetbrains.annotations.Nullable String metaJson, boolean bad) {}
+
+    /** 一次扫描的结果。{@code failed}：目录读不了的包（它的类型不撤）。 */
+    private record Scan(Map<ResourceLocation, Found> found, Set<String> failed) {}
+
+    /** 正在后台扫；扫的时候又要扫就记下来，交回后再来一次（不重复下单）。 */
+    private static boolean scanning, again;
+    /** 换服务器、法杖写文件时加一：之前下的单交回时作废重扫。 */
+    private static int generation;
+
+    /**
+     * 对一遍目录：新的、改了的读进来并登记类型，删掉的撤掉类型。只读变了的文件。
+     * 遍历和读文件在后台线程，结果下一刻起交回主线程登记。
+     */
     static void scan(MinecraftServer server) {
-        Set<ResourceLocation> present = new HashSet<>();
-        BuildingTypes types = BuildingTypes.get(server);
-        boolean changed = false;
-        for (var pack : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS, false)) {
+        if (scanning) {
+            again = true;
+            return;
+        }
+        scanning = true;
+        again = false;
+        int gen = generation;
+        List<com.gaodynasty.gdynworld.internal.pack.Packs.Root> roots = List.copyOf(com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.BLUEPRINTS, false));
+        Map<ResourceLocation, Loaded> known = Map.copyOf(LOADED);
+        Map<ResourceLocation, Long> knownMeta = Map.copyOf(META_STAMPS);
+        Set<ResourceLocation> typed = new HashSet<>();
+        for (var t : BuildingTypes.get(server).all()) {
+            if (external(t.id())) typed.add(t.id());
+        }
+        Workers.io(() -> read(roots, known, knownMeta, typed)).whenComplete((result, error) -> Workers.onServer(() -> {
+            if (!server.isRunning()) {
+                return;   // 服务器关了：作废（下次开服 onStarted 重置）
+            }
+            scanning = false;
+            if (generation != gen) {
+                scan(server);   // 期间写过文件：这份可能是旧的，重扫
+                return;
+            }
+            if (result != null) {
+                apply(server, result);
+            }
+            if (again) scan(server);
+        }));
+    }
+
+    /** 后台：遍历各包的蓝图目录，读变了的（或还没登记类型的）NBT 和描述。不碰世界。 */
+    private static Scan read(List<com.gaodynasty.gdynworld.internal.pack.Packs.Root> roots, Map<ResourceLocation, Loaded> known,
+                             Map<ResourceLocation, Long> knownMeta, Set<ResourceLocation> typed) {
+        Map<ResourceLocation, Found> found = new LinkedHashMap<>();
+        Set<String> failed = new HashSet<>();
+        for (var pack : roots) {
             Path root = pack.dir();
+            if (!Files.isDirectory(root)) {
+                continue;
+            }
             try (var walk = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) walk::iterator) {
                     String rel = root.relativize(p).toString().replace('\\', '/');
-                    if (!Files.isRegularFile(p) || !rel.endsWith(".nbt")) {
+                    if (!rel.endsWith(".nbt") || !Files.isRegularFile(p)) {
                         continue;
                     }
                     ResourceLocation id = ResourceLocation.tryBuild(pack.namespace(), rel.substring(0, rel.length() - 4).toLowerCase(Locale.ROOT));
@@ -156,27 +225,84 @@ public final class ExternalBlueprints {
                         LOGGER.warn("Blueprint file name not usable as an ID: {}", rel);
                         continue;
                     }
-                    present.add(id);
                     Path meta = root.resolve(id.getPath() + ".json");
-                    boolean fileChanged = !stamp(p).equals(LOADED.get(id));
-                    boolean metaChanged = metaChanged(meta, id);
-                    if (fileChanged || metaChanged || !types.contains(id)) {
-                        if (!fileChanged || Blueprints.reload(server, id)) {
-                            registerType(server, types, id, meta);
-                            changed = true;
+                    Loaded stamp = stamp(p);
+                    long metaStamp = 0;
+                    try {
+                        metaStamp = Files.isRegularFile(meta) ? Files.getLastModifiedTime(meta).toMillis() : 0;
+                    } catch (IOException ignored) {
+                    }
+                    boolean fileChanged = !stamp.equals(known.get(id));
+                    Long wasMeta = knownMeta.get(id);
+                    boolean metaChanged = wasMeta == null || wasMeta != metaStamp;
+                    CompoundTag tag = null;
+                    boolean bad = false;
+                    if (fileChanged || !typed.contains(id)) {
+                        try {
+                            tag = NbtIo.readCompressed(p, NbtAccounter.unlimitedHeap());
+                        } catch (IOException | RuntimeException e) {
+                            LOGGER.error("Bad blueprint {}: {}", id, e.toString());
+                            bad = true;
                         }
                     }
+                    String metaJson = null;
+                    if ((tag != null || metaChanged) && metaStamp != 0) {
+                        try {
+                            metaJson = Files.readString(meta, StandardCharsets.UTF_8);
+                        } catch (IOException e) {
+                            LOGGER.error("Bad blueprint description {}: {}", meta, e.toString());
+                        }
+                    }
+                    found.put(id, new Found(id, meta, stamp, metaStamp, tag, metaJson, bad));
                 }
-            } catch (IOException e) {
+            } catch (IOException | java.io.UncheckedIOException e) {
                 LOGGER.error("Could not read blueprints folder {}", root, e);
+                failed.add(pack.namespace());
             }
         }
+        return new Scan(found, failed);
+    }
+
+    /** 主线程：按后台读到的登记、更新、撤掉类型。 */
+    private static void apply(MinecraftServer server, Scan scan) {
+        BuildingTypes types = BuildingTypes.get(server);
+        boolean changed = false;
+        Set<ResourceLocation> reloaded = new HashSet<>();
+        for (Found f : scan.found().values()) {
+            ResourceLocation id = f.id();
+            boolean fileChanged = !f.stamp().equals(LOADED.get(id));
+            Long wasMeta = META_STAMPS.put(id, f.metaStamp());
+            boolean metaChanged = wasMeta != null && wasMeta != f.metaStamp();
+            if (!fileChanged && !metaChanged && types.contains(id)) {
+                continue;
+            }
+            if (fileChanged || !types.contains(id) && server.getStructureManager().get(id).isEmpty()) {
+                if (f.tag() == null || !apply(server, id, f.tag(), f.stamp())) {
+                    continue;   // 读不出来、校验不过：保留上一份
+                }
+                reloaded.add(id);
+            }
+            registerType(server, types, id, f.meta(), f.metaStamp() != 0, f.metaJson());
+            changed = true;
+        }
         for (var t : types.all()) {
-            if (external(t.id()) && !present.contains(t.id())) {
+            if (external(t.id()) && !scan.found().containsKey(t.id()) && !scan.failed().contains(t.id().getNamespace())) {
                 types.remove(t.id());
                 server.getStructureManager().remove(t.structure());
                 LOADED.remove(t.id());
+                META_STAMPS.remove(t.id());
                 changed = true;
+            }
+        }
+        if (!reloaded.isEmpty()) {   // 用到这些蓝图的建筑尽快复核完整度（同 Blueprints.reload）
+            for (net.minecraft.server.level.ServerLevel level : server.getAllLevels()) {
+                BuildingManager manager = BuildingManager.get(level);
+                for (BuildingInstance b : manager.all()) {
+                    BuildingType type = types.get(b.typeId());
+                    if (type != null && reloaded.contains(type.structure())) {
+                        manager.recheckSoon(b.id());
+                    }
+                }
             }
         }
         if (changed) {
@@ -186,17 +312,8 @@ public final class ExternalBlueprints {
 
     private static final Map<ResourceLocation, Long> META_STAMPS = new HashMap<>();
 
-    private static boolean metaChanged(Path meta, ResourceLocation id) {
-        long m = 0;
-        try {
-            m = Files.isRegularFile(meta) ? Files.getLastModifiedTime(meta).toMillis() : 0;
-        } catch (IOException ignored) {
-        }
-        Long was = META_STAMPS.put(id, m);
-        return was != null && was != m;
-    }
-
-    private static void registerType(MinecraftServer server, BuildingTypes types, ResourceLocation id, Path meta) {
+    private static void registerType(MinecraftServer server, BuildingTypes types, ResourceLocation id, Path meta, boolean hasMeta,
+                                     @org.jetbrains.annotations.Nullable String metaJson) {
         StructureTemplate t = server.getStructureManager().get(id).orElse(null);
         if (t == null) {
             return;
@@ -206,21 +323,27 @@ public final class ExternalBlueprints {
         BuildingCategory category = BuildingCategory.CONSTRUCTIBLE;
         int housing = 0, storage = 0, claim = BuildingType.DEFAULT_CLAIM;
         String purpose = BuildingType.GENERAL;
-        if (Files.isRegularFile(meta)) {
+        if (hasMeta && metaJson != null) {
             try {
-                JsonObject o = JsonParser.parseString(Files.readString(meta, StandardCharsets.UTF_8)).getAsJsonObject();
+                JsonObject o = JsonParser.parseString(metaJson).getAsJsonObject();
                 name = o.has("name") ? o.get("name").getAsString() : name;
                 category = o.has("category") ? BuildingCategory.valueOf(o.get("category").getAsString().toUpperCase(Locale.ROOT)) : category;
                 housing = o.has("housing") ? o.get("housing").getAsInt() : housing;
                 storage = o.has("storage") ? o.get("storage").getAsInt() : storage;
                 claim = o.has("claim") ? o.get("claim").getAsInt() : claim;
                 purpose = o.has("purpose") ? o.get("purpose").getAsString() : purpose;
-            } catch (IOException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 LOGGER.error("Bad blueprint description {}: {}", meta, e.toString());
             }
         } else if (old != null) {
             name = old.name();
             category = old.category();
+            if (hasMeta) {   // 描述没变、这次没读：其余属性沿用
+                housing = old.housing();
+                storage = old.storage();
+                claim = old.claimRadius();
+                purpose = old.purpose();
+            }
         }
         types.put(new BuildingType(id, name, id, category, t.getSize(), housing, storage, claim, purpose));
     }

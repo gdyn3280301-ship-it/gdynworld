@@ -616,5 +616,19 @@
   "settings.lordera_creation.sync.timeout_seconds": "Transfer Timeout (s)",
   "settings.lordera_creation.sync.timeout_seconds.hint": "In-flight chunked upload timeout in seconds (default 60s, range 15-600s).",
   "settings.lordera_creation.sync.history_keep": "History Revisions Kept",
-  "settings.lordera_creation.sync.history_keep.hint": "Number of rollback snapshots retained on the server (default 16, range 2-64)."
+  "settings.lordera_creation.sync.history_keep.hint": "Number of rollback snapshots retained on the server (default 16, range 2-64).",
+  "message.lordera_creation.sync.upload_bad_pack": "Invalid pack ID: %s.",
+  "message.lordera_creation.sync.upload_zipped": "Pack %s is a zip and cannot be uploaded directly. Unpack it into a folder under gdynworld/packs/ first.",
+  "message.lordera_creation.sync.upload_missing": "No local pack %s (no folder with pack.json at %s).",
+  "message.lordera_creation.sync.upload_file_large": "File %s exceeds the per-push limit of %s MB and cannot be uploaded.",
+  "message.lordera_creation.sync.upload_empty": "Pack %s already matches the server. Nothing to upload.",
+  "message.lordera_creation.sync.upload_kept": "%s server files are missing locally and were kept. Add delete to remove them.",
+  "message.lordera_creation.sync.upload_batch": "Batch %s/%s: %s files, %s MB",
+  "message.lordera_creation.sync.upload_done": "Uploaded pack %s: %s files, %s MB in %s batches, %s s.",
+  "message.lordera_creation.sync.upload_stopped": "Upload stopped after %s/%s batches. Run the same command again to send only the remaining differences.",
+  "message.lordera_creation.sync.response_pack_missing": "The server has no matching folder pack (or it is a zip). Create it on the server first (/lordera packs create). Current revision: #%s.",
+  "message.lordera_creation.sync.report_summary": "Publish summary: %s script(s) loaded · %s compile error(s) · %s skipped asset(s)",
+  "message.lordera_creation.sync.report_error": "  [Script Error] %s",
+  "message.lordera_creation.sync.report_skipped": "  [Skipped Asset] %s",
+  "message.lordera_creation.sync.click_copy": "Click to copy this error"
 }

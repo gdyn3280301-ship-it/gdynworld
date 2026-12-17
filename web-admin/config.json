@@ -1,0 +1,12 @@
+﻿{
+    "host":  "0.0.0.0",
+    "port":  8088,
+    "serverDir":  "../build/distributions/LordEra-Server-1.21.1",
+    "rcon":  {
+                 "host":  "127.0.0.1",
+                 "port":  25575,
+                 "password":  ""
+             },
+    "maxUploadMb":  256,
+    "sessionSecret":  ""
+}

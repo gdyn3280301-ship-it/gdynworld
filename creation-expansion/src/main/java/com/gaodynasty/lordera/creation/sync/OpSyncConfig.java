@@ -43,7 +43,8 @@ public final class OpSyncConfig {
             synchronized (OpSyncConfig.class) {
                 c = INSTANCE;
                 if (c == null) {
-                    c = load(file());
+                    // 离线检查（syncTransactionCheck）没有 FML 路径，用默认值
+                    c = FMLPaths.CONFIGDIR.get() == null ? new OpSyncConfig() : load(file());
                     INSTANCE = c;
                 }
             }

@@ -36,6 +36,8 @@ final class GlbModel implements AutoCloseable {
         final Quaternionf rotation=new Quaternionf();
         final Vector3f t=new Vector3f(),s=new Vector3f();
         final Quaternionf r=new Quaternionf();
+        /** Per-node scratch so sampling allocates nothing (each model is posed by one thread at a time). */
+        final Quaternionf scratch=new Quaternionf();
         float spring;
         final boolean fixed;
         Node(Node parent,JsonObject json) {
@@ -61,19 +63,21 @@ final class GlbModel implements AutoCloseable {
         }
     }
 
-    private record Track(Node target,String path,float[] times,float[] values,boolean step) {
+    private static final int ROTATION=0,TRANSLATION=1,SCALE=2;
+
+    private record Track(Node target,int path,float[] times,float[] values,boolean step) {
         void sample(float seconds) {
             int a=Arrays.binarySearch(times,seconds);
             if(a<0) a=Math.max(0,-a-2);
             int b=Math.min(a+1,times.length-1);
             float u=step || a==b ? 0 : Math.clamp((seconds-times[a])/(times[b]-times[a]),0f,1f);
-            if(path.equals("rotation")) {
+            if(path==ROTATION) {
                 int i=a*4,j=b*4;
                 target.r.set(values[i],values[i+1],values[i+2],values[i+3]).normalize()
-                    .slerp(new Quaternionf(values[j],values[j+1],values[j+2],values[j+3]).normalize(),u);
+                    .slerp(target.scratch.set(values[j],values[j+1],values[j+2],values[j+3]).normalize(),u);
             } else {
                 int i=a*3,j=b*3;
-                var v=path.equals("translation")?target.t:target.s;
+                var v=path==TRANSLATION?target.t:target.s;
                 v.set(values[i]*(1-u)+values[j]*u,values[i+1]*(1-u)+values[j+1]*u,values[i+2]*(1-u)+values[j+2]*u);
             }
         }
@@ -113,7 +117,8 @@ final class GlbModel implements AutoCloseable {
                     }
                 }
                 duration=Math.max(duration,times[times.length-1]);
-                tracks.add(new Track(node,path,times,values,mode.equals("STEP")));
+                int kind=path.equals("rotation")?ROTATION:path.equals("translation")?TRANSLATION:SCALE;
+                tracks.add(new Track(node,kind,times,values,mode.equals("STEP")));
             }
             if(!tracks.isEmpty()) clips.put(name,new Clip(tracks,duration));
         }
@@ -148,7 +153,47 @@ final class GlbModel implements AutoCloseable {
     }
 
     record Binding(Skin skin,short[] joints,float[] weights) {}
-    record Part(float[] source,float[] vertices,int[] indices,GlbMaterial material,Node node,Binding binding) {
+    /**
+     * One primitive. {@code vertices} holds the CPU-skinned copy of {@code source}; it is only allocated when a CPU path
+     * (buffer fallback, object-pass recording, secondary views, tests) asks for it. The GPU path never touches it.
+     */
+    static final class Part {
+        private final float[] source;
+        private final int[] indices;
+        private final GlbMaterial material;
+        private final Node node;
+        private final Binding binding;
+        private float[] vertices;
+        long version=-1;
+        // CPU skinning only runs on the render thread (or a single test thread).
+        private static final Matrix4f MATRIX=new Matrix4f();
+        private static final Matrix3f NORMAL=new Matrix3f();
+        private static final Vector3f VECTOR=new Vector3f();
+
+        Part(float[] source,int[] indices,GlbMaterial material,Node node,Binding binding) {
+            this.source=source;
+            this.indices=indices;
+            this.material=material;
+            this.node=node;
+            this.binding=binding;
+        }
+        float[] source() { return source; }
+        int[] indices() { return indices; }
+        GlbMaterial material() { return material; }
+        Node node() { return node; }
+        Binding binding() { return binding; }
+        int vertexCount() { return source.length/8; }
+
+        /** CPU-skinned vertices for the current pose; allocated on first use. */
+        float[] vertices() {
+            if(vertices==null) {
+                vertices=new float[source.length];
+                for(int k=0;k<source.length;k+=8) { vertices[k+3]=source[k+3]; vertices[k+4]=source[k+4]; }
+                update();
+            }
+            return vertices;
+        }
+
         Matrix4f transform(int k,Matrix4f matrix) {
             if(binding==null) return node.world;
             matrix.zero();
@@ -160,9 +205,10 @@ final class GlbModel implements AutoCloseable {
         }
 
         void update() {
-            var matrix=new Matrix4f();
-            var normal=new Matrix3f();
-            var v=new Vector3f();
+            if(vertices==null) { vertices(); return; }
+            var matrix=MATRIX;
+            var normal=NORMAL;
+            var v=VECTOR;
             if(binding==null) {
                 matrix.set(node.world);
                 matrix.normal(normal);
@@ -182,7 +228,7 @@ final class GlbModel implements AutoCloseable {
         }
     }
 
-    private long poseVersion, cpuVersion=-1;
+    private long poseVersion;
     private GlbGpu gpu;
     private boolean gpuFailed;
 
@@ -192,9 +238,10 @@ final class GlbModel implements AutoCloseable {
     }
 
     private void updateCpu() {
-        if(cpuVersion==poseVersion) return;
-        for(var part:parts) part.update();
-        cpuVersion=poseVersion;
+        for(var part:parts) if(part.version!=poseVersion) {
+            part.update();
+            part.version=poseVersion;
+        }
     }
 
     private static final ScriptModel.Motion[] PRIORITY=ScriptModel.Motion.values();
@@ -379,8 +426,8 @@ final class GlbModel implements AutoCloseable {
         for(var node:nodes.values()) node.reset();
         if(clip!=null) for(var track:clip.tracks) track.sample(end?clip.duration:tick/30f);
         if(source!=null) {
-            var v=new Vector3f();
-            var q=new Quaternionf();
+            var v=blendVector;
+            var q=blendRotation;
             int i=0;
             for(Node n:nodes.values()) {
                 n.t.lerp(v.set(source[i],source[i+1],source[i+2]),mix);
@@ -401,6 +448,8 @@ final class GlbModel implements AutoCloseable {
     }
 
     private final List<Part> parts=new ArrayList<>();
+    private final Vector3f blendVector=new Vector3f();
+    private final Quaternionf blendRotation=new Quaternionf();
     private final Set<Integer> visited=new HashSet<>();
     private final Map<Integer,byte[]> images=new HashMap<>();
     private JsonObject doc;
@@ -433,7 +482,7 @@ final class GlbModel implements AutoCloseable {
         check(!parts.isEmpty());
         parts.sort(Comparator.comparing(part->part.material.translucent()));
         animations();
-        sample("",-1);
+        pose("",-1);   // Bind pose only: CPU vertices are allocated lazily by the paths that need them.
         images.clear();
         bin=null;
         doc=null;
@@ -660,7 +709,7 @@ final class GlbModel implements AutoCloseable {
             }
         }
         for(float x:values) check(Float.isFinite(x));
-        parts.add(new Part(values,values.clone(),elements,material,node,binding));
+        parts.add(new Part(values,elements,material,node,binding));
     }
 
     private final Map<byte[],ResourceLocation> textures=new IdentityHashMap<>();
@@ -677,7 +726,7 @@ final class GlbModel implements AutoCloseable {
         if(buffers instanceof SecondaryBuffers view) {
             int vertices=0, materials=0;
             for(var part:parts) if(!view.shadow() || !part.material.translucent()) {
-                vertices+=(part.indices==null?part.vertices.length/8:part.indices.length)/3*4;
+                vertices+=(part.indices==null?part.vertexCount():part.indices.length)/3*4;
                 materials++;
             }
             if(materials==0 || !view.fits(vertices,materials)) return;
@@ -777,7 +826,7 @@ final class GlbModel implements AutoCloseable {
 
     private static void emit(Part part,PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer out,int color,int light) {
         // Vanilla entity render types consume quads; duplicate the last vertex.
-        float[] a=part.vertices;
+        float[] a=part.vertices();
         int[] indices=part.indices;
         int count=indices==null?a.length/8:indices.length;
         for(int i=0;i<count;i+=3) for(int j=0;j<4;j++) {

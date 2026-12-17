@@ -115,6 +115,7 @@ public final class ClientScriptSync {
         waiting.clear();
         confirmed.clear();
         current = null;
+        TEXTS.clear();
         lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
         watch().changed();
     }
@@ -269,9 +270,14 @@ public final class ClientScriptSync {
         }
     }
 
-    /** 所有要发给客户端的包的客户端脚本，路径是「包ID/相对路径」。 */
+    /** 读过的源码：文件 → 修改时间、大小和内容。时间和大小没变就不再读。只在主线程用。 */
+    private record Cached(long mtime, long size, String text) {}
+    private static final Map<java.nio.file.Path, Cached> TEXTS = new java.util.HashMap<>();
+
+    /** 所有要发给客户端的包的客户端脚本，路径是「包ID/相对路径」。没改的文件（时间和大小相同）用上次读到的内容。 */
     private static Map<String, String> snapshot() {
         var files = new TreeMap<String, String>();
+        var seen = new java.util.HashSet<java.nio.file.Path>();
         long bytes = 0;
         for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true)) {
         var root = r.dir();
@@ -287,12 +293,20 @@ public final class ClientScriptSync {
                 if (path.length() > 240 || length > ScriptImports.TEXT_LIMIT || bytes > MAX_TOTAL || files.size() >= MAX_FILES) {
                     throw new IOException("Client script snapshot limit exceeded at " + path);
                 }
-                files.put(path, Files.readString(file));
+                long mtime = Files.getLastModifiedTime(file).toMillis();
+                Cached last = TEXTS.get(file);
+                if (last == null || last.mtime() != mtime || last.size() != length) {
+                    last = new Cached(mtime, length, Files.readString(file));
+                    TEXTS.put(file, last);
+                }
+                seen.add(file);
+                files.put(path, last.text());
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         }
+        TEXTS.keySet().retainAll(seen);
         return files;
     }
 

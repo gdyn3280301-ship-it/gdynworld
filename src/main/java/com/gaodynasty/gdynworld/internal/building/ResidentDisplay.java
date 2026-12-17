@@ -76,6 +76,12 @@ public final class ResidentDisplay {
         client = payload.buildings();
     }
 
+    /** 下线的玩家：忘掉上次发给他的（再上线照常重发）。 */
+    @SubscribeEvent
+    static void onLogout(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event) {
+        LAST.remove(event.getEntity().getUUID());
+    }
+
     @SubscribeEvent
     static void onTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();

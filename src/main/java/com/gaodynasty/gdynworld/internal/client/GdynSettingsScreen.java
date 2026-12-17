@@ -238,6 +238,11 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "show_pause_button.desc"),
                 GdynClientConfig::showPauseButton,
                 GdynClientConfig::setShowPauseButton);
+        page.toggle("asset_notices",
+                Component.translatable(P + "asset_notices"),
+                Component.translatable(P + "asset_notices.desc"),
+                GdynClientConfig::assetNotices,
+                GdynClientConfig::setAssetNotices);
     }
 
     /** 广义光影与视觉页：上方仅保留引擎级基础开关（自定义渲染/模型泛光/预算/性能面板），具体光影特性由下方光影包脚本接管。 */

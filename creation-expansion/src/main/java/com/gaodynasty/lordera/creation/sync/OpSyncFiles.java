@@ -1,6 +1,7 @@
 package com.gaodynasty.lordera.creation.sync;
 
 import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
+import com.gaodynasty.gdynworld.internal.pack.Packs;
 import net.neoforged.fml.loading.FMLPaths;
 
 import java.io.IOException;
@@ -51,7 +52,7 @@ final class OpSyncFiles {
                 }
             }
             if ((root == Root.SCRIPTS && parts.length > 1 && parts[0].equalsIgnoreCase("lang"))
-                    || (root == Root.LANG && (parts.length != 1 || !net.minecraft.resources.ResourceLocation.isValidPath(path)))
+                    || (root == Root.LANG && ((parts.length != 1 && parts.length != 2) || !net.minecraft.resources.ResourceLocation.isValidPath(path)))
                     || ((root == Root.ASSETS || root == Root.SHADERS) && !net.minecraft.resources.ResourceLocation.isValidPath(path))) {
                 throw new IllegalArgumentException("Invalid path in " + root + ": " + path);
             }
@@ -79,6 +80,20 @@ final class OpSyncFiles {
         return FMLPaths.GAMEDIR.get().toAbsolutePath().normalize().resolve("gdynworld");
     }
 
+    static String kindDir(Root root) {
+        return switch (root) {
+            case SCRIPTS -> Packs.SERVER_SCRIPTS;
+            case CLIENT_SCRIPTS -> Packs.CLIENT_SCRIPTS;
+            case SHADERS -> Packs.SHADERS;
+            case ASSETS -> Packs.ASSETS;
+            case LANG -> Packs.LANG;
+        };
+    }
+
+    static boolean isPacksLayout(Path base) {
+        return Files.isDirectory(base.resolve("packs"));
+    }
+
     static Path directory(Path base, Root root) {
         return base.resolve(switch (root) {
             case SCRIPTS -> "server_scripts";
@@ -90,10 +105,59 @@ final class OpSyncFiles {
     }
 
     static Path file(Path base, Key key) {
+        if (isPacksLayout(base)) {
+            String p = key.path();
+            int slash = p.indexOf('/');
+            String packId = slash > 0 ? p.substring(0, slash) : Packs.LOCAL;
+            String rel = slash > 0 ? p.substring(slash + 1) : p;
+            Path packsDir = base.resolve("packs").normalize();
+            Path dir = packsDir.resolve(packId).resolve(kindDir(key.root())).normalize();
+            Path path = dir.resolve(rel).normalize();
+            if (!dir.startsWith(packsDir) || !path.startsWith(dir)) {
+                throw new IllegalArgumentException("File outside sync pack directory: " + key);
+            }
+            return path;
+        }
         Path directory = directory(base, key.root()).normalize();
         Path path = directory.resolve(key.path()).normalize();
         if (!path.startsWith(directory)) throw new IllegalArgumentException("File outside sync directory: " + key);
         return path;
+    }
+
+    /**
+     * 将客户端上传的旧路径（未带 {@code <packId>/} 前缀）自动路由到服务端对应的脚本包，
+     * 兼容旧版客户端直接向已分包的 0.3.4 服务端推送资源。
+     */
+    static Key resolveIncomingKey(Key key) {
+        String p = key.path();
+        int slash = p.indexOf('/');
+        if (slash > 0) {
+            String first = p.substring(0, slash);
+            if (Packs.LOCAL.equals(first) || Packs.get(first) != null) {
+                return key;
+            }
+        }
+        String kd = kindDir(key.root());
+        // 1. 优先匹配已有同名文件的可写包
+        for (Packs.Pack pack : Packs.active()) {
+            if (pack.zipped()) continue;
+            if (Files.isRegularFile(pack.dir(kd).resolve(p))) {
+                return new Key(key.root(), pack.id() + "/" + p);
+            }
+        }
+        // 2. 其次按 friends/<name>/ 自动归入 friends_<name> 包
+        String[] segs = p.split("/");
+        for (int i = 0; i + 1 < segs.length; i++) {
+            if ("friends".equalsIgnoreCase(segs[i])) {
+                String candidate = "friends_" + segs[i + 1].toLowerCase(java.util.Locale.ROOT);
+                Packs.Pack pack = Packs.get(candidate);
+                if (pack != null && !pack.zipped()) {
+                    return new Key(key.root(), pack.id() + "/" + p);
+                }
+            }
+        }
+        // 3. 兜底归入可写包 local
+        return new Key(key.root(), Packs.LOCAL + "/" + p);
     }
 
     static void init(Path base) throws IOException {
@@ -117,14 +181,29 @@ final class OpSyncFiles {
         return scan(base, includes, Map.of(), null);
     }
 
-    /** Manifest-only cache. Push checks, snapshots and downloads still verify the actual bytes. */
+    /**
+     * Manifest-only cache keyed by (mtime, size, file key). Push checks, snapshots and downloads still verify the
+     * actual bytes. Safe to scan on a background thread while the server thread invalidates entries.
+     */
     static final class ManifestHashes {
-        private Map<Path, CachedHash> hashes = new LinkedHashMap<>();
+        private volatile Map<Path, CachedHash> hashes = new java.util.concurrent.ConcurrentHashMap<>();
 
+        /** Full scan of {@code root}; entries for files that disappeared are dropped. */
         Map<Key, FileMeta> scan(Path root) throws IOException {
-            var next = new LinkedHashMap<Path, CachedHash>();
+            var next = new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>();
             var files = OpSyncFiles.scan(root, key -> true, hashes, next);
             hashes = next;
+            return files;
+        }
+
+        /** Partial scan. Entries outside the scope stay cached; stale ones are rejected by their attributes. */
+        Map<Key, FileMeta> scan(Path root, java.util.function.Predicate<Key> includes) throws IOException {
+            var next = new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>();
+            var files = OpSyncFiles.scan(root, includes, hashes, next);
+            var merged = hashes.size() > 4L * maxFiles() ? new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>()
+                    : new java.util.concurrent.ConcurrentHashMap<>(hashes);
+            merged.putAll(next);
+            hashes = merged;
             return files;
         }
 
@@ -133,7 +212,7 @@ final class OpSyncFiles {
         }
 
         void clear() {
-            hashes.clear();
+            hashes = new java.util.concurrent.ConcurrentHashMap<>();
         }
     }
 
@@ -148,45 +227,71 @@ final class OpSyncFiles {
                                            Map<Path, CachedHash> previous, Map<Path, CachedHash> next) throws IOException {
         var result = new TreeMap<Key, FileMeta>();
         var destinations = new java.util.HashSet<Path>();
+        if (isPacksLayout(base)) {
+            Path packsDir = base.resolve("packs");
+            try (var packStream = Files.list(packsDir)) {
+                var packDirs = packStream.filter(Files::isDirectory).sorted().toList();
+                for (Path packDir : packDirs) {
+                    String packId = packDir.getFileName().toString();
+                    if (ignored(packId) || !Packs.ID.matcher(packId).matches()) continue;
+                    // 仅扫真实包（含 pack.json）或快照里的子目录
+                    if (base.equals(gameRoot()) && !Files.exists(packDir.resolve("pack.json"))) continue;
+                    for (Root root : Root.values()) {
+                        Path directory = packDir.resolve(kindDir(root));
+                        if (!check(directory, true)) continue;
+                        scanRootDir(base, directory, root, packId + "/", includes, previous, next, result, destinations);
+                    }
+                }
+            }
+            return result;
+        }
         for (Root root : Root.values()) {
             Path directory = directory(base, root);
             if (!check(directory, true)) continue;
-            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
-                    if (!path.equals(directory) && (ignored(path.getFileName().toString())
-                            || (root == Root.SCRIPTS && path.getParent().equals(directory)
-                                && path.getFileName().toString().equalsIgnoreCase("lang"))
-                            || root == Root.LANG || !path.toRealPath().equals(path))) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
-                    String name = path.getFileName().toString();
-                    if (!attrs.isRegularFile() || ignored(name) || !SUFFIXES.get(root).stream().anyMatch(name::endsWith)
-                            || !path.toRealPath().equals(path)) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    var key = new Key(root, directory.relativize(path).toString().replace('\\', '/'));
-                    if (!includes.test(key)) return FileVisitResult.CONTINUE;
-                    if (!destinations.add(file(base, key)) || result.size() >= maxFiles()) {
-                        throw new IOException("Too many files or duplicate path: " + key);
-                    }
-                    CachedHash entry = previous.get(path);
-                    if (entry == null || !entry.matches(attrs)) {
-                        byte[] content = readBounded(path, maxFile());
-                        entry = new CachedHash(attrs.lastModifiedTime().toMillis(), content.length, attrs.fileKey(), hash(content));
-                    }
-                    if (next != null) next.put(path, entry);
-                    result.put(key, new FileMeta(key, entry.hash(), (int) entry.sizeBytes()));
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+            scanRootDir(base, directory, root, "", includes, previous, next, result, destinations);
         }
         return result;
+    }
+
+    private static void scanRootDir(Path base, Path directory, Root root, String keyPrefix,
+                                    java.util.function.Predicate<Key> includes,
+                                    Map<Path, CachedHash> previous, Map<Path, CachedHash> next,
+                                    TreeMap<Key, FileMeta> result, java.util.HashSet<Path> destinations) throws IOException {
+        Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
+                if (!path.equals(directory) && (ignored(path.getFileName().toString())
+                        || (root == Root.SCRIPTS && path.getParent().equals(directory)
+                            && path.getFileName().toString().equalsIgnoreCase("lang"))
+                        || root == Root.LANG || !path.toRealPath().equals(path))) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                String name = path.getFileName().toString();
+                if (!attrs.isRegularFile() || ignored(name) || !SUFFIXES.get(root).stream().anyMatch(name::endsWith)
+                        || !path.toRealPath().equals(path)) {
+                    return FileVisitResult.CONTINUE;
+                }
+                String rel = directory.relativize(path).toString().replace('\\', '/');
+                var key = new Key(root, keyPrefix + rel);
+                if (!includes.test(key)) return FileVisitResult.CONTINUE;
+                if (!destinations.add(file(base, key)) || result.size() >= maxFiles()) {
+                    throw new IOException("Too many files or duplicate path: " + key);
+                }
+                CachedHash entry = previous.get(path);
+                if (entry == null || !entry.matches(attrs)) {
+                    byte[] content = readBounded(path, maxFile());
+                    entry = new CachedHash(attrs.lastModifiedTime().toMillis(), content.length, attrs.fileKey(), hash(content));
+                }
+                if (next != null) next.put(path, entry);
+                result.put(key, new FileMeta(key, entry.hash(), (int) entry.sizeBytes()));
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     static Map<Key, byte[]> snapshot(Path base, Map<Key, FileMeta> manifest) throws IOException {

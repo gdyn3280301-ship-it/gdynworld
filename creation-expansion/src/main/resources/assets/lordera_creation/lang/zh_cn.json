@@ -616,5 +616,19 @@
   "settings.lordera_creation.sync.timeout_seconds": "传输超时 (秒)",
   "settings.lordera_creation.sync.timeout_seconds.hint": "分片上传超时清理时间（默认 60 秒，范围 15~600 秒）。",
   "settings.lordera_creation.sync.history_keep": "历史版本保留数",
-  "settings.lordera_creation.sync.history_keep.hint": "服务端保留的可回滚快照版本数（默认 16，范围 2~64）。"
+  "settings.lordera_creation.sync.history_keep.hint": "服务端保留的可回滚快照版本数（默认 16，范围 2~64）。",
+  "message.lordera_creation.sync.upload_bad_pack": "包 ID 无效：%s。",
+  "message.lordera_creation.sync.upload_zipped": "包 %s 是 zip 包，不能直接上传。请解压成 gdynworld/packs/ 下的文件夹再上传。",
+  "message.lordera_creation.sync.upload_missing": "本机没有包 %s（找不到带 pack.json 的文件夹：%s）。",
+  "message.lordera_creation.sync.upload_file_large": "文件 %s 超过单次推送上限 %s MB，无法上传。",
+  "message.lordera_creation.sync.upload_empty": "包 %s 与服务器一致，没有需要上传的文件。",
+  "message.lordera_creation.sync.upload_kept": "服务器上有 %s 个文件本机没有，未删除。要删除请加 delete。",
+  "message.lordera_creation.sync.upload_batch": "第 %s/%s 批，%s 个文件，%s MB",
+  "message.lordera_creation.sync.upload_done": "包 %s 上传完成：%s 个文件，%s MB，共 %s 批，用时 %s 秒。",
+  "message.lordera_creation.sync.upload_stopped": "上传已停止，已完成 %s/%s 批。重新执行同一命令会只发仍有差异的文件。",
+  "message.lordera_creation.sync.response_pack_missing": "服务器上没有对应的文件夹包（或是 zip 包），请先在服务器建包（/lordera packs create）。当前版本 #%s。",
+  "message.lordera_creation.sync.report_summary": "本次生效汇总：已加载脚本 %s 个 · 编译报错 %s 条 · 跳过素材 %s 个",
+  "message.lordera_creation.sync.report_error": "  [脚本报错] %s",
+  "message.lordera_creation.sync.report_skipped": "  [跳过素材] %s",
+  "message.lordera_creation.sync.click_copy": "点击复制这条错误信息"
 }

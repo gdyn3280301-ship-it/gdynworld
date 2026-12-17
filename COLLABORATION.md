@@ -1314,6 +1314,22 @@
 - **安全。** 脚本不在沙盒里，所有者等于能在服务器上跑 Java，客户端脚本也会发给信任服务器的客户端；文档和设置说明都写了。
 - **没做。** 只读权限（看别人包的源码）、所有者变更通知、按包限额（文件数、大小）。
 
+**Claude 交接 · 第八十六批（处理 Antigravity 2026-12-17 的 Sodium 跟进和异步、增量优化清单）**。核心 `compileJava`、`compileGameScriptsJava`、`VanillaHooksCheck`、test/model 的 GLB 检查，创造附属 `compileJava`、`syncTransactionCheck` 通过，游戏内没测。**核心网络协议 8 → 9，创造同步协议 4 → 5**，双端一起更新。载具系统、Iris 开包时保留 GLB PBR 属于大设计，待用户确认，没做。
+
+- **素材同步。** `AssetSync` 按 `(mtime, size)` 只重读变了的文件；`CURRENT` 只存元数据，请求时在 `Workers.io()` 读、读前读后核对（不符不发、重扫推新清单），8 份软引用缓存；清单超过 4096 条分批发并警告，客户端超长包报错不截断。`ShaderSync`、`ClientScriptSync` 同样按 `(mtime, size)` 缓存源码。
+- **重载。** `DataEdits.reapply(server, force)`：写了 `recipes` / `tags` 的规则脚本（按对象和顺序）、空位内容的标签都没变时跳过，日志 `recipes+tags (skipped)`。注意：`recipes()` / `tags()` 读运行时参数的，只改参数不会重算。`ExternalBlueprints.scan` 读盘在后台、主线程登记；`Packs` 的 zip 本来就按大小和时间增量解压，没改。
+- **建筑同步。** `BuildingsPayload(full, buildings, removed)`，单座变化只发增量；登录、换维度、归属 / 升级 / OP 改阵营仍全量。`ResidentDisplay` 下线清缓存。
+- **客户端素材和 GLB。** `ClientAssets` 读写缓存在后台，贴图上传后、OGG 落盘后放掉字节（`DATA` 48 MiB 按最久未用淘汰），`texture()` 后台解码、未好返回 null。`GlbGpu.draw` 去掉每模型的 `glGet*`，按贴图换状态，结束统一解绑。`GlbModel` 采样零分配，CPU 顶点按需分配。副视图 GPU 蒙皮只评估：要改 `SecondaryBuffers` / `ViewActors` 接口，单独排期。
+- **Sodium / Iris。** 新 `SodiumSectionDirtyMixin` 挂 `SodiumWorldRenderer.scheduleRebuildForChunk(IIIZ)V` 通知 `SpatialIndex`（Sodium 0.6.x 就挂，不受 `lordera.sodiumTerrain` 开关影响）；核对过 Sodium 全部 `@Overwrite`，其余挂点不冲突。开光影包时 HUD 屏幕通道可只读拷主画面给 `SceneSampler`（要深度的照旧跳过，世界通道照旧让出）；行为变化：屏幕通道每次都拷最新画面（含手持物）。`SlotAssets` 外置文件暂未读到时沿用上次生成的条目，不再因等满 10 秒换占位而全量重载。
+- **创造同步（Codex 请复核）。** 上传改为 ACK 窗口（2 片，`PushAck`），服务端超时按最后一片计；客户端镜像哈希走 `(mtime, size)` 缓存（锁校验仍读实际文件）；服务端清单和拉取在附属自己的 `lordera-opsync-io` 线程；回滚按 SHA-256 只读差异文件，删了旧的全量路径；`syncTransactionCheck` 离线拿不到配置目录时用默认值。
+- **没做。** `glbTexture` 内嵌贴图仍同步解码；`onData` 小文件 SHA-1 在主线程；`GlbBloom`、`PbrBuffer` 的 `glGet*`；回滚读快照清单仍全量算哈希。
+
+**Claude 交接 · 第八十七批（外置素材推送和加载排查）**。核心 `compileJava`、`compileGameScriptsJava`，创造附属 `compileJava`、`syncTransactionCheck` 通过，游戏内没测。协议都没变（核心 9、创造同步 5）。起因：玩家在 `packs/` 做好的素材推上服务器后没变化、有时不加载、推送慢。原因是 `sync push` 只读镜像 `op_sync/<服务器>/` 不读 `packs/`，超上限或有冲突整次作废，被跳过的素材只写日志。
+
+- **`/lordera_creation sync upload <包ID> [delete]`（Codex 请复核）。** 直接读本机 `gdynworld/packs/<包ID>/`，以本机为准覆盖服务器上哈希不同的文件；按 `maxUploadFiles` / `maxUploadBytes` 自动分批，每批成功后重要清单再发下一批，灰字报进度，失败后重跑只发还有差异的。服务器多出的文件默认保留并提示数量，带 `delete` 才删。请求 id 带 `1<<30` 标记，服务端据此列出包内语言文件、不改道到 `local`，服务器没有这个包或是 zip 包回 `pack_missing`。不动镜像和基线。包所有者（非 OP）可以用 upload 推自己的包（每片 `Packs.mayEdit`），push / pull / log / rollback 仍限 OP。分批上限读本机配置，服务器配置更小时一批会被拒。
+- **素材被跳过时提示。** 服务端扫描时文件名不合法、超过上限、PNG 不合格，新出现的问题红字发给在线二级 OP（最多列 5 条），OP 登录时再汇总；文件没改不重复报。客户端 PNG 校验失败、哈希不符黄字提示自己，每个哈希一次。修了 GLB 哈希不对无限重下。语言键 `message.gdynworld.asset.skipped.*`。
+- **下载流水线。** 每个大文件最多 3 片在途，乱序按 offset 写入；同时 4 个大文件的名额满时暂存第一片排队，不再丢弃重下。服务端同一哈希并发请求合并成一次读盘。遗留：服务端因文件已变不回片又没发新清单时，这个哈希会卡住。
+
 **脚本改写操作**。Before 在目标执行前运行，可调整输入。After 在目标正常完成后运行，可读取或改写返回值。Replace 用签名兼容的新实现替代目标。Around 包围目标，通过 `orig` 调用下一层，允许改参数或跳过原逻辑。Remove 跳过目标语句和它的参数求值，首版只接受能独立移除的语句，若调用位置需要返回值则用 Replace 提供。相同锚点上的 Replace 与 Remove 按脚本优先级选一个生效。已编译的改写仅在对应脚本已绑定时生效，启停只更新绑定。
 
 **Claude 核心交接 · 整方法 Before / After。** 编译阶段识别哪些目标方法声明了整方法 `@Before` 或 `@After`，在入口、正常返回处各生成对应的回调入口。运行时参照原版 NPC 钩子，在脚本挂载、启停、卸载或重载时按宿主和目标方法签名预绑定有序回调。调用时只取已绑定的回调，池为空直接执行原路径。每个回调绑定到自己的脚本对象，以挂载实例 ID 和处理方法标识区分。同一个脚本多开两次就有两个绑定，各读自己的参数和状态，停用一份只移除对应绑定。同优先级按稳定挂载顺序。首版范围为整个方法的 Before / After，方法内部 AST 锚点及其他改写操作沿用现有入口。验收覆盖两份同类脚本各执行一次、禁用一份以及重载后无重复绑定。
@@ -1851,7 +1867,8 @@ GpuStream.samples 在首次绘制前配置，StreamSamples 通过 GPU 环形缓�
 - **当前临时拆分**：通过 `GdynMixinPlugin` 检测到 Sodium 时跳过原版 `LevelRendererVanillaTerrainMixin`（包含 `renderSectionLayer` ×3 与 `setSectionDirty`），地形分层与额外视图仍自动走 `gdynworld.sodium.mixins.json` + `SodiumTerrain` 后端。
 - **后续交给核心完善**：
   1. 在 Sodium 后端（`gdynworld.sodium.mixins.json` / `RenderSectionManager` 或 `SodiumWorldRenderer`）补接 `SpatialIndex.dirty(x, y, z)`，避免 Sodium 模式下空间索引漏标脏区块；
-  2. 核对 Sodium + Iris 组合下其他 `LevelRendererMixin` / `BufferBuilderMixin` / `VertexFormatMixin` 挂点与 Iris 着色器管线的协同切换策略。
+  2. 核对 Sodium + Iris 组合下其他 `LevelRendererMixin` / `BufferBuilderMixin` / `VertexFormatMixin` 挂点与 Iris 着色器管线的协同切换策略；
+  3. **Iris 开启时放开 HUD 屏幕着色器的 `SceneSampler`**：当前 Iris 光影包开启会让 `RenderMode.custom() == false` → `RenderFrame.enabled = false`，导致 `ShaderFx.renderScreen`（HUD 层，此时 Iris 已完成世界合成并写回 `mainRenderTarget`）中声明了 `SceneSampler` 的屏幕特效（如狙击镜 `sniper_scope.fsh`、全息镜、闪光弹等）在 `RenderFrame.bind`（`RenderFrame.java:197`）直接返回 `false` 被整层跳过。建议在 HUD 屏幕通道（非 `WorldPost`）允许只读 `mainRenderTarget` 颜色拷贝，与 Iris 世界光影解耦。
 
 ### 2026-12-17 · 美术与载具核心需求记录（供后续核心迭代）
 
@@ -1860,3 +1877,47 @@ GpuStream.samples 在首次绘制前配置，StreamSamples 通过 GPU 环形缓�
    - **待核心评估**：Iris 光影开启时 `RenderMode.custom() == false` 导致自研 GLB PBR（金属度/粗糙度/法线/自发光）整体回退，希望评估能否与 Iris 共存或至少保留法线/粗糙度/自发光；以及评估 GLB PBR 管线是否增加环境反射/IBL 强度参数与 glTF 扩展（`KHR_materials_anisotropy` / `KHR_materials_clearcoat` / `KHR_materials_iridescence`，当前仅支持 `KHR_materials_emissive_strength`）。
 2. **飞船 / 载具系统（《无人深空》造型飞船 D1~D9）**：
    - 需求要点：独立载具实体（多 GLB 分件 + 各自 LOD + 自定义渲染/LOD 距离）、服务端运动权威 + 客户端平滑插值（脚本自动航线状态机 & 玩家进驾驶座接管控制）、多座位绑定与权限/归属、载具相机挂载、区块卸载与重启持久化、碰撞箱/着陆检测/血量损毁事件、命名节点（`seat_*` / `thruster_*` / `gear_*` / `canopy` / `muzzle_*`）坐标暴露与特效/音效/灯光绑定。属于独立核心子系统，留待后续专项设计。
+
+### 2026-12-17 · 0.3.4.1 服务端卡死热修复与版本号规范
+
+- **版本规范**：后续每次小修复统一使用四段版本号（如 `0.3.4.1`、`0.3.4.2`）。
+- **卡死根因与修复**：`NaturalSpawns.onPotentialSpawns` 在每次原版刷怪判定时高频调用 `NaturalSpawns.rules()`，原实现无条件触发 `Packs.stamp()` → `Packs.topStamp()` 在服务器主线程反复同步扫盘（多包场景下主线程延迟飙升至 50s+）。已在 `NaturalSpawns.rules()` 加入无锁 `volatile` 快路径 + 1s 节流并仅在 `Packs.Watcher.changed()` 时重扫，同时给 `Packs.refreshIfChanged()` 增加 500ms 节流（`Packs.refresh()` / `setWorld()` 仍立即失效重扫）。
+
+### 2026-12-17 · 异步化与增量处理优化清单（供核心 / Claude 直接跟进）
+
+> 已完成前置优化：`NaturalSpawns.rules()` + `Packs.refreshIfChanged()` 扫盘节流（`0.3.4.1`）；`OpSyncHistory.push()` 增量硬链接快照 + 后台异步 `prune`（`0.3.4.3`，单文件推送从 ~10s 降至毫秒级）。
+
+#### 一、值得搬到后台线程的（主线程仍在做重 I/O / 重计算）
+1. **`OpSyncNetwork.manifest` / `pull` 后台读盘**（`creation-expansion/.../sync/OpSyncNetwork.java:306-350`）：首次扫描与 `pull` 读取大 GLB 切片目前在 `Server thread` 同步执行，应改由 `Workers.background()` 组装后回主线程 `PacketDistributor.sendToPlayer`。
+2. **`ScriptRuntime.reload` 按需跳过 `recipes+tags` 重建**（`internal/script/ScriptRuntime.java`）：实测单次热重载 `1566 ms` 中 `recipes+tags` 独占 `1043 ms`；仅当本次变动脚本涉及配方/标签注册时才重建，纯逻辑/战斗/模型改动直接跳过。
+3. **`ClientAssets` 贴图/音效本地缓存读写异步化**（`internal/client/asset/ClientAssets.java:279-300`）：GLB 已在 `Workers.background()` 加载，但 PNG/OGG 的缓存 `Files.write` / `Files.readAllBytes` 仍在客户端主线程，多张 2K 贴图同步时易掉帧。
+4. **`Packs.resolve()` 大 `.zip` 包解压异步化**（`internal/pack/Packs.java:672-690`）：大体积 zip 包解压到 `.pack_cache/` 目前在调用线程（通常为主线程）同步执行。
+5. **`ExternalBlueprints.scan()` 异步读 NBT**（`internal/building/ExternalBlueprints.java:142-173`）：`ServerTickEvent` 中 `Files.walk` + 读蓝图 NBT 改为后台读完再回主线程注册 `BuildingTypes`。
+
+#### 二、值得改成增量处理的（目前仍在全量重读 / 重建）
+1. **`AssetSync.read()` 增量缓存（最高优先）**（`internal/asset/AssetSync.java:125-156`）：任意 1 个文件改动都会全量 `Files.readAllBytes` + 重算所有包（55+ MB）的 SHA-1 和 PNG 校验；应按 `(Path, lastModifiedMillis, size)` 缓存未改动的 `Asset` 对象，只重读真实变化的文件。
+2. **`OpSyncHistory.rollback()` 改为增量比对**（`creation-expansion/.../sync/OpSyncHistory.java:103-111`）：目前仍全量 `OpSyncFiles.snapshot(live)` + `snapshot(target)` 逐字节比对，应先对比 `FileMeta.sha256()` 只读差异文件并复用 `commitIncremental`。
+3. **`ShaderSync` 与 `ClientScriptSync` 增量缓存**（`internal/client/fx/ShaderSync.java:69`、`internal/script/ClientScriptSync.java:278`）：按 `(mtime, size)` 缓存未改动源码，避免包规模增长后每次全量 `Files.walk` 重读。
+4. **`SlotAssets` 避免无关改动触发全量资源包重载**（`internal/client/slot/SlotAssets.java`）：仅改动 GLB 或脚本逻辑、未增删物品/方块贴图模型时，跳过耗时 6~8 秒的 `ReloadableResourceManager` 全图集重建。
+
+#### 三、内存占用、客户端渲染与网络增量同步
+1. **`AssetSync.CURRENT` 服务端取消全量字节常驻（高优先）**（`internal/asset/AssetSync.java:86-175, 289-299`）：当前所有外置包 `.glb`/`.png`/`.ogg` 原字节永久常驻服务端堆内存（且重载期间双份峰值）；改为只常驻 `(path, filePath, hash, length, mtime)` 元数据，收到 `AssetSync.Request` 时在 `Workers.io()` 按 `offset` 读取 960 KiB 切片发回（可配小容量 LRU 软引用缓存）。同时放宽/同步 `AssetSync.Index` 客户端 `4096` 条硬编码上限（`AssetSync.java:255`），避免多包资源超限时静默截断。
+2. **`ClientAssets.DATA` 释放非 GLB 原字节 + `texture()` 异步解码 PNG**（`internal/client/asset/ClientAssets.java:53, 275-307, 383-415`）：PNG/OGG 上传纹理或落盘后应从 `DATA` 释放原 `byte[]`（与 GLB 一致）；普通 `texture()` 复用 `decodeMap()` 后台解码 `NativeImage`，避免 2K 大图在渲染线程同步解码卡帧。
+3. **`GlbGpu.draw()` 减少每模型 `glGetInteger*` 查询与每部件重复状态切换（高优先）**（`internal/client/asset/GlbGpu.java:133-179`）：避免每次绘制做 5~7 次 `glGetInteger*` 同步查询，并将 `setupRenderState()` / `setDefaultUniforms(...)` / `clearRenderState()` 提到模型级或按材质合批。
+4. **`GlbModel` 零分配动画采样 + 延迟分配 CPU 顶点缓冲 + 副视图路径**（`internal/client/asset/GlbModel.java:70-73, 663, 677-695`）：`Track.sample` 复用临时 `Quaternionf` 消除每骨骼每帧分配；`Part.vertices`（`values.clone()`）仅在 CPU 回退或 `SecondaryBuffers` 时按需分配；评估阴影/副视图（`SecondaryBuffers`）支持 GPU 蒙皮以降低高模 NPC 阴影开销。
+5. **`BuildingSync.sendBuildings` 改为脏建筑增量同步**（`internal/building/BuildingSync.java:100-114`、`BuildingManager.java:449-452`）：单座建筑变化时不再全量广播整个维度的所有建筑，改为按脏建筑发送增量 `upsert` / `remove`。
+6. **`ResidentDisplay.LAST` 清理离线玩家**（`internal/building/ResidentDisplay.java:65`）：监听 `PlayerLoggedOutEvent` 移除离线玩家快照，避免长运行服务器缓慢堆积。
+7. **`OpSync` 推送滑动窗口流控 + 客户端本地哈希缓存（高优先，解决大包上传 KeepAlive 超时踢人）**（`creation-expansion/.../sync/OpSyncClient.java`、`OpSyncNetwork.java`、`OpSyncTransfers.java`）：
+   - **现象与根因**：实测穿透链路 ~1.3 MB/s 下一次推 63 MB（71 片）时，客户端盲发把全部分片瞬间塞满本机 TCP 发送缓冲区，导致客户端回复的原版 `KeepAlive` 心跳包被堵在几十 MB 队列末尾，约 26 秒后被服务端判定 `Timed out` 踢出（尽管服务端一直在收分片）。
+   - **修复方案**：
+     1. 为 `OpSync` 上传引入轻量**滑动窗口 ACK 流控**（例如在途窗口 2 片 / ~1.8 MB，服务端每收到分片或每 2 片回一个极小 `PushAck(id, transferId, nextPart)`，客户端收到后再发下一批），确保 TCP 队列中在途数据始终 < 2 MB、原版 `KeepAlive` 能在 1~2 秒内送达，任意大体积上传不再超时掉线；
+     2. `OpSyncClient`（`OpSyncClient.java:243`）接入 `OpSyncFiles.ManifestHashes` `(mtime, size)` 本地缓存，避免每次 `push`/`pull`/`status` 全量重读几十 MB 镜像算 SHA-256。
+
+### 2026-12-17 · 0.3.5 打包与创作者工作流交接（Antigravity 接手 Claude 剩余项）
+
+- **已合入并编译打包 `gdynworld-0.3.5.jar` + `lordera-creation-0.3.5.jar`**：
+  1. **推完马上看结果**（`OpSyncNetwork` / `OpSyncClient`）：`sync upload` 和普通 `push` 完成后，服务端将本次涉及包的已加载脚本数、编译报错（带文件与行号）、跳过素材及原因回传给发起人，每条报错/跳过项支持点击直接复制到剪贴板；
+  2. **`/lordera packs diff [包ID]`**（`internal/pack/PackDiff.java`、`PackCommands.java`、`GdynNetwork` 协议 `9 → 10`）：后台线程扫描对比本机全局包与服务端活跃包的差异（版本、依赖、各类文件数；指定包 ID 时按 SHA-1 逐文件列出 `+ 仅本机` / `- 仅服务端` / `~ 内容不同`）；
+  3. **素材热更新看得见**（`AssetUpdates.java`、`ClientAssets.java`、`GdynClientConfig`、`GdynSettingsScreen`）：补齐中英语言键（右上角热更新轻提示 + 设置开关 + 客户端指令 `/lordera_client assets reload [purge]`）；
+  4. **性能与稳定项**（Claude 已同步落地）：`AssetSync` 按需读盘不常驻字节、`GlbGpu` 降状态切换、`GlbModel` 零分配采样、`BuildingSync` 脏建筑增量广播、`RenderFrame` HUD 放开 `SceneSampler`（Iris 兼容瞄准镜）、`SodiumSectionDirtyMixin`、`OpSync` 滑动窗口 ACK 流控与 `sync upload` 分批上传；
+  5. **Web 服务器管理台**（`web-admin/`）：零依赖 Node.js 控制面板（多账号注册/邀请码/审核、分包权限隔离、整文件夹/ZIP HTTP 直传、资源体检、3D GLB 在线预览与 LOD 对比、行号编辑器、RCON 一键配置、Jar 部署与硬链接快照回滚）。
