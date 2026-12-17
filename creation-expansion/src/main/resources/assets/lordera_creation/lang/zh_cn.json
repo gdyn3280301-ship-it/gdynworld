@@ -599,5 +599,22 @@
   "gui.lordera_creation.inv.section_drops": "死亡掉落物",
   "gui.lordera_creation.inv.esc_hint": "ESC 返回",
   "gui.lordera_creation.inv.slot_locked": "未解锁的背包槽位（受背包容量属性限制）",
-  "gui.lordera_creation.inv.open_unified": "打开装备 / 背包 / 掉落界面"
+  "gui.lordera_creation.inv.open_unified": "打开装备 / 背包 / 掉落界面",
+  "settings.lordera_creation.sync.title": "资源同步",
+  "settings.lordera_creation.sync.section.limits": "容量与文件上限",
+  "settings.lordera_creation.sync.section.transfer": "传输与历史记录",
+  "settings.lordera_creation.sync.max_tree_mb": "资源目录总上限 (MB)",
+  "settings.lordera_creation.sync.max_tree_mb.hint": "服务端/本地快照允许的最大总大小（默认 1024 MB = 1 GB，范围 64~8192 MB）。",
+  "settings.lordera_creation.sync.max_file_mb": "单文件上限 (MB)",
+  "settings.lordera_creation.sync.max_file_mb.hint": "允许同步的单个文件最大体积（默认 16 MB，范围 1~256 MB）。",
+  "settings.lordera_creation.sync.max_files": "总文件数上限",
+  "settings.lordera_creation.sync.max_files.hint": "同步目录中允许追踪的最大文件数量（默认 8192，范围 256~65536）。",
+  "settings.lordera_creation.sync.max_upload_mb": "单次上传上限 (MB)",
+  "settings.lordera_creation.sync.max_upload_mb.hint": "单次推送/回滚允许的最大总传输体积（默认 64 MB，范围 4~1024 MB）。",
+  "settings.lordera_creation.sync.max_upload_files": "单次上传文件数",
+  "settings.lordera_creation.sync.max_upload_files.hint": "单次推送/回滚允许包含的最大文件数（默认 256，范围 16~4096）。",
+  "settings.lordera_creation.sync.timeout_seconds": "传输超时 (秒)",
+  "settings.lordera_creation.sync.timeout_seconds.hint": "分片上传超时清理时间（默认 60 秒，范围 15~600 秒）。",
+  "settings.lordera_creation.sync.history_keep": "历史版本保留数",
+  "settings.lordera_creation.sync.history_keep.hint": "服务端保留的可回滚快照版本数（默认 16，范围 2~64）。"
 }

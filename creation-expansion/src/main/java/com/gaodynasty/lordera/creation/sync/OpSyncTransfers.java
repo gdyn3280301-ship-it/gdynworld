@@ -24,12 +24,12 @@ import java.util.concurrent.TimeUnit;
 
 @EventBusSubscriber(modid = CreationExpansion.MOD_ID)
 final class OpSyncTransfers {
-    static final int MAX_UPLOAD_BYTES = 16 * 1024 * 1024;
-    static final int MAX_UPLOAD_FILES = 128;
+    static long maxUploadBytes() { return OpSyncConfig.maxUploadBytes(); }
+    static int maxUploadFiles() { return OpSyncConfig.maxUploadFiles(); }
     static final int MAX_PACKET_BYTES = 900 * 1024;
-    private static final int MAX_PARTS = 256;
+    private static int maxParts() { return OpSyncConfig.maxParts(); }
     private static final int MAX_ACTIVE = 4;
-    private static final long TIMEOUT = TimeUnit.SECONDS.toNanos(30);
+    private static long timeoutNanos() { return OpSyncConfig.transferTimeoutNanos(); }
     // Each player may own one in-flight transfer, identified by its transfer UUID.
     private static final HashMap<UUID, Incoming> ACTIVE = new HashMap<>();
 
@@ -39,13 +39,13 @@ final class OpSyncTransfers {
         List<List<PushFragment>> parts = new ArrayList<>();
         List<PushFragment> part = new ArrayList<>();
         int available = MAX_PACKET_BYTES - 64; // Frame header and entry count.
-        int totalBytes = 0;
-        if (changes.isEmpty() || changes.size() > MAX_UPLOAD_FILES) throw new IllegalArgumentException("Invalid upload file count");
+        long totalBytes = 0;
+        if (changes.isEmpty() || changes.size() > maxUploadFiles()) throw new IllegalArgumentException("Invalid upload file count");
         for (PushChange change : changes) {
             byte[] content = change.content();
             int length = content == null ? -1 : content.length;
             totalBytes += Math.max(0, length);
-            if (length > OpSyncFiles.MAX_FILE || totalBytes > MAX_UPLOAD_BYTES) throw new IllegalArgumentException("Upload is too large");
+            if (length > OpSyncFiles.maxFile() || totalBytes > maxUploadBytes()) throw new IllegalArgumentException("Upload is too large");
             int overhead = 128 + change.key().path().length() * 3; // UTF-8 path, expected hash, offsets and lengths.
             int offset = 0;
             do {
@@ -78,11 +78,11 @@ final class OpSyncTransfers {
     static List<PushChange> accept(UUID player, PushReq req, long now) {
         int count = req.partCount();
         int part = req.partIndex();
-        if (count < 1 || count > MAX_PARTS || part < 0 || part >= count || req.fragments().isEmpty()) {
+        if (count < 1 || count > maxParts() || part < 0 || part >= count || req.fragments().isEmpty()) {
             throw new IllegalArgumentException("Invalid upload part");
         }
         Incoming upload = ACTIVE.get(player);
-        if (upload != null && now - upload.started >= TIMEOUT) {
+        if (upload != null && now - upload.started >= timeoutNanos()) {
             ACTIVE.remove(player);
             upload = null;
         }
@@ -119,7 +119,7 @@ final class OpSyncTransfers {
         final List<PushChange> entries = new ArrayList<>();
         final HashSet<Key> seen = new HashSet<>();
         int next;
-        int bytes;
+        long bytes;
         @Nullable PendingFile file;
 
         Incoming(PushReq req, long now) {
@@ -134,14 +134,14 @@ final class OpSyncTransfers {
             int length = fragment.fileLength();
             int offset = fragment.offset();
             int size = fragment.content().length;
-            if (length < -1 || length > OpSyncFiles.MAX_FILE || offset < 0
+            if (length < -1 || length > OpSyncFiles.maxFile() || offset < 0
                     || offset > Math.max(0, length) || size > Math.max(0, length) - offset
                     || (length > 0 && size == 0)) {
                 throw new IllegalArgumentException("Invalid upload file range: " + fragment.key());
             }
             if (file == null) {
-                if (offset != 0 || !seen.add(fragment.key()) || seen.size() > MAX_UPLOAD_FILES
-                        || bytes + Math.max(0, length) > MAX_UPLOAD_BYTES) {
+                if (offset != 0 || !seen.add(fragment.key()) || seen.size() > maxUploadFiles()
+                        || bytes + Math.max(0, length) > maxUploadBytes()) {
                     throw new IllegalArgumentException("Duplicate file or upload limit exceeded: " + fragment.key());
                 }
                 if (length == -1) {
@@ -180,7 +180,7 @@ final class OpSyncTransfers {
     static List<UUID> expire(long now) {
         var expired = new ArrayList<UUID>();
         ACTIVE.forEach((id, upload) -> {
-            if (now - upload.started >= TIMEOUT) expired.add(id);
+            if (now - upload.started >= timeoutNanos()) expired.add(id);
         });
         expired.forEach(ACTIVE::remove);
         return expired;

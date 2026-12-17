@@ -1844,3 +1844,19 @@ GpuStream.mesh 复用 FeedbackStream，StreamMesh 负责静态模板和实例绘
 ### 2026-12-16 · GPU 多步历史与光带
 
 GpuStream.samples 在首次绘制前配置，StreamSamples 通过 GPU 环形缓冲按固定模拟步保存记录。外置 FxRibbon 复用网格实例绘制，主手荧光墨囊、副手羽毛、按潜行触发。Gradle、13 份脚本 ECJ、Iris Xe 离屏回绕、补步、重生、瞬移、状态恢复及涡流测试通过。待实机验证墙角、低画质、热重载和帧耗。未打包或部署。
+
+### 2026-12-17 · Sodium 0.6.13 + Iris 启动崩溃记录与待跟进
+
+- **崩溃现象**：同时加载 Sodium 0.6.13 + Iris 时，在客户端初始化阶段 `LevelRendererMixin` 应用失败，抛出 `InvalidInjectionException: @At("INVOKE") on LevelRenderer::gdynworld$terrainShader cannot inject into LevelRenderer::renderSectionLayer(...) merged by net.caffeinemc.mods.sodium.mixin.core.render.world.LevelRendererMixin`（Sponge Mixin 对已被 `@Overwrite` 合并的方法在 `findTargetNodes` 阶段直接报错，即使标了 `require = 0` 也会崩），进而导致 `RenderType.<clinit>` 失败。
+- **当前临时拆分**：通过 `GdynMixinPlugin` 检测到 Sodium 时跳过原版 `LevelRendererVanillaTerrainMixin`（包含 `renderSectionLayer` ×3 与 `setSectionDirty`），地形分层与额外视图仍自动走 `gdynworld.sodium.mixins.json` + `SodiumTerrain` 后端。
+- **后续交给核心完善**：
+  1. 在 Sodium 后端（`gdynworld.sodium.mixins.json` / `RenderSectionManager` 或 `SodiumWorldRenderer`）补接 `SpatialIndex.dirty(x, y, z)`，避免 Sodium 模式下空间索引漏标脏区块；
+  2. 核对 Sodium + Iris 组合下其他 `LevelRendererMixin` / `BufferBuilderMixin` / `VertexFormatMixin` 挂点与 Iris 着色器管线的协同切换策略。
+
+### 2026-12-17 · 美术与载具核心需求记录（供后续核心迭代）
+
+1. **金属质感与 Iris 共存**：
+   - `worldHdr` / `autoExposure` 被 `CelestialShaders` 覆盖为 `false` 的问题已修，并恢复了客户端「光影与视觉」页面的持久化开关；
+   - **待核心评估**：Iris 光影开启时 `RenderMode.custom() == false` 导致自研 GLB PBR（金属度/粗糙度/法线/自发光）整体回退，希望评估能否与 Iris 共存或至少保留法线/粗糙度/自发光；以及评估 GLB PBR 管线是否增加环境反射/IBL 强度参数与 glTF 扩展（`KHR_materials_anisotropy` / `KHR_materials_clearcoat` / `KHR_materials_iridescence`，当前仅支持 `KHR_materials_emissive_strength`）。
+2. **飞船 / 载具系统（《无人深空》造型飞船 D1~D9）**：
+   - 需求要点：独立载具实体（多 GLB 分件 + 各自 LOD + 自定义渲染/LOD 距离）、服务端运动权威 + 客户端平滑插值（脚本自动航线状态机 & 玩家进驾驶座接管控制）、多座位绑定与权限/归属、载具相机挂载、区块卸载与重启持久化、碰撞箱/着陆检测/血量损毁事件、命名节点（`seat_*` / `thruster_*` / `gear_*` / `canopy` / `muzzle_*`）坐标暴露与特效/音效/灯光绑定。属于独立核心子系统，留待后续专项设计。

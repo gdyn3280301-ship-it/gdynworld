@@ -25,7 +25,7 @@ import java.util.TreeSet;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 
 final class OpSyncHistory {
-    static final int KEEP = 10;
+    static int keep() { return OpSyncConfig.historyKeep(); }
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
     record Version(int rev, long timestampMs, String authorName, int summaryCount, String action, String clientVersion) {
@@ -50,7 +50,7 @@ final class OpSyncHistory {
         byte[] data = OpSyncFiles.read(directory().resolve("index.json"), 64 * 1024);
         if (data == null) return new Index(0, List.of());
         Index index = JSON.fromJson(new String(data, StandardCharsets.UTF_8), Index.class);
-        if (index == null || index.rev() < 0 || index.history() == null || index.history().size() > KEEP
+        if (index == null || index.rev() < 0 || index.history() == null || index.history().size() > Math.max(64, keep())
                 || (index.rev() > 0 && (index.history().isEmpty() || index.history().getFirst().rev() != index.rev()))) {
             throw new IOException("Invalid sync history index");
         }
@@ -90,7 +90,7 @@ final class OpSyncHistory {
 
     static Outcome rollback(MinecraftServer server, int targetRev, String author, OpSyncJournal.Tx tx) throws IOException {
         Index index = index();
-        if (targetRev < Math.max(0, index.rev() - KEEP + 1) || targetRev > index.rev()) {
+        if (targetRev < Math.max(0, index.rev() - keep() + 1) || targetRev > index.rev()) {
             return Outcome.error(index.rev(), "missing_revision");
         }
         Path snapshot = directory().resolve("rev_" + targetRev);
@@ -105,7 +105,7 @@ final class OpSyncHistory {
         var wanted = OpSyncFiles.snapshot(snapshot, archived);
         List<Entry> changes = difference(before, wanted);
         long bytes = changes.stream().filter(e -> e.content() != null).mapToLong(e -> e.content().length).sum();
-        if (changes.size() > 128 || bytes > 16L * 1024 * 1024) {
+        if (changes.size() > OpSyncTransfers.maxUploadFiles() || bytes > OpSyncTransfers.maxUploadBytes()) {
             return Outcome.error(index.rev(), "rollback_large");
         }
         return commit(server, index, before, changes, author, "rollback", tx);
@@ -142,7 +142,7 @@ final class OpSyncHistory {
         });
         String clientVersion = com.gaodynasty.gdynworld.internal.script.ClientManifest.of(clientSources).version();
         versions.add(new Version(rev, System.currentTimeMillis(), author, difference(before, expected).size(), action, clientVersion));
-        versions.addAll(index.history().stream().limit(KEEP - 1).toList());
+        versions.addAll(index.history().stream().limit(keep() - 1).toList());
 
         // Reserve and verify history storage before changing live files.
         boolean initial = !OpSyncFiles.check(old, true);
@@ -165,7 +165,7 @@ final class OpSyncHistory {
     }
 
     private static void saveSnapshot(Path path, Map<Key, byte[]> files) throws IOException {
-        if (files.size() > OpSyncFiles.MAX_FILES || files.values().stream().mapToLong(data -> data.length).sum() > OpSyncFiles.MAX_TREE_BYTES) {
+        if (files.size() > OpSyncFiles.maxFiles() || files.values().stream().mapToLong(data -> data.length).sum() > OpSyncFiles.maxTreeBytes()) {
             throw new IOException("Revision snapshot exceeds the history size limit");
         }
         Path root = path.getParent();
@@ -191,7 +191,7 @@ final class OpSyncHistory {
         try (var paths = Files.list(directory())) {
             for (Path path : (Iterable<Path>) paths::iterator) {
                 String name = path.getFileName().toString();
-                if (name.matches("rev_[0-9]{1,10}") && Long.parseLong(name.substring(4)) <= rev - KEEP) {
+                if (name.matches("rev_[0-9]{1,10}") && Long.parseLong(name.substring(4)) <= rev - keep()) {
                     cleanup(path);
                 }
             }

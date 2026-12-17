@@ -97,7 +97,7 @@ final class OpSyncJournal {
             throw new IOException("History changed during sync");
         for (Edit edit : intent.edits) {
             Path path = OpSyncFiles.file(live, Key.parse(edit.key));
-            if (!edit.after.equals(hash(OpSyncFiles.read(path, OpSyncFiles.MAX_FILE))))
+            if (!edit.after.equals(hash(OpSyncFiles.read(path, OpSyncFiles.maxFile()))))
                 throw new IOException("Live file changed before commit: " + edit.key);
         }
         OpSyncFiles.write(index, newIndex);
@@ -117,13 +117,13 @@ final class OpSyncJournal {
             Edit edit = intent.edits.get(i);
             Key key = Key.parse(edit.key);
             Path path = OpSyncFiles.file(live, key);
-            String current = hash(OpSyncFiles.read(path, OpSyncFiles.MAX_FILE));
+            String current = hash(OpSyncFiles.read(path, OpSyncFiles.maxFile()));
             String wanted = committed ? edit.after : edit.before;
             if (current.equals(wanted)) continue;
             if (!current.equals(edit.before) && !current.equals(edit.after))
                 throw new IOException("Recovery conflict: " + key);
             Path source = committed ? OpSyncFiles.file(history.resolve("rev_" + intent.rev), key) : undo(i);
-            byte[] data = wanted.equals("-") ? null : OpSyncFiles.read(source, OpSyncFiles.MAX_FILE);
+            byte[] data = wanted.equals("-") ? null : OpSyncFiles.read(source, OpSyncFiles.maxFile());
             if (!hash(data).equals(wanted)) throw new IOException("Damaged recovery source: " + key);
             repairs.put(path, data);
         }

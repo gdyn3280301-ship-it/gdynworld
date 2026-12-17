@@ -4020,3 +4020,73 @@ NPC 说的台词可以由 LLM 写。脚本告诉 AI「这是在干什么」，�
 - `.spawnEgg("minecraft:zombie", 0x305760, 0xB8FF90)` 使用原版生成流程。`.npcEgg("unsorted", "Guard", ...)` 在方块上按本世界已有的复制库记录生成 NPC。
 
 运行目录的 `demo/slots/` 有按池划分的示例。它们的静态声明在重载后可用，暴击与首领统计示例需要先把对应脚本挂给实体。药水喝下时自动挂效果脚本。示例音频是合成的短铃声。
+
+---
+
+## 17. GLB 外置材质贴图与 0.3.3 新模型能力
+
+### 17.1 `ScriptMaterial` 外置 PNG 贴图通道
+
+`ScriptMaterial.Builder` 支持在挂载 GLB 模型时，用外置 PNG 覆盖模型的 5 张 PBR 贴图，无需把高分辨率贴图内嵌进 GLB（从而绕开 GLB 单文件体积限制，改贴图也不必重新导出 GLB）：
+
+```java
+ScriptMaterial mat = new ScriptMaterial.Builder()
+        .albedo("mypack:textures/armor/atlas_base")          // 漫反射（sRGB）
+        .normal("mypack:textures/armor/atlas_normal")        // 法线贴图
+        .metallicRoughness("mypack:textures/armor/atlas_orm")// glTF 打包：G=粗糙度，B=金属度
+        .occlusion("mypack:textures/armor/atlas_ao")         // 环境光遮蔽（AO）
+        .emissionMap("mypack:textures/armor/atlas_emis")     // 自发光遮罩
+        .emissive(1.2)                                       // 自发光强度（0~64）
+        .build();
+```
+
+- **放置路径与资源 ID**：PNG 放在 `<游戏目录或存档>/gdynworld/packs/<包ID>/assets/<相对路径>.png`，脚本里用 `<包ID>:<相对路径>` 引用（不写 `.png` 后缀，单张 PNG ≤ 4 MiB、分辨率 ≤ 2048×2048）。
+- **热重载与联机同步**：走引擎内置的 `AssetSync` 索引。单人/本机改完 PNG 会自动检测并刷新；联机时由服务端自动按需分片下发给客户端，OP 可用 `op_sync` 推送包内 `assets/`。
+- **glTF 扩展说明**：当前 GLB 解析器支持 `KHR_materials_emissive_strength`，暂不解析 `KHR_materials_anisotropy`、`KHR_materials_clearcoat`、`KHR_materials_iridescence`。
+
+### 17.2 `GlbAnimation`（客户端动画控制与观察）
+
+在客户端脚本 `init()` 中按 `ScriptModel.id` 注册，随脚本热重载自动撤销：
+
+```java
+GlbAnimation.register("mypack:suit_body", (entity, out) -> {
+    double v = out.speed(); // 水平位移速度（格/秒）
+    if (v > 0.15) out.loop("run", Math.min(2.0, v / 4.3));
+    else out.loop("idle", 1.0);
+    out.followHead("head_bone", 0.85, 0.75);      // 节点叠加头部偏航/俯仰（权重可为负）
+    out.rotateNode("cape_root", 10, 0, 0);        // 叠加局部 Z·Y·X 旋转（度，每次采样最多 32 次）
+});
+```
+
+- 常用方法：`speed()`、`yaw()`、`pitch()`、`rate(mul)`、`loop(clip, rate)`、`once(clip, rate, eventId)`（同编号只播一次，播完自动回基础循环）、`hold(clip, rate, eventId)`（播到末帧保持）、`cancel()`、`followHead(node, yawW, pitchW)`、`rotateNode(node, rx, ry, rz)`、`wrist(rx, ry, rz)`（手掌挂件局部旋转）。
+- 观察回调：`GlbAnimation.observe(id, (entity, sample) -> ...)` 可读取当前主视图实际采样（`clip / seconds / duration / rate / looping / sequence / time`），渲染回调里只记状态，世界修改放到 `tick()`。
+
+### 17.3 `GlbEquipment`（第三人称手持物品与披风绑定）
+
+在客户端脚本 `init()` 中把原版第三人称左右手物品或披风绑定到 GLB 的指定骨骼/节点（`Slot.RIGHT_HAND`、`Slot.LEFT_HAND`、`Slot.CAPE`）：
+
+```java
+GlbEquipment.bind("mypack:suit_body", GlbEquipment.Slot.RIGHT_HAND, "hand_r_socket",
+        0.0, 0.0, 0.0,   // 局部偏移（格）
+        0.0, 0.0, 0.0,   // Z·Y·X 旋转（度）
+        1.0);            // 缩放
+// 当自定义替代模型已绘制时，隐藏匹配的右手原版物品：
+GlbEquipment.hideItemWhenMounted("mypack:suit_sword", GlbEquipment.Slot.RIGHT_HAND,
+        stack -> "lordera:my_sword".equals(ScriptItem.idOf(stack)));
+```
+
+### 17.4 `GlbArmPose`（第三人称玩家肩关节姿态）
+
+在客户端脚本 `init()` 中按挂件 ID 注册，仅当该挂件已挂载到玩家时在原版 `PlayerModel.setupAnim` 后按权重混合肩关节角度（不影响第一人称手臂）：
+
+```java
+GlbArmPose.register("mypack:suit_body", (player, side, out) -> {
+    if (side == HumanoidArm.RIGHT) {
+        out.rotation(-85 + out.pitch(), out.yaw(), 0, 1.0); // 欧拉角（度），weight 0~1
+    }
+});
+```
+
+### 17.5 `RenderHooks.HAND_APPEARANCE`（第一人称自定义 GLB 手臂）
+
+通过 `RenderHooks.HAND_APPEARANCE.on(armFrame -> ...)` 可替换第一人称手臂为 GLB 模型（`HandAppearance(ScriptModel model, Pose pose, boolean keepItem)`），或返回 `HandAppearance.HIDE_ARM` / `HandAppearance.HIDE_ALL` 隐藏原版手臂；返回 `Optional.empty()` 则保持原版（地图与望远镜仍由原版处理）。

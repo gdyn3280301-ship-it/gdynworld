@@ -25,9 +25,9 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
 final class OpSyncFiles {
     static final int MAX_PATH = 240;
-    static final int MAX_FILE = 8 * 1024 * 1024;
-    static final int MAX_FILES = 8192;
-    static final long MAX_TREE_BYTES = 128L * 1024 * 1024;
+    static int maxFile() { return OpSyncConfig.maxFileBytes(); }
+    static int maxFiles() { return OpSyncConfig.maxFiles(); }
+    static long maxTreeBytes() { return OpSyncConfig.maxTreeBytes(); }
     static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
@@ -69,7 +69,7 @@ final class OpSyncFiles {
 
     record FileMeta(Key key, String sha256, int sizeBytes) {
         FileMeta {
-            if (!isHash(sha256) || sizeBytes < 0 || sizeBytes > (key.root()==Root.ASSETS && key.path().endsWith(".glb") ? MAX_FILE : 960*1024)) {
+            if (!isHash(sha256) || sizeBytes < 0 || sizeBytes > maxFile()) {
                 throw new IllegalArgumentException("Invalid file metadata for " + key);
             }
         }
@@ -172,12 +172,12 @@ final class OpSyncFiles {
                     }
                     var key = new Key(root, directory.relativize(path).toString().replace('\\', '/'));
                     if (!includes.test(key)) return FileVisitResult.CONTINUE;
-                    if (!destinations.add(file(base, key)) || result.size() >= MAX_FILES) {
+                    if (!destinations.add(file(base, key)) || result.size() >= maxFiles()) {
                         throw new IOException("Too many files or duplicate path: " + key);
                     }
                     CachedHash entry = previous.get(path);
                     if (entry == null || !entry.matches(attrs)) {
-                        byte[] content = readBounded(path, MAX_FILE);
+                        byte[] content = readBounded(path, maxFile());
                         entry = new CachedHash(attrs.lastModifiedTime().toMillis(), content.length, attrs.fileKey(), hash(content));
                     }
                     if (next != null) next.put(path, entry);
@@ -192,9 +192,10 @@ final class OpSyncFiles {
     static Map<Key, byte[]> snapshot(Path base, Map<Key, FileMeta> manifest) throws IOException {
         var files = new LinkedHashMap<Key, byte[]>();
         long total = 0;
+        long limit = maxTreeBytes();
         for (FileMeta meta : manifest.values()) {
             total += meta.sizeBytes();
-            if (total > MAX_TREE_BYTES) throw new IOException("Snapshot exceeds " + MAX_TREE_BYTES + " bytes");
+            if (total > limit) throw new IOException("Snapshot exceeds " + limit + " bytes");
             files.put(meta.key(), readMatching(base, meta));
         }
         return files;
@@ -202,7 +203,7 @@ final class OpSyncFiles {
 
     static byte[] readMatching(Path base, FileMeta meta) throws IOException {
         Path path = file(base, meta.key());
-        byte[] data = read(path, MAX_FILE);
+        byte[] data = read(path, maxFile());
         if (data == null || data.length != meta.sizeBytes() || !hash(data).equals(meta.sha256())) {
             throw new IOException("File changed during sync: " + meta.key());
         }

@@ -57,10 +57,8 @@ public final class CelestialShaders extends RuleScript {
         static final Param.Bool ATMOSPHERE = Param.bool("atmosphere", true);
         static final Param.Bool BLOOM = Param.bool("bloom", true);
         static final Param.Bool AO = Param.bool("ao", true);
-        // 遵循默认关闭原则：潮湿地面/水面屏幕空间反射、世界 HDR 与自动曝光默认关闭
+        // 遵循默认关闭原则：潮湿地面/水面屏幕空间反射默认关闭（世界 HDR / 自动曝光由客户端设置独立持久化）
         static final Param.Bool REFLECTIONS = Param.bool("reflections", false);
-        static final Param.Bool WORLD_HDR = Param.bool("world_hdr", false);
-        static final Param.Bool AUTO_EXPOSURE = Param.bool("auto_exposure", false);
 
         static {
             ENABLED.label("param.lordera_creation.celestial.enabled");
@@ -74,8 +72,6 @@ public final class CelestialShaders extends RuleScript {
             BLOOM.label("param.lordera_creation.celestial.bloom");
             AO.label("param.lordera_creation.celestial.ao");
             REFLECTIONS.label("param.lordera_creation.celestial.reflections");
-            WORLD_HDR.label("param.lordera_creation.celestial.world_hdr");
-            AUTO_EXPOSURE.label("param.lordera_creation.celestial.auto_exposure");
         }
 
         private final List<RenderHooks.Binding> bindings = new ArrayList<>();
@@ -137,9 +133,7 @@ public final class CelestialShaders extends RuleScript {
                     | (ATMOSPHERE.get(this) ? 32 : 0)
                     | (BLOOM.get(this) ? 64 : 0)
                     | (AO.get(this) ? 128 : 0)
-                    | (REFLECTIONS.get(this) ? 256 : 0)
-                    | (WORLD_HDR.get(this) ? 512 : 0)
-                    | (AUTO_EXPOSURE.get(this) ? 1024 : 0);
+                    | (REFLECTIONS.get(this) ? 256 : 0);
             int pressure = wantEnabled ? RenderMetrics.pressureLevel() : 0;
             int pressureTier = pressure >= 3 ? 2 : pressure >= 2 ? 1 : 0;
 
@@ -156,8 +150,6 @@ public final class CelestialShaders extends RuleScript {
 
             ShaderPacks.preset(PACK_ID, PRESET_NAMES[wantPreset]);
             ShaderPacks.enable(PACK_ID, wantEnabled);
-            GdynClientConfig.setWorldHdr(wantEnabled && WORLD_HDR.get(this));
-            GdynClientConfig.setAutoExposure(wantEnabled && WORLD_HDR.get(this) && AUTO_EXPOSURE.get(this));
             if (needReinstall) {
                 ShaderPacks.enable(PACK_ID, false);
                 ShaderPacks.enable(PACK_ID, true);

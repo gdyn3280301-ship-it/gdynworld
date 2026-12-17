@@ -251,6 +251,12 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
                 Component.translatable(P + "model_bloom.desc"),
                 GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
+        page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
+                Component.translatable(P + "world_hdr.desc"),
+                GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
+        page.toggle("auto_exposure", Component.translatable(P + "auto_exposure"),
+                Component.translatable(P + "auto_exposure.desc"),
+                GdynClientConfig::autoExposure, GdynClientConfig::setAutoExposure);
         page.toggle("auto_budget", Component.translatable(P + "auto_budget"),
                 Component.translatable(P + "auto_budget.desc"), GdynClientConfig::autoBudget, GdynClientConfig::setAutoBudget);
         page.number("target_fps", Component.translatable(P + "target_fps"),

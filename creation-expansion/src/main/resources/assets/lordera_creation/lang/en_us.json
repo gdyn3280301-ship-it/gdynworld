@@ -599,5 +599,22 @@
   "gui.lordera_creation.inv.section_drops": "Death Drops",
   "gui.lordera_creation.inv.esc_hint": "ESC Close",
   "gui.lordera_creation.inv.slot_locked": "Locked backpack slot (limited by backpack capacity)",
-  "gui.lordera_creation.inv.open_unified": "Open Equipment / Backpack / Drops"
+  "gui.lordera_creation.inv.open_unified": "Open Equipment / Backpack / Drops",
+  "settings.lordera_creation.sync.title": "Resource Sync",
+  "settings.lordera_creation.sync.section.limits": "Storage & File Limits",
+  "settings.lordera_creation.sync.section.transfer": "Transfer & History",
+  "settings.lordera_creation.sync.max_tree_mb": "Max Tree Size (MB)",
+  "settings.lordera_creation.sync.max_tree_mb.hint": "Maximum total size of a synced tree snapshot (default 1024 MB = 1 GB, range 64-8192 MB).",
+  "settings.lordera_creation.sync.max_file_mb": "Max File Size (MB)",
+  "settings.lordera_creation.sync.max_file_mb.hint": "Maximum size of a single synced file (default 16 MB, range 1-256 MB).",
+  "settings.lordera_creation.sync.max_files": "Max Tracked Files",
+  "settings.lordera_creation.sync.max_files.hint": "Maximum number of files tracked in the sync tree (default 8192, range 256-65536).",
+  "settings.lordera_creation.sync.max_upload_mb": "Max Upload Size (MB)",
+  "settings.lordera_creation.sync.max_upload_mb.hint": "Maximum total bytes per push or rollback transfer (default 64 MB, range 4-1024 MB).",
+  "settings.lordera_creation.sync.max_upload_files": "Max Upload Files",
+  "settings.lordera_creation.sync.max_upload_files.hint": "Maximum number of files per push or rollback transfer (default 256, range 16-4096).",
+  "settings.lordera_creation.sync.timeout_seconds": "Transfer Timeout (s)",
+  "settings.lordera_creation.sync.timeout_seconds.hint": "In-flight chunked upload timeout in seconds (default 60s, range 15-600s).",
+  "settings.lordera_creation.sync.history_keep": "History Revisions Kept",
+  "settings.lordera_creation.sync.history_keep.hint": "Number of rollback snapshots retained on the server (default 16, range 2-64)."
 }

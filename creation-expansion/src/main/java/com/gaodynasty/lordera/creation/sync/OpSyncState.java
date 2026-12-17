@@ -103,7 +103,7 @@ final class OpSyncState {
         byte[] bytes = OpSyncFiles.read(stateFile(server), 4 * 1024 * 1024);
         if (bytes == null) return new Baseline(0, Map.of());
         var baseline = JSON.fromJson(new String(bytes, StandardCharsets.UTF_8), Baseline.class);
-        if (baseline == null || baseline.baseRev() < 0 || baseline.hashes() == null || baseline.hashes().size() > OpSyncFiles.MAX_FILES) {
+        if (baseline == null || baseline.baseRev() < 0 || baseline.hashes() == null || baseline.hashes().size() > OpSyncFiles.maxFiles()) {
             throw new IOException("Invalid OP sync baseline");
         }
         for (var e : baseline.hashes().entrySet()) {
@@ -118,7 +118,7 @@ final class OpSyncState {
     }
 
     static byte[] encode(int revision, Map<String, String> hashes) throws IOException {
-        if (hashes.size() > OpSyncFiles.MAX_FILES) throw new IOException("Too many files in sync baseline");
+        if (hashes.size() > OpSyncFiles.maxFiles()) throw new IOException("Too many files in sync baseline");
         var baseline = new Baseline(revision, new TreeMap<>(hashes));
         byte[] bytes = JSON.toJson(baseline).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 4 * 1024 * 1024) throw new IOException("Sync baseline too large");

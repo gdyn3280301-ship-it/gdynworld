@@ -224,7 +224,7 @@ final class OpSyncClient {
 
     private static void manifest(Operation op, ManifestResp response) throws IOException {
         if (op.rev < 0) op.rev = response.rev();
-        if (response.rev() != op.rev || op.remote.size() + response.files().size() > OpSyncFiles.MAX_FILES) {
+        if (response.rev() != op.rev || op.remote.size() + response.files().size() > OpSyncFiles.maxFiles()) {
             throw new IOException("Inconsistent sync manifest");
         }
         for (var file : response.files()) {
@@ -238,7 +238,7 @@ final class OpSyncClient {
             case STATUS -> status(op, baseline, local);
             case PULL -> {
                 op.wanted = op.remote.values().stream().filter(m -> op.includes(m.key()) && !m.sha256().equals(hash(local, m.key()))).toList();
-                if (op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum() > OpSyncFiles.MAX_TREE_BYTES) {
+                if (op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum() > OpSyncFiles.maxTreeBytes()) {
                     pending = null;
                     say(ChatFormatting.RED, "pull_large");
                 } else if (op.wanted.isEmpty()) {
@@ -254,8 +254,8 @@ final class OpSyncClient {
                     op.wanted=op.remote.values().stream().filter(m -> m.key().root()==Root.LANG
                             && op.includes(m.key()) && !m.sha256().equals(hash(local,m.key()))
                             && !m.sha256().equals(baseline.hash(m.key()))).toList();
-                    if (op.wanted.size()>OpSyncTransfers.MAX_UPLOAD_FILES
-                            || op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum()>OpSyncTransfers.MAX_UPLOAD_BYTES)
+                    if (op.wanted.size()>OpSyncTransfers.maxUploadFiles()
+                            || op.wanted.stream().mapToLong(FileMeta::sizeBytes).sum()>OpSyncTransfers.maxUploadBytes())
                         throw new IOException("Translation download too large");
                 }
                 if (op.wanted.isEmpty()) preparePush(op, baseline, local);
@@ -450,7 +450,7 @@ final class OpSyncClient {
                             : OpSyncFiles.readMatching(OpSyncFiles.gameRoot(),op.remote.get(key));
                     var merged=mergeTranslations(remote,op.task.additions().get(path));
                     if (merged!=null && op.received.containsKey(key)) {
-                        if (merged.length>OpSyncFiles.MAX_FILE) throw new IOException("Translation too large");
+                        if (merged.length>OpSyncFiles.maxFile()) throw new IOException("Translation too large");
                         // Never discard a separate local edit or publish unrelated local keys.
                         var original=OpSyncFiles.readMatching(OpSyncState.mirror(),local.get(key));
                         if (containsLocalTranslations(merged,original)) op.mergedLang.put(key,merged);
@@ -481,7 +481,7 @@ final class OpSyncClient {
             }
             FileMeta meta = local.get(key);
             total += meta == null ? 0 : meta.sizeBytes();
-            if (changes.size() >= OpSyncTransfers.MAX_UPLOAD_FILES || total > OpSyncTransfers.MAX_UPLOAD_BYTES) {
+            if (changes.size() >= OpSyncTransfers.maxUploadFiles() || total > OpSyncTransfers.maxUploadBytes()) {
                 pending = null;
                 say(ChatFormatting.RED, "push_large");
                 return;
@@ -489,7 +489,7 @@ final class OpSyncClient {
             byte[] data = meta == null ? null : OpSyncFiles.readMatching(OpSyncState.mirror(), meta);
             changes.add(new PushChange(key, there, data));
         }
-        if (changes.size()>OpSyncTransfers.MAX_UPLOAD_FILES || total>OpSyncTransfers.MAX_UPLOAD_BYTES) {
+        if (changes.size()>OpSyncTransfers.maxUploadFiles() || total>OpSyncTransfers.maxUploadBytes()) {
             pending=null;
             say(ChatFormatting.RED,"push_large");
         } else if (conflict) {

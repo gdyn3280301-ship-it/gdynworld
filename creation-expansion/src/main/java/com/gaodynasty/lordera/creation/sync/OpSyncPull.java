@@ -47,7 +47,7 @@ final class OpSyncPull {
 
     private void add(String server, String key, boolean compare, String expected, byte[] content) throws IOException {
         var dest = target(server, key, compare);
-        byte[] old = OpSyncFiles.read(dest, key.isEmpty() ? LIMIT : OpSyncFiles.MAX_FILE);
+        byte[] old = OpSyncFiles.read(dest, key.isEmpty() ? LIMIT : OpSyncFiles.maxFile());
         String before = hash(old), after = hash(content);
         if (expected != null && !expected.equals(before)) throw new IOException("Local edit during pull: " + key);
         if (before.equals(after)) return;
