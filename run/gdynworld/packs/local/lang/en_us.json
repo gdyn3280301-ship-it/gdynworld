@@ -1,4 +1,6 @@
 {
+  "item.demo.lock_tool": "Three-Slider Lock Tool",
+  "item.demo.assembly_tool": "Scene Assembly Tool",
   "script.DispatchDemo": "Dispatch demo: refinery and blacksmith",
   "effect.DispatchDemo.Produce": "Produce",
   "script.Regeneration": "Regeneration",

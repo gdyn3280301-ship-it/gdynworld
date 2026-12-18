@@ -35,6 +35,7 @@ public final class WorldDraw {
 
     private final Stage stage;
     private boolean ghosts;
+    private org.joml.Quaternionf glbRotation;
 
     public WorldDraw(PoseStack pose, MultiBufferSource.BufferSource buffers, Vec3 cam, float partialTick) {
         this(pose, buffers, cam, partialTick, Stage.TRANSLUCENT);
@@ -54,6 +55,25 @@ public final class WorldDraw {
 
     public Stage stage() {
         return stage;
+    }
+
+    /** 独立 GLB 的世界姿态。glTF +Y 朝上，位置单位为格。未加载完成时返回 false。 */
+    public boolean glb(com.gaodynasty.gdynworld.api.script.ScriptModel model, Vec3 at,
+                       org.joml.Quaterniondc orientation) {
+        var level=Minecraft.getInstance().level;
+        if(level==null || !model.geometry().endsWith(".glb") || !Double.isFinite(at.lengthSqr())
+                || !Double.isFinite(orientation.lengthSquared()) || orientation.lengthSquared()<1e-20) return false;
+        var block=BlockPos.containing(at);
+        if(!level.hasChunkAt(block)) return false;
+        pose.pushPose();
+        try {
+            pose.translate(at.x-cam.x,at.y-cam.y,at.z-cam.z);
+            // GlbModel applies the humanoid Y/Z flip internally. Undo it for a world-space root.
+            if(glbRotation==null) glbRotation=new org.joml.Quaternionf();
+            glbRotation.set(orientation).normalize().mul(1,0,0,0);
+            pose.mulPose(glbRotation);
+            return ClientModels.draw(model,pose,buffers,LevelRenderer.getLightColor(level,block),at.distanceToSqr(cam));
+        } finally { pose.popPose(); }
     }
 
     /**
@@ -77,6 +97,30 @@ public final class WorldDraw {
 
     public float partialTick() {
         return partialTick;
+    }
+
+    /** 世界空间线段，沿用原版线框的深度测试和批次。 */
+    public void line(Vec3 from, Vec3 to, int argb) {
+        var delta = to.subtract(from);
+        double length = delta.length();
+        if (!(length > 1e-8) || !Double.isFinite(length)) return;
+        float x = (float)(delta.x / length), y = (float)(delta.y / length), z = (float)(delta.z / length);
+        var out = buffers.getBuffer(RenderType.lines());
+        var transform = pose.last();
+        out.addVertex(transform.pose(), (float)(from.x - cam.x), (float)(from.y - cam.y), (float)(from.z - cam.z))
+                .setColor(argb).setNormal(transform, x, y, z);
+        out.addVertex(transform.pose(), (float)(to.x - cam.x), (float)(to.y - cam.y), (float)(to.z - cam.z))
+                .setColor(argb).setNormal(transform, x, y, z);
+    }
+
+    /** 世界空间四边形，按轮廓顺序提供顶点。三角形可重复最后一个点。 */
+    public void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, int argb) {
+        var out = buffers.getBuffer(RenderType.debugQuads());
+        var matrix = pose.last().pose();
+        out.addVertex(matrix,(float)(a.x-cam.x),(float)(a.y-cam.y),(float)(a.z-cam.z)).setColor(argb);
+        out.addVertex(matrix,(float)(b.x-cam.x),(float)(b.y-cam.y),(float)(b.z-cam.z)).setColor(argb);
+        out.addVertex(matrix,(float)(c.x-cam.x),(float)(c.y-cam.y),(float)(c.z-cam.z)).setColor(argb);
+        out.addVertex(matrix,(float)(d.x-cam.x),(float)(d.y-cam.y),(float)(d.z-cam.z)).setColor(argb);
     }
 
     /** 线框（会被方块挡住）。 */
@@ -118,6 +162,7 @@ public final class WorldDraw {
         }
         buffers.endBatch(Sheets.translucentCullBlockSheet());
         buffers.endBatch(RenderType.debugFilledBox());
+        buffers.endBatch(RenderType.debugQuads());
         buffers.endBatch(RenderType.lines());
         buffers.endBatch(XrayRenderTypes.LINES);
     }

@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import com.gaodynasty.gdynworld.internal.client.asset.GlbControllers;
+import com.gaodynasty.gdynworld.internal.client.asset.GlbModelLinks;
 
 /** 在 ClientScript.init 中注册。模型随玩家脚本独立启停，客户端重载时自动清除旧画法。 */
 public final class ClientPlayerModels {
@@ -77,7 +78,12 @@ public final class ClientPlayerModels {
         if (parts == null || entity.isInvisible() || entity.isSpectator()) return;
         var camera=net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera();
         double distanceSquared=entity.distanceToSqr(camera.getPosition());
-        for (var part : parts) {
+        long pass=GlbModelLinks.begin();
+        boolean deferred=false;
+        for(int stage=0;stage==0 || (stage==1 && deferred);stage++) for (var part : parts) {
+            var link=pass==0?null:GlbModelLinks.get(part.id());
+            if(stage==0 && link!=null) { deferred=true; continue; }
+            if(stage==1 && link==null) continue;
             var bone = switch (part.bone()) {
                 case HEAD -> model.head;
                 case BODY -> model.body;
@@ -86,16 +92,20 @@ public final class ClientPlayerModels {
                 case LEFT_LEG -> model.leftLeg;
                 case RIGHT_LEG -> model.rightLeg;
             };
-            if (!bone.visible) continue;
+            if (!bone.visible && link==null) continue;
             pose.pushPose();
             try {
                 boolean right=part.bone()==ScriptModel.Bone.RIGHT_HAND;
-                if (right || part.bone()==ScriptModel.Bone.LEFT_HAND) {
+                boolean linked=link!=null && link.apply(pose,pass);
+                if(!linked && !bone.visible) continue;
+                if (!linked && (right || part.bone()==ScriptModel.Bone.LEFT_HAND)) {
                     model.translateToHand(right?net.minecraft.world.entity.HumanoidArm.RIGHT:
                             net.minecraft.world.entity.HumanoidArm.LEFT,pose);
                     grip(pose,right);
                     GlbControllers.wrist(part.id(),entity,model,pose);
-                } else bone.translateAndRotate(pose);
+                } else if(!linked && !(part.bone()==ScriptModel.Bone.BODY && GlbEquipment.atRoot(part.id()))) {
+                    bone.translateAndRotate(pose);
+                }
                 if(ClientModels.drawAttached(part, pose, buffers, light,distanceSquared,entity,model)
                         && !(buffers instanceof com.gaodynasty.gdynworld.internal.client.asset.SecondaryBuffers))
                     GlbEquipment.drawn(entity,part.id());

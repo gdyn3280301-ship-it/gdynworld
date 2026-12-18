@@ -6,6 +6,8 @@ import net.minecraft.world.item.Items;
 import java.util.WeakHashMap;
 
 public class AuxArmPose extends ClientScript {
+    private final AimRig rig=AimRig.articulated(new GlbAnimation.Target("upper_r"),
+            new GlbAnimation.Target("fore_r"),new GlbAnimation.Target("hand_r"));
     private static final class Pose {
         double time = Double.NaN;
         double raised;
@@ -28,12 +30,8 @@ public class AuxArmPose extends ClientScript {
             double w = t*t*(3-2*t);
             double pitch = Math.clamp(out.pitch(), -45, 55);
             double yaw = Math.clamp(out.yaw(), -40, 40);
-            double shoulder = (-60 + pitch) * w;
-            double elbow = -8 - 34*w;
-            double wrist = -8 + (-90 + pitch + 8)*w - shoulder - elbow;
-            out.rotateNode("upper_r", shoulder, -yaw*w, 0);
-            out.rotateNode("fore_r", elbow, 0, 0);
-            out.rotateNode("hand_r", wrist, 0, 0);
+            out.rotateNode("fore_r", -8, 0, 0);
+            rig.aim(out,w,pitch,yaw);
         });
     }
 

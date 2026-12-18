@@ -1,4 +1,6 @@
 {
+  "item.demo.lock_tool": "三槽锁调试器",
+  "item.demo.assembly_tool": "场景装配器",
   "script.DispatchDemo": "调度试玩：提炼厂和铁匠铺",
   "effect.DispatchDemo.Produce": "生产",
   "script.Regeneration": "再生",

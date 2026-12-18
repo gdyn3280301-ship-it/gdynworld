@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.joml.Vector3f;
+import com.gaodynasty.gdynworld.api.script.client.GlbAnimation;
 
 public final class ArmRigCheck {
     private static void check(GlbModel mesh, float x, float y, float z, float fy, float fz) {
@@ -17,6 +18,24 @@ public final class ArmRigCheck {
         var file=Path.of("examples/glb-arm-rig/assets/models/aux_arm.glb");
         var mesh=new GlbModel(Files.readAllBytes(file));
         try {
+            mesh.sample("",0);
+            check(mesh,0,.9f,0,1,0);
+            var pivot=new GlbAnimation.Target("unavailable","upper_r","fore_r");
+            var layer=new GlbControllers.State();
+            layer.begin(0);
+            layer.rotateNode("upper_r",-30,0,0);
+            layer.pose(pivot,GlbAnimation.Blend.REST,.5,-90,0,0);
+            layer.pose(pivot,GlbAnimation.Blend.ADD,.5,-60,0,0);
+            layer.pose(new GlbAnimation.Target("absent"),GlbAnimation.Blend.ADD,1,35,0,0);
+            for(int i=layer.rotations;i<256;i++) layer.rotateNode("fore_r",0,0,0);
+            assert layer.rotations==256;
+            try {
+                layer.rotateNode("hand_r",0,0,0);
+                throw new AssertionError("Budget not enforced");
+            } catch(IllegalArgumentException expected) {}
+            mesh.controlled(new GlbModel.Playback(),layer,"",1,0);
+            mesh.finishPose(layer);
+            check(mesh,0,0,-.9f,0,-1);
             mesh.sample("",0);
             check(mesh,0,.9f,0,1,0);
             var state=new GlbControllers.State();

@@ -7,7 +7,7 @@
 | 场景 | 接口和检查 |
 |---|---|
 | 手持工具 | [扫描器与浮球](../examples/glb-tool/README.md) 说明掌心坐标、独立挂载、肩部混合与手腕旋转。GlbArmPose 只在第三人称玩家绘制期间控制原版肩膀和袖层。 |
-| 多关节动作 | [机械臂](../examples/glb-arm-rig/README.md) 用 GlbAnimation.Control.rotateNode 给模型自带的肩、肘、腕节点添加三轴局部旋转。每次采样最多 32 次，在 clip 混合及 followHead 后按调用顺序应用。矩阵固定、节点重名或缺失则跳过。 |
+| 多关节动作 | [机械臂](../examples/glb-arm-rig/README.md) 用 GlbAnimation.Control.pose 和 rotateNode 分层控制局部旋转。每次采样合计最多 256 次，在 clip 混合及 followHead 后按调用顺序应用。每个 Target 按当前 LOD 查找 1–16 个候选名，矩阵固定、重名或缺失则尝试下一项。 |
 | 物品和披风 | [定位标架](../examples/glb-equipment/README.md) 用 GlbEquipment.bind 移动原版物品和已有披风。只读取本次绘制的矩阵，缺节点时保留原版。 |
 | 第一人称 | [机械护臂](../examples/glb-first-person/README.md) 通过 HAND_APPEARANCE 保留物品或整手替换。资源未就绪时回退。 |
 | 外置材质 | [五通道羽翼](../examples/glb-materials/README.md) 按材质指定基础色、法线、金属粗糙度、环境遮蔽和发光。外置材质图按哈希复用，最多并发解码两张。CPU 路径保留基础色和发光。 |

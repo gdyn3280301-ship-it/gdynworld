@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.gaodynasty.lordera'
-version = '0.3.5'
+version = '0.3.6'
 
 def coreJar = providers.gradleProperty('coreJar').orElse("../build/libs/gdynworld-${project.version}.jar".toString())
 def ldlib = 'com.lowdragmc.ldlib2:ldlib2-neoforge-1.21.1:2.2.44:all'

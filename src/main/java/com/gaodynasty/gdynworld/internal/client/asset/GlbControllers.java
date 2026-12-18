@@ -90,6 +90,9 @@ public final class GlbControllers {
         int count;
         int rotations;
         String[] joints;
+        GlbAnimation.Target[] targets;
+        GlbAnimation.Blend[] blends;
+        float[] influence;
         float[] angles;
         final org.joml.Quaternionf wrist=new org.joml.Quaternionf();
         boolean hasWrist;
@@ -107,12 +110,33 @@ public final class GlbControllers {
         }
         @Override public void rotateNode(String node,double x,double y,double z) {
             check(node);
-            if(joints==null) { joints=new String[32]; angles=new float[96]; }
-            if(rotations>=joints.length) throw new IllegalArgumentException("Too many GLB rotations");
+            append(node,null,GlbAnimation.Blend.ADD,1,x,y,z);
+        }
+        @Override public void pose(GlbAnimation.Target target,GlbAnimation.Blend blend,double weight,
+                                   double x,double y,double z) {
+            Objects.requireNonNull(target);
+            Objects.requireNonNull(blend);
+            if(!(weight>=0 && weight<=1)) throw new IllegalArgumentException("Invalid GLB pose weight");
+            if(weight>0) append(null,target,blend,(float)weight,x,y,z);
+        }
+        private void append(String node,GlbAnimation.Target target,GlbAnimation.Blend blend,float weight,
+                            double x,double y,double z) {
+            if(rotations>=256) throw new IllegalArgumentException("Too many GLB rotations");
+            if(joints==null || rotations==joints.length) {
+                int n=joints==null?8:rotations*2;
+                joints=joints==null?new String[n]:Arrays.copyOf(joints,n);
+                targets=targets==null?new GlbAnimation.Target[n]:Arrays.copyOf(targets,n);
+                blends=blends==null?new GlbAnimation.Blend[n]:Arrays.copyOf(blends,n);
+                influence=influence==null?new float[n]:Arrays.copyOf(influence,n);
+                angles=angles==null?new float[3*n]:Arrays.copyOf(angles,3*n);
+            }
             int offset=3*rotations;
             angles[offset]=radians(x);
             angles[offset+1]=radians(y);
             angles[offset+2]=radians(z);
+            targets[rotations]=target;
+            blends[rotations]=blend;
+            influence[rotations]=weight;
             joints[rotations++]=node;
         }
 

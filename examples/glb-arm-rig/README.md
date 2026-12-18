@@ -1,6 +1,14 @@
 # 随动机械副臂
 
-把本例的 `server_scripts`、`client_scripts` 和 `assets` 三个目录合并到 `gdynworld/packs/local/`。运行环境需含 `GlbAnimation.Control.rotateNode`、`pitch` 和 `yaw`。如改装其他包，将 [AuxArm.java](server_scripts/AuxArm.java) 中的 `local:` 换成对应包 ID。
+把本例的 `server_scripts`、`client_scripts` 和 `assets` 三个目录合并到 `gdynworld/packs/local/`。运行环境需含新版 `GlbAnimation.Control.pose`。如改装其他包，将 [AuxArm.java](server_scripts/AuxArm.java) 中的 `local:` 换成对应包 ID。
+
+## 换骨架
+
+[AimRig.java](client_scripts/AimRig.java) 只保存映射。每个角色的抬臂进度留在 AuxArmPose 中。单段臂用 `AimRig.rigid`，三段臂用 `articulated`，不同轴向、额外机械连杆或多个手臂可用 `new AimRig(...)` 组合任意 Drive。在同一模型的一个控制器中依次调用各层。移除示例脚本并重载即可撤销。
+
+`new GlbAnimation.Target("wrist_r","hand_r")` 在当前 LOD 只选首个可用节点。候选名应有相同的轴向和枢轴。缺肘时需要另配单段动作，跳过一个关节不会自动补偿其余角度。原版物品 bind 和子模型 bindModel 的带偏移重载也接受 Target，固定矩阵可以用作挂点。挂点缺失时保留原版路径。
+
+REST 以初始局部旋转为基准，权重为 1 时去掉该关节原有的动画旋转，平移、缩放和其他关节保留。ADD 在当前结果上追加。按调用顺序用四元数插值。每次采样最多 256 条旋转指令，目标和 Drive 在初始化时创建复用。
 
 1. 重载并开启默认关闭的玩家脚本 AuxArm，切第三人称。右肩外侧多出一条白陶瓷、铜环和青色指示灯的机械副臂，保留原版手部。
 2. 在角色的实体右手拿烈焰棒。惯用左手的玩家应放在副手。保持可见时副臂约 5 刻举起，跟随视线转动。收起烈焰棒，约 7 刻复位。中途切换可平滑反向。

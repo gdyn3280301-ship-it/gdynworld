@@ -333,9 +333,20 @@ final class GlbModel implements AutoCloseable {
             if(node!=null && !node.fixed) node.r.rotateY(-c.yaw*c.weights[i*2]).rotateX(c.pitch*c.weights[i*2+1]);
         }
         for(int i=0;i<c.rotations;i++) {
-            Node node=names.get(c.joints[i]);
+            var target=c.targets[i];
+            Node node=null;
+            if(target==null) node=names.get(c.joints[i]);
+            else for(int k=0;k<target.names().size();k++) {
+                node=names.get(target.names().get(k));
+                if(node!=null && !node.fixed) break;
+            }
+            if(node==null || node.fixed) continue;
             int j=3*i;
-            if(node!=null && !node.fixed) node.r.rotateZYX(c.angles[j+2],c.angles[j+1],c.angles[j]);
+            boolean rest=c.blends[i]==com.gaodynasty.gdynworld.api.script.client.GlbAnimation.Blend.REST;
+            float weight=c.influence[i];
+            Quaternionf result=weight==1?node.r:blendRotation;
+            result.set(rest?node.rotation:node.r).rotateZYX(c.angles[j+2],c.angles[j+1],c.angles[j]);
+            if(weight!=1) node.r.slerp(result,weight);
         }
     }
 
@@ -731,6 +742,7 @@ final class GlbModel implements AutoCloseable {
             }
             if(materials==0 || !view.fits(vertices,materials)) return;
             animate(entity,def,seconds,model,false,null);
+            if(entity!=null) GlbModelLinks.capture(def.id(),stack.last().pose(),this);
             updateCpu();
             for(var part:parts) {
                 var mat=part.material;
@@ -746,6 +758,7 @@ final class GlbModel implements AutoCloseable {
         }
         animate(entity,def,seconds,model,true,debug);
         if(entity!=null) {
+            GlbModelLinks.capture(def.id(),stack.last().pose(),this);
             GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
             GlbNodes.capture(entity,def.id(),stack.last().pose(),this);
             if(GlbLights.wanted(entity.getId()) && !entity.isInvisible() && !entity.isSpectator())

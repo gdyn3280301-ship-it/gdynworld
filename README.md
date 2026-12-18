@@ -2,6 +2,10 @@
 
 Minecraft 1.21.1、NeoForge 21.1，开发环境使用 JDK 21 和仓库自带的 Gradle Wrapper。
 
+## 0.3.6 场景试玩
+
+运行 `.\gradlew.bat build` 后执行 `python examples/sable/package_demo.py`，在 `build/libs/` 获取包含核心、三槽锁和装配器的试玩 ZIP。已有开发脚本时请勿重复安装。参见[安装与操作](examples/sable/QUICKSTART.md)、[自定义选区和选中框](examples/sable/README.md)及[角色模型挂件](examples/glb-atlas/README.md)。
+
 ## 项目目录
 
 - `src/main/` 是领主纪元核心。

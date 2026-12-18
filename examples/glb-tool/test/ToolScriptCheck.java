@@ -11,7 +11,7 @@ public final class ToolScriptCheck {
         var parent=ToolScriptCheck.class.getClassLoader();
         var src=new LinkedHashMap<String,String>();
         for(String relative:List.of("glb-tool/client_scripts/ToolPose.java","glb-tool/server_scripts/SurveyTool.java",
-                "glb-arm-rig/client_scripts/AuxArmPose.java","glb-arm-rig/server_scripts/AuxArm.java")) {
+                "glb-arm-rig/client_scripts/AimRig.java","glb-arm-rig/client_scripts/AuxArmPose.java","glb-arm-rig/server_scripts/AuxArm.java")) {
             var file=Path.of("examples",relative);
             src.put("local/"+file.getFileName(),Files.readString(file));
         }
@@ -22,6 +22,9 @@ public final class ToolScriptCheck {
             if(entry==null || !entry.errors.isEmpty()) throw new AssertionError(name+" "+(entry==null?"missing":entry.errors));
         }
         var loader=lib.newGeneration(parent);
+        var arm=(ClientScript)loader.loadClass("AuxArmPose").getConstructor().newInstance();
+        arm.init();
+        arm.close();
         var tool=(ClientScript)loader.loadClass("ToolPose").getConstructor().newInstance();
         tool.init();
         assert RenderHooks.HAND_APPEARANCE.active();

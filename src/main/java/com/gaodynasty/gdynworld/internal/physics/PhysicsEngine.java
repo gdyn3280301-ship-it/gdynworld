@@ -106,6 +106,7 @@ public final class PhysicsEngine {
 
     /** 脚本重载：撤掉被换掉的脚本类（lambda 按所在类算）登记的来源。 */
     public static void purge(Predicate<Class<?>> stale) {
+        SableBodies.purge(stale);
         for (var s : LEVELS.values()) {
             s.regions.removeIf(e -> {
                 if (stale.test(e.source.getClass())) { e.alive = false; return true; }
