@@ -1,0 +1,79 @@
+name: Release GdynWorld
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Check versions
+        run: python3 .github/release.py --check
+      - name: Build and test core
+        run: ./gradlew --no-daemon --console=plain build
+      - name: Build and test Creation
+        run: ./gradlew --no-daemon --console=plain -p creation-expansion build
+      - name: Package demo and verify downloads
+        run: |
+          python3 examples/sable/package_demo.py
+          python3 .github/release.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: downloads
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: downloads
+          path: downloads
+      - name: Publish verified files
+        working-directory: downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          cat > ../notes.md <<'NOTES'
+          Minecraft 1.21.1 · NeoForge 21.1.267 · Java 21
+
+          - **gdynworld** 是核心模组。请先移出旧版 JAR，客户端和服务端保持同版。
+          - **lordera-creation** 是可选创造附属，客户端另需 LDLib2 2.2.44 和 Photon 2.2.9。
+          - **gdynworld-scene-demo** 含核心和三槽锁、装配器。直接解压到游戏目录，勿重复安装核心。操作见包内 GdynWorld-Scene-Demo.md。无需 Sable。
+          - **SHA256SUMS.txt** 可用于核对文件。源码压缩包供开发者使用。
+          NOTES
+          tag="$GITHUB_REF_NAME"
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$tag" --json isDraft > ../state.json; then
+            jq -e '.isDraft == true' ../state.json || { echo 'Already published, refusing to replace files'; exit 1; }
+            gh release upload "$tag" ./*.jar ./*.zip SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" --verify-tag --draft --title "领主纪元 $tag" --notes-file ../notes.md ./*.jar ./*.zip SHA256SUMS.txt
+          fi
+          gh release edit "$tag" --draft=false --latest
