@@ -67,7 +67,7 @@ public final class AssemblyTool extends ItemScript {
         var sockets=new ArrayList<SceneAssembly.Socket>();
         for(var face:Direction.values()) {
             var n=Vec3.atLowerCornerOf(face.getNormal());
-            sockets.add(new SceneAssembly.Socket(face.getName(),"stud",n.scale(.25),n,
+            sockets.add(new SceneAssembly.Socket(face.getName(),"stud",face.getAxis()==Direction.Axis.Y?5:2,n.scale(.25),n,
                     face.getAxis()==Direction.Axis.Y?new Vec3(0,0,1):new Vec3(0,1,0)));
         }
         return new SceneAssembly.Template("demo:module",new SceneStream.PartSpec("module",new PartRay.Region(BOX)),sockets);
@@ -100,6 +100,11 @@ public final class AssemblyTool extends ItemScript {
         }
         @Override protected boolean step(int age) {
             return level.getGameTime()<expires && anchor.supported(level) && anchor.sample(level,frame,-1);
+        }
+        @Override protected boolean usePart(ServerPlayer player,PartRay.Hit hit,InteractionHand hand) {
+            return hand==InteractionHand.MAIN_HAND && player.isCreative() && owner.equals(player.getUUID())
+                    && "demo:assembly_tool".equals(ScriptItem.idOf(player.getMainHandItem()))
+                    && edit(SceneObjects.in(level),hit,player.isShiftKeyDown());
         }
         boolean edit(SceneObjects host,PartRay.Hit hit,boolean remove) {
             var part=assembly.find(hit.key());

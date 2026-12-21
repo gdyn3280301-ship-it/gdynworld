@@ -97,7 +97,7 @@ public final class SodiumPrograms {
             if (shrink >= 0) {
                 var atlas = (TextureAtlasAccessor) Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
                 double precision = 1 << GLRenderDevice.INSTANCE.getSubTexelPrecisionBits(), eps = 1.0 / 32768.0;
-                glUniform2f(shrink, (float) (eps - 1.0 / atlas.getWidth() / precision), (float) (eps - 1.0 / atlas.getHeight() / precision));
+                glUniform2f(shrink, (float) (eps - 1.0 / atlas.sodium$getWidth() / precision), (float) (eps - 1.0 / atlas.sodium$getHeight() / precision));
             }
             if (fogColor >= 0) {
                 float[] c = RenderSystem.getShaderFogColor();

@@ -9,12 +9,13 @@ import { AuthStore } from "./lib/auth.mjs";
 import { ensurePackSkeleton, isTextEditable, listDirectory, listPacks, resolveSafePackPath, validateUploadedAsset } from "./lib/files.mjs";
 import { appendAudit, enableRcon, listMods, readAudit, readServerProperties, readSyncConfig, stageJarDeploy, writeServerProperties, writeSyncConfig } from "./lib/ops.mjs";
 import { auditPack, createDir, createScriptTemplate, extractZipToPack, renameEntry } from "./lib/pack-tools.mjs";
+import { listWorkshopPacks, PortalStore, resolvePublicAssetPath } from "./lib/portal.mjs";
 import { probeRcon, sendRconCommand } from "./lib/rcon.mjs";
 import { createSnapshot, listSnapshots, rollbackSnapshot } from "./lib/snapshots.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const configPath = path.join(__dirname, "config.json");
-const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+const config = JSON.parse(fs.readFileSync(configPath, "utf8").replace(/^\uFEFF/, ""));
 
 if (!config.sessionSecret) {
   config.sessionSecret = crypto.randomBytes(32).toString("hex");
@@ -25,6 +26,7 @@ const SERVER_DIR = path.resolve(__dirname, config.serverDir || "../build/distrib
 const PUBLIC_DIR = path.join(__dirname, "public");
 const MAX_UPLOAD_BYTES = Math.max(1, Number(config.maxUploadMb || 256)) * 1024 * 1024;
 const auth = new AuthStore(path.join(__dirname, "users.json"), config.sessionSecret);
+const portalStore = new PortalStore(path.join(__dirname, "portal.json"), path.join(__dirname, "cdk.json"));
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -113,6 +115,59 @@ async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method || "GET";
 
+  // ---- 公开玩家门户 / 创意工坊 / CDK 兑换接口（无需登录） ----
+  if (pathname === "/api/public/portal" && method === "GET") {
+    const packs = listWorkshopPacks(SERVER_DIR);
+    const rcon = await probeRcon(config.rcon);
+    const logFile = path.join(SERVER_DIR, "logs", "latest.log");
+    const logStat = fs.existsSync(logFile) ? fs.statSync(logFile) : null;
+    const recentlyActive = logStat ? (Date.now() - logStat.mtimeMs < 15 * 60 * 1000) : false;
+    return sendJson(res, 200, {
+      ok: true,
+      portal: portalStore.getPublicPortal(),
+      server: {
+        online: Boolean(rcon.online || recentlyActive),
+        rconOnline: Boolean(rcon.online),
+        packCount: packs.length,
+        modelCount: packs.reduce((s, p) => s + p.stats.models, 0),
+        scriptCount: packs.reduce((s, p) => s + p.stats.scripts, 0),
+      },
+    });
+  }
+
+  if (pathname === "/api/public/workshop" && method === "GET") {
+    return sendJson(res, 200, { ok: true, packs: listWorkshopPacks(SERVER_DIR) });
+  }
+
+  if (pathname === "/api/public/asset" && method === "GET") {
+    const packId = url.searchParams.get("pack") || "";
+    const relPath = url.searchParams.get("path") || "";
+    const { full, ext } = resolvePublicAssetPath(SERVER_DIR, packId, relPath);
+    const mime = MIME[ext] || "application/octet-stream";
+    const stat = fs.statSync(full);
+    res.writeHead(200, {
+      "Content-Type": mime,
+      "Content-Length": stat.size,
+      "Cache-Control": "public, max-age=120",
+    });
+    fs.createReadStream(full).pipe(res);
+    return;
+  }
+
+  if (pathname === "/api/public/redeem" && method === "POST") {
+    const body = await readJsonBody(req, 32 * 1024);
+    const rconRunner = config.rcon?.password
+      ? (cmd) => sendRconCommand(config.rcon, cmd)
+      : null;
+    const result = await portalStore.redeemCdk({
+      code: body.code,
+      playerName: body.playerName,
+      rconRunner,
+    });
+    appendAudit(SERVER_DIR, { actor: `player:${result.playerName}`, action: "cdk_redeem", target: result.code, detail: result.rewardName });
+    return sendJson(res, 200, { ok: true, result });
+  }
+
   // ---- 公开认证与注册接口 ----
   if (pathname === "/api/auth/login" && method === "POST") {
     const body = await readJsonBody(req, 64 * 1024);
@@ -166,6 +221,36 @@ async function handleApi(req, res, url) {
     const body = await readJsonBody(req, 64 * 1024);
     auth.changePassword(user.username, body.oldPassword, body.newPassword);
     return sendJson(res, 200, { ok: true });
+  }
+
+  // ---- 管理员门户配置 & CDK 管理 ----
+  if (pathname === "/api/admin/portal" && method === "PUT") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可修改官网配置" });
+    const body = await readJsonBody(req, 256 * 1024);
+    const updated = portalStore.updatePortal(body);
+    appendAudit(SERVER_DIR, { actor: user.username, action: "portal_update", target: "portal.json" });
+    return sendJson(res, 200, { ok: true, portal: updated });
+  }
+
+  if (pathname === "/api/admin/cdk" && method === "GET") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可查看兑换码" });
+    return sendJson(res, 200, { ok: true, codes: portalStore.listCdks() });
+  }
+
+  if (pathname === "/api/admin/cdk" && method === "POST") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可生成兑换码" });
+    const body = await readJsonBody(req, 64 * 1024);
+    const created = portalStore.createCdks(body);
+    appendAudit(SERVER_DIR, { actor: user.username, action: "cdk_create", target: `${created.length} codes`, detail: body.rewardName });
+    return sendJson(res, 200, { ok: true, created, codes: portalStore.listCdks() });
+  }
+
+  if (pathname === "/api/admin/cdk" && method === "DELETE") {
+    if (user.role !== "admin") return sendJson(res, 403, { ok: false, error: "仅管理员可删除兑换码" });
+    const code = url.searchParams.get("code") || "";
+    portalStore.deleteCdk(code);
+    appendAudit(SERVER_DIR, { actor: user.username, action: "cdk_delete", target: code });
+    return sendJson(res, 200, { ok: true, codes: portalStore.listCdks() });
   }
 
   // ---- 仪表盘状态 ----

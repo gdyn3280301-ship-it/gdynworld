@@ -65,6 +65,12 @@ public final class ClientPlayerSkills {
         version++;
     }
 
+    /** 引擎用：退服或切世界时清空客户端缓存的玩家技能栏。 */
+    public static void clear() {
+        skills = List.of();
+        version++;
+    }
+
     public static List<Skill> list() {
         return skills;
     }

@@ -1,0 +1,8 @@
+{
+  "demo.deck.created": "已生成升降平台，低头查看",
+  "demo.deck.ramp": "已生成斜坡平台，低头查看",
+  "demo.deck.drive": "前方已生成滑行平台。手持时钟朝视线方向行驶，切换物品暂停",
+  "demo.deck.obstructed": "前方空间不足，请到开阔平地再试",
+  "demo.deck.removed": "已移除平台",
+  "demo.deck.creative": "平台示例仅限创造模式"
+}

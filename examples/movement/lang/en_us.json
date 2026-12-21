@@ -1,0 +1,8 @@
+{
+  "demo.deck.created": "Lift created. Look down.",
+  "demo.deck.ramp": "Ramp created. Look down.",
+  "demo.deck.drive": "Gliding deck ahead. Hold the clock to steer with your view. Switch items to pause.",
+  "demo.deck.obstructed": "Not enough space ahead. Try open, level ground.",
+  "demo.deck.removed": "Platform removed",
+  "demo.deck.creative": "This platform demo requires Creative mode"
+}

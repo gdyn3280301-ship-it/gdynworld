@@ -617,9 +617,15 @@ public final class OpSyncNetwork {
             int errors = ScriptRuntime.errors().size();
             announce(player, "done", errors == 0 ? ChatFormatting.GREEN : ChatFormatting.YELLOW, false,
                     result.rev(), ScriptRuntime.types().size(), errors, (System.nanoTime() - start) / 1_000_000);
+            if (!result.errors().isEmpty()) {
+                com.gaodynasty.gdynworld.api.script.DevReports.notifyObserversDetails(player, result.errors());
+            }
         } else {
             announce(player, "conflict".equals(result.code()) ? "conflict" : "failed",
                     ChatFormatting.RED, false, player.getScoreboardName());
+            if (!result.errors().isEmpty()) {
+                com.gaodynasty.gdynworld.api.script.DevReports.notifyObserversDetails(player, result.errors());
+            }
         }
         return result;
     }
@@ -630,7 +636,7 @@ public final class OpSyncNetwork {
 
     private static void announce(ServerPlayer player, String key, ChatFormatting color, boolean overlay, Object... args) {
         var message = Component.translatable("sync.lordera_creation.broadcast." + key, args).withStyle(color);
-        player.server.getPlayerList().broadcastSystemMessage(message, overlay);
+        com.gaodynasty.gdynworld.api.script.DevReports.send(player, message, overlay);
     }
 
     static void clearManifestCache() {

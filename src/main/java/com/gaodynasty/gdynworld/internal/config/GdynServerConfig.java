@@ -23,6 +23,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.IntValue PUSH_CROWD;
     private static final ModConfigSpec.IntValue SLOT_SPARE;
     private static final ModConfigSpec.IntValue PACKS_PER_PLAYER;
+    private static final ModConfigSpec.BooleanValue DEV_OBSERVE_MODE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -60,6 +61,10 @@ public final class GdynServerConfig {
         PACKS_PER_PLAYER = b.comment("How many script packs a player who is not an operator may create with /lordera packs create (they become the owner). 0 = only operators create packs. Owners can upload Java scripts that run on the server, so only allow this for players you trust.")
                 .defineInRange("perPlayer", 0, 0, 64);
         b.pop();
+        b.push("dev");
+        DEV_OBSERVE_MODE = b.comment("When enabled, developer chat reports sent via DevReports API (e.g. sync/MCP pushes and compile errors) are copied to all online operators in chat. Logs remain private.")
+                .define("observeMode", false);
+        b.pop();
         b.push("balance");
         TNT_POWER = b.comment("Explosion power of vanilla TNT (vanilla is 4.0)").defineInRange("tntPower", 3.0, 0.0, 16.0);
         b.pop();
@@ -86,6 +91,7 @@ public final class GdynServerConfig {
             bool(page, "chunkLoading.randomTicks", CHUNK_RANDOM_TICKS);
             integer(page, "slots.spare", SLOT_SPARE, 0, 4096, 4);
             integer(page, "packs.perPlayer", PACKS_PER_PLAYER, 0, 64, 1);
+            bool(page, "dev.observeMode", DEV_OBSERVE_MODE);
             String path = "balance.tntPower";
             page.doubleField("gdynworld:" + path, section(path), label(path), hint(path),
                     0, 16, 0.25, false, server -> TNT_POWER.get(), (server, value) -> TNT_POWER.set(value));
@@ -173,6 +179,11 @@ public final class GdynServerConfig {
     /** 每个空位池在已用之外留几个空的（下次启动按 已用 + 它 注册）。 */
     public static int packsPerPlayer() {
         return PACKS_PER_PLAYER.get();
+    }
+
+    /** 服务端「开发观测模式」：开启后通过 DevReports API 发送的对话框报告会抄送给所有在线 OP。 */
+    public static boolean devObserveMode() {
+        return SPEC.isLoaded() && DEV_OBSERVE_MODE.get();
     }
 
     public static int slotSpare() {

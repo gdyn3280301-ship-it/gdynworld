@@ -1,6 +1,8 @@
 package com.gaodynasty.gdynworld.crystaltest;
 
 import com.gaodynasty.gdynworld.api.physics.MovingSpaces;
+import com.gaodynasty.gdynworld.api.physics.Colliders;
+import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
 import com.gaodynasty.gdynworld.api.physics.RigidBodies;
 import com.gaodynasty.gdynworld.api.physics.SpatialNode;
 import com.gaodynasty.gdynworld.api.physics.PartRay;
@@ -117,6 +119,103 @@ public final class SableSmoke {
         test.assertTrue(tip.toWorld(new Vec3(1,0,0)).distanceTo(axis.add(2,0,0))<1e-8,"World pose changed");
         test.succeed();
     }
+    @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=150)
+    public static void movingSurface(GameTestHelper test) {
+        var level=test.getLevel();
+        var owner=new BoxOwner();
+        var anchor=new BlockPos(104,137,8);
+        boolean forced=level.setChunkForced(6,0,true);
+        level.getChunk(6,0);
+        var start=Vec3.atCenterOf(anchor).add(0,-3,0);
+        var body=Colliders.create(owner,level,Colliders.box(4,.25,4),new Pose(start),Colliders.Motion.KINEMATIC);
+        var grid=new java.util.HashMap<BlockPos,net.minecraft.world.level.block.state.BlockState>();
+        for(int x=-2;x<2;x++) for(int z=-2;z<2;z++)
+            grid.put(new BlockPos(x,0,z),Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,3));
+        test.assertTrue(body.addRigidSurface(new Pose(new Vec3(0,-.125,0)),grid),"No Sable surface");
+        test.assertTrue(level.isEmptyBlock(anchor),"Expected empty isolated test space");
+        level.setBlockAndUpdate(anchor,Blocks.STONE.defaultBlockState());
+        var space=SubLevelAssemblyHelper.assembleBlocks(level,anchor,java.util.List.of(anchor),new BoundingBox3i(anchor,anchor));
+        var stored=Vec3.atCenterOf(space.getPlot().getCenterBlock());
+        Runnable clean=()->{
+            owner.engineCloseOwned();
+            level.setBlockAndUpdate(space.getPlot().getCenterBlock(),Blocks.AIR.defaultBlockState());
+            if(forced) level.setChunkForced(6,0,false);
+        };
+        test.runAfterDelay(38,()->{
+            var at=MovingSpaces.worldPosition(level,stored);
+            System.out.println("SABLE_SURFACE landing "+at+" expected "+start.add(0,.625,0));
+            try {
+                test.assertTrue(Math.abs(at.y-start.y-.625)<.08,"Sable block missed surface "+at);
+                for(int i=1;i<=15;i++) {
+                    int step=i;
+                    test.runAfterDelay(i,()->body.moveTo(new Pose(start.add(0,.05*step,0))));
+                }
+                test.runAfterDelay(26,()->{
+                    var lifted=MovingSpaces.worldPosition(level,stored);
+                    System.out.println("SABLE_SURFACE lift "+lifted);
+                    try {
+                        test.assertTrue(Math.abs(lifted.y-start.y-1.375)<.08,"Sable block missed lift "+lifted);
+                        body.close();
+                        test.runAfterDelay(15,()->{
+                            try {
+                                var end=MovingSpaces.worldPosition(level,stored);
+                                test.assertTrue(end.y<lifted.y-.25,"Ghost surface "+end);
+                                System.out.println("SABLE_SURFACE released "+end);
+                                test.succeed();
+                            } finally { clean.run(); }
+                        });
+                    } catch(Throwable e) { clean.run(); throw e; }
+                });
+            } catch(Throwable e) { clean.run(); throw e; }
+        });
+    }
+
+    @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=100)
+    public static void freshBuildGrid(GameTestHelper test) {
+        var level=test.getLevel();
+        var owner=new BoxOwner();
+        var start=Vec3.atCenterOf(test.absolutePos(BlockPos.ZERO).atY(261));
+        var tilt=new org.joml.Quaterniond().rotationZ(.31);
+        var grid=MovingSpaces.newGrid(owner,level,new Pose(start,tilt),Blocks.REDSTONE_BLOCK.defaultBlockState()).orElseThrow();
+        var base=grid.origin().block();
+        var lamp=base.above();
+        var box=lamp.above();
+        Runnable clear=()->{
+            owner.engineCloseOwned();
+            if(grid.origin().equals(MovingSpaces.anchor(level,base))) {
+                level.setBlockAndUpdate(box,Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(lamp,Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(base,Blocks.AIR.defaultBlockState());
+            }
+        };
+        try {
+            test.assertTrue(grid.put(BlockPos.ZERO.above(),Blocks.REDSTONE_LAMP.defaultBlockState()),"Lamp placement");
+            test.assertTrue(!grid.put(BlockPos.ZERO,Blocks.STONE.defaultBlockState()),"Replaced occupied seed");
+            test.assertTrue(grid.put(BlockPos.ZERO.above(2),Blocks.BARREL.defaultBlockState()),"Barrel placement");
+            for(int i=1;i<=20;i++) {
+                int n=i;
+                test.runAfterDelay(i,()->{
+                    try {
+                        var pose=new Pose(start.add(.03*n,.02*n,0),new org.joml.Quaterniond().rotationY(.02*n).mul(tilt));
+                        test.assertTrue(grid.follow(pose),"Grid disappeared at "+n);
+                        var actual=MovingSpaces.worldPosition(level,Vec3.atCenterOf(lamp));
+                        test.assertTrue(actual.distanceTo(pose.world(new Vec3(0,1.5,0)))<.002,"Grid drift "+actual+" "+pose);
+                        if(n==20) {
+                            test.assertTrue(level.getBlockState(lamp).getValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT),"Unpowered lamp");
+                            test.assertTrue(level.getBlockEntity(box) instanceof net.minecraft.world.Container,"No barrel");
+                            test.assertTrue(level.isEmptyBlock(BlockPos.containing(start)),"World block changed");
+                            grid.close();
+                            test.assertTrue(!grid.active() && level.getBlockState(box).is(Blocks.BARREL),"Release deleted cargo");
+                            System.out.println("GRID_SMOKE tilted lamp, container, follow and release passed");
+                            clear.run();
+                            test.succeed();
+                        }
+                    } catch(Throwable error) { clear.run(); throw error; }
+                });
+            }
+        } catch(Throwable error) { clear.run(); throw error; }
+    }
+
     static final class LinkOwner extends com.gaodynasty.gdynworld.api.script.RuleScript {}
     static final class BoxOwner extends com.gaodynasty.gdynworld.api.script.RuleScript {}
     @GameTest(templateNamespace="minecraft", template="bastion/blocks/air", timeoutTicks=100)

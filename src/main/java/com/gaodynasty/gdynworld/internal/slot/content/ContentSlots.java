@@ -319,7 +319,7 @@ public final class ContentSlots {
             String id = a.idAt(ITEM_POOL, i);
             ScriptItem h = id != null ? ITEM_HANDLES.get(id) : null;
             item.bind(id, h != null && h.specialKind() == null ? h.spec() : null);
-            if (id != null) {
+            if (id != null && h != null && h.specialKind() == null) {
                 ITEM_BY_ID.put(id, item);
             }
         }
@@ -332,7 +332,7 @@ public final class ContentSlots {
                 }
                 var item = SpecialItems.bind(kind, i, id, h == null ? null : h.spec(),
                         h == null ? new net.minecraft.nbt.CompoundTag() : h.specialData());
-                if (id != null) {
+                if (id != null && h != null) {
                     ITEM_BY_ID.put(id, item);
                 }
             }
@@ -343,7 +343,7 @@ public final class ContentSlots {
                 String id = a.idAt(p.slots, i);
                 ScriptBlock h = id != null ? BLOCK_HANDLES.get(id) : null;
                 b.bind(id, h != null ? h.spec() : null);
-                if (id != null && (h == null || h.pool() == p.ordinal() || !BLOCK_BY_ID.containsKey(id))) {
+                if (id != null && h != null && (h.pool() == p.ordinal() || !BLOCK_BY_ID.containsKey(id))) {
                     BLOCK_BY_ID.put(id, b);   // 换过池子的：查到的是现在声明的那个池子里的
                 }
             }
@@ -507,19 +507,20 @@ public final class ContentSlots {
                         if (e.pool < -1) {
                             var kind = SpecialItems.Kind.fromWire(e.pool);
                             if (kind != null && e.index < kind.pool.size()) {
-                                ITEM_BY_ID.put(e.id, SpecialItems.bind(kind, e.index, e.id, e.spec,
-                                        e.data == null ? new net.minecraft.nbt.CompoundTag() : e.data));
+                                var bound = SpecialItems.bind(kind, e.index, e.id, e.spec,
+                                        e.data == null ? new net.minecraft.nbt.CompoundTag() : e.data);
+                                if (e.spec != null) ITEM_BY_ID.put(e.id, bound);
                             }
                         } else if (e.pool == -1) {
                             if (e.index < ITEM_POOL.size()) {
                                 SlotItem it = (SlotItem) ITEM_POOL.get(e.index);
                                 it.bind(e.id, e.spec);
-                                ITEM_BY_ID.put(e.id, it);
+                                if (e.spec != null) ITEM_BY_ID.put(e.id, it);
                             }
                         } else if (e.pool < pools.length && e.index < pools[e.pool].slots.size()) {
                             SlotBlock b = pools[e.pool].block(e.index);
                             b.bind(e.id, e.spec);
-                            BLOCK_BY_ID.put(e.id, b);
+                            if (e.spec != null) BLOCK_BY_ID.put(e.id, b);
                         }
                     }
                 }

@@ -196,6 +196,18 @@ final class OpSyncFiles {
             return files;
         }
 
+        Map<Key, FileMeta> scanPack(Path base, String pack) throws IOException {
+            if (!Packs.ID.matcher(pack).matches() || ignored(pack)) throw new IOException("Invalid pack");
+            var manifest = base.resolve("packs").resolve(pack).resolve("pack.json");
+            // A disappearing pack must never look like an empty upload with delete=true.
+            if (!check(manifest, false)) throw new IOException("Pack missing");
+            var next = new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>();
+            var files = OpSyncFiles.scan(base, k -> true, hashes, next, pack);
+            if (!check(manifest, false)) throw new IOException("Pack removed while scanning");
+            hashes = next;
+            return files;
+        }
+
         /** Partial scan. Entries outside the scope stay cached; stale ones are rejected by their attributes. */
         Map<Key, FileMeta> scan(Path root, java.util.function.Predicate<Key> includes) throws IOException {
             var next = new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>();
@@ -225,11 +237,17 @@ final class OpSyncFiles {
 
     private static Map<Key, FileMeta> scan(Path base, java.util.function.Predicate<Key> includes,
                                            Map<Path, CachedHash> previous, Map<Path, CachedHash> next) throws IOException {
+        return scan(base, includes, previous, next, null);
+    }
+
+    private static Map<Key, FileMeta> scan(Path base, java.util.function.Predicate<Key> includes,
+                                           Map<Path, CachedHash> previous, Map<Path, CachedHash> next,
+                                           String onlyPack) throws IOException {
         var result = new TreeMap<Key, FileMeta>();
         var destinations = new java.util.HashSet<Path>();
-        if (isPacksLayout(base)) {
+        if (onlyPack != null || isPacksLayout(base)) {
             Path packsDir = base.resolve("packs");
-            try (var packStream = Files.list(packsDir)) {
+            try (var packStream = onlyPack == null ? Files.list(packsDir) : java.util.stream.Stream.of(packsDir.resolve(onlyPack))) {
                 var packDirs = packStream.filter(Files::isDirectory).sorted().toList();
                 for (Path packDir : packDirs) {
                     String packId = packDir.getFileName().toString();

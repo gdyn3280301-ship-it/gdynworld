@@ -14,9 +14,15 @@ import java.util.function.Predicate;
 /** Script-owned assembly. Immutable definitions are shared, connections belong to one instance. */
 public final class SceneAssembly {
     /** Outward +Z, tangent +Y. Offsets are in blocks, in the part's own frame. */
-    public record Socket(String name,String type,Vec3 offset,Vec3 outward,Vec3 up) {
+    public record Socket(String name,String type,int channel,Vec3 offset,Vec3 outward,Vec3 up) {
+        public Socket(String name,String type,Vec3 offset,Vec3 outward,Vec3 up) {
+            this(name,type,0,offset,outward,up);
+        }
+        public boolean matches(Socket other) {
+            return other!=null && channel==other.channel && type.equals(other.type);
+        }
         public Socket {
-            if(name.isBlank() || type.isBlank() || !Double.isFinite(offset.lengthSqr())
+            if(channel<0 || name.isBlank() || name.startsWith("@") || type.isBlank() || !Double.isFinite(offset.lengthSqr())
                     || !Double.isFinite(outward.lengthSqr()+up.lengthSqr())
                     || outward.lengthSqr()<1e-8 || up.lengthSqr()<1e-8)
                 throw new IllegalArgumentException("Invalid socket");
@@ -56,6 +62,7 @@ public final class SceneAssembly {
         public boolean free(String socket) {
             return template.socket(socket)!=null && !socket.equals(plug) && !children.containsKey(socket);
         }
+        public List<Part> branches() { return List.copyOf(children.values()); }
         public boolean leaf() { return children.isEmpty(); }
         public Part parent() { return parent; }
         public Part child(String port) { return children.get(port); }
@@ -95,7 +102,7 @@ public final class SceneAssembly {
 
     /** Calculate a candidate in parent-local space. No live nodes or occupancy are modified. */
     public static SpatialNode align(Socket target,Socket plug,int turns) {
-        if(!target.type.equals(plug.type)) throw new IllegalArgumentException("Mismatched sockets");
+        if(!target.matches(plug)) throw new IllegalArgumentException("Mismatched sockets");
         var q=target.rotation().rotateZ(Math.floorMod(turns,4)*Math.PI/2)
                 .rotateY(Math.PI).mul(plug.rotation().invert()).normalize();
         var v=q.transform(new Vector3d(plug.offset.x,plug.offset.y,plug.offset.z));
@@ -106,10 +113,10 @@ public final class SceneAssembly {
     public Part attach(String parentKey,String port,Template template,String plug,String key,int turns,
                        Predicate<SpatialNode> allowed) {
         var parent=parts.get(parentKey);
-        if(parent==null || !parent.free(port) || parts.containsKey(key) || !stream.hasRoom()) return null;
+        if(parent==null || !parent.free(port) || parts.containsKey(key) || !stream.hasRoom(template.appearance)) return null;
         var target=parent.template.socket(port);
         var source=template.socket(plug);
-        if(source==null || !source.type.equals(target.type)) return null;
+        if(!target.matches(source)) return null;
         var local=align(target,source,turns);
         var q=local.rotation(new Quaterniond());
         if(allowed!=null) {
@@ -122,6 +129,41 @@ public final class SceneAssembly {
         parent.children.put(port,part);
         parts.put(key,part);
         return part;
+    }
+
+    /** One connection per named patch. The placement policy chooses a parent-local pivot and orientation. */
+    public Part place(String parentKey,String surface,Template template,String key,Vec3 offset,Quaterniond rotation,
+                      Predicate<SpatialNode> allowed) {
+        return mount(parentKey,surface,template,key,offset,rotation,allowed,"@"+surface);
+    }
+
+    /** Multiple independent pivots on one patch. The policy must approve the world-space footprint. */
+    public Part placeFree(String parentKey,String surface,Template template,String key,Vec3 localPoint,
+                          Quaterniond localRotation,Predicate<SpatialNode> allowed) {
+        return mount(parentKey,surface,template,key,localPoint,localRotation,Objects.requireNonNull(allowed),"@@"+key);
+    }
+
+    private Part mount(String parentKey,String surface,Template template,String key,Vec3 offset,Quaterniond rotation,
+                       Predicate<SpatialNode> allowed,String port) {
+        var parent=find(parentKey);
+        if(parent==null || parts.containsKey(key) || !stream.hasRoom(template.appearance)) return null;
+        var region=parent.template.appearance.region();
+        if(region==null || parent.children.containsKey(port)
+                || region.surfaces().stream().noneMatch(f->f.name().equals(surface))) return null;
+        var pose=new SpatialNode().local(parent.node.toWorld(offset),parent.node.worldRotation(new Quaterniond()).mul(rotation));
+        if(allowed!=null && !allowed.test(pose)) return null;
+        var node=template.appearance.mount(stream,key,parent.node).local(offset,rotation);
+        var part=new Part(key,template,node,parent,null);
+        parent.children.put(port,part);
+        parts.put(key,part);
+        return part;
+    }
+
+    public boolean removeBranch(String key) {
+        var part=find(key);
+        if(part==null || part==root) return false;
+        for(var child:List.copyOf(part.children.values())) removeBranch(child.key);
+        return removeLeaf(key);
     }
 
     public boolean removeLeaf(String key) {

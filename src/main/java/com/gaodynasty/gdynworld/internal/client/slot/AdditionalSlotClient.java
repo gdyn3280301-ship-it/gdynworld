@@ -69,6 +69,8 @@ public final class AdditionalSlotClient {
             names();
             FluidSlotClient.changed();
             SlotAssets.markDirty();
+            SlotClient.rebuildTab();
+            CreativeSlotFilter.refresh(true);
         }
     }
 }

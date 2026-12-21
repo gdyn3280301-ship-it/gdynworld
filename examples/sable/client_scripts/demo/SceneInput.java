@@ -44,8 +44,9 @@ public final class SceneInput {
 
     private Listener current(Minecraft mc) {
         if(mc.player==null || mc.level==null || mc.screen!=null || mc.player!=mc.getCameraEntity()
-                || !mc.player.isAlive() || mc.player.isSpectator() || mc.player.isShiftKeyDown() || !mc.isWindowActive()) return null;
-        return listeners.get(ScriptItem.idOf(mc.player.getMainHandItem()));
+                || !mc.player.isAlive() || mc.player.isSpectator() || !mc.isWindowActive()) return null;
+        var current=listeners.get(ScriptItem.idOf(mc.player.getMainHandItem()));
+        return current!=null && current.interactive() && mc.player.isShiftKeyDown()?null:current;
     }
 
     boolean enabled(Minecraft mc) { return current(mc)!=null; }

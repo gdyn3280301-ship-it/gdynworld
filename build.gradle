@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id 'java-library'
     id 'net.neoforged.moddev' version '2.0.148'
@@ -123,12 +125,33 @@ repositories {
 }
 
 configurations {
+    sodiumBundle { transitive = false }
     ecj
 }
 
 dependencies {
     ecj 'org.eclipse.jdt:ecj:3.38.0'
-    compileOnly 'maven.modrinth:sodium:mc1.21.1-0.6.13-neoforge'
+    sodiumBundle 'maven.modrinth:sodium:uMOpc5uV'
+}
+
+// Sodium 0.8 的实现放在 NeoForge Jar-in-Jar 内。仅编译时解出实现，不打入主模组。
+def sodiumApi = tasks.register('extractSodiumApi', Sync) {
+    def local = file('run/mods/sodium-neoforge-0.8.13+mc1.21.1.jar')
+    def bundle = providers.provider { local.isFile() ? local : configurations.sodiumBundle.singleFile }
+    from({ zipTree(bundle.get()) }) {
+        include 'META-INF/jarjar/net.caffeinemc.sodium-neoforge-*-mod.jar'
+        eachFile { path = 'sodium-api.jar' }
+        includeEmptyDirs = false
+    }
+    into layout.buildDirectory.dir('sodium-api')
+    doFirst {
+        def sha = MessageDigest.getInstance('SHA-256').digest(bundle.get().bytes).encodeHex().toString()
+        if (sha != '575d187b15328d7bddd8a9b1bee64333c22c14735f5780ec49eac0cd5503c08d')
+            throw new GradleException('Unexpected Sodium 0.8.13 artifact')
+    }
+}
+dependencies {
+    compileOnly files(layout.buildDirectory.file('sodium-api/sodium-api.jar')).builtBy(sodiumApi)
 }
 
 def stripEcj = tasks.register('stripEcj', Jar) {

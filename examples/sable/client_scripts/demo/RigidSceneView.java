@@ -27,10 +27,25 @@ public final class RigidSceneView extends ClientScript {
         /** Pose is borrowed for this call. Do not mutate or retain it. */
         void draw(WorldDraw draw,UUID scene,String part,Vec3 point,org.joml.Quaterniondc pose);
     }
+    @FunctionalInterface public interface SurfaceVisual {
+        void draw(WorldDraw draw,SpatialNode node,PartRay.Region region);
+    }
+    private static final Map<String,java.util.function.Consumer<SceneOutline>> PREVIEWS=new HashMap<>();
+    public static AutoCloseable preview(String visual,java.util.function.Consumer<SceneOutline> painter) {
+        if(PREVIEWS.putIfAbsent(visual,java.util.Objects.requireNonNull(painter))!=null) throw new IllegalArgumentException(visual);
+        return ()->PREVIEWS.remove(visual,painter);
+    }
+    private static final Map<String,SurfaceVisual> SURFACES=new HashMap<>();
+    public static AutoCloseable surfaces(String id,SurfaceVisual visual) {
+        if(CUSTOM.containsKey(id) || id.equals("module") || id.equals("orb") || !id.matches("[a-zA-Z0-9_./:-]{1,128}")
+                || SURFACES.putIfAbsent(id,java.util.Objects.requireNonNull(visual))!=null)
+            throw new IllegalArgumentException("Invalid or duplicate visual: "+id);
+        return ()->SURFACES.remove(id,visual);
+    }
     private static final Map<String,Visual> CUSTOM=new HashMap<>();
     /** Register from client script init(). Close the handle from that script's close(). */
     public static AutoCloseable register(String id,Visual visual) {
-        if(id.equals("module") || id.equals("orb") || id.length()>128 || !id.matches("[a-zA-Z0-9_./:-]+")
+        if(SURFACES.containsKey(id) || id.equals("module") || id.equals("orb") || id.length()>128 || !id.matches("[a-zA-Z0-9_./:-]+")
                 || CUSTOM.putIfAbsent(id,java.util.Objects.requireNonNull(visual))!=null)
             throw new IllegalArgumentException("Invalid or duplicate visual: "+id);
         return ()->CUSTOM.remove(id,visual);
@@ -46,6 +61,14 @@ public final class RigidSceneView extends ClientScript {
     static final class Part {
         String visual;
         boolean module;
+        int cracks,actions;
+        MovingSpaces.Anchor renderAnchor;
+        Vec3 renderOffset;
+        final SpatialNode rendered=new SpatialNode();
+        SpatialNode visualPose(ClientLevel level,float partial) {
+            if(renderAnchor==null || !renderAnchor.sample(level,rendered,partial)) return node;
+            return rendered.local(rendered.toWorld(renderOffset),rendered.worldRotation(new Quaterniond()));
+        }
         final SpatialNode node=new SpatialNode();
         final Quaterniond from=new Quaterniond(), to=new Quaterniond(), blend=new Quaterniond();
         Vec3 start,end;
@@ -81,6 +104,8 @@ public final class RigidSceneView extends ClientScript {
     }
 
     static final class Scene {
+        long collider;
+        boolean selectable;
         MovingSpaces.Anchor anchor;
         boolean visible;
         final Part[] parts;
@@ -96,10 +121,128 @@ public final class RigidSceneView extends ClientScript {
 
     private void checkWorld() {
         var level=Minecraft.getInstance().level;
-        if(level!=world) { input.reset(); scenes.clear(); world=level; }
+        if(level!=world) { clicks.clear(); pressed=scenePress=false; held=null; input.reset(); scenes.clear(); world=level; }
+    }
+
+    private int nextToken;
+    private final java.util.Map<Integer,Pending> clicks=new HashMap<>();
+    private static final class Pending {
+        final net.minecraft.world.InteractionHand hand;
+        final net.minecraft.world.item.ItemStack stack;
+        final long expires;
+        final UUID scene;
+        MovingSpaces.Anchor cell;
+        Vec3 point;
+        Pending(Minecraft mc,net.minecraft.world.InteractionHand hand,UUID scene) {
+            this.hand=hand;
+            this.scene=scene;
+            stack=mc.player.getItemInHand(hand).copy();
+            expires=mc.level.getGameTime()+20;
+        }
+    }
+    private void ready(ScriptEvents.Data data) {
+        checkWorld();
+        var click=clicks.get(data.integer("token"));
+        if(click==null || world==null) return;
+        click.cell=MovingSpaces.Anchor.decode(world,data.tag().getCompound("cell"));
+        click.point=data.vec("point");
+    }
+    // Wait for the native plot chunk before predicting a use. Never replay against terrain.
+    private boolean process(Minecraft mc,Pending click) {
+        if(world==null || world.getGameTime()>click.expires || !scenes.containsKey(click.scene)
+                || mc.player==null || mc.gameMode==null || mc.screen!=null || mc.player.isSpectator()) return true;
+        var stack=mc.player.getItemInHand(click.hand);
+        if(!net.minecraft.world.item.ItemStack.isSameItemSameComponents(click.stack,stack)) return true;
+        if(click.cell==null || !click.cell.supported(world)) return false;
+        var pos=click.cell.block();
+        if(click.cell.space()==null || !click.cell.equals(MovingSpaces.anchor(world,pos))) return false;
+        if(click.point.distanceToSqr(Vec3.atCenterOf(pos))>.751 || !world.getBlockState(pos.above()).canBeReplaced()) return true;
+        var point=MovingSpaces.worldPosition(world,click.point);
+        double range=mc.player.blockInteractionRange()+.25;
+        if(mc.player.getEyePosition().distanceToSqr(point)>range*range) return true;
+        var hit=new net.minecraft.world.phys.BlockHitResult(click.point,net.minecraft.core.Direction.UP,pos,false);
+        int count=stack.getCount();
+        var result=mc.gameMode.useItemOn(mc.player,click.hand,hit);
+        if(result.consumesAction() && result.shouldSwing()) {
+            mc.player.swing(click.hand);
+            if(!stack.isEmpty() && (count!=stack.getCount() || mc.gameMode.hasInfiniteItems()))
+                mc.gameRenderer.itemInHandRenderer.itemUsed(click.hand);
+        }
+        return true;
+    }
+
+    private PartRay.Hit held;
+    private long repeat;
+    // One press belongs to vanilla or to exactly one scene part, even after that target disappears.
+    private boolean pressed,scenePress;
+    private final java.util.function.Consumer<net.neoforged.neoforge.client.event.InputEvent.InteractionKeyMappingTriggered> attack=e->{
+        if(scenes.isEmpty()) return;
+        checkWorld();
+        var mc=Minecraft.getInstance();
+        if(mc.player==null || mc.player!=mc.getCameraEntity() || mc.screen!=null || mc.player.isSpectator()) return;
+        boolean build=e.isUseItem() && mc.player.getItemInHand(e.getHand()).getItem() instanceof net.minecraft.world.item.BlockItem;
+        if(!build && !e.isAttack() && !e.isPickBlock()) return;
+        if(e.isAttack()) {
+            if(pressed) {
+                if(scenePress || mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult target
+                        && mc.level.getBlockState(target.getBlockPos()).is(
+                            com.gaodynasty.gdynworld.api.script.BlockScript.blockOf("demo:deck_support"))) {
+                    e.setCanceled(true);
+                    e.setSwingHand(false);
+                }
+                return;
+            }
+            pressed=true;
+            if(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult block
+                    && block.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK) {
+                var pos=block.getBlockPos();
+                var space=MovingSpaces.anchor(mc.level,pos).space();
+                if(space!=null && !mc.level.getBlockState(pos).isAir())
+                    for(var scene:scenes.values()) for(var part:scene.parts)
+                        if(part.renderAnchor!=null && space.equals(part.renderAnchor.space())
+                                && pos.getY()!=part.renderAnchor.block().getY()) return;
+            }
+        }
+        var ray=build?PartRay.lookBlock(mc.player,1):PartRay.look(mc.player,1);
+        for(var scene:scenes.values()) if(scene.visible)
+            for(var part:scene.parts) if(part.region!=null) ray.test(scene.id,part.key,part.node,part.region);
+        var hit=ray.hit();
+        if(hit==null) return;
+        int flag=build?8:e.isPickBlock()?4:2;
+        for(var part:scenes.get(hit.scene()).parts) if((part.actions&flag)!=0 && hit.key().equals(part.key)) {
+            e.setCanceled(true);
+            e.setSwingHand(false);
+            if(build) {
+                if(clicks.size()>=8) return;
+                int token=++nextToken;
+                clicks.put(token,new Pending(mc,e.getHand(),hit.scene()));
+                var data=ScriptEvents.of("demo:scene_strike").integer("token",token).str("key",hit.key()).bool("build",true)
+                        .bool("offhand",e.getHand()==net.minecraft.world.InteractionHand.OFF_HAND)
+                        .str("surface",hit.surface()==null?"":hit.surface());
+                data.tag().putUUID("scene",hit.scene());
+                ClientEvents.toServer(data);
+            } else if(e.isAttack()) {
+                if(mc.gameMode!=null && mc.gameMode.isDestroying()) mc.gameMode.stopDestroyBlock();
+                scenePress=true;
+                held=hit;
+                repeat=mc.level.getGameTime()+5;
+                e.setSwingHand(true);
+                request(hit,false);
+            } else request(hit,true);
+            return;
+        }
+    };
+
+    private void request(PartRay.Hit hit,boolean pick) {
+        var data=ScriptEvents.of("demo:scene_strike").str("key",hit.key()).bool("pick",pick);
+        data.tag().putUUID("scene",hit.scene());
+        ClientEvents.toServer(data);
     }
 
     @Override public void init() {
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                net.neoforged.neoforge.client.event.InputEvent.InteractionKeyMappingTriggered.class,attack);
+        ClientEvents.on("demo:use_surface",this::ready);
         ClientEvents.on("demo:rigid_scene",this::receive);
         ClientEvents.on("demo:scene_cancel",input::denied);
     }
@@ -168,6 +311,8 @@ public final class RigidSceneView extends ClientScript {
                 scenes.put(id,scene);
             }
             scene.version=version;
+            scene.selectable=false;
+            scene.collider=data.getLong("collider");
             scene.anchor=data.contains("anchor") && world!=null?MovingSpaces.Anchor.decode(world,data.getCompound("anchor")):null;
         }
         for(int i=0;i<updates.size();i++) {
@@ -177,7 +322,13 @@ public final class RigidSceneView extends ClientScript {
             var part=scene.parts[index];
             boolean changed=full && !tag.getString("key").equals(part.key);
             if(full) {
+                part.cracks=tag.getInt("cracks");
+                part.actions=tag.getInt("actions");
+                scene.selectable|=(part.actions&1)!=0;
                 part.visual=tag.getString("v");
+                var frame=tag.getCompound("frame");
+                part.renderAnchor=world!=null && frame.contains("anchor")?MovingSpaces.Anchor.decode(world,frame.getCompound("anchor")):null;
+                if(part.renderAnchor!=null) part.renderOffset=new Vec3(frame.getDouble("x"),frame.getDouble("y"),frame.getDouble("z"));
                 part.module="module".equals(part.visual);
                 part.model=models.get(part.module?"orb":part.visual);
                 part.key=tag.getString("key");
@@ -211,10 +362,30 @@ public final class RigidSceneView extends ClientScript {
                 tag.getDouble("x1"),tag.getDouble("y1"),tag.getDouble("z1")));
     }
 
+    private void endMining() {
+        if(held!=null && world!=null && Minecraft.getInstance().player!=null)
+            ClientEvents.toServer(ScriptEvents.of("demo:scene_strike").bool("stop",true));
+        held=null;
+    }
     @Override public void tick() {
         checkWorld();
         if(world!=null && !scenes.isEmpty()) scenes.values().removeIf(scene->scene.expires<world.getGameTime());
-        input.poll(Minecraft.getInstance(),scenes.keySet());
+        var mc=Minecraft.getInstance();
+        if(!clicks.isEmpty()) clicks.values().removeIf(click->process(mc,click));
+        input.poll(mc,scenes.keySet());
+        if(!mc.options.keyAttack.isDown()) { pressed=scenePress=false; endMining(); }
+        if(held==null) return;
+        if(world==null || mc.player==null || mc.screen!=null || mc.player!=mc.getCameraEntity()
+                || !mc.options.keyAttack.isDown() || !mc.isWindowActive()) { endMining(); return; }
+        if(world.getGameTime()<repeat || mc.player.isCreative()) return;
+        var ray=PartRay.look(mc.player,1);
+        for(var scene:scenes.values()) if(scene.visible)
+            for(var part:scene.parts) if(part.region!=null) ray.test(scene.id,part.key,part.node,part.region);
+        var hit=ray.hit();
+        if(hit==null || !hit.scene().equals(held.scene()) || !hit.key().equals(held.key())) { endMining(); return; }
+        repeat=world.getGameTime()+5;
+        request(hit,false);
+        mc.player.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
     }
 
     @Override public void renderStage(WorldDraw.Stage stage,WorldDraw draw) {
@@ -225,20 +396,32 @@ public final class RigidSceneView extends ClientScript {
         var mc=Minecraft.getInstance();
         boolean aiming=mc.player!=null && mc.player==mc.getCameraEntity() && mc.screen==null;
         boolean tool=aiming && "demo:assembly_tool".equals(ScriptItem.idOf(mc.player.getMainHandItem()));
-        var ray=aiming && (tool || input.enabled(mc) || mc.player.getMainHandItem().is(net.minecraft.world.item.Items.STICK))
-                ? PartRay.look(mc.player,draw.partialTick()) : null;
+        boolean placing=aiming && !tool && (mc.player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem
+                || mc.player.getOffhandItem().getItem() instanceof net.minecraft.world.item.BlockItem);
+        boolean ordinary=false;
+        if(aiming) for(var scene:scenes.values()) if(scene.selectable) { ordinary=true; break; }
+        var ray=aiming && (ordinary || tool || input.enabled(mc) || mc.player.getMainHandItem().is(net.minecraft.world.item.Items.STICK))
+                ? (placing?PartRay.lookBlock(mc.player,draw.partialTick()):PartRay.look(mc.player,draw.partialTick())) : null;
         for(var scene:scenes.values()) {
             scene.visible=scene.anchor==null || scene.anchor.sample(world,scene.parts[0].node,draw.partialTick());
+            if(scene.collider!=0) {
+                var pose=com.gaodynasty.gdynworld.api.physics.Colliders.sample(world,scene.collider,draw.partialTick());
+                scene.visible=pose!=null;
+                if(scene.visible) scene.parts[0].node.local(pose.position(),pose.rotation());
+            }
             if(!scene.visible) continue;
-            for(int i=scene.anchor==null?0:1;i<scene.parts.length;i++) scene.parts[i].sample(now);
+            for(int i=scene.anchor==null && scene.collider==0?0:1;i<scene.parts.length;i++) scene.parts[i].sample(now);
             for(var part:scene.parts) {
                 var visual=part.model==null?CUSTOM.get(part.visual):null;
                 if(ray!=null && part.region!=null) ray.test(scene.id,part.key,part.node,part.region);
-                if(part.model==null && visual==null) continue;
+                var surface=part.region==null?null:SURFACES.get(part.visual);
+                if(part.model==null && visual==null && surface==null) continue;
                 var pos=part.node.worldPosition();
                 if(draw.camera().distanceToSqr(pos)<=96*96) {
-                    if(visual!=null) visual.draw(draw,scene.id,part.key,pos,part.node.worldRotation(orientation));
+                    if(surface!=null) surface.draw(draw,part.visualPose(world,draw.partialTick()),part.region);
+                    else if(visual!=null) visual.draw(draw,scene.id,part.key,pos,part.node.worldRotation(orientation));
                     else draw.glb(part.model,pos,part.node.worldRotation(orientation));
+                    if(part.cracks>0 && part.region!=null) cracks(draw,part);
                 }
             }
         }
@@ -248,6 +431,19 @@ public final class RigidSceneView extends ClientScript {
             var selection=outline(draw,focus);
             if(selection!=null) input.paint(selection);
             return;
+        }
+        if(ordinary && !tool && ray!=null && ray.hit()!=null) {
+            var hit=ray.hit();
+            for(var part:scenes.get(hit.scene()).parts) if(hit.key().equals(part.key) && (part.actions&1)!=0) {
+                var selected=outline(draw,hit);
+                if(selected!=null) {
+                    var preview=PREVIEWS.get(part.visual);
+                    if(preview!=null && (part.actions&8)!=0 && placing)
+                        preview.accept(selected);
+                    else selected.outline(0xb518202b);
+                }
+                return;
+            }
         }
         if(ray!=null && ray.hit()!=null && ray.hit().surface()==null) {
             var p=ray.hit().point();
@@ -273,6 +469,22 @@ public final class RigidSceneView extends ClientScript {
         }
     }
 
+    private static void cracks(WorldDraw draw,Part part) {
+        for(var patch:part.region.surfaces()) {
+            var v=patch.vertices();
+            var a=v.getFirst();
+            var u=v.get(1).subtract(a);
+            var w=v.getLast().subtract(a);
+            a=a.add(u.cross(w).normalize().scale(.004));
+            var prev=part.node.toWorld(a.add(u.scale(.28)).add(w.scale(.1)));
+            for(int i=1;i<=part.cracks*2;i++) {
+                var next=part.node.toWorld(a.add(u.scale(.28+i*.07+(i%2)*.14)).add(w.scale(.1+i*.13)));
+                draw.line(prev,next,0xff301c24);
+                prev=next;
+            }
+        }
+    }
+
     private SceneOutline outline(WorldDraw draw,PartRay.Hit hit) {
         var scene=scenes.get(hit.scene());
         if(scene==null || !scene.visible) return null;
@@ -283,5 +495,7 @@ public final class RigidSceneView extends ClientScript {
         return null;
     }
 
-    @Override public void close() { input.reset(); selected=null; scenes.clear(); world=null; }
+    @Override public void close() {
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.unregister(attack);
+        clicks.clear(); pressed=scenePress=false; held=null; input.reset(); selected=null; scenes.clear(); world=null; }
 }

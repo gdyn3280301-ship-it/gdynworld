@@ -33,10 +33,14 @@ public final class LocalMcpServer {
 
     static synchronized boolean restart(McpConfig config, McpTools tools) {
         stop();
+        config.activePort = 0;
         if (!config.serverEnabled) return true;
+        int requested = config.serverPort;
         try {
-            var address = new InetSocketAddress("127.0.0.1", config.serverPort);
-            server = HttpServer.create(address, 16);
+            int preferred = requested == 0 ? config.lastAutoPort : requested;
+            server = bindWithFallback(preferred >= 1024 && preferred <= 65535 ? preferred : 0);
+            int actual = server.getAddress().getPort();
+            config.activePort = actual;
             workers = Executors.newVirtualThreadPerTaskExecutor();
             server.setExecutor(workers);
             var valid = new AtomicBoolean(true);
@@ -54,10 +58,30 @@ public final class LocalMcpServer {
                 }
             });
             server.start();
+            if (requested == 0 && config.lastAutoPort != actual) {
+                config.lastAutoPort = actual;
+                config.save();
+            }
             return true;
         } catch (IOException | RuntimeException ex) {
+            com.mojang.logging.LogUtils.getLogger().warn("Failed to start local MCP server on 127.0.0.1:{}", requested, ex);
+            config.activePort = 0;
             stop();
             return false;
+        }
+    }
+
+    private static HttpServer bindWithFallback(int requested) throws IOException {
+        if (requested <= 0) {
+            return HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 16);
+        }
+        try {
+            return HttpServer.create(new InetSocketAddress("127.0.0.1", requested), 16);
+        } catch (IOException first) {
+            com.mojang.logging.LogUtils.getLogger().warn(
+                    "Port 127.0.0.1:{} unavailable ({}), falling back to an OS-assigned loopback port",
+                    requested, first.getMessage());
+            return HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 16);
         }
     }
 
@@ -74,14 +98,20 @@ public final class LocalMcpServer {
         }
         String host = "127.0.0.1:" + x.getLocalAddress().getPort();
         String local = "localhost:" + x.getLocalAddress().getPort();
+        String reqHost = headers.getFirst("Host");
         String origin = headers.getFirst("Origin");
-        if ((!host.equals(headers.getFirst("Host")) && !local.equalsIgnoreCase(headers.getFirst("Host")))
+        if ((!host.equals(reqHost) && !local.equalsIgnoreCase(reqHost))
                 || (origin != null && !origin.equals("http://" + host) && !origin.equals("http://" + local))) {
             x.sendResponseHeaders(403,-1);
             return;
         }
-        if (!"POST".equals(x.getRequestMethod())) {
-            reply.set("Allow","POST");
+        String method = x.getRequestMethod();
+        if ("DELETE".equals(method)) {
+            x.sendResponseHeaders(204, -1);
+            return;
+        }
+        if (!"POST".equals(method)) {
+            reply.set("Allow","POST, DELETE");
             x.sendResponseHeaders(405,-1);
             return;
         }
@@ -126,10 +156,19 @@ public final class LocalMcpServer {
         if (!valid.get()) return error(id,-32603,"stopped");
         try {
             var result = switch (m.getAsString()) {
-                case "initialize" -> JsonParser.parseString("""
-                        {"protocolVersion":"2025-03-26","capabilities":{"tools":{}},
-                         "serverInfo":{"name":"lordera-creation","version":"0.1.0"}}
-                        """).getAsJsonObject();
+                case "initialize" -> {
+                    var info = new JsonObject();
+                    info.addProperty("protocolVersion",VERSION);
+                    var capabilities = new JsonObject();
+                    capabilities.add("tools",new JsonObject());
+                    info.add("capabilities",capabilities);
+                    var serverInfo = new JsonObject();
+                    serverInfo.addProperty("name","lordera-creation");
+                    serverInfo.addProperty("version",java.util.Objects.requireNonNullElse(
+                            LocalMcpServer.class.getPackage().getImplementationVersion(),"dev"));
+                    info.add("serverInfo",serverInfo);
+                    yield info;
+                }
                 case "ping" -> new JsonObject();
                 case "tools/list" -> tools.list();
                 case "tools/call" -> tools.call(request.getAsJsonObject("params"), valid);

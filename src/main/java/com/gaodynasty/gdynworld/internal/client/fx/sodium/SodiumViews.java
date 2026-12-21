@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
 import net.caffeinemc.mods.sodium.client.gl.device.RenderDevice;
 import net.caffeinemc.mods.sodium.client.gl.shader.GlProgram;
@@ -44,7 +43,7 @@ public final class SodiumViews implements TerrainAccess {
     @Nullable static ShaderInstance script;
     private static int fbo;
     private static final int[] viewport = new int[4];
-    private static final Map<RenderRegion, ChunkRenderList> LISTS = new WeakHashMap<>();
+    private final Map<RenderRegion, ChunkRenderList> listsByRegion = new IdentityHashMap<>();
     private int frame;
 
     public SodiumViews() {}
@@ -91,13 +90,14 @@ public final class SodiumViews implements TerrainAccess {
                 collect(s.getGlobalBlockEntities(), blocks);
             }
             if (!geometry || (s.getFlags() & 1) == 0) continue;
-            ChunkRenderList list = LISTS.computeIfAbsent(s.getRegion(), ChunkRenderList::new);
+            ChunkRenderList list = listsByRegion.computeIfAbsent(s.getRegion(), ChunkRenderList::new);
             if (fresh.put(list, Boolean.TRUE) == null) {
-                list.reset(id);
+                list.reset(id, true); // opaque passes consume insertion order
                 used.add(list);
             }
-            if (list.size() < 256) list.add(s);
+            if (list.size() < 256) list.add(s.getSectionIndex(), s.getFlags());
         }
+        listsByRegion.values().removeIf(list -> !fresh.containsKey(list));
         if (used.isEmpty()) return;
         ChunkRenderListIterable lists = reverse -> {
             if (!reverse) return used.iterator();
@@ -122,22 +122,32 @@ public final class SodiumViews implements TerrainAccess {
             var f = script.getUniform("FogStart");
             if (f != null) f.set(Float.MAX_VALUE);
         }
+        // Sodium 0.8 caches draw commands by region/pass, not by camera.
+        invalidateBatches(used);
         drawing = true;
         try (CommandList commands = RenderDevice.INSTANCE.createCommandList()) {
             var matrices = new ChunkRenderMatrices(matrix, new Matrix4f());
             var camera = new CameraTransform(eye.x, eye.y, eye.z);
             var renderer = access.gdyn$renderer();
-            renderer.render(matrices, commands, lists, DefaultTerrainRenderPasses.SOLID, camera);
-            renderer.render(matrices, commands, lists, DefaultTerrainRenderPasses.CUTOUT, camera);
+            renderer.render(matrices, commands, lists, DefaultTerrainRenderPasses.SOLID, camera, false);
+            renderer.render(matrices, commands, lists, DefaultTerrainRenderPasses.CUTOUT, camera, false);
             commands.flush();
         } finally {
             drawing = false;
+            invalidateBatches(used);
             if (script != null) {
                 var u = script.getUniform("ViewPass");
                 if (u != null) u.set(0f);
             }
             script = null;
             rebind();
+        }
+    }
+
+    private static void invalidateBatches(List<ChunkRenderList> lists) {
+        for (var list : lists) {
+            list.getRegion().clearCachedBatchFor(DefaultTerrainRenderPasses.SOLID);
+            list.getRegion().clearCachedBatchFor(DefaultTerrainRenderPasses.CUTOUT);
         }
     }
 

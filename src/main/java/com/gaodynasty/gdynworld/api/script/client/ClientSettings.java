@@ -36,7 +36,9 @@ public final class ClientSettings {
     public record PageDef(String id, Component title, int order, Consumer<Page> builder) {}
 
     /** 统一声明式控件条目（由本体设置界面统一渲染）。 */
-    public sealed interface Entry permits Section, Toggle, Cycle, NumberOpt, TextOpt, Action {}
+    public sealed interface Entry permits Section, Toggle, Cycle, NumberOpt, TextOpt, Action, WithHelp {}
+
+    public record WithHelp(Entry entry, Component help) implements Entry {}
 
     public record Section(Component title) implements Entry {}
 
@@ -102,6 +104,18 @@ public final class ClientSettings {
             return this;
         }
 
+        /** 为刚添加的设置项在右侧显示「?」帮助按钮（悬停弹出多行说明；按需显式调用，不是所有项都显示）。 */
+        public Page withHelp(@Nullable Component help) {
+            if (help != null && !entries.isEmpty()) {
+                int last = entries.size() - 1;
+                Entry e = entries.get(last);
+                if (!(e instanceof Section)) {
+                    entries.set(last, new WithHelp(e instanceof WithHelp w ? w.entry() : e, help));
+                }
+            }
+            return this;
+        }
+
         public List<Entry> build() {
             return List.copyOf(entries);
         }
@@ -122,5 +136,15 @@ public final class ClientSettings {
         List<PageDef> list = new ArrayList<>(PAGES.values());
         list.sort(Comparator.comparingInt(PageDef::order).thenComparing(PageDef::id));
         return List.copyOf(list);
+    }
+
+    /** 在设置界面底部唤起一条短时提示文字（如「✓ 已复制」），附属和客户端脚本的按钮回调可直接调用。 */
+    public static void toast(Component message) {
+        toast(message, false);
+    }
+
+    /** 在设置界面底部唤起一条短时提示文字；{@code error} 为 true 时以红色警示显示。 */
+    public static void toast(Component message, boolean error) {
+        com.gaodynasty.gdynworld.internal.client.GdynSettingsScreen.showToast(message, error);
     }
 }

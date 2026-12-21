@@ -175,16 +175,17 @@ public final class ScriptParams {
                 if (param == null || param.scope() != Param.Scope.GLOBAL || !done.add(param)) continue;
                 String key = "gdynworld:script_global/" + param.storeKey();
                 Component label = Component.translatableWithFallback(def.label(), def.name());
+                Component hint = hintOf(param);
                 try {
                     switch (param) {
-                        case Param.Bool p -> page.boolField(key, section, label, null, false, server -> p.get(), (server, v) -> p.set(v));
-                        case Param.Int p -> page.intField(key, section, label, null, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
+                        case Param.Bool p -> page.boolField(key, section, label, hint, false, server -> p.get(), (server, v) -> p.set(v));
+                        case Param.Int p -> page.intField(key, section, label, hint, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
                                 Math.max(1, (int) def.step()), false, server -> p.get(), (server, v) -> p.set(v));
-                        case Param.Dbl p -> page.doubleField(key, section, label, null, def.min(), def.max(), def.step(), false,
+                        case Param.Dbl p -> page.doubleField(key, section, label, hint, def.min(), def.max(), def.step(), false,
                                 server -> p.get(), (server, v) -> p.set(v));
                         case Param.Choice<?> p -> {
                             var options = java.util.Arrays.stream(p.get().getDeclaringClass().getEnumConstants()).map(Enum::name).toList();
-                            page.enumField(key, section, label, null, options, false, server -> p.get().name(),
+                            page.enumField(key, section, label, hint, options, false, server -> p.get().name(),
                                     (server, v) -> p.setGlobalNumber(options.indexOf(v)));
                         }
                         default -> { }
@@ -196,21 +197,26 @@ public final class ScriptParams {
         }
     }
 
+    private static @Nullable Component hintOf(Param<?> param) {
+        return param.hint().isEmpty() ? null : Component.translatableWithFallback(param.hint(), param.hint());
+    }
+
     private static void expose(ServerSettings.PageBuilder page, ScriptHost.Attached attached, Component section, Def def) {
         var script = holder(attached, def);
         String key = "gdynworld:script/" + attached.rec().id + "/" + def.name();
         Component label = Component.translatableWithFallback(def.label(), def.name());
+        Component hint = def.param() != null ? hintOf(def.param()) : null;
         switch (def.param()) {
-            case Param.Bool param -> page.boolField(key, section, label, null, false,
+            case Param.Bool param -> page.boolField(key, section, label, hint, false,
                     server -> param.get(script), (server, value) -> param.set(script, value));
-            case Param.Int param -> page.intField(key, section, label, null, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
+            case Param.Int param -> page.intField(key, section, label, hint, (int) Math.ceil(def.min()), (int) Math.floor(def.max()),
                     Math.max(1, (int) def.step()), false, server -> param.get(script), (server, value) -> param.set(script, value));
-            case Param.Dbl param -> page.doubleField(key, section, label, null, def.min(), def.max(), def.step(), false,
+            case Param.Dbl param -> page.doubleField(key, section, label, hint, def.min(), def.max(), def.step(), false,
                     server -> param.get(script), (server, value) -> param.set(script, value));
             case Param.Choice<?> param -> {
                 var values = param.get(script).getDeclaringClass().getEnumConstants();
                 var options = java.util.Arrays.stream(values).map(Enum::name).toList();
-                page.enumField(key, section, label, null, options, false, server -> param.text(script),
+                page.enumField(key, section, label, hint, options, false, server -> param.text(script),
                         (server, value) -> param.setNumber(script, options.indexOf(value)));
             }
             case null, default -> { }

@@ -169,10 +169,11 @@ final class ScriptLibrary {
             Found f = packFile(file, text);
             found.put(f.id(), f);
         });
-        long version=generation++;
+        long version=generation;
         preloaded=null;
         lastPrepared=prepared!=null && prepared.generation==version && prepared.sources.equals(found);
         if (lastPrepared) {
+            generation++;
             entries.clear();
             entries.putAll(prepared.compiled.entries);
             if (prepared.loader!=null && prepared.loader.getParent()==parent && prepared.compiled.epoch==epoch) {
@@ -183,7 +184,9 @@ final class ScriptLibrary {
             }
             return prepared.dirty;
         }
-        return compileSources(found,parent);
+        Set<String> dirty = compileSources(found,parent);
+        generation++;
+        return dirty;
     }
 
     private Set<String> compileSources(Map<String,Found> found, ClassLoader parent) {
@@ -205,7 +208,7 @@ final class ScriptLibrary {
             if (e == null) {
                 e = new Entry(f.id, f.origin, f.fileName);
                 entries.put(f.id, e);
-            } else if (e.hash == hash && text.equals(e.text)) {
+            } else if (e.hash == hash && text.equals(e.text) && (!e.classes.isEmpty() || !e.errors.isEmpty())) {
                 continue;
             }
             e.text = text;
@@ -258,9 +261,24 @@ final class ScriptLibrary {
         }
         ScriptCompiler.Result r = ScriptCompiler.compile(units, cached, parent);
         Map<String, List<String>> leaks = dependencyLeaks(r);
+        Map<String, List<Entry>> byMainClass = new HashMap<>();
+        for (Entry entry : entries.values()) {
+            byMainClass.computeIfAbsent(entry.mainClass(), k -> new ArrayList<>()).add(entry);
+        }
         for (String id : dirty) {
             Entry e = entries.get(id);
-            List<String> errs = new ArrayList<>(r.errors().getOrDefault(id, List.of()));
+            List<String> errs = new ArrayList<>();
+            String mc = e.mainClass();
+            List<Entry> same = byMainClass.getOrDefault(mc, List.of());
+            if (same.size() > 1) {
+                List<String> others = same.stream().filter(o -> !o.id.equals(e.id)).map(o -> o.fileName).toList();
+                errs.add("重复类 " + mc + "：与已有文件 " + String.join(", ", others)
+                        + " 冲突（同一类名不能放在两个路径下）。请删掉旧路径文件，或放到同一路径覆盖。");
+            }
+            for (String err : r.errors().getOrDefault(id, List.of())) {
+                if (same.size() > 1 && err.contains("is already defined")) continue;
+                errs.add(err);
+            }
             errs.addAll(leaks.getOrDefault(id, List.of()));
             e.errors = List.copyOf(errs);
             if (errs.isEmpty()) {

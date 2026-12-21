@@ -1,6 +1,7 @@
 import { enhanceCodeEditor } from "/code-editor.js";
 import { disposeGlbViewer, openGlbViewer } from "/glb-viewer.js";
 import { collectDroppedEntries, renderAuditHtml } from "/pack-tools.js";
+import { initPortal, refreshPortalData, setPortalUser } from "/portal.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -86,24 +87,47 @@ document.addEventListener("keydown", (e) => {
 $("tab-btn-login").addEventListener("click", () => switchAuthTab("login"));
 $("tab-btn-register").addEventListener("click", () => switchAuthTab("register"));
 
-async function bootstrap() {
-  try {
-    const { user } = await api("/api/auth/me");
-    enterApp(user);
-  } catch {
-    showLogin();
-  }
-}
-
-function showLogin() {
+function showPortal() {
   if (state.logSource) { state.logSource.close(); state.logSource = null; }
   $("app-view").classList.add("hidden");
+  $("login-view").classList.add("hidden");
+  $("portal-view").classList.remove("hidden");
+  refreshPortalData();
+}
+
+async function bootstrap() {
+  initPortal({
+    onRequestLogin: (mode) => showLogin(mode),
+    onEnterStudio: () => {
+      if (state.user) enterApp(state.user);
+      else showLogin("login");
+    },
+  });
+  $("btn-back-portal-login")?.addEventListener("click", () => showPortal());
+  $("btn-back-portal-app")?.addEventListener("click", () => showPortal());
+  try {
+    const { user } = await api("/api/auth/me");
+    state.user = user;
+    setPortalUser(user);
+  } catch {
+    state.user = null;
+    setPortalUser(null);
+  }
+  showPortal();
+}
+
+function showLogin(mode = "login") {
+  if (state.logSource) { state.logSource.close(); state.logSource = null; }
+  $("portal-view").classList.add("hidden");
+  $("app-view").classList.add("hidden");
   $("login-view").classList.remove("hidden");
-  switchAuthTab("login");
+  switchAuthTab(mode);
 }
 
 function enterApp(user) {
   state.user = user;
+  setPortalUser(user);
+  $("portal-view").classList.add("hidden");
   $("login-view").classList.add("hidden");
   $("app-view").classList.remove("hidden");
   const display = user.displayName || user.username;
@@ -179,7 +203,8 @@ $("register-form").addEventListener("submit", async (e) => {
 $("btn-logout").addEventListener("click", async () => {
   await api("/api/auth/logout", { method: "POST" }).catch(() => {});
   state.user = null;
-  showLogin();
+  setPortalUser(null);
+  showPortal();
 });
 
 // ---- 修改自己密码 ----

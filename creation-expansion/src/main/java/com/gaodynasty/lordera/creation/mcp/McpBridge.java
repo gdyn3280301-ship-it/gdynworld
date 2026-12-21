@@ -63,12 +63,22 @@ final class McpBridge {
                 ctx.reply(new Reply(q.id(),"permission",""));
                 return;
             }
-            try {
-                String data = run(player.server,q.operation(),q.files());
-                ctx.reply(data.length() > MAX_REPLY ? new Reply(q.id(),"size","") : new Reply(q.id(),"",data));
-            } catch (RuntimeException ignored) {
-                ctx.reply(new Reply(q.id(),"failed",""));
-            }
+            var server = player.server;
+            Runnable commit = () -> {
+                if (server.getPlayerList().getPlayer(player.getUUID()) != player) return;
+                if (!player.hasPermissions(2)) {
+                    ctx.reply(new Reply(q.id(),"permission",""));
+                    return;
+                }
+                try {
+                    String data = run(server, player, q.operation(), q.files());
+                    ctx.reply(data.length() > MAX_REPLY ? new Reply(q.id(),"size","") : new Reply(q.id(),"",data));
+                } catch (RuntimeException ignored) {
+                    ctx.reply(new Reply(q.id(),"failed",""));
+                }
+            };
+            try { prepare(server, q.operation(), q.files(), commit); }
+            catch (RuntimeException ex) { ctx.reply(new Reply(q.id(),"failed","")); }
         }));
         channels.playToClient(Reply.TYPE, reply, (r,ctx) -> ctx.enqueueWork(() -> {
             var pending = PENDING.remove(r.id());
@@ -91,21 +101,26 @@ final class McpBridge {
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(new Query(id, op, files));
     }
 
-    static String run(MinecraftServer server, Operation op, List<ScriptImport.Entry> files) {
+    static void prepare(MinecraftServer server, Operation op, List<ScriptImport.Entry> files, Runnable commit) {
+        if (op == Operation.IMPORT && files.stream().anyMatch(e -> e.root() == ScriptImport.Root.SCRIPTS))
+            ScriptImport.prepare(server, files, commit);
+        else commit.run();
+    }
+
+    static String run(MinecraftServer server, @org.jetbrains.annotations.Nullable ServerPlayer actor,
+                      Operation op, List<ScriptImport.Entry> files) {
         if (!server.isSameThread()) throw new IllegalStateException();
         var data = new JsonObject();
         switch (op) {
             case STATUS -> {
                 data.addProperty("loadedScripts",ScriptRuntime.types().size());
                 data.addProperty("errorFiles",ScriptRuntime.errors().size());
-                var errors = new JsonArray();
-                ScriptRuntime.errors().entrySet().stream().limit(20).forEach(entry -> {
-                    var item = new JsonObject();
-                    item.addProperty("file",entry.getKey().toString());
-                    item.add("diagnostics",McpConfig.JSON.toJsonTree(entry.getValue().stream().limit(3).toList()));
-                    errors.add(item);
-                });
-                data.add("errors",errors);
+                var packs = new JsonArray();
+                for (var p : com.gaodynasty.gdynworld.internal.pack.Packs.active()) {
+                    packs.add(p.id());
+                }
+                data.add("packs", packs);
+                data.add("errors", collectErrors(20, 5));
             }
             case SLOTS -> {
                 var slots = SlotAssignments.get(server);
@@ -119,11 +134,41 @@ final class McpBridge {
             }
             case IMPORT -> {
                 var result = ScriptImport.apply(server, files);
+                int loaded = ScriptRuntime.types().size();
+                int errFiles = ScriptRuntime.errors().size();
                 data.addProperty("ok",result.ok());
+                data.addProperty("loadedScripts",loaded);
+                data.addProperty("errorFiles",errFiles);
                 data.add("errors",McpConfig.JSON.toJsonTree(result.errors()));
+                data.add("scriptErrors", collectErrors(20, 5));
+                if (actor != null) {
+                    var summary = result.ok()
+                            ? net.minecraft.network.chat.Component.translatable("settings.lordera_creation.mcp.report.ok",
+                                    files.size(), loaded, errFiles)
+                                    .withStyle(errFiles == 0 ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.YELLOW)
+                            : net.minecraft.network.chat.Component.translatable("settings.lordera_creation.mcp.report.failed",
+                                    files.size())
+                                    .withStyle(net.minecraft.ChatFormatting.RED);
+                    var details = new java.util.ArrayList<String>(result.errors());
+                    ScriptRuntime.errors().forEach((path, list) -> {
+                        for (String d : list) details.add(path.getFileName() + ": " + d);
+                    });
+                    com.gaodynasty.gdynworld.api.script.DevReports.report(actor, summary, details);
+                }
             }
         }
         return data.toString();
+    }
+
+    private static JsonArray collectErrors(int maxFiles, int maxPerFile) {
+        var errors = new JsonArray();
+        ScriptRuntime.errors().entrySet().stream().limit(maxFiles).forEach(entry -> {
+            var item = new JsonObject();
+            item.addProperty("file",entry.getKey().toString());
+            item.add("diagnostics",McpConfig.JSON.toJsonTree(entry.getValue().stream().limit(maxPerFile).toList()));
+            errors.add(item);
+        });
+        return errors;
     }
 
     // Saved assignments persist even after a script is removed. Report live bindings only.

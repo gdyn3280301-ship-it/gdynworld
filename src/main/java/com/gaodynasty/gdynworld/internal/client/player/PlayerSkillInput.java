@@ -35,6 +35,11 @@ public final class PlayerSkillInput {
 
     private PlayerSkillInput() {}
 
+    @SubscribeEvent
+    static void onLogout(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        ClientPlayerSkills.clear();
+    }
+
     private static KeyMapping alt(String name, int code) {
         return new KeyMapping("key." + GdynWorld.MOD_ID + "." + name, KeyConflictContext.IN_GAME,
                 net.neoforged.neoforge.client.settings.KeyModifier.ALT, InputConstants.Type.KEYSYM, code, CATEGORY);

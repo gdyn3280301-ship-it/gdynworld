@@ -80,7 +80,7 @@ public final class PlayerSkills {
             }
         }
         List<Entry> last = LAST.get(p.getUUID());
-        if (!now.equals(last) && !(last == null && now.isEmpty())) {
+        if (!now.equals(last)) {
             LAST.put(p.getUUID(), now);
             PacketDistributor.sendToPlayer(p, new SkillsPayload(now));
         }

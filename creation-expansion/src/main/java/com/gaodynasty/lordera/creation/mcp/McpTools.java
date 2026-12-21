@@ -18,6 +18,7 @@ final class McpTools {
 
     private final McpConfig config;
     private final McpFiles files;
+    private final McpTransfers transfers = new McpTransfers();
 
     McpTools(McpConfig config, Path game) {
         this.config = config;
@@ -28,8 +29,9 @@ final class McpTools {
         var tools = new JsonArray();
         var root = property("string");
         root.add("enum", McpConfig.JSON.toJsonTree(McpFiles.ROOTS));
+        var pack = property("string");
         var path = property("string");
-        var entry = schema("root",root,"path",path,"content",property("string"),"delete",property("boolean"));
+        var entry = schema("pack",pack,"root",root,"path",path,"content",property("string"),"delete",property("boolean"));
         require(entry,"root","path");
         var batch = property("array");
         batch.add("items",entry);
@@ -39,10 +41,36 @@ final class McpTools {
         lines.addProperty("default",80);
         lines.addProperty("minimum",1);
         lines.addProperty("maximum",300);
+        var depth = property("integer");
+        depth.addProperty("default",2);
+        depth.addProperty("minimum",1);
+        depth.addProperty("maximum",5);
         add(tools,"status",schema());
-        add(tools,"list_scripts",schema("root",root));
-        add(tools,"read_script",schema("root",root,"path",path),"root","path");
+        var limit = property("integer");
+        limit.addProperty("minimum",1);
+        limit.addProperty("maximum",500);
+        limit.addProperty("default",100);
+        add(tools,"list_dir",schema("path",path,"depth",depth,"filter",property("string"),
+                "limit",limit,"offset",property("integer")));
+        var paths = property("array");
+        paths.add("items",path);
+        paths.addProperty("minItems",1);
+        paths.addProperty("maxItems",16);
+        add(tools,"read_files",schema("paths",paths),"paths");
+        add(tools,"read_file",schema("path",path),"path");
+        add(tools,"list_packs",schema("counts",property("boolean")));
+        add(tools,"list_scripts",schema("pack",pack,"root",root));
+        add(tools,"read_script",schema("pack",pack,"root",root,"path",path),"root","path");
         add(tools,"import_files",schema("files",batch),"files");
+        var wait = property("integer");
+        wait.addProperty("minimum",0);
+        wait.addProperty("maximum",5000);
+        wait.addProperty("default",250);
+        add(tools,"sync_push",schema("pack",pack,"delete",property("boolean"),"waitMs",wait),"pack");
+        add(tools,"sync_pull",schema("force",property("boolean"),"prefix",property("string"),"waitMs",wait));
+        add(tools,"sync_rollback",schema("revision",property("integer"),"waitMs",wait),"revision");
+        add(tools,"sync_result",schema("job",property("string"),"waitMs",wait),"job");
+        add(tools,"check_errors",schema());
         add(tools,"list_slots",schema());
         add(tools,"recent_logs",schema("lines",lines,"filter",property("string")));
         add(tools,"run_command",schema("command",property("string")),"command");
@@ -81,13 +109,19 @@ final class McpTools {
 
     JsonObject call(JsonObject params, AtomicBoolean active) {
         String name = McpFiles.string(params,"name");
-        var a = params.has("arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
+        var a = McpFiles.present(params,"arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
         try {
             String text = switch (name) {
-                case "lordera_status" -> McpGame.invoke(config,active,Operation.STATUS,List.of(),null);
+                case "lordera_status", "lordera_check_errors" -> McpGame.invoke(config,active,Operation.STATUS,List.of(),null);
+                case "lordera_list_dir" -> files.listDir(a).toString();
+                case "lordera_read_file" -> files.readGameFile(a);
+                case "lordera_read_files" -> files.readMany(a, config).toString();
+                case "lordera_list_packs" -> files.listPacks(McpFiles.optionalBoolean(a,"counts",false)).toString();
                 case "lordera_list_scripts" -> files.list(a).toString();
                 case "lordera_read_script" -> files.read(a);
                 case "lordera_import_files" -> McpGame.invoke(config,active,Operation.IMPORT,McpFiles.entries(a),null);
+                case "lordera_sync_push", "lordera_sync_pull", "lordera_sync_rollback", "lordera_sync_result" ->
+                        transfers.call(name,a,active);
                 case "lordera_list_slots" -> McpGame.invoke(config,active,Operation.SLOTS,List.of(),null);
                 case "lordera_recent_logs" -> String.join("\n",files.logs(a));
                 case "lordera_run_command" -> {
@@ -99,8 +133,12 @@ final class McpTools {
                 }
                 default -> throw new Failure("tool");
             };
-            boolean failed = name.equals("lordera_import_files") && !JsonParser.parseString(text).getAsJsonObject().get("ok").getAsBoolean();
-            return result(name.equals("lordera_read_script") ? config.hideTokens(text) : config.redact(text),failed);
+            boolean failed = false;
+            if (name.equals("lordera_import_files") || name.startsWith("lordera_sync_")) {
+                var response = JsonParser.parseString(text).getAsJsonObject();
+                failed = response.has("ok") && !response.get("ok").getAsBoolean();
+            }
+            return result((name.equals("lordera_read_script") || name.equals("lordera_read_files")) ? config.hideTokens(text) : config.redact(text),failed);
         } catch (Exception e) {
             Throwable cause = e instanceof ExecutionException ? e.getCause() : e;
             String key = cause instanceof Failure f ? f.key : cause instanceof TimeoutException ? "timeout"

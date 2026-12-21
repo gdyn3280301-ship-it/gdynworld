@@ -5,6 +5,12 @@
   "plugin": "com.gaodynasty.gdynworld.internal.mixin.GdynMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "PlatformEntityMixin",
+    "PlatformProjectileMixin",
+    "PlatformArrowMixin",
+    "PlatformProjectileBlockMixin",
+    "PlatformPlayerMixin",
+    "PlatformSneakMixin",
     "PlayerListMixin",
     "PrimedTntMixin",
     "LevelChunkMixin",
@@ -18,6 +24,8 @@
   "client": [
     "client.RenderTargetAccess",
     "client.CameraMixin",
+    "client.VeilComputeMixin",
+    "client.VeilUniformMixin",
     "client.ClientLevelMixin",
     "client.LevelRendererMixin",
     "client.LevelRendererVanillaTerrainMixin",

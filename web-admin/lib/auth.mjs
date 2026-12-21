@@ -32,7 +32,7 @@ export class AuthStore {
 
   #loadOrSeed() {
     if (fs.existsSync(this.usersPath)) {
-      const raw = JSON.parse(fs.readFileSync(this.usersPath, "utf8"));
+      const raw = JSON.parse(fs.readFileSync(this.usersPath, "utf8").replace(/^\uFEFF/, ""));
       this.users = (Array.isArray(raw.users) ? raw.users : []).map((u) => ({
         status: "active",
         ...u,

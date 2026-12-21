@@ -30,12 +30,38 @@ public final class SceneStream implements AutoCloseable {
     private final String[] keys=new String[64];
     private final PartRay.Region[] regions=new PartRay.Region[64];
     private int surfaceCount;
+    private final java.util.Map<String,CompoundTag> visualFrames=new java.util.HashMap<>();
+    /** Align the visual to a native moving plot, without changing server physics or hierarchy. */
+    public void frame(String key,com.gaodynasty.gdynworld.api.physics.MovingSpaces.Anchor anchor,Vec3 offset) {
+        if(anchor==null) {
+            if(visualFrames.remove(key)!=null) layout=true;
+            return;
+        }
+        var tag=new CompoundTag();
+        tag.put("anchor",anchor.encode());
+        tag.putDouble("x",offset.x); tag.putDouble("y",offset.y); tag.putDouble("z",offset.z);
+        visualFrames.put(key,tag);
+        layout=true;
+    }
     private final java.util.Set<String> names=new java.util.HashSet<>();
     private final long[] sent=new long[64];
     private final int[] parents=new int[64];
     private final Quaterniond q=new Quaterniond();
     private boolean layout=true, closed;
     private int version;
+    private long collider;
+    private int actions;
+    private final java.util.Map<String,Integer> damage=new java.util.HashMap<>();
+    void actions(int mask) { actions=mask; layout=true; }
+    public void cracks(String key,int stage) {
+        if(damage.getOrDefault(key,0)==stage) return;
+        if(stage<=0) damage.remove(key); else damage.put(key,stage);
+        layout=true;
+    }
+    public void follow(long id) {
+        if(anchor!=null || nodes.isEmpty() || nodes.getFirst().parent()!=null) throw new IllegalStateException();
+        if(collider!=id) { collider=id; layout=true; }
+    }
     private Vec3 last;
     private long next,refresh;
 
@@ -44,6 +70,9 @@ public final class SceneStream implements AutoCloseable {
     public SpatialNode node(String key) {
         for(int i=0;i<nodes.size();i++) if(key.equals(keys[i])) return nodes.get(i);
         return null;
+    }
+    public boolean hasRoom(PartSpec spec) {
+        return hasRoom() && (spec.region()==null || surfaceCount+spec.region().surfaces().size()<=64);
     }
     public boolean hasRoom() { return !closed && nodes.size()<visuals.length; }
 
@@ -55,6 +84,8 @@ public final class SceneStream implements AutoCloseable {
         node.reparent(null,true);
         slots.remove(node);
         nodes.remove((int)slot);
+        visualFrames.remove(keys[slot]);
+        damage.remove(keys[slot]);
         names.remove(keys[slot]);
         if(regions[slot]!=null) surfaceCount-=regions[slot].surfaces().size();
         int end=nodes.size();
@@ -135,13 +166,18 @@ public final class SceneStream implements AutoCloseable {
         ListTag changes=null;
         for(int i=0;i<nodes.size();i++) {
             var node=nodes.get(i);
-            if(!full && (sent[i]==node.localRevision() || (i==0 && anchor!=null))) continue;
+            if(!full && (sent[i]==node.localRevision() || (i==0 && (anchor!=null || collider!=0)))) continue;
             if(changes==null) changes=new ListTag();
             var t=new CompoundTag();
             t.putInt("i",i);
             if(full) {
                 t.putInt("p",parents[i]);
                 t.putString("v",visuals[i]);
+                if(visualFrames.containsKey(keys[i])) t.put("frame",visualFrames.get(keys[i]).copy());
+                if(actions!=0 && keys[i]!=null) {
+                    t.putInt("actions",actions);
+                    t.putInt("cracks",damage.getOrDefault(keys[i],0));
+                }
                 if(keys[i]!=null) t.putString("key",keys[i]);
                 if(regions[i]!=null && !regions[i].surfaces().isEmpty()) {
                     var patches=new ListTag();
@@ -176,6 +212,7 @@ public final class SceneStream implements AutoCloseable {
         if(changes==null) return null;
         if(full) { refresh=now+20; layout=false; }
         var data=event(dimension).bool("full",full);
+        if(full && collider!=0) data.tag().putLong("collider",collider);
         if(full && anchor!=null) data.tag().put("anchor",anchor.encode());
         data.tag().put("parts",changes);
         return data;

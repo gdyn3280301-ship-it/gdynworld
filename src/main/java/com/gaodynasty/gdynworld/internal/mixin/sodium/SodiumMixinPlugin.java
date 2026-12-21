@@ -8,25 +8,25 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
- * 只在装了 Sodium 0.6.x 时才应用这一组挂点（没装或版本不对，Sodium 的类一个都不碰）。
+ * 只在装了 Sodium 0.8.x 时才应用这一组挂点（没装或版本不对，Sodium 的类一个都不碰）。
  * {@code -Dlordera.sodiumTerrain=false} 关掉地形后端，但区段脏标通知照挂：装了 Sodium 时原版那处挂点总是被跳过。
  */
 public final class SodiumMixinPlugin implements IMixinConfigPlugin {
-    private boolean sodium06;
+    private boolean sodium08;
     private boolean apply;
 
     @Override
     public void onLoad(String mixinPackage) {
         var mods = LoadingModList.get();
         var file = mods == null ? null : mods.getModFileById("sodium");
-        sodium06 = file != null
-                && file.getMods().stream().anyMatch(m -> m.getModId().equals("sodium") && m.getVersion().toString().startsWith("0.6."));
-        apply = sodium06 && !"false".equalsIgnoreCase(System.getProperty("lordera.sodiumTerrain"));
+        sodium08 = file != null
+                && file.getMods().stream().anyMatch(m -> m.getModId().equals("sodium") && m.getVersion().toString().startsWith("0.8."));
+        apply = sodium08 && !"false".equalsIgnoreCase(System.getProperty("lordera.sodiumTerrain"));
     }
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return mixinClassName.endsWith(".SodiumSectionDirtyMixin") ? sodium06 : apply;
+        return mixinClassName.endsWith(".SodiumSectionDirtyMixin") ? sodium08 : apply;
     }
 
     @Override public String getRefMapperConfig() { return null; }

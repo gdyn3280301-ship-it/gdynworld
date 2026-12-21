@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.network;
 
+import com.gaodynasty.gdynworld.internal.physics.movement.PlatformPayload;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.building.BuildingSync;
 import com.gaodynasty.gdynworld.internal.building.BuildingWand;
@@ -25,7 +26,9 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar("10")
+        event.registrar("12")
+                .playToClient(PlatformPayload.TYPE, PlatformPayload.CODEC, PlatformPayload::handle)
+                .playToServer(PlatformPayload.Receipt.TYPE, PlatformPayload.Receipt.CODEC, PlatformPayload.Receipt::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot.TYPE,
                         com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot.STREAM_CODEC,
                         com.gaodynasty.gdynworld.internal.pack.PackDiff.Snapshot::handle)

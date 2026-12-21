@@ -1,5 +1,19 @@
 # 给 Claude 的光影核心接口清单
 
+## 当前开发基线
+
+Minecraft 1.21.1 + NeoForge 21.1.267。Sodium 0.8.13、Iris 1.8.14-beta.1、[Iris Flywheel Compat 2.4.0](https://modrinth.com/mod/iris-flw-compat/version/6ZQz5Ow2)、Sable 2.0.6、Create 6.0.10、航空学 1.3.3 已在隔离世界联合启动。以下旧记录中 Sodium 0.6 的接口说明仅为历史记录。核心只编译引用 Sodium，不把这些第三方 JAR 放进发布包。运行 `test/sable/mixed.ps1 -Install` 可安装到两个开发客户端。Iris、Sodium 和 Iris Flywheel Compat 仅安装到客户端。
+
+Iris 开包时由 Iris 接管世界光影，关包时使用 Sodium 地形适配。额外视图绘制前后清理对应区域的实心和镂空批次，避免不同视角复用相机相关的命令。用 `./gradlew -I test/sable/smoke.gradle -PwithAeronautics -PmixedRender runClient` 验证关包路径。加 `-PexpectedPipeline=ON` 验证开包路径。测试使用 build/sable-smoke 下分开的客户端目录，每次创建同种子的临时世界。开包使用 test/sable/shaders 的最小光影包，提供地形、方块和最终输出程序。进世界放置机械动力传动杆后检查方块实体、Flywheel 后端与 Veil 着色器。此测试不衡量复杂光影包的帧率。
+
+- Flywheel 保持默认后端选择。Iris Flywheel Compat 负责光影包适配，未安装时核心不会强制启用不支持的后端。以进世界后的 `SABLE_SMOKE Flywheel enabled` 为准，标题页切换到 `flywheel:instancing` 仍有实例化加速。
+- Iris Flywheel Compat 2.4.0 声明的 `accesstransformer.cfg` 位于 `META-INF/`。NeoForge 在核心加载前解析模组元数据。开发安装脚本验证原包 SHA-256 后，只纠正本地副本中 `neoforge.mods.toml` 的文件路径。原包保存在 `build/mixed`，修正后的客户端副本位于 `build/mixed/dev`。勿同时安装两个副本。发布包不含此第三方模组。
+- Veil 枚举着色器参数时，Flywheel 的 uniform 块成员没有独立位置。客户端在程序链接阶段按 `GL_UNIFORM_BLOCK_INDEX` 判断，块成员继续由缓冲区管理，普通参数仍由 Veil 检查。仅在 Veil 的查询循环结构匹配时生效。开包回归检查路径错误、缺失参数、跳过绘制、关闭加速和无效 GL 操作。
+- Veil 4.3.2 的 `veil:light/indirect_sphere` 使用 GLSL 410 和扩展，在 Intel Xe 30.0.101.1692 上编译器拒绝 readonly。VeilComputeMixin 只在支持 OpenGL 4.3 时把该程序的 410 core 声明提升到 430 core。升级 Veil 后优先复查是否可移除。
+
+GLB 内嵌 PNG 由 GlbTexture 管理，按需生成一次 mip 链并同时设置采样 LOD 与图像层级。各向异性由显卡上限约束。不支持时退回三线性。切换关闭会禁用 mip 采样，已生成的层随模型纹理释放。外部共享纹理保持原来的过滤方式。
+
+
 目标版本为 Minecraft 1.21.1、NeoForge 21.1.267。用户授权 Claude 接手后续渲染核心。本文是待办，未勾选项均未验收。目标是让 GdynWorld 外部脚本、模型与热重载 GLSL 能独立制作完整光影。要和 Iris（连同它依赖的 Sodium）共存：装了 Iris 时不崩、不黑屏，Iris 光影包开着时让出相关能力；OptiFine 不考虑（2026-12-16 用户确认）。
 
 <a id="render-layers"></a>

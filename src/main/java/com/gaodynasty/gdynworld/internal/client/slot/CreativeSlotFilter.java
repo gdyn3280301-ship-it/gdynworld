@@ -49,6 +49,10 @@ public final class CreativeSlotFilter {
         } else {
             BuiltInRegistries.CREATIVE_MODE_TAB.getOrThrow(CreativeModeTabs.INGREDIENTS).buildContents(params);
         }
+        refreshSearch(player, params);
+    }
+
+    static void refreshSearch(net.minecraft.client.player.LocalPlayer player, CreativeModeTab.ItemDisplayParameters params) {
         var search = CreativeModeTabs.searchTab();
         search.buildContents(params);
         var trees = player.connection.searchTrees();

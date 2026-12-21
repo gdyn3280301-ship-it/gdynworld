@@ -57,7 +57,7 @@ public class GdynSettingsScreen extends Screen {
     private static final int SIDEBAR_ROW = 20;
     private static final int ROW = 20;
     private static final int SECTION_H = 16;
-    private static final int FOOTER_H = 40;
+    private static final int SERVER_BAR_H = 24;
     private static final String P = "config.gdynworld.";
 
     private static final int SERVER_ACCENT = 0xFFC27D1A;
@@ -65,6 +65,18 @@ public class GdynSettingsScreen extends Screen {
     private static final int CONFLICT_FILL = 0x38FF3B4E;
     private static final int CONFLICT_TEXT = 0xFFFF6B78;
     private static final int SUCCESS_TEXT = 0xFF66E698;
+    private static final long TOAST_MS = 2800L;
+
+    @Nullable
+    private static Component toastMessage;
+    private static boolean toastError;
+    private static long toastUntilMs;
+
+    public static void showToast(@Nullable Component message, boolean error) {
+        toastMessage = message;
+        toastError = error;
+        toastUntilMs = message == null ? 0L : System.currentTimeMillis() + TOAST_MS;
+    }
 
     private record SidebarTab(String id, Component title, int order) {}
 
@@ -73,6 +85,7 @@ public class GdynSettingsScreen extends Screen {
             @Nullable Component section,
             @Nullable Component label,
             @Nullable Component hint,
+            @Nullable Component help,
             boolean requiresRestart,
             @Nullable AbstractWidget widget) {}
 
@@ -256,6 +269,14 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
                 Component.translatable(P + "model_bloom.desc"),
                 GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
+        page.cycle("glb_texture_filtering",
+                Component.translatable(P + "glb_texture_filtering"),
+                Component.translatable(P + "glb_texture_filtering.desc"),
+                () -> Component.translatable(P + "glb_texture_filtering." + lower(GdynClientConfig.glbTextureFiltering().name())),
+                () -> {
+                    GdynClientConfig.setGlbTextureFiltering(GdynClientConfig.glbTextureFiltering().next());
+                    com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.refreshGlbTextureFiltering();
+                });
         page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
                 Component.translatable(P + "world_hdr.desc"),
                 GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
@@ -308,10 +329,12 @@ public class GdynSettingsScreen extends Screen {
                     ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id()
                     : d.param().label();
             Component label = ScriptText.get(labelKey, d.id());
+            Component customHint = d.param().hint().isEmpty() ? null : ScriptText.get(d.param().hint(), d.param().hint());
             if (d.isBoolean()) {
                 page.toggle(d.id(), label, null,
                         () -> d.get() > 0,
                         v -> ClientScriptParams.set(d, v ? 1 : 0));
+                if (customHint != null) page.withHelp(customHint);
             } else {
                 Component rangeHint = Component.translatable(P + "client_param.range",
                         number(d.param().min()), number(d.param().max()), number(d.param().stepSize()));
@@ -319,6 +342,9 @@ public class GdynSettingsScreen extends Screen {
                         d.param().min(), d.param().max(), d.param().stepSize(),
                         d::get,
                         v -> ClientScriptParams.set(d, v));
+                if (customHint != null) {
+                    page.withHelp(customHint.copy().append(Component.literal("\n")).append(rangeHint));
+                }
             }
         }
     }
@@ -368,25 +394,30 @@ public class GdynSettingsScreen extends Screen {
 
         contentTotalH = totalH + 6;
         scrollY = Math.clamp(scrollY, 0, maxScroll());
-        doneButton = addRenderableWidget(new TextButton(0, 0, 56, 16, Component.translatable("gui.done"), this::onClose));
     }
 
     private int buildClientRows(List<ClientSettings.Entry> entries) {
         int h = 0;
-        for (ClientSettings.Entry entry : entries) {
+        for (ClientSettings.Entry raw : entries) {
+            Component help = null;
+            ClientSettings.Entry entry = raw;
+            if (raw instanceof ClientSettings.WithHelp wh) {
+                entry = wh.entry();
+                help = wh.help();
+            }
             if (entry instanceof ClientSettings.Section s) {
-                activeRows.add(new ItemRow(null, s.title(), null, null, false, null));
+                activeRows.add(new ItemRow(null, s.title(), null, null, null, false, null));
                 h += SECTION_H;
             } else if (entry instanceof ClientSettings.Toggle t) {
                 TextButton b = new TextButton(0, 0, 116, 16,
                         () -> onOff(t.get().getAsBoolean()),
                         () -> t.set().accept(!t.get().getAsBoolean()),
                         () -> false);
-                activeRows.add(new ItemRow(null, null, t.label(), t.hint(), false, addRenderableWidget(b)));
+                activeRows.add(new ItemRow(null, null, t.label(), t.hint(), help, false, addRenderableWidget(b)));
                 h += ROW;
             } else if (entry instanceof ClientSettings.Cycle c) {
                 TextButton b = new TextButton(0, 0, 116, 16, c.value(), c.next(), () -> false);
-                activeRows.add(new ItemRow(null, null, c.label(), c.hint(), false, addRenderableWidget(b)));
+                activeRows.add(new ItemRow(null, null, c.label(), c.hint(), help, false, addRenderableWidget(b)));
                 h += ROW;
             } else if (entry instanceof ClientSettings.NumberOpt n) {
                 boolean isInt = n.step() == Math.rint(n.step()) && n.min() == Math.rint(n.min()) && n.max() == Math.rint(n.max());
@@ -394,7 +425,7 @@ public class GdynSettingsScreen extends Screen {
                         UiTheme.ACCENT, n.get(), n.set());
                 Component hint = n.hint() != null ? n.hint()
                         : Component.translatable(P + "client_param.range", number(n.min()), number(n.max()), number(n.step()));
-                activeRows.add(new ItemRow(null, null, n.label(), hint, false, addRenderableWidget(slider)));
+                activeRows.add(new ItemRow(null, null, n.label(), hint, help, false, addRenderableWidget(slider)));
                 h += ROW;
             } else if (entry instanceof ClientSettings.TextOpt tx) {
                 EditBox box = new EditBox(font, 0, 0, 114, 14, tx.label());
@@ -403,11 +434,11 @@ public class GdynSettingsScreen extends Screen {
                 box.setValue(initial != null ? initial : "");
                 box.setResponder(tx.set());
                 box.setBordered(false);
-                activeRows.add(new ItemRow(null, null, tx.label(), tx.hint(), false, addRenderableWidget(box)));
+                activeRows.add(new ItemRow(null, null, tx.label(), tx.hint(), help, false, addRenderableWidget(box)));
                 h += ROW;
             } else if (entry instanceof ClientSettings.Action a) {
                 TextButton b = new TextButton(0, 0, 116, 16, a::buttonText, () -> a.onClick().accept(this), () -> false);
-                activeRows.add(new ItemRow(null, null, a.label(), a.hint(), false, addRenderableWidget(b)));
+                activeRows.add(new ItemRow(null, null, a.label(), a.hint(), help, false, addRenderableWidget(b)));
                 h += ROW;
             }
         }
@@ -423,12 +454,13 @@ public class GdynSettingsScreen extends Screen {
                 String secStr = f.section().getString();
                 if (!secStr.equals(lastSec)) {
                     lastSec = secStr;
-                    activeRows.add(new ItemRow(null, f.section(), null, null, false, null));
+                    activeRows.add(new ItemRow(null, f.section(), null, null, null, false, null));
                     h += SECTION_H;
                 }
             }
             AbstractWidget widget = createServerWidget(f, editable);
-            activeRows.add(new ItemRow(f.key(), null, f.label(), f.hint(), f.requiresRestart(), addRenderableWidget(widget)));
+            Component help = f.key().startsWith("gdynworld:script") ? f.hint() : null;
+            activeRows.add(new ItemRow(f.key(), null, f.label(), f.hint(), help, f.requiresRestart(), addRenderableWidget(widget)));
             h += ROW;
         }
         return h;
@@ -628,8 +660,17 @@ public class GdynSettingsScreen extends Screen {
         return window.contentY() + TOP_BAR_H;
     }
 
+    private boolean showServerFooter() {
+        return scope == Scope.SERVER && applyButton != null && resetButton != null
+                && (!serverDrafts.isEmpty() || !serverConflicts.isEmpty() || serverStatusMsg != null);
+    }
+
+    private int footerHeight() {
+        return showServerFooter() ? SERVER_BAR_H : 0;
+    }
+
     private int viewBottom() {
-        return window.contentY() + window.contentHeight() - FOOTER_H;
+        return window.contentY() + window.contentHeight() - footerHeight();
     }
 
     private int viewHeight() {
@@ -677,7 +718,7 @@ public class GdynSettingsScreen extends Screen {
         int sideW = Math.min(SIDEBAR_W, cw / 3);
         int contentLeft = cx + sideW;
         int contentRight = cx + cw;
-        int footerTop = cy + ch - FOOTER_H;
+        int footerTop = cy + ch - footerHeight();
 
         // 1. 顶部作用域切换栏（客户端 / 服务端）
         renderTopScopeBar(g, cx, cy, cw, mouseX, mouseY, partialTick);
@@ -713,11 +754,11 @@ public class GdynSettingsScreen extends Screen {
             sy += SIDEBAR_ROW;
         }
 
-        // 3. 右侧可滚动内容区
+        // 3. 右侧可滚动内容区（直达底部，无多余底栏）
         scrollY = Math.clamp(scrollY, 0, maxScroll());
         int padX = contentLeft + 10;
         int rightEdge = contentRight - 12;
-        Component hint = isHoveringLocalFolder(cx, cy, mouseX, mouseY)
+        Component hoverTooltip = isHoveringLocalFolder(cx, cy, mouseX, mouseY)
                 ? Component.translatable(P + "open_local_folder.desc")
                 : null;
 
@@ -758,9 +799,17 @@ public class GdynSettingsScreen extends Screen {
                         g.drawString(font, displayLabel, padX, y + 4, labelColor, false);
                     }
                     if (w instanceof EditBox box) {
-                        UiDraw.sunken(g, rightEdge - box.getWidth() - 2, y + 1, box.getWidth() + 2, 16, UiTheme.WELL_DARK, 1.0F);
-                        box.setPosition(rightEdge - box.getWidth() + 1, y + 5);
-                        box.render(g, mouseX, mouseY, partialTick);
+                        int boxW = 116;
+                        int bx = rightEdge - boxW;
+                        UiDraw.sunken(g, bx, y, boxW, 16, UiTheme.WELL_DARK, 1.0F);
+                        box.setPosition(bx + 4, y + 4);
+                        if (box.isFocused()) {
+                            box.render(g, mouseX, mouseY, partialTick);
+                        } else {
+                            String val = box.getValue();
+                            String clipped = font.plainSubstrByWidth(val, boxW - 8);
+                            g.drawCenteredString(font, clipped, bx + boxW / 2, y + 4, UiTheme.TEXT);
+                        }
                     } else if (w != null) {
                         w.setPosition(rightEdge - w.getWidth(), y);
                         w.render(g, mouseX, mouseY, partialTick);
@@ -770,10 +819,13 @@ public class GdynSettingsScreen extends Screen {
                             && mouseY >= Math.max(bodyY, y) && mouseY < Math.min(footerTop, y + ROW)) {
                         if (conflict != null) {
                             String who = conflict.modifiedBy() != null ? conflict.modifiedBy() : "OP";
-                            hint = Component.translatable(P + "server.conflict_row",
+                            hoverTooltip = Component.translatable(P + "server.conflict_row",
                                     conflict.yourValue(), conflict.serverValue(), who);
                         } else {
-                            hint = r.hint();
+                            Component tip = r.help() != null && !r.help().getString().isBlank() ? r.help() : r.hint();
+                            if (tip != null && !tip.getString().isBlank()) {
+                                hoverTooltip = tip;
+                            }
                         }
                     }
                 }
@@ -791,35 +843,49 @@ public class GdynSettingsScreen extends Screen {
             }
         }
 
-        // 4. 底部说明栏与操作按钮
-        g.fill(contentLeft, footerTop, contentRight, footerTop + 1, UiTheme.BEVEL_DARK);
-        int btnY = cy + ch - 24;
-        int btnRight = contentRight - 8;
-        doneButton.setPosition(btnRight - doneButton.getWidth(), btnY);
-        doneButton.render(g, mouseX, mouseY, partialTick);
-        btnRight -= doneButton.getWidth() + 6;
-
-        if (scope == Scope.SERVER && applyButton != null && resetButton != null) {
+        // 4. 服务端有未提交修改时按需显示精简提交条，其余情况不占底部空间
+        if (applyButton != null && resetButton != null) {
+            boolean showBar = showServerFooter();
             boolean hasChanges = !serverDrafts.isEmpty() || !serverConflicts.isEmpty();
-            applyButton.visible = true;
-            applyButton.active = hasChanges && !submitting;
-            applyButton.setPosition(btnRight - applyButton.getWidth(), btnY);
-            applyButton.render(g, mouseX, mouseY, partialTick);
-            btnRight -= applyButton.getWidth() + 6;
-
-            resetButton.visible = hasChanges;
-            resetButton.setPosition(btnRight - resetButton.getWidth(), btnY);
-            if (resetButton.visible) {
-                resetButton.render(g, mouseX, mouseY, partialTick);
-                btnRight -= resetButton.getWidth() + 6;
+            applyButton.visible = showBar && hasChanges;
+            resetButton.visible = showBar && hasChanges;
+            if (showBar) {
+                g.fill(contentLeft, footerTop, contentRight, footerTop + 1, UiTheme.BEVEL_DARK);
+                int btnY = footerTop + 4;
+                int btnRight = contentRight - 8;
+                if (applyButton.visible) {
+                    applyButton.active = !submitting;
+                    applyButton.setPosition(btnRight - applyButton.getWidth(), btnY);
+                    applyButton.render(g, mouseX, mouseY, partialTick);
+                    btnRight -= applyButton.getWidth() + 6;
+                }
+                if (resetButton.visible) {
+                    resetButton.setPosition(btnRight - resetButton.getWidth(), btnY);
+                    resetButton.render(g, mouseX, mouseY, partialTick);
+                }
+                if (serverStatusMsg != null) {
+                    int color = serverStatusOk ? SUCCESS_TEXT : CONFLICT_TEXT;
+                    g.drawString(font, serverStatusMsg, padX, btnY + 4, color, false);
+                }
             }
         }
 
-        Component footerText = hint != null ? hint : (scope == Scope.SERVER ? serverStatusMsg : null);
-        if (footerText != null) {
-            int color = hint != null ? (hint.getString().contains("冲突") || hint.getString().contains("Conflict") ? CONFLICT_TEXT : UiTheme.TEXT_SUBTLE)
-                    : (serverStatusOk ? SUCCESS_TEXT : CONFLICT_TEXT);
-            g.drawWordWrap(font, footerText, padX, footerTop + 6, Math.max(40, btnRight - padX - 4), color);
+        // 5. 按钮操作浮层提示（悬浮胶囊，不占底栏空间）
+        long now = System.currentTimeMillis();
+        if (toastMessage != null && now < toastUntilMs) {
+            int accent = toastError ? CONFLICT_TEXT : SUCCESS_TEXT;
+            String text = font.plainSubstrByWidth(toastMessage.getString(), Math.max(60, contentRight - contentLeft - 36));
+            int tw = font.width(text);
+            int pillW = tw + 16;
+            int pillH = 16;
+            int px = contentLeft + (contentRight - contentLeft - pillW) / 2;
+            int py = footerTop - pillH - 8;
+            g.fill(px - 1, py - 1, px + pillW + 1, py + pillH + 1, accent);
+            g.fill(px, py, px + pillW, py + pillH, 0xE6141820);
+            g.drawString(font, text, px + 8, py + 4, accent, false);
+        }
+        if (hoverTooltip != null) {
+            g.renderTooltip(font, font.split(hoverTooltip, 220), mouseX, mouseY);
         }
     }
 

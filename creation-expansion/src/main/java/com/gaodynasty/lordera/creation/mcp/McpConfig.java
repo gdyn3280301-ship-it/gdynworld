@@ -30,7 +30,12 @@ public final class McpConfig {
 
     private transient Path file;
     volatile boolean serverEnabled;
-    volatile int serverPort = 27182;
+    /** 0 表示启动时由系统自动动态分配空闲本机端口；1024-65535 表示固定端口。 */
+    volatile int serverPort = 0;
+    // Auto mode reuses the last successful port so copied client configurations survive a restart.
+    int lastAutoPort;
+    /** 当前已绑定并运行中的实际端口（不落盘）。 */
+    transient volatile int activePort = 0;
     volatile String serverToken = "";
     volatile boolean allowRunCommand;
     private volatile List<Client> clients = List.of();
@@ -69,7 +74,7 @@ public final class McpConfig {
             c.serverToken = generate();
             return c;
         }
-        int port = Math.clamp(c.serverPort, 1024, 65535);
+        int port = c.serverPort <= 0 ? 0 : Math.clamp(c.serverPort, 1024, 65535);
         boolean newToken = c.serverToken == null || !c.serverToken.matches("[0-9a-fA-F]{64}");
         if (newToken) c.serverToken = generate();
         if (newToken || port != c.serverPort) {
@@ -117,18 +122,56 @@ public final class McpConfig {
         }
     }
 
+    int effectivePort() {
+        return activePort > 0 ? activePort : serverPort;
+    }
+
     String clipboardJson() {
         var headers = new JsonObject();
         headers.addProperty("Authorization", "Bearer " + serverToken);
         var endpoint = new JsonObject();
         endpoint.addProperty("type", "http");
-        endpoint.addProperty("url", "http://127.0.0.1:" + serverPort + "/mcp");
+        endpoint.addProperty("url", "http://127.0.0.1:" + effectivePort() + "/mcp");
         endpoint.add("headers", headers);
         var servers = new JsonObject();
         servers.add("lordera-creation", endpoint);
         var root = new JsonObject();
         root.add("mcpServers", servers);
         return PRETTY.toJson(root);
+    }
+
+    String agentGuideText() {
+        return """
+                # 领主纪元（LordEra）本机 MCP 接入指南
+
+                ## 1A. Claude Code / Cursor / Windsurf（JSON 配置）
+                ```json
+                %s
+                ```
+
+                ## 1B. Codex CLI（~/.codex/config.toml）
+                ```toml
+                [mcp_servers.lordera-creation]
+                url = "http://127.0.0.1:%d/mcp"
+                http_headers = { Authorization = "Bearer %s" }
+                ```
+
+                ## 2. 常用工具（已接入后可直接让 AI 调用）
+                - `lordera_list_dir` / `lordera_read_file`：浏览和读取游戏版本目录下任意文件（含 `saves/` 单人存档、`gdynworld/`、`config/`、`mods/` 等，方便单人迁移）
+                - `lordera_read_files`：paths 一次传 1–16 个相对路径，合计 512 KiB。目录翻页时使用 nextOffset 作为下一次 offset。
+                - `lordera_list_packs`：快速列出脚本包。传 counts=true 才统计文件数
+                - `lordera_list_scripts` / `lordera_read_script`：按 pack 和 root 浏览/读取脚本
+                - `lordera_import_files`：小批量推送文本脚本并热重载（返回编译报错与行号；联机单次上限 960 KiB）
+                - `lordera_sync_push` / `lordera_sync_pull` / `lordera_sync_rollback`：【推荐】直接复用创造附属 OpSync 分片通道上传/下载/删除/回滚大包与 GLB
+                - `lordera_sync_result`：若同步返回 done=false，请带 job 和 waitMs=1500 查询，直到 done=true 再看 ok。不要重复提交。
+                - `lordera_check_errors` / `lordera_status`：查看当前加载脚本数、包列表和编译报错摘要
+                - `lordera_recent_logs`：拉取最新日志排查运行错误
+                - `lordera_list_slots` / `lordera_run_command`：查看已分配物品/方块槽位或在单人服执行测试指令
+
+                ## 3. 分包推送规范
+                - 脚本路径统一为 `<包ID>/<相对路径>`（或单独传 `pack` 字段），例如 `pack: "friends_myh", root: "server_scripts", path: "friends/myh/MyItem.java"`。
+                - 贴图/模型引用命名空间请与包 ID 保持一致（如 `"friends_myh:models/..."`）。
+                """.formatted(clipboardJson(), effectivePort(), serverToken);
     }
 
     String hideTokens(String text) {

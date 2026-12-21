@@ -3,7 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.fx;
 import java.util.regex.Pattern;
 
 /**
- * 把原版 BLOCK 格式的地形着色器改写成能读 Sodium 0.6 压缩顶点的版本（纯文本变换，不引用 Sodium 类）。
+ * 把原版 BLOCK 格式的地形着色器改写成能读 Sodium 0.8 压缩顶点的版本（纯文本变换，不引用 Sodium 类）。
  * 原版契约的名字（Position、ChunkOffset、Sampler0……）在前置代码里接到 Sodium 的属性和 uniform；脚本自己的 uniform 不动。
  * 解码和 Sodium 自带的 {@code chunk_vertex.glsl}、{@code block_layer_opaque.vsh} 一致；Sodium 换顶点格式时只改这里。
  */

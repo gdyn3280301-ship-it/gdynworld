@@ -25,7 +25,7 @@ public final class RenderMode {
 
     public enum Pipeline { NONE, OFF, ON, UNKNOWN }
 
-    /** {@code VANILLA} 原版区块渲染；{@code SODIUM} 受支持的 Sodium 版本（地形后端还没接，脚本地形功能暂时让出）；{@code OTHER} 别的区块渲染模组。 */
+    /** {@code VANILLA} 原版区块渲染；{@code SODIUM} 受支持的 Sodium 版本；{@code OTHER} 别的区块渲染模组。 */
     public enum TerrainBackend { VANILLA, SODIUM, OTHER }
 
     private static final boolean HAS_PIPELINE = ModList.get().isLoaded("iris") || ModList.get().isLoaded("oculus");
@@ -44,10 +44,10 @@ public final class RenderMode {
         return null;
     }
 
-    /** 本地核对过的基线是 Sodium 0.6.13；0.6.x 以外按不认识处理。 */
+    /** 本地核对过的基线是 Sodium 0.8.13；0.8.x 以外按不认识处理。 */
     private static boolean sodiumSupported() {
         return ModList.get().getModContainerById("sodium")
-                .map(c -> c.getModInfo().getVersion().toString().startsWith("0.6."))
+                .map(c -> c.getModInfo().getVersion().toString().startsWith("0.8."))
                 .orElse(false);
     }
 

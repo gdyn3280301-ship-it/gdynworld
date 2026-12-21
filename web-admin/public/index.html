@@ -3,10 +3,348 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LordEra Cloud · 领主纪元控制平台</title>
+  <title>领主纪元 · LordEra 官方网站与创意工坊</title>
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/portal.css" />
 </head>
 <body>
+  <!-- ================= 苹果风普通玩家门户与创意工坊 ================= -->
+  <div id="portal-view">
+    <header class="ap-nav">
+      <div class="ap-nav-inner">
+        <button type="button" class="ap-brand" data-page="home">
+          <span class="ap-brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+              <path d="M12 22V12M12 12L3 7M12 12l9-5"/>
+            </svg>
+          </span>
+          <span id="ap-brand-name">领主纪元</span>
+        </button>
+
+        <nav class="ap-links" aria-label="主导航">
+          <button type="button" class="ap-link active" data-page="home">首页</button>
+          <button type="button" class="ap-link" data-page="workshop">创意工坊</button>
+          <button type="button" class="ap-link" data-page="guides">教程中心</button>
+          <button type="button" class="ap-link" data-page="support">支持与兑换</button>
+        </nav>
+
+        <div class="ap-nav-actions">
+          <div id="ap-auth-guest" style="display:flex;align-items:center;gap:8px;">
+            <button id="ap-btn-login" type="button" class="ap-btn ap-btn-ghost ap-btn-sm">登录</button>
+            <button id="ap-btn-register" type="button" class="ap-btn ap-btn-dark ap-btn-sm">创作者入驻</button>
+          </div>
+          <div id="ap-auth-user" class="hidden" style="display:flex;align-items:center;gap:8px;">
+            <span id="ap-user-label" style="font-size:13px;color:#6e6e73;font-weight:500;"></span>
+            <button id="ap-btn-portal-settings" type="button" class="ap-btn ap-btn-secondary ap-btn-sm hidden">官网与CDK</button>
+            <button id="ap-btn-enter-studio" type="button" class="ap-btn ap-btn-primary ap-btn-sm">进入工作台</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 页面 1：首页门户 -->
+    <div id="ap-page-home">
+      <section class="ap-hero">
+        <div class="ap-container">
+          <div class="ap-status-pill">
+            <span id="ap-status-dot" class="ap-status-dot"></span>
+            <span id="ap-status-text">正在检测服务器状态...</span>
+          </div>
+
+          <h1 id="ap-hero-title" class="ap-hero-title">领主纪元 · LordEra</h1>
+          <p id="ap-hero-sub" class="ap-hero-sub">硬核科技 × 奇幻领主 × 实时热更新创意工坊的 Minecraft 1.21.1 联机世界</p>
+
+          <div class="ap-hero-cta">
+            <button type="button" class="ap-btn ap-btn-primary ap-btn-lg" data-page="workshop">探索创意工坊</button>
+            <button type="button" class="ap-btn ap-btn-secondary ap-btn-lg" data-page="guides">3 分钟入服教程</button>
+            <a id="ap-btn-github-hero" class="ap-btn ap-btn-ghost ap-btn-lg" href="https://github.com/gdyn3280301-ship-it/gdynworld" target="_blank" rel="noopener">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              <span>GitHub</span>
+            </a>
+            <a id="ap-btn-download-pack" class="ap-btn ap-btn-ghost ap-btn-lg hidden" href="#" target="_blank" rel="noopener">下载整合包</a>
+          </div>
+
+          <div class="ap-ip-bar">
+            <div class="ap-ip-text">
+              <span id="ap-mc-ver" class="ap-ip-label">Minecraft 1.21.1 · NeoForge</span>
+              <span id="ap-server-ip" class="ap-ip-val">127.0.0.1:25565</span>
+            </div>
+            <button id="ap-btn-copy-ip" type="button" class="ap-btn ap-btn-dark ap-btn-sm">复制服务器地址</button>
+          </div>
+
+          <div class="ap-metrics">
+            <div class="ap-metric">
+              <div id="ap-m-packs" class="ap-metric-val">-</div>
+              <div class="ap-metric-lbl">在线扩展包</div>
+            </div>
+            <div class="ap-metric">
+              <div id="ap-m-models" class="ap-metric-val">-</div>
+              <div class="ap-metric-lbl">高精度 3D 模型</div>
+            </div>
+            <div class="ap-metric">
+              <div id="ap-m-scripts" class="ap-metric-val">-</div>
+              <div class="ap-metric-lbl">热更新玩法脚本</div>
+            </div>
+            <div class="ap-metric">
+              <div id="ap-m-ver" class="ap-metric-val">1.21.1</div>
+              <div class="ap-metric-lbl">NeoForge 版本</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="ap-section">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Quick Start</div>
+              <h2 class="ap-h2">三步开启领主纪元</h2>
+              <p class="ap-lead">无需复杂配置，下载整合包后连接即可自动同步所有 3D 载具、装甲与玩法内容。</p>
+            </div>
+            <button type="button" class="ap-btn ap-btn-secondary ap-btn-sm" data-page="guides">查看完整教程 →</button>
+          </div>
+          <div class="ap-grid-3">
+            <div class="ap-card-soft">
+              <div class="ap-step-num">1</div>
+              <h3>安装 1.21.1 客户端</h3>
+              <p>使用 Java 21 与 NeoForge 21.1.267 启动器，导入领主纪元整合包并分配 4GB 以上内存。</p>
+            </div>
+            <div class="ap-card-soft">
+              <div class="ap-step-num">2</div>
+              <h3>复制地址一键进服</h3>
+              <p>在多人游戏粘贴服务器地址进入，系统会自动在后台为你缓存最新 GLB 3D 模型与贴图。</p>
+            </div>
+            <div class="ap-card-soft">
+              <div class="ap-step-num">3</div>
+              <h3>游玩或加入创作</h3>
+              <p>在游戏内体验机械动力航空学与自定义载具，也可以在创意工坊申请专属包发布你的作品。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="ap-section alt">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Workshop Highlights</div>
+              <h2 class="ap-h2">精选创意工坊作品</h2>
+              <p class="ap-lead">服务器实装的 3D 载具、机甲装备与扩展玩法，点开即可 360° 在线预览模型。</p>
+            </div>
+            <button type="button" class="ap-btn ap-btn-primary ap-btn-sm" data-page="workshop">浏览全部作品 →</button>
+          </div>
+          <div id="ap-featured-packs" class="ap-grid-3"></div>
+        </div>
+      </section>
+
+      <section class="ap-section">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Updates</div>
+              <h2 class="ap-h2">最新服务器动态</h2>
+            </div>
+          </div>
+          <div id="ap-announcements" class="ap-ann-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 页面 2：创意工坊 -->
+    <div id="ap-page-workshop" class="hidden">
+      <section class="ap-section">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Creative Workshop</div>
+              <h2 class="ap-h2">创意工坊</h2>
+              <p class="ap-lead">探索服务器当前实装的扩展包与高精度 GLB 3D 资产，支持交互式 360° 模型预览。</p>
+            </div>
+          </div>
+
+          <div class="ap-filter-bar">
+            <div id="ap-ws-chips" class="ap-chips"></div>
+            <input id="ap-ws-search" class="ap-search" type="search" placeholder="搜索作品名称、作者或模型..." />
+          </div>
+
+          <div id="ap-ws-grid" class="ap-grid-3"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 页面 3：教程中心 -->
+    <div id="ap-page-guides" class="hidden">
+      <section class="ap-section">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Documentation</div>
+              <h2 class="ap-h2">教程中心</h2>
+              <p class="ap-lead">无论是刚进服的新手玩家，还是准备上传 3D 模型与脚本的创作者，这里都有清晰指引。</p>
+            </div>
+          </div>
+
+          <div class="ap-guide-layout">
+            <aside id="ap-guide-nav" class="ap-guide-sidebar"></aside>
+            <article id="ap-guide-article" class="ap-guide-article"></article>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 页面 4：支持与兑换 -->
+    <div id="ap-page-support" class="hidden">
+      <section class="ap-section alt">
+        <div class="ap-container">
+          <div class="ap-section-head">
+            <div>
+              <div class="ap-eyebrow">Support &amp; Redeem</div>
+              <h2 class="ap-h2">支持服务器发展</h2>
+              <p class="ap-lead">所有赞助均用于服务器带宽、硬件与持续研发。获取兑换码后可在下方直接绑定游戏 ID 领取。</p>
+            </div>
+          </div>
+
+          <div id="ap-support-tiers" class="ap-grid-3"></div>
+
+          <div class="ap-redeem-box">
+            <div class="ap-eyebrow" style="margin-bottom:4px;">CDK Redeem</div>
+            <h3 style="margin:0 0 6px;font-size:22px;letter-spacing:-0.02em;">兑换码领取中心</h3>
+            <p style="margin:0;font-size:14px;color:#6e6e73;">在爱发电或店铺获得兑换码后，输入你的游戏 ID 与 CDK 即可自动核销并登记发放。</p>
+            <form id="ap-redeem-form" class="ap-form-row">
+              <div class="ap-input-group">
+                <label for="ap-redeem-player">Minecraft 游戏 ID</label>
+                <input id="ap-redeem-player" class="ap-input" type="text" placeholder="例如 Steve" required />
+              </div>
+              <div class="ap-input-group">
+                <label for="ap-redeem-code">兑换码 (CDK)</label>
+                <input id="ap-redeem-code" class="ap-input" type="text" placeholder="例如 LE-A1B2-C3D4" required />
+              </div>
+              <button type="submit" class="ap-btn ap-btn-primary ap-btn-lg">立即兑换</button>
+            </form>
+            <div id="ap-redeem-msg" class="ap-alert hidden"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="ap-footer">
+      <div class="ap-container ap-footer-inner">
+        <div>© 2026 领主纪元 · LordEra Server. 非 Mojang 官方产品。</div>
+        <div style="display:flex;gap:14px;align-items:center;">
+          <a id="ap-link-github-footer" class="ap-link" href="https://github.com/gdyn3280301-ship-it/gdynworld" target="_blank" rel="noopener" style="padding:2px 8px;text-decoration:none;">GitHub 开源仓库</a>
+          <button type="button" class="ap-link" data-page="workshop" style="padding:2px 8px;">创意工坊</button>
+          <button type="button" class="ap-link" data-page="guides" style="padding:2px 8px;">教程中心</button>
+          <button type="button" class="ap-link" data-page="support" style="padding:2px 8px;">兑换中心</button>
+        </div>
+      </div>
+    </footer>
+
+    <div id="ap-toast" class="ap-portal-toast hidden"></div>
+  </div>
+
+  <!-- 创意工坊详情 & 3D 模型预览弹窗（苹果风格） -->
+  <div id="ap-ws-modal" class="apple-modal hidden">
+    <div class="apple-modal-card">
+      <div class="apple-modal-head">
+        <div>
+          <h3 id="ap-ws-modal-title">作品详情</h3>
+          <div id="ap-ws-modal-meta" style="font-size:12px;color:#6e6e73;margin-top:3px;"></div>
+        </div>
+        <button id="ap-ws-modal-close" type="button" class="ap-btn ap-btn-secondary ap-btn-sm">关闭</button>
+      </div>
+      <div class="apple-modal-body">
+        <p id="ap-ws-modal-desc" style="margin:0;font-size:15px;color:#424245;"></p>
+        <div id="ap-ws-modal-stage-wrap" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+          <div id="ap-ws-modal-models" class="ap-model-pills"></div>
+          <div id="ap-ws-modal-stage" class="ap-glb-stage"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 管理员官网配置 & CDK 管理弹窗 -->
+  <div id="ap-admin-modal" class="apple-modal hidden">
+    <div class="apple-modal-card">
+      <div class="apple-modal-head">
+        <h3>官网信息与 CDK 兑换码管理</h3>
+        <button id="ap-admin-modal-close" type="button" class="ap-btn ap-btn-secondary ap-btn-sm">关闭</button>
+      </div>
+      <div class="apple-modal-body">
+        <form id="ap-cfg-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="font-weight:600;font-size:15px;">基础官网配置</div>
+          <div class="ap-grid-2">
+            <div class="ap-input-group">
+              <label>站点名称</label>
+              <input id="ap-cfg-sitename" class="ap-input" type="text" />
+            </div>
+            <div class="ap-input-group">
+              <label>公网进服地址</label>
+              <input id="ap-cfg-ip" class="ap-input" type="text" placeholder="play.example.com:25565" />
+            </div>
+            <div class="ap-input-group">
+              <label>游戏版本显示</label>
+              <input id="ap-cfg-mcver" class="ap-input" type="text" />
+            </div>
+            <div class="ap-input-group">
+              <label>整合包下载链接（选填）</label>
+              <input id="ap-cfg-modpack" class="ap-input" type="url" placeholder="https://..." />
+            </div>
+          </div>
+          <div class="ap-input-group">
+            <label>首页标语</label>
+            <input id="ap-cfg-tagline" class="ap-input" type="text" />
+          </div>
+          <div class="ap-grid-2">
+            <div class="ap-input-group">
+              <label>GitHub 仓库链接</label>
+              <input id="ap-cfg-github" class="ap-input" type="url" placeholder="https://github.com/..." />
+            </div>
+            <div class="ap-input-group">
+              <label>爱发电 / 赞助跳转链接</label>
+              <input id="ap-cfg-afdian" class="ap-input" type="url" placeholder="https://afdian.com/a/..." />
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="ap-btn ap-btn-primary ap-btn-sm">保存官网配置</button>
+          </div>
+        </form>
+
+        <hr style="border:0;border-top:1px solid rgba(0,0,0,0.08);margin:4px 0;" />
+
+        <form id="ap-cdk-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="font-weight:600;font-size:15px;">批量生成 CDK 兑换码</div>
+          <div class="ap-grid-3">
+            <div class="ap-input-group">
+              <label>奖励名称 *</label>
+              <input id="ap-cdk-reward" class="ap-input" type="text" placeholder="如：星火冒险者礼包" required />
+            </div>
+            <div class="ap-input-group">
+              <label>自动发货 RCON 指令（选填，用 {player} 占位）</label>
+              <input id="ap-cdk-cmd" class="ap-input" type="text" placeholder="give {player} diamond 10" />
+            </div>
+            <div class="ap-input-group">
+              <label>生成数量</label>
+              <input id="ap-cdk-count" class="ap-input" type="number" min="1" max="50" value="5" />
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="ap-btn ap-btn-dark ap-btn-sm">生成兑换码</button>
+          </div>
+        </form>
+
+        <div style="max-height:240px;overflow:auto;border:1px solid rgba(0,0,0,0.08);border-radius:14px;">
+          <table class="ap-table">
+            <thead>
+              <tr><th>兑换码</th><th>奖励</th><th>状态</th><th>操作</th></tr>
+            </thead>
+            <tbody id="ap-cdk-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= 现代分屏登录 / 注册门户 ================= -->
   <div id="login-view" class="auth-shell hidden">
     <div class="auth-ambient"></div>
@@ -62,6 +400,9 @@
 
       <!-- 右侧玻璃表单卡片 -->
       <div class="auth-card">
+        <div style="margin-bottom:12px;">
+          <button id="btn-back-portal-login" type="button" class="btn btn-ghost btn-xs">← 返回领主纪元官网</button>
+        </div>
         <div class="auth-card-head">
           <h2 id="auth-heading">欢迎回来</h2>
           <p id="auth-desc">登录你的创作者或管理员账号</p>
@@ -181,6 +522,7 @@
           </div>
         </div>
         <div class="user-actions">
+          <button id="btn-back-portal-app" class="btn btn-ghost btn-xs" style="flex:1;">返回官网</button>
           <button id="btn-change-pw" class="btn btn-ghost btn-xs" style="flex:1;">改密码</button>
           <button id="btn-logout" class="btn btn-ghost btn-xs" style="flex:1;">退出</button>
         </div>

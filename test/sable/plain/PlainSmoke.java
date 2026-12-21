@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.crystaltest;
 
 import com.gaodynasty.gdynworld.api.physics.MovingSpaces;
+import com.gaodynasty.gdynworld.api.physics.Colliders;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.phys.Vec3;
@@ -16,6 +17,15 @@ public final class PlainSmoke {
         test.assertTrue(!com.gaodynasty.gdynworld.api.physics.RigidBodies.available(level),"Unexpected physics backend");
         var point=new Vec3(3,0,4);
         test.assertTrue(!MovingSpaces.available(),"Unexpected Sable backend");
+        var owner=new com.gaodynasty.gdynworld.api.script.RuleScript() {};
+        try {
+            var deck=Colliders.create(owner,level,Colliders.box(4,.25,4),
+                    new Colliders.Pose(new Vec3(0,130,0)),Colliders.Motion.STATIC);
+            test.assertTrue(!deck.addRigidSurface(new Colliders.Pose(Vec3.ZERO),
+                    java.util.Map.of(net.minecraft.core.BlockPos.ZERO,
+                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()))
+                    && deck.active(),"Optional surface disabled the movement collider");
+        } finally { owner.engineCloseOwned(); }
         var anchor=MovingSpaces.anchor(level,new net.minecraft.core.BlockPos(4,12,6));
         var root=new com.gaodynasty.gdynworld.api.physics.SpatialNode();
         test.assertTrue(anchor.space()==null && anchor.sample(level,root,-1),"Missing ordinary frame");

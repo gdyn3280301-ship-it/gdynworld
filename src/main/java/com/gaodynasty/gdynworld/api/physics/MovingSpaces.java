@@ -24,6 +24,23 @@ import java.lang.invoke.MethodType;
 public final class MovingSpaces {
     private MovingSpaces() {}
 
+    /** A temporary binding to a new, independently ticking Sable plot. Server thread only.
+     * Base pose is the bottom centre of cell (0,0,0) in world blocks. Close releases the plot
+     * to physics without deleting blocks or inventory. No existing world block is assembled. */
+    public interface Grid extends Handle {
+        Anchor origin();
+        boolean follow(Colliders.Pose bottom);
+        /** Populate an empty cell of this same plot. Never replaces an occupied cell. */
+        boolean put(BlockPos offset, net.minecraft.world.level.block.state.BlockState state);
+    }
+
+    /** Call only after authorizing placement. Empty means the optional backend is unavailable. */
+    public static java.util.Optional<Grid> newGrid(com.gaodynasty.gdynworld.api.script.ScriptBase owner,
+            net.minecraft.server.level.ServerLevel level, Colliders.Pose bottom,
+            net.minecraft.world.level.block.state.BlockState first) {
+        return com.gaodynasty.gdynworld.internal.physics.SableGrid.create(owner,level,bottom,first);
+    }
+
     // Resolve the optional mod's public API once. No Sable classes in game or script signatures.
     private static final class Backend {
         static final MethodHandle PROJECT=resolve();

@@ -131,9 +131,17 @@ public final class PartRay {
 
     /** 按玩家眼睛、视线和实体交互距离构造。方块与可选实体遮挡在前，服务端操作时须重新查询。 */
     public static PartRay look(Player player,float partial) {
+        return look(player,partial,player.entityInteractionRange());
+    }
+
+    /** Build actions follow block reach. Keep melee and other entity interactions at their own range. */
+    public static PartRay lookBlock(Player player,float partial) {
+        return look(player,partial,player.blockInteractionRange());
+    }
+
+    private static PartRay look(Player player,float partial,double range) {
         var level=player.level();
         var start=player.getEyePosition(partial);
-        double range=player.entityInteractionRange();
         if(player.isSpectator() || !(range>0) || !Double.isFinite(range)) return new PartRay(start,start);
         var direction=player.getViewVector(partial);
         var block=player.pick(range,partial,false);

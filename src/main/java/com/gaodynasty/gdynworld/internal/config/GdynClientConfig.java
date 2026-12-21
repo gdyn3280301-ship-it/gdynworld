@@ -15,8 +15,18 @@ public final class GdynClientConfig {
         }
     }
 
+    /** 高清 GLB 模型贴图过滤等级（类似大型游戏的贴图过滤 / 各向异性过滤选项，实时生效）。 */
+    public enum TextureFiltering {
+        OFF, BILINEAR, TRILINEAR, ANISO_4X, ANISO_8X, ANISO_16X;
+
+        public TextureFiltering next() {
+            return values()[(ordinal() + 1) % values().length];
+        }
+    }
+
     public static final ModConfigSpec SPEC;
     private static final ModConfigSpec.EnumValue<BasicButtons> BASIC_BUTTONS;
+    private static final ModConfigSpec.EnumValue<TextureFiltering> GLB_TEXTURE_FILTERING;
     private static final ModConfigSpec.BooleanValue SHOW_FPS, RENDER_PROFILE, AUTO_BUDGET;
     private static final ModConfigSpec.IntValue TARGET_FPS;
     private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
@@ -32,6 +42,8 @@ public final class GdynClientConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         BASIC_BUTTONS = b.comment("Basic command buttons in the unit panel: DEFAULT (with hotkeys), COMPACT (no hotkey labels), HIDDEN")
                 .defineEnum("basicButtons", BasicButtons.DEFAULT);
+        GLB_TEXTURE_FILTERING = b.comment("Texture filtering & anisotropic filtering for GLB models (eliminates distance shimmering/noise): OFF, BILINEAR, TRILINEAR, ANISO_4X, ANISO_8X, ANISO_16X")
+                .defineEnum("glbTextureFiltering", TextureFiltering.ANISO_8X);
         AUTO_BUDGET = b.define("autoRenderBudget",false);
         TARGET_FPS = b.defineInRange("renderTargetFps",60,30,240);
         RENDER_PROFILE = b.define("renderProfile",false);
@@ -71,6 +83,14 @@ public final class GdynClientConfig {
 
     public static void setBasicButtons(BasicButtons value) {
         set(BASIC_BUTTONS, value);
+    }
+
+    public static TextureFiltering glbTextureFiltering() {
+        return get(GLB_TEXTURE_FILTERING, TextureFiltering.ANISO_8X);
+    }
+
+    public static void setGlbTextureFiltering(TextureFiltering value) {
+        set(GLB_TEXTURE_FILTERING, value);
     }
 
     public static int lodMedium() {

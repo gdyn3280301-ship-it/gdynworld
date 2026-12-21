@@ -524,7 +524,8 @@ final class GlbModel implements AutoCloseable {
             String name=node.get("name").getAsString();
             names.put(name,names.containsKey(name)?null:current);
         }
-        if (node.has("mesh")) {
+        if (node.has("mesh") && !com.gaodynasty.gdynworld.internal.physics.movement.CollisionGlb
+                .collisionNode(node.has("name")?node.get("name").getAsString():"")) {
             Skin skin=node.has("skin")?skins.computeIfAbsent(num(node,"skin",-1),this::skin):null;
             int meshId=num(node,"mesh",-1), primitive=0;
             var mesh=get("meshes",meshId);

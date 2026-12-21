@@ -2132,7 +2132,8 @@ public final class ScriptRuntime {
     @SubscribeEvent
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
-        if (server.getTickCount() % WATCH_INTERVAL == 0 && WATCH.changed()) {   // 系统通知包目录变了才看（不每次遍历目录）
+        var prewarm = PREWARM;
+        if ((prewarm == null || prewarm.isDone()) && server.getTickCount() % WATCH_INTERVAL == 0 && WATCH.changed()) {   // 预编译完成后再监听目录变化，避免与 prewarm 竞态
             long stamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, false);
             if (stamp != lastStamp) {
                 ScriptImports.prepare(server, List.of(), () -> reload(server));

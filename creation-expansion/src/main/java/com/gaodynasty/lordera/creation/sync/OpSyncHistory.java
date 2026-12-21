@@ -94,7 +94,8 @@ final class OpSyncHistory {
             String hash = current == null ? null : current.sha256();
             if (!(remapped && change.expectedServerHash() == null)
                     && !java.util.Objects.equals(hash, change.expectedServerHash())) {
-                conflicts.add(key.toString());
+                conflicts.add("版本冲突 " + key + "：服务器已有更新的版本（当前 #" + index.rev()
+                        + "），请先执行 /lordera_creation sync pull 同步最新状态，或加 force 强制覆盖");
             }
             entries.add(new Entry(key.root(), key.path(), change.content()));
         }

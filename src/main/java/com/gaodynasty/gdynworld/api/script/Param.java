@@ -34,6 +34,7 @@ import java.util.function.BiFunction;
 public abstract class Param<T> {
     final String id;
     private String label = "";
+    private String hint = "";
     double min = 0, max = 100, step = 1;
     private int order;
     @Nullable
@@ -89,6 +90,16 @@ public abstract class Param<T> {
     public Param<T> label(String key) {
         this.label = key;
         return this;
+    }
+
+    /** 设置项右侧「?」帮助按钮的说明文字或语言键（悬停显示多行气泡提示）。 */
+    public Param<T> hint(String keyOrText) {
+        this.hint = keyOrText == null ? "" : keyOrText;
+        return this;
+    }
+
+    public String hint() {
+        return hint;
     }
 
     /** 面板里的顺序（小的在上）。 */

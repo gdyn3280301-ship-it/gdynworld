@@ -279,13 +279,18 @@ public final class ClientAssets {
             try {
                 var image=png==null ? new NativeImage(1,1,false) : NativeImage.read(new ByteArrayInputStream(png));
                 if (png==null) image.setPixelRGBA(0,0,-1);
-                Minecraft.getInstance().getTextureManager().register(loc,new DynamicTexture(image));
+                Minecraft.getInstance().getTextureManager().register(loc,
+                        png == null ? new DynamicTexture(image) : new GlbTexture(image));
                 return loc;
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("Invalid GLB texture {}",key);
                 return net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation();
             }
         });
+    }
+
+    public static void refreshGlbTextureFiltering() {
+        GlbTexture.refresh();
     }
 
     private ClientAssets() {}

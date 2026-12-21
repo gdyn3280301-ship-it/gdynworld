@@ -45,6 +45,12 @@ public final class SableBodies {
                     "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline") ? system : null;
         } catch(Throwable t) { throw failure(t); }
     }
+    public static Object rigidPipeline(ServerLevel level) {
+        Object system=system(level);
+        if(system==null) throw new IllegalStateException("Sable Rapier unavailable");
+        try { return SableAccess.INSTANCE.pipeline.invoke(system); }
+        catch(Throwable t) { throw failure(t); }
+    }
     public static boolean available(ServerLevel level) { return system(level)!=null; }
 
     private static Vector3d vector(Vec3 v) {

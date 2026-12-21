@@ -89,8 +89,43 @@ public final class SceneStreamCheck {
         if(point.distanceTo(new Vec3(x,1,0))>1e-6) throw new AssertionError(point+" expected "+x);
     }
 
+    private static void stacking() {
+        var stream=new SceneStream(null);
+        var tree=new SceneAssembly(stream,null,StackParts.DECK.template(),new Vec3(10,4,5),new Quaterniond().rotateZ(.22));
+        var rack=tree.place("base","mount",StackParts.RACK.template(),"rack",new Vec3(.25,.16,0),new Quaterniond(),null);
+        var ray=new PartRay(rack.node.toWorld(new Vec3(0,2,0)),rack.node.toWorld(Vec3.ZERO));
+        stream.query(ray);
+        assert "slot".equals(ray.hit().surface()) && ray.hit().localPoint().distanceTo(new Vec3(0,.12,0))<1e-7;
+        java.util.function.Predicate<com.gaodynasty.gdynworld.api.physics.SpatialNode> free=node->
+                !StackParts.intersects(StackParts.RACK.shape(),StackParts.pose(rack.node),StackParts.INSERT.shape(),StackParts.pose(node));
+        assert tree.place("rack","slot",StackParts.INSERT.template(),"insert",new Vec3(.1,.12,0),new Quaterniond(),free)==null;
+        assert tree.place("rack","slot",StackParts.INSERT.template(),"insert",new Vec3(0,.12,0),new Quaterniond(),free)!=null;
+        var cap=tree.place("insert","stack",StackParts.CAP.template(),"cap",new Vec3(0,.54,0),new Quaterniond().rotateY(.18),null);
+        var shape=StackParts.compound(tree);
+        for(int i=0;i<100;i++) {
+            tree.root().node.local(new Vec3(i,3,1),new Quaterniond().rotateY(.08*i).rotateZ(.22));
+            var pos=tree.root().node.toWorld(shape.boxes().getLast().local().position());
+            assert pos.distanceTo(cap.node.toWorld(new Vec3(0,.075,0)))<1e-8;
+        }
+        stream.follow(45);
+        assert stream.snapshot(0,"world").tag().getLong("collider")==45;
+        assert tree.removeBranch("rack") && tree.size()==1 && StackParts.compound(tree).boxes().size()==1;
+        var left=tree.placeFree("base","mount",StackParts.CAP.template(),"pad1",new Vec3(-.644,.16,.053),
+                new Quaterniond(),p->true);
+        var right=tree.placeFree("base","mount",StackParts.CAP.template(),"pad2",new Vec3(.65,.16,0),
+                new Quaterniond(),p->!StackParts.intersects(StackParts.CAP.shape(),StackParts.pose(left.node),
+                        StackParts.CAP.shape(),StackParts.pose(p)));
+        assert right!=null && left.node.offset().z==.053;
+        assert tree.placeFree("pad1","grid",StackParts.CAP.template(),"nested",new Vec3(.04,.15,.021),
+                new Quaterniond().rotateY(.21),p->true)!=null;
+        assert tree.removeBranch("pad1") && tree.find("nested")==null && tree.find("pad2")==right;
+        System.out.println("PASS stack groove, OBB veto, rotating compound and cascade");
+    }
+
     public static void main(String[] args) {
+        stacking();
         com.gaodynasty.gdynworld.internal.client.asset.LockModels.check();
+        com.gaodynasty.gdynworld.internal.physics.movement.MeshCheck.check();
         drag();
         namedSurfaces();
         faces();
@@ -287,6 +322,13 @@ public final class SceneStreamCheck {
         client.apply(wire(decoration.snapshot(0,"test")),0);
         var beacon=client.find(decoration.id()).parts[0];
         assert "tip".equals(beacon.key) && "test:beacon".equals(beacon.visual) && beacon.region==null;
+        var two=new SceneAssembly.Socket("left","stud",2,Vec3.ZERO,new Vec3(1,0,0),new Vec3(0,1,0));
+        var five=new SceneAssembly.Socket("right","stud",5,Vec3.ZERO,new Vec3(-1,0,0),new Vec3(0,1,0));
+        var hub=new SceneAssembly.Template("hub",new SceneStream.PartSpec("module",null),java.util.List.of(two,five));
+        var numbered=new SceneAssembly(new SceneStream(null),null,hub,Vec3.ZERO,new Quaterniond());
+        assert numbered.attach("base","left",hub,"right","wrong",0,null)==null;
+        assert numbered.attach("base","left",hub,"left","ok2",0,null)!=null;
+        assert numbered.attach("base","right",hub,"right","ok5",0,null)!=null;
         var ports=new java.util.ArrayList<SceneAssembly.Socket>();
         for(int axis=0;axis<3;axis++) for(int sign:new int[]{-1,1}) {
             var n=new Vec3(axis==0?sign:0,axis==1?sign:0,axis==2?sign:0);

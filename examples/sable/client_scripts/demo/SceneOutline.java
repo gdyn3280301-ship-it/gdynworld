@@ -107,6 +107,13 @@ public final class SceneOutline {
             if((i&bit)==0) draw.line(at(shape.bounds[i]),at(shape.bounds[i|bit]),argb);
         return this;
     }
+    /** One square on a horizontal plane in the local frame. */
+    public SceneOutline cell(double x,double y,double z,int color) {
+        var a=at(new Vec3(x-.5,y,z-.5)); var b=at(new Vec3(x-.5,y,z+.5));
+        var c=at(new Vec3(x+.5,y,z+.5)); var d=at(new Vec3(x+.5,y,z-.5));
+        draw.line(a,b,color); draw.line(b,c,color); draw.line(c,d,color); draw.line(d,a,color);
+        return this;
+    }
     public SceneOutline marker(double radius,int argb) {
         var p=at(hit.localPoint());
         draw.fillBox(new AABB(p,p).inflate(Math.max(0,radius)),argb);

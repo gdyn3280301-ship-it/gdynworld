@@ -124,7 +124,9 @@ public final class SlotClient {
         CreativeSlotFilter.boundEnchantments = java.util.Set.of();
         if (!Minecraft.getInstance().isLocalServer()) {
             ContentSlots.clientLoggedOut();   // 下一个服务器会重发；资源包等收到新绑定再算
+            SlotAssets.markDirty();
         }
+        rebuildTab();
     }
 
     /** 附魔、伤害类型空位的显示名指到脚本语言表。 */
@@ -152,13 +154,18 @@ public final class SlotClient {
         return id.replace(':', '.').replace('/', '.');
     }
 
-    /** 创造栏「脚本内容」页按新绑定重建。 */
+    /** 创造栏「脚本内容」页、自定义脚本页与搜索总览栏按新绑定重建。 */
     static void rebuildTab() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null) {
+        if (mc.player == null || mc.player.connection == null || mc.level == null) {
             return;
         }
-        GdynCreativeTabs.SCRIPT_CONTENT.get().buildContents(new CreativeModeTab.ItemDisplayParameters(
-                mc.player.connection.enabledFeatures(), mc.player.canUseGameMasterBlocks(), mc.level.registryAccess()));
+        var params = new CreativeModeTab.ItemDisplayParameters(
+                mc.player.connection.enabledFeatures(), mc.player.canUseGameMasterBlocks(), mc.level.registryAccess());
+        GdynCreativeTabs.SCRIPT_CONTENT.get().buildContents(params);
+        for (int i = 0; i < com.gaodynasty.gdynworld.internal.slot.tab.TabSlots.POOL.size(); i++) {
+            com.gaodynasty.gdynworld.internal.slot.tab.TabSlots.POOL.get(i).buildContents(params);
+        }
+        CreativeSlotFilter.refreshSearch(mc.player, params);
     }
 }

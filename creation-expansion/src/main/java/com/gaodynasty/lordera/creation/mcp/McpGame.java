@@ -20,7 +20,7 @@ final class McpGame {
 
     static String invoke(McpConfig config, AtomicBoolean active, Operation op, List<ScriptImport.Entry> files,
                          String command) throws Exception {
-        var result = new CompletableFuture<String>().orTimeout(15,TimeUnit.SECONDS);
+        var result = new CompletableFuture<String>().orTimeout(60,TimeUnit.SECONDS);
         var status = new JsonObject();
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
@@ -62,7 +62,15 @@ final class McpGame {
                             var output = new Feedback();
                             server.getCommands().performPrefixedCommand(actor.createCommandSourceStack().withSource(output),command);
                             result.complete(output.text.toString());
-                        } else result.complete(McpBridge.run(server,op,files));
+                        } else McpBridge.prepare(server,op,files,() -> {
+                            if (result.isDone()) return;
+                            if (!active.get() || server.getPlayerList().getPlayer(uuid) != actor) {
+                                result.completeExceptionally(new McpTools.Failure("stopped"));
+                                return;
+                            }
+                            try { result.complete(McpBridge.run(server,actor,op,files)); }
+                            catch (RuntimeException ex) { result.completeExceptionally(ex); }
+                        });
                     } catch (Exception e) { result.completeExceptionally(e); }
                 });
             } catch (Exception e) { result.completeExceptionally(e); }
