@@ -1,0 +1,20 @@
+{
+  "values": [
+    "#minecraft:base_stone_overworld",
+    "#minecraft:base_stone_nether",
+    "#minecraft:stone_bricks",
+    "#minecraft:walls",
+    "#c:stones",
+    "#c:cobblestones",
+    "#c:storage_blocks",
+    "#c:glass_blocks",
+    "#c:concretes",
+    "#c:obsidians",
+    "#c:ores",
+    "#minecraft:terracotta",
+    "#minecraft:ice",
+    "minecraft:bricks",
+    "minecraft:end_stone",
+    "minecraft:smooth_stone"
+  ]
+}

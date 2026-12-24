@@ -31,5 +31,16 @@
   "script.CrystalRegalia": "紫晶冠饰与肩甲",
   "script.PlayerHud": "玩家技能栏与技能界面",
   "script.BasicLifesteal": "吸血",
-  "param.BasicLifesteal.ratio": "吸血比例（按实际扣血）"
+  "param.BasicLifesteal.ratio": "吸血比例（按实际扣血）",
+  "script.BasicGlow": "会动的光",
+  "script.BasicImpacts": "物体撞击",
+  "param.BasicImpacts.cracks": "断裂特效倍率（裂纹、碎屑，0 关掉）",
+  "param.BasicImpacts.dents": "模型撞凹倍率（0 关掉）",
+  "param.BasicImpacts.volume": "撞击音量",
+  "param.BasicImpacts.damage": "撞人伤害倍率",
+  "param.BasicImpacts.safe": "撞人不掉血的速度（格/秒）",
+  "param.BasicImpacts.knockback": "撞飞倍率",
+  "script.BasicRagdolls": "死亡布娃娃",
+  "param.BasicRagdolls.force": "被打飞的力度倍率",
+  "script.CelestialShaders": "天穹光影"
 }

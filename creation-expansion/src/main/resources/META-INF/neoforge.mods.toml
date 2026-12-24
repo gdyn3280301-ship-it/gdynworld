@@ -14,17 +14,3 @@ type = "required"
 versionRange = "[0.3.6.5,)"
 ordering = "AFTER"
 side = "BOTH"
-
-[[dependencies.lordera_creation]]
-modId = "ldlib2"
-type = "required"
-versionRange = "[2.2.44,2.3)"
-ordering = "AFTER"
-side = "CLIENT"
-
-[[dependencies.lordera_creation]]
-modId = "photon"
-type = "required"
-versionRange = "[2.2.9,2.3)"
-ordering = "AFTER"
-side = "CLIENT"

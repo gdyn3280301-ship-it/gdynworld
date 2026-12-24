@@ -12,9 +12,11 @@
 | [Unity XR 交互事件](https://docs.unity3d.com/Packages/com.unity.xr.interaction.toolkit@3.0/manual/interactable-events.html) 与 [指针捕获](https://docs.unity3d.com/cn/2023.2/Manual/UIE-capture-the-pointer.html) | 将悬停、选中、激活分开。拖动期间由按下时的控件持续接收事件。指针捕获是从 Unity UI 借用的输入规则。 |
 | [Unreal Widget Interaction](https://dev.epicgames.com/documentation/en-us/unreal-engine/umg-widget-interaction-components-in-unreal-engine) | 对屏幕、密码盘等密集控件，世界射线打到一块面后，局部坐标可交给二维界面继续分发。 |
 
-## 当前已实现的命名表面
+## 命名表面
 
-在 [SceneObject](../examples/sable/server_scripts/demo/SceneObject.java) 的 build 中创建选区。单位为格，坐标相对锁节点，以下示例的面朝局部 +Z。模型可在另一个节点渲染，空视觉 ID 可单独提供选区。
+> 示例里的 `SceneObject`、`SceneStream` 和三槽锁已删（2026-12-23）。`PartRay` 还在，下面的代码只说明思路。
+
+在 `SceneObject` 的 build 中创建选区。单位为格，坐标相对锁节点，以下示例的面朝局部 +Z。模型可在另一个节点渲染，空视觉 ID 可单独提供选区。
 
 ```java
 static PartRay.Surface slot(String id, double x) {
@@ -44,9 +46,9 @@ if (hit != null && hit.scene().equals(id()) && "lock".equals(hit.key())
 * 选区外包盒只做快速排除。滑槽间隙不会命中任何滑槽。如果还想点击锁壳，在滑槽后面加独立的 lock_body 面。相同平面同位置的两个目标没有稳定的深度区别，应避免重叠，或在一个面内按坐标二次分发。不能把整把锁的可选盒包在所有小面外面，否则先碰到盒子。
 * 当前每个 SceneStream 最多 64 片命名面，每片三个或四个顶点，名称为 1 至 32 个英文字母、数字、下划线、点、斜杠或短横线。定义随完整布局下发，运动只更新节点。服务端需要独立的作者选区，不会自动读取客户端 GLB 的渲染三角形或动画骨骼。
 
-## 已实现的输入层与后续扩展
+## 输入层
 
-[三槽锁示例和选中框库](../examples/sable/README.md) 已接入主手工具、悬停、局部平面拖动、按控件互斥、释放、取消、卡位和锁梁反馈。当前使用场景 ID、部件键、表面名和节点实例复核目标。每 5 刻保持一次，30 刻未收到保持则撤销。超出交互距离、射线被挡或无法投影时回退。下列远近模式切换、观察视角、显式布局版本比对和高级物理反馈仍是扩展方向。
+三槽锁示例（已删）做过主手工具、悬停、局部平面拖动、按控件互斥、释放、取消、卡位和锁梁反馈。当前使用场景 ID、部件键、表面名和节点实例复核目标。每 5 刻保持一次，30 刻未收到保持则撤销。超出交互距离、射线被挡或无法投影时回退。下列远近模式切换、观察视角、显式布局版本比对和高级物理反馈仍是扩展方向。
 
 以玩家抓住第二条槽的滑块为例。
 

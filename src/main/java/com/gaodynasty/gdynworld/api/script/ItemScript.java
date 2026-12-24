@@ -27,6 +27,8 @@ public abstract class ItemScript extends ScriptBase {
         return InteractionResult.PASS;
     }
     public InteractionResult onUseOn(UseOnContext ctx) { return InteractionResult.PASS; }
+    /** 同 {@link ScriptItem#useFirst}。 */
+    public boolean useFirst() { return false; }
     public void onHit(ItemStack stack, LivingEntity target, LivingEntity attacker) {}
     public void onFinish(ItemStack stack, Level level, LivingEntity user) {}
     public void onTick(ItemStack stack, Level level, Entity holder, int slot, boolean selected) {}

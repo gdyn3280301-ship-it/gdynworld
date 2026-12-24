@@ -36,6 +36,7 @@ final class ScriptFiles {
     }
 
     static void ensure() throws IOException {
+        if (com.gaodynasty.gdynworld.internal.testing.TestMode.ON) return;   // 直接读仓库里的包，不往里写东西
         Path root = root();
         Files.createDirectories(root);
         copyIfMissing("README.md", root.resolve("README.md"));
@@ -140,7 +141,7 @@ final class ScriptFiles {
         try (var list = Files.list(root)) {
             for (Path p : list.sorted().toList()) {
                 if (!Files.isDirectory(p) || p.getFileName().toString().startsWith(".")) continue;
-                for (String kind : new String[] {Packs.SERVER_SCRIPTS, Packs.CLIENT_SCRIPTS}) {
+                for (String kind : new String[] {Packs.SERVER_SCRIPTS, Packs.CLIENT_SCRIPTS, Packs.TESTS}) {
                     if (Files.isDirectory(p.resolve(kind))) {
                         out.append("      <sourceFolder url=\"file://$MODULE_DIR$/").append(xml(p.getFileName() + "/" + kind))
                                 .append("\" isTestSource=\"false\" />\n");

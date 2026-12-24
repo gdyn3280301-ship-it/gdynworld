@@ -51,6 +51,34 @@ public final class TransactionCheck {
         check(journal.lookup(UUID.randomUUID(), id, tx.digest()) == null);
     }
 
+    private static OpSyncFiles.FileMeta meta(Root root, String path) {
+        return new OpSyncFiles.FileMeta(new Key(root, path), OpSyncFiles.hash(old), old.length);
+    }
+
+    /** 包所有者只读得到自己的包：跳目录的写法建不出来，查权限的包就是真正去读的那个包。 */
+    private static void ownerPaths() throws IOException {
+        for (String path : List.of("mine/../other/A.java", "../other/A.java", "mine/../../secret.java", "mine/./A.java", "/etc/A.java", "mine//A.java",
+                "mine\\..\\other\\A.java", "C:/x/A.java", "mine/A.java/..", "mine/.. /A.java", "mine/.../A.java", "mine/pack.json", "owners.json")) {
+            try {
+                new Key(Root.SCRIPTS, path);
+            } catch (IllegalArgumentException expected) {
+                continue;
+            }
+            throw new AssertionError("Accepted " + path);
+        }
+        var game = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "owner-check-");
+        Path packs = Files.createDirectories(game.resolve("packs"));
+        for (var m : List.of(meta(Root.SCRIPTS, "mine/a/A.java"), meta(Root.ASSETS, "mine/x.png"), meta(Root.LANG, "mine/zh_cn.json"), meta(Root.SCRIPTS, "mine.java")))
+            check(OpSyncFiles.file(game, m.key()).startsWith(packs.resolve(OpSyncNetwork.packOf(m.key()))));
+        java.util.function.Predicate<String> mine = Set.of("mine", "mine.java")::contains;
+        check(OpSyncNetwork.within(List.of(meta(Root.SCRIPTS, "mine/A.java"), meta(Root.VFX, "mine/fire.json")), mine));
+        check(!OpSyncNetwork.within(List.of(meta(Root.SCRIPTS, "mine/A.java"), meta(Root.SCRIPTS, "other/A.java")), mine));
+        check(!OpSyncNetwork.within(List.of(meta(Root.SCRIPTS, "mine2/A.java")), mine));
+        check(!OpSyncNetwork.within(List.of(meta(Root.SCRIPTS, "mine.java")), mine));   // 没写包的在 local 里，包名取成 mine.java 也不行
+        check(!OpSyncNetwork.within(List.of(), mine));
+        System.out.println("PASS pack owners read only their own packs");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 2) {
             var root = Path.of(args[0]).toRealPath();
@@ -124,6 +152,7 @@ public final class TransactionCheck {
         check(!Files.exists(OpSyncFiles.file(mirror, B)));
         check(Arrays.equals(Files.readAllBytes(baseline), next));
         check(Arrays.equals(Files.readAllBytes(OpSyncFiles.file(mirror, A)), next));
+        ownerPaths();
         System.out.println("PASS interrupted mirror, external edits, baseline rollback and retry");
         System.out.println("PASS five interrupted JVMs, rollback, redo, duplicate lookup, transaction identity, external edits");
     }

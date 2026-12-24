@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.crystaltest;
 
-import com.gaodynasty.gdynworld.api.physics.MovingSpaces;
+import com.gaodynasty.gdynworld.api.script.client.WorldDraw;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Colliders.*;
 import com.gaodynasty.gdynworld.api.script.ScriptBase;
@@ -187,61 +188,65 @@ public final class SableClientSmoke {
         }
     }
 
-    private static net.minecraft.core.BlockPos wire;
-    private static int placementSounds;
+    private static boolean batched;
+    private static final com.gaodynasty.gdynworld.api.script.ScriptModel ORB=
+            com.gaodynasty.gdynworld.api.script.ScriptModel.define("demo:orb").glb("local:models/survey_orb");
     @SubscribeEvent
-    static void hear(net.neoforged.neoforge.client.event.sound.PlaySoundEvent event) {
-        if(PLATFORM && visibleTicks>=340 && event.getSound()!=null &&
-                event.getSound().getLocation().equals(net.minecraft.world.level.block.Blocks.REDSTONE_WIRE
-                        .defaultBlockState().getSoundType().getPlaceSound().getLocation())) placementSounds++;
+    static void instanceProbe(RenderLevelStageEvent e) {
+        if(!PLATFORM || batched || visibleTicks<90 || visibleTicks>365 ||
+                e.getStage()!=RenderLevelStageEvent.Stage.AFTER_ENTITIES) return;
+        var mc=Minecraft.getInstance();
+        var draw=new WorldDraw(e.getPoseStack(),mc.renderBuffers().bufferSource(),e.getCamera().getPosition(),
+                e.getPartialTick().getGameTimeDeltaPartialTick(false),WorldDraw.Stage.ENTITIES);
+        var copies=java.util.List.of(new WorldDraw.GlbInstance(new Vec3(-6,224,9),new Quaterniond()),
+                new WorldDraw.GlbInstance(new Vec3(6,224,9),new Quaterniond().rotationY(.5)));
+        int n=draw.glbInstances(ORB,copies);
+        boolean custom=com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
+        if(custom && n==0) return; // async asset
+        if(n!=(custom?2:0)) throw new AssertionError("Unexpected batch "+n);
+        if(!custom && !draw.drawCopy(ORB,copies.getFirst())) return;
+        batched=true;
+        System.out.println("PASS GLB hardware instances="+n+" custom="+custom);
     }
-
-    private static void placement(Minecraft mc,int tick) {
+    private static volatile Vec3 seamFeet;
+    private static double lastZ;
+    private static void seam(Minecraft mc,int tick) {
         var server=mc.getSingleplayerServer();
-        var uuid=mc.player.getUUID();
+        var player=mc.player;
+        var id=player.getUUID();
         if(tick==1) server.execute(()->{
-            var p=server.getPlayerList().getPlayer(uuid);
-            p.getAbilities().flying=true;
+            var p=server.getPlayerList().getPlayer(id);
+            p.getAbilities().flying=false;
             p.onUpdateAbilities();
-            server.overworld().setBlockAndUpdate(new net.minecraft.core.BlockPos(8,205,8),
-                    net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
-            p.connection.teleport(8.5,209,8.9,0,90);
-            p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,new net.minecraft.world.item.ItemStack(
-                    com.gaodynasty.gdynworld.api.script.ItemScript.itemOf("demo:stack_tool")));
-            p.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,new net.minecraft.world.item.ItemStack(
-                    net.minecraft.world.item.Items.STONE));
+            var shape=Colliders.compound(
+                new Box(new Pose(new Vec3(0,-.5,0)),new Vec3(3,1,4)),
+                new Box(new Pose(new Vec3(0,-.45,3)),new Vec3(3,1,2)),
+                new Box(new Pose(new Vec3(0,-.35,5)),new Vec3(3,1,2)),
+                new Box(new Pose(new Vec3(0,-.5,8)),new Vec3(3,1,4)));
+            deck=Colliders.create(OWNER,server.overworld(),shape,new Pose(new Vec3(.5,214,0)),Motion.KINEMATIC);
+            p.connection.teleport(.5,214,.5,0,0);
         });
-        if(tick==16 || tick==44) mc.options.keyUse.setDown(true);
-        if(tick==17 || tick==45) mc.options.keyUse.setDown(false);
-        if(tick==26) server.execute(()->{
-            var p=server.getPlayerList().getPlayer(uuid);
-            p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.REDSTONE,4));
-            p.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,net.minecraft.world.item.ItemStack.EMPTY);
-        });
-        if(tick==81) {
-            mc.options.keyAttack.setDown(true);
-            net.minecraft.client.KeyMapping.click(mc.options.keyAttack.getKey());
+        if(tick==14) mc.options.keyUp.setDown(true);
+        if(tick>=19 && tick<=45) {
+            if(tick>19 && player.getZ()-lastZ<.08)
+                throw new AssertionError("Step rollback tick="+tick+" from="+lastZ+" client="+player.position()+" server="+seamFeet);
+            lastZ=player.getZ();
+            server.execute(()->seamFeet=server.getPlayerList().getPlayer(id).position());
         }
-        if(tick==94) mc.options.keyAttack.setDown(false);
-        if(tick==102) {
-            var state=mc.level.getBlockState(wire.below());
-            if(!mc.level.isEmptyBlock(wire) || !state.is(com.gaodynasty.gdynworld.api.script.BlockScript.blockOf("demo:deck_support")))
-                throw new AssertionError("Lost backing after mining dust "+state);
-            System.out.println("PASS held attack mined only dust");
-        }
-        if(tick==78) {
-            var hit=(net.minecraft.world.phys.BlockHitResult)mc.player.pick(5,1,false);
-            var state=mc.level.getBlockState(hit.getBlockPos());
-            try(var image=net.minecraft.client.Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-                image.writeToFile(Path.of("scene-test/placed.png"));
-            } catch(java.io.IOException ex) { throw new AssertionError(ex); }
-            if(!state.is(net.minecraft.world.level.block.Blocks.REDSTONE_WIRE) || placementSounds!=1)
-                throw new AssertionError("Placement "+state+" sounds="+placementSounds+" player="+mc.player.position()+" hit="+hit);
-            wire=hit.getBlockPos();
-            System.out.println("PASS native placement and one local sound "+state);
+        if(tick==45) mc.options.keyUp.setDown(false);
+        if(tick==54) server.execute(()->seamFeet=server.getPlayerList().getPlayer(id).position());
+        if(tick==58) {
+            if(seamFeet.z<6.5 || seamFeet.distanceTo(player.position())>.1)
+                throw new AssertionError("Step mismatch "+player.position()+" "+seamFeet);
+            System.out.println("PASS small step walk server="+seamFeet+" client="+player.position());
+            server.execute(()->{
+                deck.close();
+                var p=server.getPlayerList().getPlayer(id);
+                p.getAbilities().flying=true;
+                p.onUpdateAbilities();
+            });
         }
     }
-
     private static void clockAndBrick(Minecraft mc,int frame) {
         var server=mc.getSingleplayerServer();
         var uuid=mc.player.getUUID();
@@ -363,9 +368,10 @@ public final class SableClientSmoke {
                 if(visibleTicks>=157 && visibleTicks<=188) sprintDown(client,visibleTicks-156);
                 if(visibleTicks>=189 && visibleTicks<=273) tiltedPanel(client,visibleTicks-188);
                 if(visibleTicks>=275 && visibleTicks<=310) clockAndBrick(client,visibleTicks-117);
-                if(visibleTicks>=311) placement(client,visibleTicks-310);
+                if(visibleTicks>=311 && visibleTicks<=370) seam(client,visibleTicks-310);
+                if(visibleTicks==371 && !batched) throw new AssertionError("Static GLB batch never available");
             }
-            if (visibleTicks != Math.max(PLATFORM?414:2, Integer.getInteger("gdynworld.smokeTicks",80))) return;
+            if (visibleTicks != Math.max(PLATFORM?372:2, Integer.getInteger("gdynworld.smokeTicks",80))) return;
             var mode = com.gaodynasty.gdynworld.internal.client.RenderMode.terrainBackend();
             var pipe = com.gaodynasty.gdynworld.internal.client.RenderMode.pipeline();
             if (mode != com.gaodynasty.gdynworld.internal.client.RenderMode.TerrainBackend.SODIUM ||
@@ -400,7 +406,6 @@ public final class SableClientSmoke {
         }
         if(!started && client.screen instanceof TitleScreen && client.getOverlay()==null) {
             started=true;
-            if(!MovingSpaces.available()) throw new AssertionError("Sable projection missing");
             try {
                 var sources=new java.util.LinkedHashMap<String,String>();
                 try(var files=Files.list(Path.of("scene-test/demo"))) {
@@ -410,7 +415,7 @@ public final class SableClientSmoke {
                 var loader=new ClientScriptLoader();
                 var batch=loader.load(sources,true,true);
                 if(batch.errors()!=0 || batch.scripts()==null) throw new AssertionError("Scene compilation failed");
-                for(String name:java.util.List.of("demo.RigidSceneView","demo.LockView","demo.StackView"))
+                for(String name:java.util.List.of("demo.MovingDeckView"))
                     if(batch.scripts().stream().noneMatch(s->s.script().getClass().getName().equals(name)))
                         throw new AssertionError("Missing script "+name);
                 for(var loaded:batch.scripts()) if (loaded.script().getClass().getPackageName().equals("demo")) loaded.script().init();

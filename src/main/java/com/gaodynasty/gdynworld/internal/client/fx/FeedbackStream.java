@@ -418,6 +418,15 @@ public final class FeedbackStream implements GpuStream {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        free();
+    }
+
+    /** 让出世界渲染（光影包打开、自定义渲染关掉）：显存放掉，句柄还能用，下次画从初始状态重新开始。 */
+    static void release() {
+        for (var stream : Set.copyOf(live)) stream.free();
+    }
+
+    private void free() {
         uploaded = null;
         uploadedLights = null;
         if (mesh != null) mesh.close();
@@ -429,7 +438,12 @@ public final class FeedbackStream implements GpuStream {
             if (arrays[i] != 0) glDeleteVertexArrays(arrays[i]);
             if (records != null && records[i] != 0) glDeleteTextures(records[i]);
             if (buffers[i] != 0) glDeleteBuffers(buffers[i]);
+            arrays[i] = buffers[i] = 0;
+            if (records != null) records[i] = 0;
         }
+        simulation = display = current = 0;
+        step = -1;
+        dirty = size > 0;
     }
 
     public static void purge(java.util.function.Predicate<Class<?>> stale) {

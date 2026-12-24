@@ -19,9 +19,12 @@ import java.util.function.Predicate;
  *       不冲突的同时做（走路时吃东西）。所以全身的命令一个接一个，部位不冲突的马上并发。</li>
  *   <li><b>常驻区</b>：需求子树、反射这类平时等着（不占资源）的分支。要动手时（报了资源）和命令区按同一把优先级尺子抢。</li>
  * </ul>
- * 每刻的仲裁：先在命令区按顺序算出能跑的，再和常驻区一起按有效优先级（等待加成防饥饿，自主的加成不越过命令档）从高到低整组授予资源：
+ * 仲裁：先在命令区按顺序算出能跑的，再和常驻区一起按有效优先级（等待加成防饥饿，自主的加成不越过命令档）从高到低整组授予资源：
  * 一个分支这一刻要的资源一次拿全才推进，拿不到就一个都不占、等着；开始过的被挤掉就暂停（交出导航），拿回来时 {@code resumed}。
- * 资源每刻重新整组授予，所以阶段变了先放掉旧的、再申请新的；等待中的分支不持有任何资源，不会死锁。
+ * 资源总是整组重新授予，所以阶段变了先放掉旧的、再申请新的；等待中的分支不持有任何资源，不会死锁。
+ * <p>
+ * 仲裁的结果一直用到有变化为止（{@link #wake}）：分支进出、换位置、换优先级、结束，正在做的换了阶段（要的资源变了），听令切换，
+ * 所在分组结束，或者有等着的加成该涨一档了。没变化时只推进拿着资源的那几个，等着的不花时间。
  * <p>
  * 结构修改（{@link #submit}）先过 {@link Arbiter}，推进期间收到的在这一刻结束的安全点提交。
  * 听令（H）：命令区里自主的和上层派的分支被撤掉（回执 ABORTED），常驻区暂停，关掉 H 后接着跑。
@@ -68,6 +71,14 @@ public final class Executor<A> {
     private boolean ticking;
     private boolean dirty;
     private long seq;
+    /** 推进过多少刻（等待的时长按它算）。 */
+    private long clock;
+    /** 上次仲裁拿到资源的分支（按推进顺序）；{@link #stale} 时作废。 */
+    private final List<Branch<A>> run = new ArrayList<>();
+    private boolean stale = true;
+    private boolean paused;
+    /** 到这一刻有等着的加成涨一档，重新仲裁。 */
+    private long agingAt;
 
     public Executor(Host<A> host) {
         this.host = host;
@@ -75,6 +86,17 @@ public final class Executor<A> {
 
     public A actor() {
         return host.actor();
+    }
+
+    /** 下一刻重新仲裁。等着的节点自己不会被推进：它的 {@code body()} 要是会因为外面的事变，变了调一下这个。 */
+    public void wake() {
+        stale = true;
+    }
+
+    /** 结构变了：重新仲裁，也要更新显示。 */
+    private void edited() {
+        dirty = true;
+        stale = true;
     }
 
     // ---- 查询 ----
@@ -259,7 +281,7 @@ public final class Executor<A> {
         defer(() -> {
             if (command.remove(b)) {
                 command.add(Math.max(0, Math.min(to, command.size())), b);
-                dirty = true;
+                edited();
             }
         });
         return true;
@@ -276,7 +298,7 @@ public final class Executor<A> {
         }
         defer(() -> {
             if (!b.ended() && Behaviors.replace(b.node, nodeId, with) > 0) {
-                dirty = true;
+                edited();
             }
         });
         return true;
@@ -325,11 +347,13 @@ public final class Executor<A> {
         for (Branch<A> b : List.copyOf(command)) {
             if (b.isOrder() && !b.started) {
                 command.remove(b);
+                b.waited = waited(b);   // 换到别的执行器时刻数对不上：先结清
+                b.since = -1;
                 b.owner = null;
                 out.add(b);
             }
         }
-        dirty = true;
+        edited();
         return out;
     }
 
@@ -340,7 +364,7 @@ public final class Executor<A> {
             b.state = Branch.State.IDLE;
             command.add(b);
         }
-        dirty = true;
+        edited();
     }
 
     /** 听令切换了：打开时撤掉命令区里自主的和上层派的（发 ABORTED 回执）。常驻区在仲裁里暂停。 */
@@ -348,7 +372,7 @@ public final class Executor<A> {
         if (on) {
             abortWhere(Branch::autonomous, null);
         }
-        dirty = true;
+        edited();
     }
 
     private void defer(Runnable r) {
@@ -413,7 +437,7 @@ public final class Executor<A> {
             }
             default -> {}
         }
-        dirty = true;
+        edited();
     }
 
     /** 冲突的、不会自己结束的分支（待命、巡逻）被顶替。 */
@@ -459,7 +483,7 @@ public final class Executor<A> {
         }
         b.state = state;
         b.reason = reason;
-        dirty = true;
+        edited();
         if (state == Branch.State.FAILURE && reason != null) {
             host.failed(b, reason);
         }
@@ -505,13 +529,17 @@ public final class Executor<A> {
     }
 
     private void arbitrateAndTick() {
+        clock++;
         if (command.isEmpty() && resident.isEmpty()) {
+            run.clear();
             return;
         }
         A a = host.actor();
         long whole = host.whole();
         if (command.size() + resident.size() == 1) {
-            // 只有一个分支（最常见）：没有谁和它争，不建候选表、不排序
+            // 只有一个分支（最常见）：没有谁和它争，不仲裁
+            run.clear();
+            stale = true;
             boolean isCommand = !command.isEmpty();
             Branch<A> b = isCommand ? command.get(0) : resident.get(0);
             Group g = isCommand ? b.group() : null;
@@ -527,6 +555,41 @@ public final class Executor<A> {
             step(b, a, host.shared());
             return;
         }
+        if (stale || clock >= agingAt || paused != host.obeying() || moved(a, whole)) {
+            arbitrate(a, whole);
+        }
+        SharedResources shared = host.shared();
+        for (int i = 0; i < run.size(); i++) {   // 推进期间的结构修改都推迟到这一刻结束，run 不会变
+            Branch<A> b = run.get(i);
+            if (!b.ended()) {
+                step(b, a, shared);
+            }
+        }
+    }
+
+    /** 上次仲裁的结果不能接着用了：分组结束了，或者正在做的要的资源（这一刻的、全程的）变了。 */
+    private boolean moved(A a, long whole) {
+        for (int i = 0; i < command.size(); i++) {
+            Group g = command.get(i).group();
+            if (g != null && g.ended()) {
+                return true;
+            }
+        }
+        for (int i = 0; i < run.size(); i++) {
+            Branch<A> b = run.get(i);
+            if (mask(b, whole) != b.held || b.zone == Branch.Zone.COMMAND && command.size() > 1 && b.planned(a, whole) != b.plan) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 重新整组授予资源：拿到的放进 {@link #run}，其余等着。 */
+    private void arbitrate(A a, long whole) {
+        stale = false;
+        agingAt = Long.MAX_VALUE;
+        paused = host.obeying();
+        run.clear();
         List<Cand<A>> cands = new ArrayList<>(command.size() + resident.size());
         long blocked = 0;
         int order = 0;
@@ -536,16 +599,14 @@ public final class Executor<A> {
                 end(b, g.cancelled() ? Branch.State.ABORTED : Branch.State.SUCCESS, null);   // 共享目标完成了（目标死了）或被撤销
                 continue;
             }
-            long plan = b.planned(a, whole);
-            if ((plan & blocked) != 0) {
+            b.plan = b.planned(a, whole);
+            if ((b.plan & blocked) != 0) {
                 hold(b, false);   // 排在前面、部位冲突的还没结束
-                blocked |= plan;
-                continue;
+            } else {
+                cands.add(new Cand<>(b, mask(b, whole), effective(b), order++));
             }
-            blocked |= plan;
-            cands.add(new Cand<>(b, mask(b, whole), effective(b), order++));
+            blocked |= b.plan;
         }
-        boolean paused = host.obeying();
         for (Branch<A> b : List.copyOf(resident)) {
             if (paused) {
                 hold(b, false);
@@ -555,7 +616,6 @@ public final class Executor<A> {
         }
         cands.sort(Comparator.comparingInt((Cand<A> c) -> -c.effective()).thenComparingInt(Cand::order));
         long granted = 0;
-        List<Branch<A>> run = new ArrayList<>(cands.size());
         for (Cand<A> c : cands) {
             if ((c.mask() & granted) == 0) {
                 granted |= c.mask();
@@ -564,13 +624,6 @@ public final class Executor<A> {
             } else {
                 hold(c.branch(), true);
             }
-        }
-        SharedResources shared = host.shared();
-        for (Branch<A> b : run) {
-            if (b.ended()) {
-                continue;
-            }
-            step(b, a, shared);
         }
     }
 
@@ -588,9 +641,12 @@ public final class Executor<A> {
         return m;
     }
 
-    private static <A> int effective(Branch<A> b) {
-        int bonus = Math.min(AGING_CAP, b.waited / AGING_TICKS);
-        int p = b.priority + bonus;
+    private long waited(Branch<A> b) {
+        return b.since < 0 ? b.waited : b.waited + clock - b.since;
+    }
+
+    private int effective(Branch<A> b) {
+        int p = b.priority + (int) Math.min(AGING_CAP, waited(b) / AGING_TICKS);
         return b.priority < Autonomy.ORDER ? Math.min(p, Autonomy.ORDER - 1) : p;   // 自主的加成不越过命令档
     }
 
@@ -608,13 +664,26 @@ public final class Executor<A> {
         }
         b.claim = acquiring ? Branch.Claim.WAITING : b.started ? Branch.Claim.RELEASED : Branch.Claim.NOT_REQUESTED;
         if (acquiring) {
-            b.waited++;
+            if (b.since < 0) {
+                b.since = clock;
+            }
+            long tier = waited(b) / AGING_TICKS;
+            if (tier < AGING_CAP) {
+                agingAt = Math.min(agingAt, clock + (tier + 1) * AGING_TICKS - waited(b));
+            }
+        } else if (b.since >= 0) {
+            b.waited = waited(b);
+            b.since = -1;
         }
     }
 
     private void step(Branch<A> b, A a, @Nullable SharedResources shared) {
         b.claim = Branch.Claim.GRANTED;
-        b.waited = 0;
+        if (b.waited != 0 || b.since >= 0) {
+            b.waited = 0;   // 轮到了：加成没了，下一刻重新比
+            b.since = -1;
+            stale = true;
+        }
         Exec.push(b, shared);
         try {
             if (!b.started) {

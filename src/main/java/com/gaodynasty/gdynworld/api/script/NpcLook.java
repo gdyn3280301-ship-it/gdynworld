@@ -32,7 +32,7 @@ public final class NpcLook {
         return npc.modelId();
     }
 
-    /** 换皮肤（空串 = 默认）。人形和没带贴图的几何体模型用它。 */
+    /** 换皮肤（空串 = 默认）。人形和没带贴图的几何体模型用它。细手臂（Alex）皮肤会自己认出来，画成细手臂。 */
     public static void skin(GdynNpc npc, String id) {
         npc.setSkinId(id);
     }

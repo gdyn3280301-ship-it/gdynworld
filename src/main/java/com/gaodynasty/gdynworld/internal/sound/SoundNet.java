@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.sound;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.api.physics.RigidBody;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -34,7 +35,33 @@ public final class SoundNet {
     /** 实体 ID → 它身上的循环句柄。 */
     private static final Map<Integer, List<Long>> BY_ENTITY = new HashMap<>();
 
-    private record Loop(ServerLevel level, Entity entity, Play play, long until) {}
+    private static final class Loop {
+        final ServerLevel level;
+        /** 两个里有一个。 */
+        final Entity entity;
+        final RigidBody body;
+        final Play play;
+        float volume, pitch, sentVolume, sentPitch;
+        long sent;
+
+        Loop(ServerLevel level, Entity entity, RigidBody body, Play play) {
+            this.level = level;
+            this.entity = entity;
+            this.body = body;
+            this.play = play;
+            volume = sentVolume = play.volume;
+            pitch = sentPitch = play.pitch;
+        }
+
+        Play now() {
+            return new Play(play.handle, play.id, body == null ? play.pos : body.position(), play.entity, play.source, volume, pitch, true, play.body);
+        }
+
+        void tell(net.minecraft.network.protocol.common.custom.CustomPacketPayload p) {
+            if (body == null) PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, p);
+            else PacketDistributor.sendToPlayersInDimension(level, p);
+        }
+    }
 
     private SoundNet() {}
 
@@ -49,9 +76,9 @@ public final class SoundNet {
 
     public static long loop(ServerLevel level, Entity e, String id, SoundSource source, float volume, float pitch, double seconds) {
         long h = next++;
-        Play p = new Play(h, id, e.position(), e.getId(), source, volume, pitch, true, 0);
+        Play p = new Play(h, id, e.position(), e.getId(), source, volume, pitch, true, -1);
         long until = seconds > 0 ? level.getGameTime() + Math.round(seconds * 20) : 0;
-        LOOPS.put(h, new Loop(level, e, p, until));
+        LOOPS.put(h, new Loop(level, e, null, p));
         BY_ENTITY.computeIfAbsent(e.getId(), k -> new ArrayList<>()).add(h);
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(e, p);
         if (until > 0) {
@@ -60,19 +87,88 @@ public final class SoundNet {
         return h;
     }
 
+    public static long loop(RigidBody body, String id, SoundSource source, float volume, float pitch) {
+        long h = next++;
+        Loop l = new Loop(body.level(), null, body, new Play(h, id, body.position(), -1, source, volume, pitch, true, body.syncId()));
+        LOOPS.put(h, l);
+        l.tell(l.play);
+        return h;
+    }
+
+    public static void tune(long handle, float volume, float pitch) {
+        Loop l = LOOPS.get(handle);
+        if (l == null) return;
+        l.volume = Math.max(0, volume);
+        l.pitch = pitch;
+        tell(l);
+    }
+
+    /** 变得够多才发，最多两刻一次；一点点的零头过一秒补上。 */
+    private static void tell(Loop l) {
+        float dv = Math.abs(l.volume - l.sentVolume), dp = Math.abs(l.pitch - l.sentPitch);
+        if (dv + dp < 1e-4F) return;
+        long now = l.level.getGameTime(), gap = now - l.sent;
+        if (gap >= 0 && gap < (dv > 0.04F || dp > 0.02F || l.volume == 0 ? 2 : 20)) return;
+        l.sent = now;
+        l.sentVolume = l.volume;
+        l.sentPitch = l.pitch;
+        l.tell(new Tune(l.play.handle, l.volume, l.pitch));
+    }
+
+    @SubscribeEvent
+    static void onTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (LOOPS.isEmpty()) return;
+        LOOPS.values().removeIf(l -> {
+            if (l.body == null) return false;
+            if (l.body.active()) {
+                tell(l);
+                return false;
+            }
+            l.tell(new Stop(l.play.handle));
+            return true;
+        });
+    }
+
+    /** 进服、换维度：那边刚体上正响着的都告诉他。 */
+    private static void welcome(net.minecraft.world.entity.player.Player who) {
+        if (!(who instanceof ServerPlayer p)) return;
+        for (Loop l : LOOPS.values()) if (l.body != null && l.level == p.level()) PacketDistributor.sendToPlayer(p, l.now());
+    }
+
+    @SubscribeEvent
+    static void onJoin(PlayerEvent.PlayerLoggedInEvent event) {
+        welcome(event.getEntity());
+    }
+
+    @SubscribeEvent
+    static void onDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        welcome(event.getEntity());
+    }
+
+    @SubscribeEvent
+    static void onRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        welcome(event.getEntity());
+    }
+
+    @SubscribeEvent
+    static void onStopped(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
+        LOOPS.clear();
+        BY_ENTITY.clear();
+    }
+
     public static void stop(ServerLevel level, long handle) {
         Loop l = LOOPS.remove(handle);
         if (l == null) {
             return;
         }
-        List<Long> list = BY_ENTITY.get(l.entity.getId());
+        List<Long> list = l.entity == null ? null : BY_ENTITY.get(l.entity.getId());
         if (list != null) {
             list.remove(handle);
             if (list.isEmpty()) {
                 BY_ENTITY.remove(l.entity.getId());
             }
         }
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(l.entity, new Stop(handle));
+        l.tell(new Stop(handle));
     }
 
     @SubscribeEvent
@@ -82,7 +178,7 @@ public final class SoundNet {
             for (long h : list) {
                 Loop l = LOOPS.get(h);
                 if (l != null) {
-                    PacketDistributor.sendToPlayer(player, l.play);
+                    PacketDistributor.sendToPlayer(player, l.now());
                 }
             }
         }
@@ -101,8 +197,8 @@ public final class SoundNet {
         }
     }
 
-    /** 服务端 → 客户端：放一个（{@code handle} 非 0 = 循环，{@code entity} ≥ 0 = 跟着实体）。 */
-    public record Play(long handle, String id, Vec3 pos, int entity, SoundSource source, float volume, float pitch, boolean loop, int unused)
+    /** 服务端 → 客户端：放一个（{@code handle} 非 0 = 循环，{@code entity} ≥ 0 = 跟着实体，{@code body} ≥ 0 = 跟着刚体）。 */
+    public record Play(long handle, String id, Vec3 pos, int entity, SoundSource source, float volume, float pitch, boolean loop, int body)
             implements CustomPacketPayload {
         public static final Type<Play> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "sound_play"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Play> STREAM_CODEC = StreamCodec.of(
@@ -117,9 +213,10 @@ public final class SoundNet {
                     buf.writeFloat(p.volume);
                     buf.writeFloat(p.pitch);
                     buf.writeBoolean(p.loop);
+                    buf.writeVarInt(p.body + 1);
                 },
                 buf -> new Play(buf.readVarLong(), buf.readUtf(256), new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble()),
-                        buf.readVarInt() - 1, buf.readEnum(SoundSource.class), buf.readFloat(), buf.readFloat(), buf.readBoolean(), 0));
+                        buf.readVarInt() - 1, buf.readEnum(SoundSource.class), buf.readFloat(), buf.readFloat(), buf.readBoolean(), buf.readVarInt() - 1));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -128,6 +225,25 @@ public final class SoundNet {
 
         public static void handle(Play p, IPayloadContext context) {
             context.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.sound.ClientSounds.play(p));
+        }
+    }
+
+    /** 服务端 → 客户端：循环的音量和音调变了。 */
+    public record Tune(long handle, float volume, float pitch) implements CustomPacketPayload {
+        public static final Type<Tune> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "sound_tune"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Tune> STREAM_CODEC = StreamCodec.of((buf, p) -> {
+            buf.writeVarLong(p.handle);
+            buf.writeFloat(p.volume);
+            buf.writeFloat(p.pitch);
+        }, buf -> new Tune(buf.readVarLong(), buf.readFloat(), buf.readFloat()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+
+        public static void handle(Tune p, IPayloadContext context) {
+            context.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.sound.ClientSounds.tune(p));
         }
     }
 

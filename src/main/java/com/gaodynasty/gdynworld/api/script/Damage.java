@@ -102,6 +102,12 @@ public final class Damage {
     /** 原版真的扣了血以后。 */
     public static final Signal<Dealt> DEALT = new Signal<>("lordera:damage_dealt");
 
+    /** @param way 被打飞的方向（从打它的东西指向它），长 1；说不清从哪来的是零向量 */
+    public record Killed(LivingEntity victim, DamageSource source, net.minecraft.world.phys.Vec3 way) {}
+
+    /** 任何活的东西（NPC、玩家、生物）确定死了，在原版处理掉落和尸体之前。被图腾救回来、被别的模组拦下的不发。 */
+    public static final Signal<Killed> KILLED = new Signal<>("lordera:killed");
+
     /** 引擎用。 */
     public static void fireDealt(Hit hit, float dealt) {
         if (DEALT.listened()) DEALT.emit(new Dealt(hit, dealt));

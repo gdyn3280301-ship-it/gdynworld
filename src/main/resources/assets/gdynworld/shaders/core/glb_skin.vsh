@@ -21,6 +21,44 @@ uniform int FogShape;
 uniform sampler2D Sampler2;
 uniform ivec2 PackedLight;
 
+// Up to eight dents in file space, rest pose: columns are centre+radius and direction*depth. See GlbDents.
+uniform int DentCount;
+uniform mat4 Dents0;
+uniform mat4 Dents1;
+uniform mat4 Dents2;
+uniform mat4 Dents3;
+uniform mat4 DentSpace;
+
+void carve(mat4 pair, int i, vec3 at, inout vec3 move, inout vec3 n) {
+    vec4 c = pair[i * 2];
+    vec3 push = pair[i * 2 + 1].xyz;
+    if (c.w <= 0.0) return;
+    vec3 d = at - c.xyz;
+    // Fades faster along the push, so the far side of a thin shell stays put. Same as GlbDents.BEHIND.
+    vec3 dir = push / max(1e-6, length(push));
+    float behind = 1.8 * max(0.0, dot(d, dir));
+    float f = 1.0 - (dot(d, d) + behind * dot(d, dir)) / (c.w * c.w);
+    if (f <= 0.0) return;
+    move += push * f * f;
+    vec3 slope = (d + behind * dir) * (-4.0 * f / (c.w * c.w));
+    n -= slope * (dot(n, push) / max(0.2, 1.0 + dot(slope, push)));
+}
+
+void dent(inout vec3 p, inout vec3 n) {
+    mat3 space = mat3(DentSpace);
+    vec3 at = (DentSpace * vec4(p, 1.0)).xyz;
+    vec3 move = vec3(0.0);
+    vec3 m = normalize(transpose(inverse(space)) * n);
+    // Same order as GlbDents: overlapping dents bend the normal one after another.
+    for (int i = 0; i < 2; i++) carve(Dents0, i, at, move, m);
+    if (DentCount > 2) for (int i = 0; i < 2; i++) carve(Dents1, i, at, move, m);
+    if (DentCount > 4) for (int i = 0; i < 2; i++) carve(Dents2, i, at, move, m);
+    if (DentCount > 6) for (int i = 0; i < 2; i++) carve(Dents3, i, at, move, m);
+    if (move == vec3(0.0)) return;
+    p += inverse(space) * move;
+    n = normalize(transpose(space) * m);
+}
+
 out float distanceToCamera;
 out vec2 uv;
 out vec3 illumination;
@@ -30,14 +68,18 @@ out vec3 lightmap;
 
 void main() {
     ivec4 j = ivec4(Joints);
-    mat4 skin = palette[j.x] * Weights.x + palette[j.y] * Weights.y
+    // Ordinary draws have instance ID zero. Rigid batches use joint zero with unit weight.
+    mat4 skin = palette[j.x + gl_InstanceID] * Weights.x + palette[j.y] * Weights.y
               + palette[j.z] * Weights.z + palette[j.w] * Weights.w;
-    vec4 p = Pose * skin * vec4(Position, 1.0);
+    vec3 at = Position;
+    vec3 facing = Normal;
+    if (DentCount > 0) dent(at, facing);
+    vec4 p = Pose * skin * vec4(at, 1.0);
     gl_Position = ProjMat * ModelViewMat * p;
     distanceToCamera = fog_distance(p.xyz, FogShape);
     uv = UV0;
     mat3 m = mat3(skin);
-    vec3 n = abs(determinant(m)) > 0.0000001 ? transpose(inverse(m)) * Normal : Normal;
+    vec3 n = abs(determinant(m)) > 0.0000001 ? transpose(inverse(m)) * facing : facing;
     n = PoseNormal * n;
     n = dot(n,n) > 0.0000001 ? normalize(n) : vec3(0.0,1.0,0.0);
     pos = p.xyz;

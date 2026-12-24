@@ -80,6 +80,7 @@ public final class BuildingWandClient {
 
     @SubscribeEvent
     static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return;
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || com.gaodynasty.gdynworld.internal.client.control.ControlCamera.isActive()) {
             return;
         }

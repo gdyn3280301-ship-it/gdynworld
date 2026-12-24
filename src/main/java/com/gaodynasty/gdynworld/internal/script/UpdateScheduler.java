@@ -96,6 +96,7 @@ final class UpdateScheduler {
                         Vec3 pos = host.owner instanceof GdynNpc npc ? npc.position()
                                 : host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk ? chunk.center()
                                 : host.owner instanceof net.minecraft.world.entity.LivingEntity living ? living.position()
+                                : host.owner instanceof com.gaodynasty.gdynworld.internal.physics.backend.BodyBase body ? body.position()
                                 : Vec3.atCenterOf(((BuildingInstance) host.owner).bounds().getCenter());
                         boolean region = def.annotation().region() > 0;
                         if (!dueAt(level, now, def, region ? def.id().hashCode() : ownerHash(host), pos)) {
@@ -263,6 +264,7 @@ final class UpdateScheduler {
         return host.owner instanceof GdynNpc npc ? npc.getUUID().hashCode()
                 : host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk ? Long.hashCode(chunk.chunk())
                 : host.owner instanceof net.minecraft.world.entity.LivingEntity living ? living.getUUID().hashCode()
+                : host.owner instanceof com.gaodynasty.gdynworld.internal.physics.backend.BodyBase body ? body.id().hashCode()
                 : ((BuildingInstance) host.owner).id().hashCode();
     }
 
@@ -283,6 +285,9 @@ final class UpdateScheduler {
         }
         if (host.owner instanceof net.minecraft.world.entity.LivingEntity living) {
             return living;   // 玩家、原版和模组生物
+        }
+        if (host.owner instanceof com.gaodynasty.gdynworld.internal.physics.backend.BodyBase body) {
+            return body.active() && body.simulated() ? body : null;   // 区块没加载的不跑
         }
         BuildingInstance b = (BuildingInstance) host.owner;
         if (def.annotation().whileWorking() && (!b.functional() || b.demolishing())) {

@@ -1,171 +1,166 @@
 package com.gaodynasty.lordera.creation.client;
 
+import com.gaodynasty.gdynworld.api.ui.Build;
+import com.gaodynasty.gdynworld.api.ui.Dock;
+import com.gaodynasty.gdynworld.api.ui.Ui;
+import com.gaodynasty.gdynworld.api.ui.UiState;
+import com.gaodynasty.gdynworld.api.ui.View;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.gaodynasty.lordera.creation.CreationExpansion;
-import com.lowdragmc.lowdraglib2.configurator.IConfigurable;
-import com.lowdragmc.lowdraglib2.configurator.ui.StringConfigurator;
-import com.lowdragmc.lowdraglib2.editor.ui.Editor;
-import com.lowdragmc.lowdraglib2.editor.ui.EditorWindow;
-import com.lowdragmc.lowdraglib2.editor.ui.SplittableWindow;
-import com.lowdragmc.lowdraglib2.editor.ui.View;
-import com.lowdragmc.lowdraglib2.gui.ui.UIElement;
-import com.lowdragmc.lowdraglib2.gui.ui.elements.Button;
-import com.lowdragmc.lowdraglib2.gui.ui.elements.Label;
-import com.lowdragmc.lowdraglib2.gui.ui.event.UIEvents;
-import com.lowdragmc.lowdraglib2.gui.ui.styletemplate.Sprites;
-import dev.vfyjxf.taffy.style.FlexDirection;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-public final class CreationWorkbench extends Editor {
-    private static final String PREFIX = "gui.lordera_creation.workbench.";
-    private static final ResourceLocation WINDOW_ID =
-            ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "workbench");
+import java.util.List;
 
-    private static final ResourceLocation NPC_WINDOW_ID =
-            ResourceLocation.fromNamespaceAndPath(CreationExpansion.MOD_ID, "npc_editor");
-    private final NpcStatsView stats;
+/**
+ * 创造附属 · 工作台与 NPC 可视化编辑器。
+ */
+public final class CreationWorkbench extends View {
+    private static final String PREFIX = "gui.lordera_creation.workbench.";
+    private static final List<String> NPC_TABS = List.of("stats", "display", "inventory", "blueprint", "tree");
+    private static final List<String> WORKBENCH_TABS = List.of("preview", "tree");
+
+    private final boolean npcMode;
+    private final UiState<Integer> rev = state(0);
+    private final UiState<String> activeTab;
+    private final UiState<String> panelTitle = state(text("sample_title").getString());
+    private final UiState<String> buttonText = state(text("sample_button").getString());
+    private final UiState<String> previewResult = state("");
+
+    private final NpcStatsView statsView;
     private final NpcDisplayView displayView;
     private final NpcInventoryView inventoryView;
     private final NpcBlueprintView blueprintView;
+    private final NpcTreeView treeView;
+    private final Dock dock;
 
-    private final String defaultTitle = text("sample_title").getString();
-    private final String defaultButton = text("sample_button").getString();
-    private final Label previewTitle = new Label();
-    private final Label previewResult = new Label();
-    private final Button previewButton = new Button().setOnClick(event -> previewResult.setValue(text("preview_clicked")));
-    private String panelTitle = defaultTitle;
-    private String buttonText = defaultButton;
-    private boolean primaryInspector;
-    private int activeNpcTab = 0; // 0=stats, 1=display, 2=inventory, 3=blueprint, 4=tree
-    private final NpcTreeView treeView = new NpcTreeView(inspectorView, () -> { primaryInspector = false; activeNpcTab = 4; }, () -> primaryInspector);
+    private CreationWorkbench(@Nullable GdynNpc npc) {
+        this.npcMode = npc != null;
+        this.activeTab = state(npcMode ? "stats" : "preview");
+        Runnable bump = () -> rev.update(v -> v + 1);
+        this.statsView = npcMode ? new NpcStatsView(bump) : null;
+        this.displayView = npcMode ? new NpcDisplayView(bump) : null;
+        this.inventoryView = npcMode ? new NpcInventoryView(bump) : null;
+        this.blueprintView = npcMode ? new NpcBlueprintView(bump) : null;
+        this.treeView = new NpcTreeView(bump);
 
-    private CreationWorkbench(boolean npcMode) {
-        removeUnusedPane(leftWindow);
-        removeUnusedPane(bottomWindow);
+        this.dock = new Dock(Dock.splitH(0.70f, Dock.tabs("main"), Dock.tabs("inspector"))).remember("workbench");
+        dock.panel("main", npcMode ? npc.getDisplayName().getString() : text("preview").getString(), this::buildMainPane)
+            .panel("inspector", text("properties").getString(), this::buildInspectorPane);
 
-        inspectorView.setCanRemove(false);
-        stats = npcMode ? new NpcStatsView() : null;
-        displayView = npcMode ? new NpcDisplayView() : null;
-        inventoryView = npcMode ? new NpcInventoryView() : null;
-        blueprintView = npcMode ? new NpcBlueprintView(inspectorView, () -> { primaryInspector = false; activeNpcTab = 3; }) : null;
-        if (stats != null) {
-            placeView(stats, () -> centerWindow.getLeftTop());
-            placeView(displayView, () -> centerWindow.getLeftTop());
-            placeView(inventoryView, () -> centerWindow.getLeftTop());
-            placeView(blueprintView, () -> centerWindow.getLeftTop());
-            placeView(treeView, () -> centerWindow.getLeftTop());
-            stats.addEventListener(UIEvents.TICK, event -> {
-                var container = stats.getViewContainer();
-                if (container == null) return;
-                if (container.isViewSelected(stats) && activeNpcTab != 0) {
-                    primaryInspector = true;
-                    activeNpcTab = 0;
-                    stats.showInspector(inspectorView);
-                } else if (container.isViewSelected(displayView) && activeNpcTab != 1) {
-                    primaryInspector = false;
-                    activeNpcTab = 1;
-                    displayView.showInspector(inspectorView);
-                } else if (container.isViewSelected(inventoryView) && activeNpcTab != 2) {
-                    primaryInspector = false;
-                    activeNpcTab = 2;
-                    inventoryView.showInspector(inspectorView);
-                } else if (container.isViewSelected(blueprintView) && activeNpcTab != 3) {
-                    primaryInspector = false;
-                    activeNpcTab = 3;
-                    blueprintView.showInspector();
-                }
-            });
-            return;
+        treeView.inspectNpc(npc);
+        if (npc != null) {
+            statsView.inspectNpc(npc);
+            displayView.inspectNpc(npc);
+            inventoryView.inspectNpc(npc);
+            blueprintView.inspectNpc(npc);
         }
-
-        var sample = new UIElement()
-                .layout(layout -> layout.width(150).paddingAll(8).gapAll(6).flexDirection(FlexDirection.COLUMN))
-                .style(style -> style.background(Sprites.BORDER))
-                .addChildren(previewTitle, previewButton, previewResult);
-        var reset = new Button().setText(text("reset")).setOnClick(event -> reset());
-        reset.layout(layout -> layout.width(56));
-        var preview = new View(PREFIX + "preview");
-        preview.setCanRemove(false);
-        preview.layout(layout -> layout.paddingAll(10).gapAll(8).flexDirection(FlexDirection.COLUMN));
-        preview.addEventListener(UIEvents.TICK, event -> {
-            var container = preview.getViewContainer();
-            if (!primaryInspector && container != null && container.isViewSelected(preview)) {
-                showPreviewProperties();
-            }
-        });
-        var assistant = new Button().setText(com.gaodynasty.lordera.creation.ai.ClientAgent.label("title"))
-                .setOnClick(e -> openAgent());
-        assistant.layout(l -> l.width(110).height(20));
-        preview.addChildren(assistant, sample, reset);
-        placeView(preview, () -> centerWindow.getLeftTop());
-        placeView(treeView, () -> centerWindow.getLeftTop());
-
-        reset();
     }
 
     public static void openAgent() {
-        if (net.minecraft.client.Minecraft.getInstance().player == null) return;
+        if (Minecraft.getInstance().player == null) return;
         com.gaodynasty.lordera.creation.ai.ClientAgent.select();
-        AgentView.open();
+        com.gaodynasty.lordera.creation.api.hub.Hub.open("agent");
     }
 
-    static void open(@Nullable GdynNpc npc) {
-        var window = EditorWindow.open(npc == null ? WINDOW_ID : NPC_WINDOW_ID, () -> new CreationWorkbench(npc != null));
-        if (window.getCurrentEditor() instanceof CreationWorkbench workbench) {
-            workbench.treeView.inspectNpc(npc);
-            if (npc != null && workbench.stats != null) {
-                workbench.stats.inspectNpc(npc);
-                if (workbench.displayView != null) workbench.displayView.inspectNpc(npc);
-                if (workbench.inventoryView != null) workbench.inventoryView.inspectNpc(npc);
-                if (workbench.blueprintView != null) workbench.blueprintView.inspectNpc(npc);
-            }
+    public static void open(@Nullable GdynNpc npc) {
+        Ui.open(new CreationWorkbench(npc));
+    }
+
+    @Override
+    protected void onTick() {
+        String tab = activeTab.peek();
+        if (npcMode) {
+            statsView.tick("stats".equals(tab));
+            displayView.tick("display".equals(tab));
+            inventoryView.tick("inventory".equals(tab));
         }
-        window.hostAsScreen();
+        treeView.tick("tree".equals(tab));
     }
 
     @Override
-    protected Editor createNewEditorInstance() {
-        return new CreationWorkbench(stats != null);
+    protected void build(Build ui) {
+        ui.window(text("title")).width(860).height(500).build(() -> {
+            ui.row().widthPercent(100).gap(8).center().build(() -> {
+                List<String> tabs = npcMode ? NPC_TABS : WORKBENCH_TABS;
+                ui.tabs(activeTab, tabs, this::tabLabel).grow();
+            });
+            ui.divider();
+            ui.column().widthPercent(100).grow().build(() -> ui.dock(dock, rev));
+        });
     }
 
-    @Override
-    public Component getTitle() {
-        return text("title");
+    private void buildMainPane(Build ui) {
+        rev.get();
+        String tab = activeTab.get();
+        if (npcMode) {
+            switch (tab) {
+                case "stats" -> statsView.buildMain(ui);
+                case "display" -> displayView.buildMain(ui);
+                case "inventory" -> {
+                    inventoryView.onSelected();
+                    inventoryView.buildMain(ui);
+                }
+                case "blueprint" -> blueprintView.buildMain(ui);
+                case "tree" -> treeView.buildMain(ui);
+                default -> statsView.buildMain(ui);
+            }
+            return;
+        }
+        if ("tree".equals(tab)) {
+            treeView.buildMain(ui);
+            return;
+        }
+        ui.column().widthPercent(100).grow().gap(8).padding(10).build(() -> {
+            ui.button(com.gaodynasty.lordera.creation.ai.ClientAgent.label("title"), CreationWorkbench::openAgent).primary();
+            ui.column().width(180).padding(8).gap(6).build(() -> {
+                ui.text(panelTitle.get()).fontSize(13);
+                ui.button(buttonText.get(), () -> previewResult.set(text("preview_clicked").getString()));
+                ui.text(previewResult.get()).muted();
+            });
+            ui.button(text("reset"), () -> {
+                panelTitle.set(text("sample_title").getString());
+                buttonText.set(text("sample_button").getString());
+                previewResult.set("");
+            });
+        });
     }
 
-    @Override
-    protected void onPrepareHistoryView() {}
-
-    @Override
-    protected void onPrepareResourceView() {}
-
-    private static void removeUnusedPane(SplittableWindow pane) {
-        pane.setDisplay(false);
-        pane.getParentWindow().removeSplitWindow(pane);
+    private void buildInspectorPane(Build ui) {
+        rev.get();
+        String tab = activeTab.get();
+        if (npcMode) {
+            switch (tab) {
+                case "stats" -> statsView.buildInspector(ui);
+                case "display" -> displayView.buildInspector(ui);
+                case "inventory" -> inventoryView.buildInspector(ui);
+                case "blueprint" -> blueprintView.buildInspector(ui);
+                case "tree" -> treeView.buildInspector(ui);
+                default -> statsView.buildInspector(ui);
+            }
+            return;
+        }
+        if ("tree".equals(tab)) {
+            treeView.buildInspector(ui);
+            return;
+        }
+        ui.column().widthPercent(100).grow().gap(6).padding(8).build(() -> {
+            ui.text(text("title_field")).muted().fontSize(11);
+            ui.textField(panelTitle).widthPercent(100);
+            ui.text(text("button_field")).muted().fontSize(11);
+            ui.textField(buttonText).widthPercent(100);
+        });
     }
 
-    private void reset() {
-        panelTitle = defaultTitle;
-        buttonText = defaultButton;
-        previewTitle.setValue(Component.literal(panelTitle));
-        previewButton.setText(Component.literal(buttonText));
-        previewResult.setValue(text("preview_idle"));
-        showPreviewProperties();
-    }
-
-    private void showPreviewProperties() {
-        primaryInspector = true;
-        inspectorView.inspect(IConfigurable.create(group -> group.addConfigurators(
-                new StringConfigurator(PREFIX + "title_field", () -> panelTitle, value -> {
-                    panelTitle = value;
-                    previewTitle.setValue(Component.literal(value));
-                }, defaultTitle, false).setTextValidator(value -> value.length() <= 28),
-                new StringConfigurator(PREFIX + "button_field", () -> buttonText, value -> {
-                    buttonText = value;
-                    previewButton.setText(Component.literal(value));
-                }, defaultButton, false).setTextValidator(value -> value.length() <= 18))));
+    private String tabLabel(String id) {
+        return switch (id) {
+            case "stats" -> Component.translatable("gui.lordera_creation.editor.stats").getString();
+            case "display" -> Component.translatable("gui.lordera_creation.editor.display").getString();
+            case "inventory" -> Component.translatable("gui.lordera_creation.editor.inventory").getString();
+            case "blueprint" -> Component.translatable("gui.lordera_creation.blueprint.tab").getString();
+            case "tree" -> Component.translatable("gui.lordera_creation.tree.title").getString();
+            default -> text("preview").getString();
+        };
     }
 
     private static Component text(String key) {

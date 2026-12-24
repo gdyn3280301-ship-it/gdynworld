@@ -49,12 +49,17 @@ public final class Physics {
         return PhysicsEngine.attach(entity, source);
     }
 
-    /** 作用于范围里的实体（默认去掉旁观者和 {@code noPhysics} 的）。 */
+    /** 只作用于这个刚体，力加在质心。刚体没了就撤掉。睡着的受到不变的力不会被一直叫醒。 */
+    public static Handle attach(RigidBody body, ForceSource source) {
+        return PhysicsEngine.attach(body, source);
+    }
+
+    /** 作用于范围里的实体和刚体（默认去掉旁观者和 {@code noPhysics} 的）。 */
     public static Region region(ServerLevel level, AABB bounds, ForceSource source) {
         return PhysicsEngine.region(level, bounds, PhysicsEngine.DEFAULT_FILTER, source);
     }
 
-    /** 作用于范围里满足条件的实体。 */
+    /** 作用于范围里满足条件的实体，不含刚体。 */
     public static Region region(ServerLevel level, AABB bounds, Predicate<Entity> filter, ForceSource source) {
         return PhysicsEngine.region(level, bounds, filter, source);
     }
@@ -69,7 +74,7 @@ public final class Physics {
         PhysicsEngine.impulse(entity, deltaV, false);
     }
 
-    /** 质量。活体读属性 {@code gdynworld:mass}；别的实体用 {@link #mass(Entity, double)} 设的值，没设是 1。 */
+    /** 质量。活体读属性 {@code gdynworld:mass}，玩家再乘服务端设置「玩家体重」；别的实体用 {@link #mass(Entity, double)} 设的值，没设是 1。 */
     public static double mass(Entity entity) {
         return PhysicsEngine.mass(entity);
     }
@@ -106,6 +111,21 @@ public final class Physics {
                 return attr.hasModifier(id);
             }
         };
+    }
+
+    /** 一片风，吹得动刚体（船、飞机、气球），不直接推生物。{@code area} 以外没有。 */
+    public static Handle wind(com.gaodynasty.gdynworld.api.script.ScriptBase owner, ServerLevel level, AABB area, WindField field) {
+        return com.gaodynasty.gdynworld.internal.physics.air.Aero.wind(owner, level, area, field);
+    }
+
+    /** 这里的风，格/秒，几片叠在一起的加起来。 */
+    public static Vec3 wind(ServerLevel level, Vec3 at) {
+        return com.gaodynasty.gdynworld.internal.physics.air.Aero.wind(level, at);
+    }
+
+    /** 空气多浓：海平面以下是 1，越高越稀，每高 300 格剩三分之一多一点。升力、阻力、热气球的提升都乘它。 */
+    public static double airDensity(net.minecraft.world.level.Level level, double y) {
+        return com.gaodynasty.gdynworld.internal.physics.air.Aero.thin(level, y);
     }
 
     /** 最近一步的统计。 */

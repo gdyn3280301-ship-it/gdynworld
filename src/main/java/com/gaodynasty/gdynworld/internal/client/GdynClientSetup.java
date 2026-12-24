@@ -41,6 +41,7 @@ public final class GdynClientSetup {
     @SubscribeEvent
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(GdynEntities.NPC.get(), NpcRenderer::new);
+        event.registerEntityRenderer(GdynEntities.SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(GdynEntities.SPAWN_MARKER.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(GdynEntities.SCRIPT_PROJECTILE.get(), ScriptProjectileRenderer::new);
         event.registerEntityRenderer(GdynEntities.SCRIPT_ARROW.get(), ctx -> new net.minecraft.client.renderer.entity.ArrowRenderer<com.gaodynasty.gdynworld.internal.projectile.ScriptArrow>(ctx) {

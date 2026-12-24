@@ -15,8 +15,8 @@ import net.minecraft.util.Mth;
 public class NpcModel extends PlayerModel<GdynNpc> {
     private ModelPart[] all;
 
-    public NpcModel(ModelPart root) {
-        super(root, false);
+    public NpcModel(ModelPart root, boolean slim) {
+        super(root, slim);
     }
 
     @Override

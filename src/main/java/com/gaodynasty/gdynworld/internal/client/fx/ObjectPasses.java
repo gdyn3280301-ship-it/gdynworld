@@ -60,11 +60,13 @@ public final class ObjectPasses {
         final Predicate<BlockEntity> blocks;
         final double maxDistanceSq;
         final int budget;
+        final boolean scene;
         final Class<?> owner = ScriptOwner.caller();
         boolean closed;
 
         Pass(ResourceLocation shader, List<TerrainLayers.Output> outputs, Map<String, Supplier<float[]>> uniforms,
-             Predicate<Entity> entities, Predicate<BlockEntity> blocks, double maxDistance, int budget) {
+             Predicate<Entity> entities, Predicate<BlockEntity> blocks, double maxDistance, int budget, boolean scene) {
+            this.scene = scene;
             this.shader = shader;
             this.outputs = outputs;
             this.uniforms = uniforms;
@@ -89,9 +91,9 @@ public final class ObjectPasses {
     public static boolean active() { return !passes.isEmpty(); }
 
     public static RenderHooks.Binding add(ResourceLocation shader, List<TerrainLayers.Output> outputs, Map<String, Supplier<float[]>> uniforms,
-                                          Predicate<Entity> entities, Predicate<BlockEntity> blocks, double maxDistance, int budget) {
+                                          Predicate<Entity> entities, Predicate<BlockEntity> blocks, double maxDistance, int budget, boolean scene) {
         if (passes.size() >= 32) throw new IllegalStateException("At most 32 object passes");
-        var pass = new Pass(shader, List.copyOf(outputs), Map.copyOf(uniforms), entities, blocks, maxDistance, budget);
+        var pass = new Pass(shader, List.copyOf(outputs), Map.copyOf(uniforms), entities, blocks, maxDistance, budget, scene);
         var next = new ArrayList<>(passes);
         next.add(pass);
         passes = List.copyOf(next);
@@ -298,7 +300,7 @@ public final class ObjectPasses {
 
     /** 主画面画一个实体之前（LevelRendererMixin）：要记录就换成包一层的缓冲源，否则原样返回。 */
     public static MultiBufferSource beginEntity(Entity entity, MultiBufferSource buffers) {
-        if (budget == 0 || current != null || objects.size() >= budget || overflow) return buffers;
+        if (budget == 0 || ZoomPass.active() || current != null || objects.size() >= budget || overflow) return buffers;
         var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         if (entity.distanceToSqr(camera) > distanceSq) return buffers;
         int mask = 0;
@@ -318,7 +320,7 @@ public final class ObjectPasses {
     }
 
     public static MultiBufferSource beginBlock(BlockEntity block, MultiBufferSource buffers) {
-        if (budget == 0 || current != null || objects.size() >= budget || overflow) return buffers;
+        if (budget == 0 || ZoomPass.active() || current != null || objects.size() >= budget || overflow) return buffers;
         var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         double d = block.getBlockPos().getCenter().distanceToSqr(camera);
         if (d > distanceSq) return buffers;
@@ -336,6 +338,14 @@ public final class ObjectPasses {
         }
         if (mask == 0) return buffers;
         return begin(buffers, null, block, block.getBlockPos().immutable(), 2, mask);
+    }
+
+    /** 不是实体也不是方块实体的一整批几何（物理物体、布、碎块、船上的箱子）：{@code key} 每帧一样。返回的不是原来那个就要配一次 {@link #end}。 */
+    public static MultiBufferSource beginScene(String key, MultiBufferSource buffers) {
+        if (budget == 0 || ZoomPass.active() || current != null || overflow) return buffers;
+        int mask = 0;
+        for (int i = 0; i < passes.size(); i++) if (!passes.get(i).closed && passes.get(i).scene) mask |= 1 << i;
+        return mask == 0 ? buffers : begin(buffers, null, null, key, 3, mask);
     }
 
     private static MultiBufferSource begin(MultiBufferSource buffers, @Nullable Entity entity, @Nullable BlockEntity block,
@@ -455,7 +465,7 @@ public final class ObjectPasses {
 
         @Nullable
         Sink sink(RenderType type) {
-            if (type.format() != DefaultVertexFormat.NEW_ENTITY || type.mode() != VertexFormat.Mode.QUADS) return null;
+            if (type.format() != DefaultVertexFormat.NEW_ENTITY || type.mode() != VertexFormat.Mode.QUADS || type == ItemBatch.SHADOW) return null;   // 脚下的影子贴在地上，不是物体
             return object.sinks.computeIfAbsent(type, t -> {
                 if (!object.types.contains(t)) object.types.add(t);
                 return new Sink(object, t, Math.min(255, object.types.indexOf(t)), textureMaterial(t));
@@ -543,10 +553,7 @@ public final class ObjectPasses {
 
     /** 不透明边界（ShaderFx.opaque）。 */
     static void draw() {
-        if (passes.isEmpty() || objects.isEmpty()) {
-            if (!passes.isEmpty() && objects.isEmpty()) tracked = List.of();
-            return;
-        }
+        if (passes.isEmpty() || unavailable() != null) return;   // 一个对象都没有也要把输出清一遍，后处理才读得到
         publishTracked();
         int fb = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         if (fb == 0) return;
@@ -561,7 +568,7 @@ public final class ObjectPasses {
         boolean depthMaskBefore = org.lwjgl.opengl.GL11C.glGetBoolean(GL_DEPTH_WRITEMASK);
         var shaderBefore = RenderSystem.getShader();
         try {
-            upload();
+            if (vertices > 0) upload();
             if (fbo == 0) fbo = glGenFramebuffers();
             for (int p = 0; p < passes.size(); p++) {
                 Pass pass = passes.get(p);

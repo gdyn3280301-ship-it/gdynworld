@@ -74,6 +74,15 @@ public final class TerrainLayers {
     }
 
     /**
+     * 远景（视野外的粗地形）也交底色，让光影统一受光：0 号输出写没受光、没加雾的底色，{@code normal}（RGBA16F）写法线和离相机多远，
+     * {@code light}（RGBA8）写方块光、天光（0～1）、是不是水（0.75），alpha 为 1。名字和地形通道的输出一样就写进同一张图。
+     * 没登记时远景照原版的光照和雾画。
+     */
+    public static RenderHooks.Binding far(String normal, String light) {
+        return TerrainPasses.addFar(new Output(normal, Format.RGBA16F, Blend.REPLACE, new float[4]), new Output(light, Format.RGBA8, Blend.REPLACE, new float[4]));
+    }
+
+    /**
      * 材质键对应哪些方块（ID 或 {@code #标签}）和流体（ID，静止和流动算一种）。后登记的覆盖先登记的；每代最多 255 种。
      * 变了以后下一个客户端刻重建区块网格。
      */

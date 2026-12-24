@@ -85,5 +85,7 @@ final class StreamSamples implements AutoCloseable {
     @Override public void close() {
         if (texture != 0) glDeleteTextures(texture);
         if (buffer != 0) glDeleteBuffers(buffer);
+        texture = buffer = valid = 0;
+        head = -1;
     }
 }

@@ -21,6 +21,8 @@ import org.lwjgl.system.MemoryUtil;
 import java.nio.FloatBuffer;
 import java.util.IdentityHashMap;
 import java.util.List;
+import com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance;
+import net.minecraft.world.phys.Vec3;
 import java.util.function.Function;
 
 import static org.lwjgl.opengl.GL32C.*;
@@ -33,6 +35,7 @@ final class GlbGpu implements AutoCloseable {
     private final IdentityHashMap<GlbModel.Part,Mesh> meshes=new IdentityHashMap<>();
     private final IdentityHashMap<Object,Palette> palettes=new IdentityHashMap<>();
     private ShaderInstance shader;
+    private static final Matrix4f DENT=new Matrix4f();
     /** Context limit, queried once. */
     private static int maxBlock=-1;
     String fallback;
@@ -97,13 +100,33 @@ final class GlbGpu implements AutoCloseable {
     private static final class Palette {
         int buffer;
         long uploaded=-1;
-        void bind(GlbModel.Part part,long version) {
+        void bind(GlbModel.Part part,long version,List<GlbInstance> copies,Vec3 camera,Matrix4f mount) {
             if(buffer==0) {
                 buffer=glGenBuffers();
                 glBindBuffer(GL_UNIFORM_BUFFER,buffer);
                 glBufferData(GL_UNIFORM_BUFFER,PALETTE_BYTES,GL_DYNAMIC_DRAW);
             }
             glBindBufferBase(GL_UNIFORM_BUFFER,0,buffer);
+            if(copies!=null) {
+                // Rigid parts have weight 1 at joint zero. Each instance gets one
+                // camera-relative matrix, using the very same 16 KiB palette.
+                try(var stack=MemoryStack.stackPush()) {
+                    var data=stack.mallocFloat(16*copies.size());
+                    var matrix=new Matrix4f();
+                    var q=new org.joml.Quaternionf();
+                    int offset=0;
+                    for(var copy:copies) {
+                        var p=copy.position();
+                        q.set((float)copy.x(),(float)copy.y(),(float)copy.z(),(float)copy.w()).normalize().mul(1,0,0,0);
+                        matrix.translation((float)(p.x-camera.x),(float)(p.y-camera.y),(float)(p.z-camera.z))
+                                .rotate(q).mul(mount).mul(part.node().world).get(offset,data);
+                        offset+=16;
+                    }
+                    glBufferSubData(GL_UNIFORM_BUFFER,0,data);
+                }
+                uploaded=-1;
+                return;
+            }
             if(uploaded==version) return;
             try(var stack=MemoryStack.stackPush()) {
                 Matrix4f[] bones=part.binding()==null?null:part.binding().skin().palette();
@@ -118,6 +141,13 @@ final class GlbGpu implements AutoCloseable {
 
     boolean draw(List<GlbModel.Part> parts,PoseStack.Pose pose,long version,int light,ResourceLocation override,
                  ScriptModel def,double seconds,Function<byte[],ResourceLocation> texture) {
+        return draw(parts,pose,version,light,override,def,seconds,texture,null,null);
+    }
+    boolean draw(List<GlbModel.Part> parts,PoseStack.Pose pose,long version,int light,ResourceLocation override,
+                 ScriptModel def,double seconds,Function<byte[],ResourceLocation> texture,List<GlbInstance> copies,Vec3 camera) {
+        int count=copies==null?1:copies.size();
+        var mount=copies==null?null:mount(def);
+        if(count<1 || count>256) throw new IllegalArgumentException("Invalid GLB batch");
         // Keep translucent sorting and special buffer providers on Minecraft's normal path.
         for(var part:parts) if(part.material().translucent()) { fallback="blend"; return false; }
         var program=ShaderFx.modelShader(PROGRAM);
@@ -149,7 +179,7 @@ final class GlbGpu implements AutoCloseable {
             for(var part:parts) {
                 Object key=part.binding()==null?part.node():part.binding().skin();
                 var palette=palettes.computeIfAbsent(key,k->new Palette());
-                if(previous!=palette) palette.bind(part,version);
+                if(previous!=palette) palette.bind(part,version,copies,camera,mount);
                 previous=palette;
                 var material=part.material();
                 var style=def.materials().get(material.name());
@@ -180,6 +210,9 @@ final class GlbGpu implements AutoCloseable {
                         shader.safeGetUniform("Pose").set(pose.pose());
                         shader.safeGetUniform("PoseNormal").set(pose.normal());
                         shader.safeGetUniform("PackedLight").set(light&65535,light>>>16);
+                        int dents=copies==null?GlbDents.count():0;
+                        shader.safeGetUniform("DentCount").set(dents);
+                        for(int i=0;i*2<dents;i++) shader.safeGetUniform("Dents"+i).set(GlbDents.pack(i,DENT));
                         defaults=true;
                     } else shader.setSampler("Sampler0",RenderSystem.getShaderTexture(0));
                 }
@@ -192,6 +225,7 @@ final class GlbGpu implements AutoCloseable {
                 else shader.safeGetUniform("Surface").set(surface.metal(),surface.rough(),
                         normal==null?0f:surface.normalScale(),
                         ao==null?0f:surface.aoStrength());
+                if(copies==null && GlbDents.count()>0) shader.safeGetUniform("DentSpace").set(part.dentSpace());
                 shader.safeGetUniform("HasMetalMap").set(mr!=null?1:0);
                 color("BaseColor",material.baseColor(style));
                 // RGB is display-referred for the base pass. W restores emission energy for bloom.
@@ -199,12 +233,12 @@ final class GlbGpu implements AutoCloseable {
                 shader.safeGetUniform("Emission").set((glow>>16&255)/255f,(glow>>8&255)/255f,(glow&255)/255f,gain);
                 shader.apply();
                 glBindVertexArray(meshes.get(part).vao);
-                drawMesh(part);
+                drawMesh(part,count);
                 if((surface!=null || mr!=null || normal!=null || ao!=null) && PbrBuffer.startPart(shader.getId())) {
-                    try { drawMesh(part); }
+                    try { drawMesh(part,count); }
                     finally { PbrBuffer.endPart(); }
                 }
-                if(glow!=0) GlbBloom.capture(shader.getId(),part);
+                if(glow!=0) GlbBloom.capture(shader.getId(),part,count);
             }
             return true;
         } finally {
@@ -218,9 +252,20 @@ final class GlbGpu implements AutoCloseable {
         }
     }
 
-    static void drawMesh(GlbModel.Part part) {
+    /** 挂载的位移、转角、缩放，和一个个画时 ClientModels.drawAttached 叠的一样。 */
+    static Matrix4f mount(ScriptModel def) {
+        var p=def.offset();
+        var r=def.rotation();
+        return new Matrix4f().translation((float)(p.x/16),(float)(p.y/16),(float)(p.z/16))
+                .rotateZYX((float)Math.toRadians(r.z),(float)Math.toRadians(r.y),(float)Math.toRadians(r.x)).scale((float)def.scale());
+    }
+
+    static void drawMesh(GlbModel.Part part,int count) {
         com.gaodynasty.gdynworld.internal.client.fx.RenderProfile.draw();
-        if(part.indices()==null) glDrawArrays(GL_TRIANGLES,0,part.source().length/8);
+        if(count>1) {
+            if(part.indices()==null) glDrawArraysInstanced(GL_TRIANGLES,0,part.source().length/8,count);
+            else glDrawElementsInstanced(GL_TRIANGLES,part.indices().length,GL_UNSIGNED_INT,0L,count);
+        } else if(part.indices()==null) glDrawArrays(GL_TRIANGLES,0,part.source().length/8);
         else glDrawElements(GL_TRIANGLES,part.indices().length,GL_UNSIGNED_INT,0L);
     }
 

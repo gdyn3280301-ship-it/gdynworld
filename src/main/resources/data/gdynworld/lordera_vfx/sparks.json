@@ -1,0 +1,66 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "burst": 40,
+        "life": [
+          0.6,
+          1.4
+        ],
+        "max": 60,
+        "shape": {
+          "type": "cone",
+          "angle": 55
+        },
+        "speed": [
+          3,
+          8
+        ],
+        "gravity": -14,
+        "drag": 0.5,
+        "collide": "bounce",
+        "bounce": 0.45,
+        "size": {
+          "curve": [
+            [
+              0,
+              1
+            ],
+            [
+              1,
+              0.2
+            ]
+          ],
+          "scale": 0.035,
+          "smooth": true
+        },
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#FFFBE0"
+            ],
+            [
+              0.4,
+              "#FFB547"
+            ],
+            [
+              1,
+              "#D8401A",
+              0
+            ]
+          ]
+        },
+        "render": "stretch",
+        "blend": "add",
+        "light": 1,
+        "trail": {
+          "seconds": 0.08,
+          "width": 0.6
+        }
+      },
+      "y": 0.3,
+      "seconds": 0.1
+    }
+  ]
+}

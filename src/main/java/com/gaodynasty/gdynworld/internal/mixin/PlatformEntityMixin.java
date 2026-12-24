@@ -15,6 +15,27 @@ abstract class PlatformEntityMixin {
         return Movement.carrying((Entity)(Object)this) ? Entity.MovementEmission.NONE : emission;
     }
 
+    @com.llamalad7.mixinextras.injector.ModifyExpressionValue(method="move",at=@At(value="INVOKE",
+            target="Lnet/minecraft/world/entity/Entity;isHorizontalCollisionMinor(Lnet/minecraft/world/phys/Vec3;)Z"))
+    private boolean gdynworld$scrape(boolean minor) {
+        return Movement.minor((Entity)(Object)this,minor);
+    }
+
+    /** 站在船上：脚下是船上那一格。脚步声、打滑、踩上去的效果都照原版。 */
+    @Inject(method="getOnPos(F)Lnet/minecraft/core/BlockPos;",at=@At("RETURN"),cancellable=true)
+    private void gdynworld$deck(float down,CallbackInfoReturnable<net.minecraft.core.BlockPos> result) {
+        var e=(Entity)(Object)this;
+        if(!e.onGround() || com.gaodynasty.gdynworld.internal.physics.space.FarZone.bodies(e.level()).isEmpty()
+                || !e.level().getBlockState(result.getReturnValue()).isAir()) return;
+        var deck=com.gaodynasty.gdynworld.internal.physics.space.FarZone.below(e,down);
+        if(deck!=null) result.setReturnValue(deck);
+    }
+
+    @Inject(method="checkInsideBlocks",at=@At("TAIL"))
+    private void gdynworld$touchDeck(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.physics.space.FarZone.touch((Entity)(Object)this);
+    }
+
     // Sable redirects the invocation in move. Leave it intact and compose at the callee.
     @Inject(method="collide",at=@At("RETURN"),cancellable=true)
     private void gdynworld$collide(Vec3 request, CallbackInfoReturnable<Vec3> result) {

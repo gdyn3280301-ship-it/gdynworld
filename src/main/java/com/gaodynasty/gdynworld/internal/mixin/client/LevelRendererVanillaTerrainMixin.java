@@ -39,5 +39,6 @@ public abstract class LevelRendererVanillaTerrainMixin {
     @Inject(method = "setSectionDirty(IIIZ)V", require = 0, at = @At("HEAD"))
     private void gdynworld$sectionDirty(int x, int y, int z, boolean mainThread, CallbackInfo ci) {
         com.gaodynasty.gdynworld.internal.client.fx.SpatialIndex.dirty(x, y, z);
+        com.gaodynasty.gdynworld.internal.client.physics.ClientPieces.world(x, y, z);
     }
 }

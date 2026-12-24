@@ -69,7 +69,42 @@ public final class GlbPlaybackCheck {
     private static Vector3f tip(GlbModel model) {
         return model.nodeMatrix("wing_tip_r").getTranslation(new Vector3f());
     }
+    private static GlbModel tier(String suffix) throws Exception {
+        return new GlbModel(Files.readAllBytes(Path.of("examples/aurora-wings/assets/models/aurora_wings"+suffix+".glb")));
+    }
+
+    /** 过渡到一半换档：同一份播放状态交给另一档，翅尖位置要接得上。 */
+    private static void tiers() throws Exception {
+        var near=tier("");
+        for(String suffix:new String[]{"_lod1","_lod2"}) {
+            var far=tier(suffix);
+            var one=new GlbModel.Playback();
+            var both=new GlbModel.Playback();
+            for(var s:new GlbModel.Playback[]{one,both}) {
+                near.play(s,"Soar",1,0,.32);
+                near.play(s,"Fold",1,.1,.32);
+            }
+            near.play(one,"Fold",1,.2,.32);
+            var expected=tip(near);
+            far.play(both,"Fold",1,.2,.32);
+            assert expected.distance(tip(far))<.0001:suffix+" "+expected.distance(tip(far));
+            assert both.source!=null;                       // 还在过渡，不是直接跳到新动作
+            far.sample("Fold",.2);
+            assert expected.distance(tip(far))>.01;
+            near.play(one,"Fold",1,.3,.32);
+            near.play(both,"Fold",1,.3,.32);                // 再走近
+            near.play(one,"Fold",1,.3,.32);
+            var back=tip(near);
+            near.play(both,"Fold",1,.3,.32);
+            assert back.distance(tip(near))<.0001;
+            far.close();
+        }
+        near.close();
+        System.out.println("PASS fades continue across LOD tiers");
+    }
+
     public static void main(String[] args) throws Exception {
+        tiers();
         var base=ScriptModel.define("demo:aurora_wings").glb("server:models/aurora_wings");
         var mounted=base.when(ScriptModel.Motion.SPRINTING,"Dash",1.1)
                 .when(ScriptModel.Motion.CROUCHING,"Fold").transition(.32)

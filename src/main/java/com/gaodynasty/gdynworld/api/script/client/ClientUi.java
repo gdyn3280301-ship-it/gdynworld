@@ -19,7 +19,7 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>{@link #button}：控制模式工具栏右上方的一排按钮（显示条件、点了做什么）；同 ID 再注册就替换；</li>
  *   <li>{@link #replaceScreen}：内核打开某个界面（{@code settings} 设置、{@code script_editor} 脚本挂载编辑……）时改用脚本给的；
- *       创造附属用这个接 LDLib2 的界面。</li>
+ *       附属用这个换上自己的界面。</li>
  * </ul>
  * 文字用 {@code Component}（语言键）。
  */

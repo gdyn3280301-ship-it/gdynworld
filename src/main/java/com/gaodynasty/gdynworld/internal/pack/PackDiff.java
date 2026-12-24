@@ -43,7 +43,13 @@ public final class PackDiff {
             Packs.SERVER_SCRIPTS, Packs.CLIENT_SCRIPTS, Packs.ASSETS, Packs.SHADERS, Packs.LANG
     };
 
+    /** 有界面开着就把结果给它，不打到聊天栏。客户端线程读写。 */
+    private static @Nullable java.util.function.Consumer<List<Component>> viewer;
+
     private PackDiff() {}
+
+    /** 界面打开时传收结果的函数，关掉时传 null。结果由 {@code /lordera packs diff} 触发。 */
+    public static void viewer(@Nullable java.util.function.Consumer<List<Component>> to) { viewer = to; }
 
     public record PackSummary(String id, String version, List<String> deps,
                               int serverScripts, int clientScripts, int assets, int shaders, int lang) {
@@ -113,12 +119,13 @@ public final class PackDiff {
                     .whenComplete((lines, err) -> net.minecraft.client.Minecraft.getInstance().execute(() -> {
                         var mc = net.minecraft.client.Minecraft.getInstance();
                         if (mc.gui == null) return;
-                        if (err != null) {
-                            mc.gui.getChat().addMessage(Component.translatable("message.gdynworld.packs.diff.error",
-                                    String.valueOf(err.getMessage())).withStyle(ChatFormatting.RED));
+                        List<Component> out = err == null ? lines : List.of(Component.translatable("message.gdynworld.packs.diff.error",
+                                String.valueOf(err.getMessage())).withStyle(ChatFormatting.RED));
+                        if (viewer != null) {
+                            viewer.accept(out);
                             return;
                         }
-                        for (Component line : lines) {
+                        for (Component line : out) {
                             mc.gui.getChat().addMessage(line);
                         }
                     })));

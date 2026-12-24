@@ -59,6 +59,7 @@ public final class ComputePasses {
 
     @SubscribeEvent
     static void onStage(RenderLevelStageEvent event) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return;
         GpuCompute.Stage stage;
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             stage = GpuCompute.Stage.BEFORE_TERRAIN;

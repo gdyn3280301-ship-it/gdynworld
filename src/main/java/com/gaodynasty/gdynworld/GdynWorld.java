@@ -26,6 +26,8 @@ public final class GdynWorld {
         com.gaodynasty.gdynworld.internal.slot.AdditionalSlots.register(modBus);
         com.gaodynasty.gdynworld.internal.script.DataEdits.LOOT_MODIFIERS.register(modBus);
         com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.BLOCKS.register(modBus);
+        com.gaodynasty.gdynworld.internal.physics.space.PartBlock.init();
+        com.gaodynasty.gdynworld.internal.physics.space.HullBlock.BLOCKS.register(modBus);
         com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.registerSpecialItems();
         com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.ITEMS.register(modBus);
         com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.BLOCK_ENTITIES.register(modBus);

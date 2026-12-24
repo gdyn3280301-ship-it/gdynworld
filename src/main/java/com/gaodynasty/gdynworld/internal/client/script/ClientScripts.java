@@ -97,6 +97,9 @@ public final class ClientScripts {
 
     private static boolean announced;
 
+    /** 客户端脚本装好了没有。 */
+    public static boolean ready() { return scripts != null; }
+
     /** 左下角聊天栏一行灰字（只给自己看）。 */
     private static void say(net.minecraft.network.chat.Component text) {
         var mc = net.minecraft.client.Minecraft.getInstance();
@@ -151,12 +154,14 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientKeys.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientAnimations.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientUi.clear();
+        com.gaodynasty.gdynworld.api.ui.Ui.purge(com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned());
         com.gaodynasty.gdynworld.api.script.client.ClientChoices.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.NpcBadges.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientEvents.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
         com.gaodynasty.gdynworld.api.render.RenderHooks.clearAll();
+        ScriptOwner.purgeTables(c -> true);
         com.gaodynasty.gdynworld.internal.co.CoTask.purgeClient(c -> true);
         com.gaodynasty.gdynworld.internal.co.Signals.purge(com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned());
         for (Entry e : list) {
@@ -181,7 +186,8 @@ public final class ClientScripts {
     }
 
     /** 撤掉被顶掉的脚本类登记的东西（没改的脚本登记的留着）。 */
-    private static void purge(java.util.function.Predicate<Class<?>> stale) {
+    private static void purge(ClientScriptLoader next) {
+        java.util.function.Predicate<Class<?>> stale = next::stale;
         com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.purgeClient(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientCamera.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientHud.purge(stale);
@@ -189,12 +195,15 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.script.client.ClientKeys.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientAnimations.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientUi.purge(stale);
+        com.gaodynasty.gdynworld.api.ui.Ui.purge(stale, next::current);
         com.gaodynasty.gdynworld.api.script.client.ClientChoices.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.NpcBadges.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientEvents.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.purge(stale);
         com.gaodynasty.gdynworld.api.render.RenderHooks.purge(stale);
+        com.gaodynasty.gdynworld.internal.client.physics.DecorWorld.purge(stale);
+        ScriptOwner.purgeTables(stale);
         com.gaodynasty.gdynworld.internal.co.CoTask.purgeClient(stale);
         com.gaodynasty.gdynworld.internal.co.Signals.purge(stale);
     }
@@ -359,7 +368,7 @@ public final class ClientScripts {
             } else {
                 initErrors = 0;
                 closeAll(new ArrayList<>(old.values()));   // 被换掉、删掉的
-                purge(candidate::stale);
+                purge(candidate);
                 scripts = next;
                 fresh.forEach(ClientScripts::start);
                 LOGGER.info("Client scripts: kept {}, replaced {}, removed {}", next.size() - fresh.size(), fresh.size(), old.size());
@@ -391,13 +400,14 @@ public final class ClientScripts {
 
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        if (scripts == null && !usedRemote && offer == null) return;   // 从主菜单进世界也会来一次：启动时编好的留着用
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearPlayers();
         offer = null;
         incoming = null;
         activeFiles = java.util.Map.of();
         activeVersion = "-";
         RELOAD_GEN.incrementAndGet();
-        loader = new ClientScriptLoader();
+        loader = usedRemote || pending != null && !pending.isDone() ? new ClientScriptLoader() : loader.fork();   // 服务器给的代码不留；本机的留着，下次进世界不用重编
         usedRemote = false;
         if (scripts != null) initAll(List.of());
         scripts = null;
@@ -436,6 +446,7 @@ public final class ClientScripts {
 
     @SubscribeEvent
     static void onRenderLevel(RenderLevelStageEvent event) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return;
         WorldDraw.Stage stage = stageOf(event.getStage());
         if (stage == null || scripts == null || event.getPoseStack() == null) {
             return;
@@ -513,6 +524,7 @@ public final class ClientScripts {
         if (scripts == null || Minecraft.getInstance().level == null) {
             return;
         }
+        com.gaodynasty.gdynworld.internal.client.asset.GlbControllers.tick();   // 动画标记
         for (Entry e : scripts) {
             if (e.tick) {
                 try {

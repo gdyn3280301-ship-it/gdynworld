@@ -97,7 +97,7 @@ lift.moveTo(rootNode);   // 每刻在脚本更新完 SpatialNode 父链后采样
 
 ```powershell
 ./gradlew.bat -I test/sable/smoke.gradle -PwithoutSable runServer
-./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics sceneCheck runServer
+./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics movementCheck runServer
 ./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics -PmixedRender -PexpectedPipeline=ON -PplatformSmoke runClient
 ```
 

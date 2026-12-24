@@ -37,7 +37,7 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
         if(shape==null) return;
         b.writeEnum(motion);
         b.writeVarInt(shape.boxes().size());
-        for(Box box:shape.boxes()){put(b,box.local()); b.writeVec3(box.size());}
+        for(Box box:shape.boxes()){put(b,box.local()); com.gaodynasty.gdynworld.internal.physics.Forms.write(b,box);}
         b.writeVarInt(shape.meshes().size());
         for(var mesh:shape.meshes()) {
             b.writeBoolean(mesh.convex());
@@ -58,7 +58,7 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
         int count=b.readVarInt();
         if(op!=2 || count<0 || count>64) throw new IllegalArgumentException("Invalid movement geometry");
         var boxes=new ArrayList<Box>(count);
-        for(int i=0;i<count;i++) boxes.add(new Box(get(b),b.readVec3()));
+        for(int i=0;i<count;i++) boxes.add(com.gaodynasty.gdynworld.internal.physics.Forms.read(b,get(b)));
         int parts=b.readVarInt();
         if(parts<0 || parts>64-count) throw new IllegalArgumentException("Invalid mesh count");
         var meshes=new ArrayList<Mesh>();

@@ -74,6 +74,7 @@ public final class ScriptItem {
     @Nullable public Release onRelease;
     @Nullable public Tooltip tooltip;
     public int useDuration;
+    private boolean useFirst;
     public UseAnim useAnim = UseAnim.NONE;
 
     private ScriptItem(String id) {
@@ -272,6 +273,15 @@ public final class ScriptItem {
         return this;
     }
 
+    /**
+     * 右键点方块时物品先生效，方块自己的反应（开箱子、坐上车、拉拉杆）不发生。工具类的物品用。
+     * 点船上的方块时，玩家的位置、视线、所在世界都是真的，直接 {@code Bodies.ray} 就能找到物体；{@code ctx} 里的方块坐标仍是船上那份。
+     */
+    public ScriptItem useFirst(boolean on) {
+        useFirst = on;
+        return this;
+    }
+
     public ScriptItem onHit(Hit f) {
         onHit = f;
         return this;
@@ -374,6 +384,6 @@ public final class ScriptItem {
     /** 引擎用。 */
     public ContentSpec spec() {
         return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, false, 0, 0, "", false,
-                "", List.of(), onUse != null || onUseOn != null || useDuration > 0, components.build(), false, 0, List.of());
+                "", List.of(), onUse != null || onUseOn != null || useDuration > 0, useFirst, components.build(), false, 0, List.of());
     }
 }

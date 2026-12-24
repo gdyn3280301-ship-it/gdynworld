@@ -26,6 +26,7 @@ abstract class PlatformProjectileMixin {
 @Mixin(AbstractArrow.class)
 abstract class PlatformArrowMixin {
     @Shadow protected boolean inGround;
+    @Shadow private net.minecraft.world.level.block.state.BlockState lastState;
     @Shadow protected abstract void startFalling();
     @Unique private long gdynworld$surface;
     @Unique private Vec3 gdynworld$embedded;
@@ -54,7 +55,10 @@ abstract class PlatformArrowMixin {
         if(pose==null) {
             gdynworld$embedded=null;
             startFalling();
-        } else arrow.setPos(pose.world(gdynworld$embedded));
+        } else {
+            arrow.setPos(pose.world(gdynworld$embedded));
+            lastState=arrow.level().getBlockState(arrow.blockPosition());
+        }
     }
 }
 
@@ -63,6 +67,12 @@ abstract class PlatformProjectileBlockMixin {
     // Never send a scene impact to an unrelated real block in the same world cell.
     @Inject(method="onHitBlock",at=@At("HEAD"),cancellable=true)
     private void gdynworld$skipBlock(BlockHitResult result,CallbackInfo ci) {
-        if(result instanceof Colliders.SurfaceHit) ci.cancel();
+        var self=(Projectile)(Object)this;
+        var ship=com.gaodynasty.gdynworld.internal.physics.space.FarZone.ship(self.level(),result.getBlockPos());
+        if(ship!=null && !(ship instanceof com.gaodynasty.gdynworld.internal.physics.space.PartCell)) {   // 标靶、钟、木按钮：照原版告诉船上那一格
+            var state=ship.space().getBlockState(result.getBlockPos());
+            state.onProjectileHit(ship.space(),state,com.gaodynasty.gdynworld.internal.physics.space.FarZone.inside(ship,result),self);
+            ci.cancel();
+        } else if(result instanceof Colliders.SurfaceHit) ci.cancel();
     }
 }

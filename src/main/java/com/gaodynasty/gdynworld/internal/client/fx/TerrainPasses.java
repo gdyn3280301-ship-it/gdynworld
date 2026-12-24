@@ -126,6 +126,18 @@ public final class TerrainPasses {
         current = null;
     }
 
+    /**
+     * 物体身上的方块（自己的网格、自己的姿态）用这一层的地形通道画：着色器要声明 {@code uniform mat4 BodyMat;}（网格坐标 → 相对相机，区块是单位阵），
+     * 没声明就返回 null，照原版画。返回后先 {@link #beginDraw}，画完 {@link #endDraw}。
+     */
+    @Nullable
+    public static ShaderInstance chooseBody(RenderType type) {
+        ShaderInstance s = choose(type, null);
+        if (s == null || s.getUniform("BodyMat") != null) return s;
+        current = null;
+        return null;
+    }
+
     public static ShaderInstance choose(RenderType type, ShaderInstance original) {
         current = null;
         Pass pass = passFor(type);
@@ -151,9 +163,28 @@ public final class TerrainPasses {
         return s;
     }
 
+    private static final ResourceLocation FAR = ResourceLocation.fromNamespaceAndPath("gdynworld", "far");
+
+    /** 远景也写进这两张图，见 {@link TerrainLayers#far}。 */
+    public static Pass addFar(TerrainLayers.Output normal, TerrainLayers.Output light) {
+        return add(null, FAR, List.of(normal, light), Map.of(), List.of(), true);
+    }
+
+    /** 远景画之前（程序已经绑好）：有光影要它的底色就换到多输出，返回 true，画完 {@link #endDraw}。 */
+    public static boolean beginFar() {
+        current = null;
+        if (passes.isEmpty() || unavailable() != null) return false;
+        for (Pass p : passes) if (p.layer == null && !p.closed) current = p;
+        if (current == null) return false;
+        beginDraw();
+        if (previousFbo >= 0) return true;
+        endDraw();
+        return false;
+    }
+
     @Nullable
     private static Pass passFor(RenderType type) {
-        if (passes.isEmpty() || unavailable() != null) return null;   // 和 unavailable() 同一套规则（含自定义渲染总开关）
+        if (passes.isEmpty() || ZoomPass.active() || unavailable() != null) return null;   // 和 unavailable() 同一套规则（含自定义渲染总开关）
         TerrainLayers.Layer layer = layerOf(type);
         if (layer == null) return null;
         Pass pass = null;
@@ -289,6 +320,29 @@ public final class TerrainPasses {
         }
     }
 
+    // 上下文不到 4.0、只有扩展时，4.0 的函数指针是空的，调了整个进程会退出
+    private static boolean core40() {
+        return org.lwjgl.opengl.GL.getCapabilities().OpenGL40;
+    }
+
+    private static void blendEquationSeparatei(int i, int rgb, int a) {
+        if (core40()) org.lwjgl.opengl.GL40C.glBlendEquationSeparatei(i, rgb, a);
+        else org.lwjgl.opengl.ARBDrawBuffersBlend.glBlendEquationSeparateiARB(i, rgb, a);
+    }
+
+    private static void blendEquationi(int i, int mode) {
+        blendEquationSeparatei(i, mode, mode);
+    }
+
+    private static void blendFuncSeparatei(int i, int srcRgb, int dstRgb, int srcA, int dstA) {
+        if (core40()) org.lwjgl.opengl.GL40C.glBlendFuncSeparatei(i, srcRgb, dstRgb, srcA, dstA);
+        else org.lwjgl.opengl.ARBDrawBuffersBlend.glBlendFuncSeparateiARB(i, srcRgb, dstRgb, srcA, dstA);
+    }
+
+    private static void blendFunci(int i, int src, int dst) {
+        blendFuncSeparatei(i, src, dst, src, dst);
+    }
+
     /** 按输出声明设第 first 号起 count 个绘制缓冲的混合（REPLACE 或不支持逐目标混合时关掉）。 */
     static void applyBlend(List<TerrainLayers.Output> outputs, int first, int count) {
         boolean custom = perTargetBlend();
@@ -302,15 +356,15 @@ public final class TerrainPasses {
             glEnablei(GL_BLEND, i);
             switch (blend) {
                 case ALPHA -> {
-                    org.lwjgl.opengl.GL40C.glBlendEquationi(i, GL_FUNC_ADD);
-                    org.lwjgl.opengl.GL40C.glBlendFuncSeparatei(i, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                    blendEquationi(i, GL_FUNC_ADD);
+                    blendFuncSeparatei(i, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 }
                 case ADD -> {
-                    org.lwjgl.opengl.GL40C.glBlendEquationi(i, GL_FUNC_ADD);
-                    org.lwjgl.opengl.GL40C.glBlendFunci(i, GL_ONE, GL_ONE);
+                    blendEquationi(i, GL_FUNC_ADD);
+                    blendFunci(i, GL_ONE, GL_ONE);
                 }
-                case MIN -> org.lwjgl.opengl.GL40C.glBlendEquationi(i, GL_MIN);
-                case MAX -> org.lwjgl.opengl.GL40C.glBlendEquationi(i, GL_MAX);
+                case MIN -> blendEquationi(i, GL_MIN);
+                case MAX -> blendEquationi(i, GL_MAX);
                 default -> {}
             }
         }
@@ -324,8 +378,8 @@ public final class TerrainPasses {
             int srcA = glGetInteger(GL_BLEND_SRC_ALPHA), dstA = glGetInteger(GL_BLEND_DST_ALPHA);
             int eqRgb = glGetInteger(GL_BLEND_EQUATION_RGB), eqA = glGetInteger(GL_BLEND_EQUATION_ALPHA);
             for (int i = first; i < first + count; i++) {
-                org.lwjgl.opengl.GL40C.glBlendFuncSeparatei(i, srcRgb, dstRgb, srcA, dstA);
-                org.lwjgl.opengl.GL40C.glBlendEquationSeparatei(i, eqRgb, eqA);
+                blendFuncSeparatei(i, srcRgb, dstRgb, srcA, dstA);
+                blendEquationSeparatei(i, eqRgb, eqA);
             }
         }
         for (int i = first; i < first + count; i++) {

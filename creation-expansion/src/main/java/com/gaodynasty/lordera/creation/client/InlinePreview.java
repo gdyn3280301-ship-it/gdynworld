@@ -1,5 +1,6 @@
 package com.gaodynasty.lordera.creation.client;
 
+import com.gaodynasty.gdynworld.api.render.InlineLayout;
 import com.gaodynasty.gdynworld.api.render.InlineView;
 
 import com.gaodynasty.lordera.creation.CreationExpansion;
@@ -17,6 +18,8 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 @EventBusSubscriber(modid = CreationExpansion.MOD_ID, value = Dist.CLIENT)
 public final class InlinePreview extends Screen {
     private final Component content;
+    private InlineLayout shown;
+    private int shownX, shownY;
 
     private InlinePreview(Component content) {
         super(Component.translatable("gui.lordera_creation.inline.title"));
@@ -38,14 +41,24 @@ public final class InlinePreview extends Screen {
         return 1;
     }
 
+    @Override public boolean isPauseScreen() { return false; }
+
     @Override public void render(GuiGraphics gui, int mouseX, int mouseY, float partialTick) {
         super.render(gui, mouseX, mouseY, partialTick);
         int limit = Math.min(232, width - 40);
         var layout = InlineView.layout(content.getString(), font, limit, 16);
-        int x = (width - limit) / 2, y = Math.max(30, (height - layout.height()) / 2 + 8);
-        gui.fill(x - 10, y - 25, x + limit + 10, y + layout.height() + 9, 0xee151d29);
+        int x = (width - limit) / 2, y = Math.max(30, (height - (int) layout.height()) / 2 + 8);
+        gui.fill(x - 10, y - 25, x + limit + 10, y + (int) layout.height() + 9, 0xee151d29);
         gui.drawString(font, title, x, y - 16, 0xff89e3ca);
-        InlineView.draw(layout, gui, font, x, y, 0xfff1f4f7);
+        InlineView.draw(layout, gui, x, y, 0xfff1f4f7, mouseX, mouseY);
         InlineView.hover(layout, gui, font, x, y, mouseX, mouseY);
+        shown = layout;
+        shownX = x;
+        shownY = y;
+    }
+
+    @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && shown != null && InlineView.click(shown, (float) mouseX - shownX, (float) mouseY - shownY, null)) return true;
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 }

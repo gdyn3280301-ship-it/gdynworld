@@ -1,0 +1,21 @@
+{
+  "vertex": "gdynworld:celestial/terrain",
+  "fragment": "gdynworld:celestial/terrain",
+  "attributes": ["Position", "Color", "UV0", "UV2", "Normal"],
+  "samplers": [{ "name": "Sampler0" }],
+  "uniforms": [
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "name": "BodyMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "name": "ChunkOffset", "type": "float", "count": 3, "values": [0, 0, 0] },
+    { "name": "Ids", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "Tall", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "CameraLocal", "type": "float", "count": 3, "values": [0, 0, 0] },
+    { "name": "Wind", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "Flat", "type": "float", "count": 1, "values": [0] },
+    { "name": "Soft", "type": "float", "count": 2, "values": [0, 1] },
+    { "name": "ColorModulator", "type": "float", "count": 4, "values": [1, 1, 1, 1] },
+    { "name": "ViewPass", "type": "float", "count": 1, "values": [0] },
+    { "name": "Cutoff", "type": "float", "count": 1, "values": [0] }
+  ]
+}

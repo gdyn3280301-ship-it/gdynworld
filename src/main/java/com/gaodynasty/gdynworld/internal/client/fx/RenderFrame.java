@@ -55,10 +55,10 @@ final class RenderFrame {
         if (enabled && !failed) history.begin(mc.level,event.getCamera().getEntity(),mc.options.getCameraType(),
                 main.width,main.height,hdr,now,camera,viewRotation,projection);
         else history.clear();
-        int budget=mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST?1:4;
+        int budget=mc.options.graphicsMode().get()==net.minecraft.client.GraphicsStatus.FAST?2:8;
         com.gaodynasty.gdynworld.internal.client.asset.GlbLights.begin(camera,
                 enabled && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.modelLights()
-                        ? Math.max(1,budget-RenderProfile.budget.level()) : 0);
+                        ? SceneLightTable.painted() ? 24 : Math.max(1,budget-RenderProfile.budget.level()) : 0);
         if(mc.level!=null) {
             partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
             day=mc.level.getTimeOfDay(partial);
@@ -135,7 +135,7 @@ final class RenderFrame {
         GpuRes.bind(shader);
     }
 
-    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes()+DepthCopy.OPAQUE.bytes()+DepthCopy.WORLD.bytes()+ViewPasses.bytes()+ObjectPasses.bytes()+GpuRes.bytes(); }
+    static long bytes() { return snapshot.bytes()+PbrBuffer.bytes()+targets.bytes()+DepthCopy.OPAQUE.bytes()+DepthCopy.WORLD.bytes()+ViewPasses.bytes()+ObjectPasses.bytes()+GpuRes.bytes()+ZoomPass.bytes(); }
 
     static int sceneTexture() {
         return enabled && !failed && mainBound() && copy(GL_COLOR_BUFFER_BIT) ? snapshot.color() : 0;
@@ -160,6 +160,10 @@ final class RenderFrame {
         targets.invalidate();
         snapshot.invalidate();
         ViewPasses.invalidate();
+        if (!RenderMode.custom()) {   // 让出去了：只有我们自己画才用得着的显存全放掉，要回来时按需重建
+            FeedbackStream.release();
+            ZoomPass.release();
+        }
     }
     static void colorChanged() { snapshot.invalidateColor(); }
 

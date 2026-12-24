@@ -181,11 +181,10 @@ public final class AssetCommands {
             if (skin == null) {
                 throw new Failure("message.gdynworld.asset.no_skin", player);
             }
-            boolean slim = "slim".equals(skin.getMetadata("model"));
             CompletableFuture<String> cape = textures.cape() == null ? CompletableFuture.completedFuture(null)
                     : download(URI.create(textures.cape().getUrl()),Kind.CAPE).thenApply(b -> save(Kind.CAPE, name, b));
             return download(URI.create(skin.getUrl()),Kind.SKIN).thenApply(b -> save(Kind.SKIN, name, b))
-                    .thenCombine(cape, (s, c) -> new String[] {s, c, slim ? "slim" : ""});
+                    .thenCombine(cape, (s, c) -> new String[] {s, c});
         }).whenComplete((ids, err) -> server.execute(() -> {
             if (err != null) {
                 report(src, null, err);
@@ -194,9 +193,6 @@ public final class AssetCommands {
             report(src, ids[0], null);
             if (ids[1] != null) {
                 report(src, ids[1], null);
-            }
-            if (!ids[2].isEmpty()) {
-                src.sendSystemMessage(Component.translatable("message.gdynworld.asset.slim"));
             }
         }));
         return 1;

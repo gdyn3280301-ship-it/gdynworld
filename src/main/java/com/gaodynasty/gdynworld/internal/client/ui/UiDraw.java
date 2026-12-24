@@ -6,7 +6,7 @@ import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 
 /**
- * 绘图助手，所有 GdynWorld UI,DLDLib2风格：一切都是从1px线构建的，所以它保持像素脆度，不需要纹理。
+ * 画界面用的小工具：全用 1 像素的线拼，边缘清楚，不需要贴图。
  */
 public final class UiDraw {
     /** 嵌套深度：已经在批量绘制里就不再开一层（GuiGraphics.drawManaged 不能嵌套）。 */
@@ -58,7 +58,7 @@ public final class UiDraw {
             bevelBox(g, x, y, w, h, body, UiTheme.BUTTON_DARK, UiTheme.BUTTON_LIGHT, 1.0F);
         } else {
             bevelBox(g, x, y, w, h, body, UiTheme.BUTTON_LIGHT, UiTheme.BUTTON_DARK, 1.0F);
-            // 第二，bottom/right上的内荫线给出了宽度的LDLib2按钮。
+            // 右下再加一条内侧阴影线，按钮看着更厚。
             g.fill(x + 2, y + h - 3, x + w - 2, y + h - 2, withAlpha(mix(body, UiTheme.BUTTON_DARK), 1.0F));
             g.fill(x + w - 3, y + 2, x + w - 2, y + h - 3, withAlpha(mix(body, UiTheme.BUTTON_DARK), 1.0F));
         }

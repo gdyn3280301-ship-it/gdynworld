@@ -13,8 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 组合特效（着色器 + 光束 + 粒子 + 音效 + 震屏），数据驱动：每个特效是一个 JSON 定义，内置的在数据包
- * {@code data/<命名空间>/lordera_vfx/<名字>.json}，外置的在服务端 {@code gdynworld/vfx/<名字>.json}（ID {@code local:名字}，改了自动重载）。
+ * 组合特效（着色器 + 光束 + 粒子发射器 + 粒子 + 音效 + 震屏），数据驱动：每个特效是一个 JSON 定义，内置的在数据包
+ * {@code data/<命名空间>/lordera_vfx/<名字>.json}，外置的在服务端 脚本包的 {@code vfx/<名字>.json}（ID {@code local:名字}，改了自动重载）。
  * 格式见脚本说明「组合特效」。都在服务端调，附近的玩家都看得见。
  * <pre>{@code
  * Vfx.play("gdynworld:slam", Vfx.args(level).at(pos).radius(6).color(0xFF453A));
@@ -27,20 +27,25 @@ import java.util.Map;
 public final class Vfx {
     private Vfx() {}
 
-    /** 一次特效的句柄（循环的着色器、音效），{@link #stop()} 撤掉；实体没了自动停。 */
-    public record Handle(ServerLevel level, long[] parts, long[] sounds) {
-        public Handle(ServerLevel level, long[] parts) {
-            this(level, parts, new long[0]);
-        }
+    /** 一次特效的句柄（循环的着色器、粒子、音效），{@link #stop()} 撤掉；实体没了自动停。 */
+    public static final class Handle {
+        private final List<Runnable> parts = new ArrayList<>();
+        private boolean stopped;
 
         public void stop() {
-            for (long h : parts) {
-                Shaders.stop(level, h);
-            }
-            for (long h : sounds) {
-                Sounds.stop(level, h);
-            }
+            stopped = true;
+            parts.forEach(Runnable::run);
+            parts.clear();
         }
+
+        /** 已经停了：晚点才放的那几层不用再放。 */
+        public boolean stopped() { return stopped; }
+
+        /** 有没有放出东西来。 */
+        public boolean playing() { return !stopped && !parts.isEmpty(); }
+
+        /** 停的时候还要做的事。 */
+        public void onStop(Runnable what) { parts.add(what); }
     }
 
     /** 放一个特效（没有这个定义返回空句柄，并记一条警告）。 */
@@ -48,11 +53,11 @@ public final class Vfx {
         VfxDefs.Def def = VfxDefs.get(id);
         if (def == null) {
             com.mojang.logging.LogUtils.getLogger().warn("Unknown vfx {}", id);
-            return new Handle(args.level, new long[0]);
+            return new Handle();
         }
-        List<Long> shaders = new ArrayList<>(), sounds = new ArrayList<>();
-        def.play(args, shaders, sounds);
-        return new Handle(args.level, shaders.stream().mapToLong(Long::longValue).toArray(), sounds.stream().mapToLong(Long::longValue).toArray());
+        Handle handle = new Handle();
+        def.play(args, handle, new com.gaodynasty.gdynworld.internal.fx.VfxOut.Server(args.level()));
+        return handle;
     }
 
     /** 所有特效定义的 ID（内置 + 外置）。 */
@@ -62,6 +67,11 @@ public final class Vfx {
 
     public static Args args(ServerLevel level) {
         return new Args(level);
+    }
+
+    /** 引擎用：编辑器在本机预览，没有服务端的世界。 */
+    public static Args previewArgs() {
+        return new Args(null);
     }
 
     /** 以实体为主体（{@code self}）。 */

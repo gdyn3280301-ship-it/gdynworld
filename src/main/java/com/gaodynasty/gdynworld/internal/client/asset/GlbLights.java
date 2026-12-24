@@ -11,7 +11,7 @@ import java.util.List;
 public final class GlbLights {
     private GlbLights() {}
     public record Light(long key, Vec3 center, int color, float power, float radius, double distance) {}
-    private static final Light[] selected=new Light[4];
+    private static final Light[] selected=new Light[24];
     private static final Matrix4f base=new Matrix4f();
     private static final Matrix4f relative=new Matrix4f();
     private static Vec3 camera=Vec3.ZERO;
@@ -32,6 +32,12 @@ public final class GlbLights {
         int size=count;
         count=0;
         return size;
+    }
+
+    /** 白天太阳底下看不出灯光，屋里、夜里才明显：0.08～1。 */
+    public static double dark(net.minecraft.client.multiplayer.ClientLevel level,Vec3 at,float partial) {
+        double sky=level.getBrightness(net.minecraft.world.level.LightLayer.SKY,net.minecraft.core.BlockPos.containing(at))/15.0;
+        return 1-.92*Math.clamp((sky*level.getSkyDarken(partial)-.2)/.8,0,1);
     }
 
     public static Light get(int i) { return selected[i]; }
@@ -55,7 +61,7 @@ public final class GlbLights {
         if(light!=null) offer(light);
     }
 
-    static void offer(Light light) {
+    public static void offer(Light light) {
         if(!open || !Double.isFinite(light.distance)) return;
         for(int i=0;i<count;i++) if(selected[i].key==light.key) return;
         int at=count;

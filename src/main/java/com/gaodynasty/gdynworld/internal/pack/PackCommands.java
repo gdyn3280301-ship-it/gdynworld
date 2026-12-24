@@ -18,7 +18,7 @@ import java.util.List;
 
 /**
  * {@code /lordera packs}：列出脚本包和加载不了的原因；{@code enable|disable <包> [world]} 开关（记在全局或世界的 packs.json）；
- * {@code reload} 重新扫包并重载脚本；{@code owner add|remove <包> <玩家>} 授权；{@code create <ID> [world]} 建空包；
+ * {@code reload} 重新扫包并重载脚本；{@code audit [包]} 看包用了哪些敏感能力；{@code owner add|remove <包> <玩家>} 授权；{@code create <ID> [world]} 建空包；
  * {@code mine} 看自己是哪些包的所有者。不是 OP 的只能用 {@code mine}、{@code create}（按服务端设置限量）。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
@@ -35,6 +35,10 @@ final class PackCommands {
                         .executes(c -> diff(c, null))
                         .then(Commands.argument("pack", StringArgumentType.word()).suggests(PackCommands::suggest)
                                 .executes(c -> diff(c, StringArgumentType.getString(c, "pack")))))
+                .then(Commands.literal("audit").requires(s -> s.hasPermission(2))
+                        .executes(c -> audit(c, null))
+                        .then(Commands.argument("pack", StringArgumentType.word()).suggests(PackCommands::suggest)
+                                .executes(c -> audit(c, StringArgumentType.getString(c, "pack")))))
                 .then(Commands.literal("create").then(Commands.argument("id", StringArgumentType.word())
                         .executes(c -> create(c, false))
                         .then(Commands.literal("world").executes(c -> create(c, true)))))
@@ -55,6 +59,36 @@ final class PackCommands {
     private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggest(
             CommandContext<CommandSourceStack> c, com.mojang.brigadier.suggestion.SuggestionsBuilder b) {
         return SharedSuggestionProvider.suggest(known(), b);
+    }
+
+    /** 列出包用到的敏感能力，和 pack.json 的 permissions 对一对。只是给人看，不拦。 */
+    private static int audit(CommandContext<CommandSourceStack> c, @org.jetbrains.annotations.Nullable String only) {
+        var src = c.getSource();
+        int shown = 0;
+        for (var p : Packs.active()) {
+            if (only != null && !only.equals(p.id())) continue;
+            shown++;
+            var used = com.gaodynasty.gdynworld.internal.script.ScriptAudit.of(p);
+            var line = Component.translatable("message.gdynworld.packs.audit.pack", p.id());
+            if (used.isEmpty()) line.append(Component.translatable("message.gdynworld.packs.audit.none"));
+            boolean first = true;
+            for (var e : used.entrySet()) {
+                boolean declared = p.permissions().contains(e.getKey());
+                var where = Component.literal(String.join("\n", e.getValue().stream().limit(20).toList()));
+                if (!first) line.append(", ");
+                first = false;
+                line.append(Component.translatable(declared ? "message.gdynworld.packs.audit.declared" : "message.gdynworld.packs.audit.undeclared",
+                        Component.translatable("permission.gdynworld." + e.getKey()), e.getValue().size())
+                        .withStyle(s -> s.withColor(declared ? ChatFormatting.GRAY : ChatFormatting.YELLOW)
+                                .withHoverEvent(new net.minecraft.network.chat.HoverEvent(net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT, where))));
+            }
+            src.sendSystemMessage(line);
+            var unused = p.permissions().stream().filter(x -> !used.containsKey(x) && com.gaodynasty.gdynworld.internal.script.ScriptAudit.KNOWN.contains(x)).toList();
+            if (!unused.isEmpty()) src.sendSystemMessage(Component.translatable("message.gdynworld.packs.audit.unused", String.join(", ", unused)).withStyle(ChatFormatting.GRAY));
+        }
+        if (shown == 0) src.sendFailure(Component.translatable("message.gdynworld.packs.audit.no_pack", String.valueOf(only)));
+        else src.sendSystemMessage(Component.translatable("message.gdynworld.packs.audit.note").withStyle(ChatFormatting.GRAY));
+        return shown;
     }
 
     /** 对比本机与服务端的包差异。 */

@@ -53,6 +53,7 @@ final class ContentDefinitions {
                     return;
                 }
                 ScriptItem def = ScriptItem.define(key.toString());
+                def.useFirst(script.useFirst());
                 script.configure(def);
                 var methods = overrides(type, ItemScript.class);
                 if (methods.contains("onUse")) def.onUse(script::onUse);

@@ -42,13 +42,13 @@ public final class OpSyncClient {
     private static int nextId;
     private static Operation pending;
 
-    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK, RESULT, UPLOAD }
+    enum Action { STATUS, PULL, PUSH, LOG, ROLLBACK, RESULT, UPLOAD, VIEW, READ }
 
     record Task(Map<String,String> hashes,Map<String,String> bases,Map<String,com.google.gson.JsonObject> additions,
                 java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> ack) {}
 
-    private static final class Operation {
-        final int id;
+    static final class Operation {
+        int id;
         final String server;
         final Action action;
         final boolean force;
@@ -81,6 +81,11 @@ public final class OpSyncClient {
         int kept;
         long started;
         java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> ack;
+        // 「文件与同步」界面用：只动勾选的文件；seen 是界面上看到的服务端哈希（"-" 是没有），变了就停，不盖掉别人刚推的
+        java.util.Set<Key> only;
+        Map<Key, String> seen;
+        java.util.function.Consumer<Operation> done;
+        LogResp history;
 
         Operation(String server, Action action, boolean force, boolean delete, String prefix) {
             this.id = (++nextId & (OpSyncNetwork.UPLOAD - 1)) | (action == Action.UPLOAD ? OpSyncNetwork.UPLOAD : 0);
@@ -97,6 +102,7 @@ public final class OpSyncClient {
         }
 
         boolean includes(Key key) {
+            if (only!=null) return only.contains(key);
             if (taskHashes==null && prefix.isEmpty()) return true;
             // LANG is nested under server_scripts in the mirror.
             String path = OpSyncFiles.directory(Path.of(""), key.root()).resolve(key.path()).toString().replace('\\', '/');
@@ -147,6 +153,34 @@ public final class OpSyncClient {
 
     private static int start(Action action, boolean force, boolean delete, String input, int targetRev, Task task,
                              @org.jetbrains.annotations.Nullable java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> ack) {
+        return start(action, force, delete, input, targetRev, task, ack, op -> {});
+    }
+
+    /** 界面发起的操作：都带按包上传那一位，语言文件也在清单里，包所有者也能用。 */
+    static java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> desk(Action action, boolean force, boolean delete,
+                                                                               java.util.function.Consumer<Operation> setup) {
+        var ack = new java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt>();
+        start(action, force, delete, "", 0, null, ack, op -> {
+            op.id |= OpSyncNetwork.UPLOAD;
+            setup.accept(op);
+        });
+        return ack;
+    }
+
+    static boolean busy() { return pending != null; }
+
+    /** 做到几成。没在做是 -1。 */
+    static float progress() {
+        Operation op = pending;
+        if (op == null) return -1;
+        int all = op.batches == null ? 1 : op.batches.size();
+        if (op.parts != null) return (op.batch + op.acked / (float) Math.max(1, op.parts.size())) / all;
+        return op.wanted.isEmpty() ? op.batch / (float) all : (op.pageEnd - op.offsets.size()) / (float) op.wanted.size();
+    }
+
+    private static int start(Action action, boolean force, boolean delete, String input, int targetRev, Task task,
+                             @org.jetbrains.annotations.Nullable java.util.concurrent.CompletableFuture<OpSyncSandbox.Receipt> ack,
+                             java.util.function.Consumer<Operation> setup) {
         var minecraft = Minecraft.getInstance();
         String key = OpSyncState.serverKey(minecraft);
         if (key == null || minecraft.getConnection() == null) {
@@ -170,10 +204,11 @@ public final class OpSyncClient {
         op.task=task;
         op.ack=ack;
         op.taskHashes=task==null ? null : task.hashes();
+        setup.accept(op);
         pending = op;
         try {
             if (new OpSyncPull(OpSyncState.mirror()).recover()) say(ChatFormatting.YELLOW, "pull_recovered");
-            if (action == Action.RESULT || action == Action.ROLLBACK || action == Action.PUSH || action == Action.PULL) {
+            if (action == Action.RESULT || action == Action.ROLLBACK || action == Action.PUSH || action == Action.PULL || action == Action.UPLOAD) {
                 var last = OpSyncState.ticket(key);
                 if (action == Action.RESULT || (last != null && last.pending())) {
                     if (last == null) {
@@ -193,6 +228,11 @@ public final class OpSyncClient {
             }
             switch (action) {
                 case LOG -> PacketDistributor.sendToServer(new LogReq(op.id));
+                case READ -> requestPage(op, 0);
+                case UPLOAD -> prepareFiles(op, () -> UPLOAD_HASHES.scan(op.base, op.only::contains), files -> {
+                    op.local = files;
+                    PacketDistributor.sendToServer(new ManifestReq(op.id));
+                });
                 case ROLLBACK -> {
                     var tx = OpSyncJournal.rollback(Minecraft.getInstance().player.getUUID(), java.util.UUID.randomUUID(), targetRev);
                     op.ticket = new OpSyncState.Ticket(tx.id(), tx.digest(), Map.of(), true);
@@ -329,8 +369,8 @@ public final class OpSyncClient {
     }
 
     private static void planUpload(Operation op) throws IOException {
-        var keys = new TreeSet<>(op.local.keySet());
-        for (Key key : op.remote.keySet()) {
+        var keys = new TreeSet<>(op.only != null ? op.only : op.local.keySet());
+        if (op.only == null) for (Key key : op.remote.keySet()) {
             if (!OpSyncNetwork.packOf(key).equals(op.pack) || op.local.containsKey(key)) continue;
             if (op.delete) keys.add(key);
             else op.kept++;
@@ -501,6 +541,11 @@ public final class OpSyncClient {
                     if (op.task!=null && uploaded) op.task.ack().complete(new OpSyncSandbox.Receipt(
                             response.ok(),response.rev(),response.code(),response.errors()));
                 }
+                case LogResp response when op.done != null -> {
+                    pending = null;
+                    op.history = response;
+                    answered(op);
+                }
                 case LogResp response -> {
                     pending = null;
                     say(ChatFormatting.AQUA, "log", response.rev());
@@ -530,6 +575,20 @@ public final class OpSyncClient {
         }
         if (!response.done()) return;
 
+        if (op.action == Action.VIEW) {
+            pending = null;
+            answered(op);
+            return;
+        }
+        if (op.seen != null && op.batches == null) {
+            for (var entry : op.seen.entrySet()) {
+                if (entry.getValue().equals(Objects.requireNonNullElse(hash(op.remote, entry.getKey()), "-"))) continue;
+                pending = null;
+                op.finish("conflict");
+                say(ChatFormatting.RED, "changed_since", entry.getKey().toString());
+                return;
+            }
+        }
         if (op.action == Action.UPLOAD) {
             if (op.batches == null) planUpload(op);
             else sendBatch(op);
@@ -572,6 +631,11 @@ public final class OpSyncClient {
         }
     }
 
+    private static void answered(Operation op) {
+        op.done.accept(op);
+        op.ack.complete(new OpSyncSandbox.Receipt(true, op.rev, "ok", List.of()));
+    }
+
     private static void status(Operation op, OpSyncState.Baseline baseline, Map<Key, FileMeta> local) {
         pending = null;
         say(op.rev > baseline.baseRev() ? ChatFormatting.YELLOW : ChatFormatting.AQUA,
@@ -610,7 +674,7 @@ public final class OpSyncClient {
 
     private static void download(Operation op, PullResp response) throws IOException {
         boolean merging=op.action==Action.PUSH && op.task!=null && !op.wanted.isEmpty() && op.ticket==null;
-        if ((op.action != Action.PULL && !merging) || op.rev != response.rev()) {
+        if ((op.action != Action.PULL && op.action != Action.READ && !merging) || op.rev != response.rev()) {
             pending = null;
             op.finish("remote_changed");
             say(ChatFormatting.YELLOW, "remote_changed");
@@ -637,6 +701,9 @@ public final class OpSyncClient {
         if (!op.offsets.isEmpty()) throw new IOException("Incomplete pull response");
         if (op.pageEnd < op.wanted.size()) {
             requestPage(op, op.pageEnd);
+        } else if (op.action == Action.READ) {
+            pending = null;
+            answered(op);
         } else if (merging) {
             preparePush(op, OpSyncState.load(op.server), scanMirror(op));
         } else {
@@ -710,7 +777,7 @@ public final class OpSyncClient {
             }
         }
         for (Key key : resolved) pull.stage(key, true, null, null);
-        boolean complete = conflicts == 0 && op.prefix.isEmpty();
+        boolean complete = conflicts == 0 && op.prefix.isEmpty() && op.only == null;
         pull.commit(op.server, OpSyncState.encode(complete ? op.rev : baseline.baseRev(), hashes));
         pending = null;
         if (backup != null) say(ChatFormatting.YELLOW, "backup", backup.toString());
@@ -754,6 +821,7 @@ public final class OpSyncClient {
         int total = 0;
         var candidates=tracked(local,baseline);
         if (op.task!=null && op.delete) candidates.addAll(op.remote.keySet());
+        if (op.only!=null) candidates.addAll(op.only);
         for (Key key : candidates) {
             if (!op.includes(key)) continue;
             String saved = baseline.hash(key);
@@ -801,6 +869,7 @@ public final class OpSyncClient {
             total += meta == null ? 0 : meta.sizeBytes();
             if (changes.size() >= OpSyncTransfers.maxUploadFiles() || total > OpSyncTransfers.maxUploadBytes()) {
                 pending = null;
+                op.finish("push_large");
                 say(ChatFormatting.RED, "push_large");
                 return;
             }
@@ -809,6 +878,7 @@ public final class OpSyncClient {
         }
         if (changes.size()>OpSyncTransfers.maxUploadFiles() || total>OpSyncTransfers.maxUploadBytes()) {
             pending=null;
+            op.finish("push_large");
             say(ChatFormatting.RED,"push_large");
         } else if (conflict) {
             pending = null;
@@ -946,6 +1016,7 @@ public final class OpSyncClient {
     }
 
     private static void sayCopyable(ChatFormatting color, String key, String raw) {
+        OpSyncDesk.log(Component.translatable(LANG + key, raw).withStyle(color));
         var player = Minecraft.getInstance().player;
         if (player == null) return;
         player.displayClientMessage(Component.translatable(LANG + key, raw)
@@ -988,7 +1059,9 @@ public final class OpSyncClient {
     }
 
     private static void say(ChatFormatting color, String key, Object... args) {
+        var line = Component.translatable(LANG + key, args).withStyle(color);
+        OpSyncDesk.log(line);
         var player = Minecraft.getInstance().player;
-        if (player != null) player.displayClientMessage(Component.translatable(LANG + key, args).withStyle(color), false);
+        if (player != null) player.displayClientMessage(line, false);
     }
 }

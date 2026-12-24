@@ -29,6 +29,17 @@ public final class SceneLightTable {
     private static int max = 256, count;
     private static long updatedFrame = -1;
     private static boolean includeModels = true;
+    private static RenderHooks.Binding painter;
+    private static Class<?> painterOwner;
+
+    static boolean painted() { return painter != null; }
+
+    public static RenderHooks.Binding paint() {
+        RenderHooks.Binding[] me = new RenderHooks.Binding[1];
+        me[0] = () -> { if (painter == me[0]) painter = null; };
+        painterOwner = ScriptOwner.caller();
+        return painter = me[0];
+    }
 
     public static SceneLights.Batch batch(String id) {
         return BATCHES.computeIfAbsent(id, BatchImpl::new);
@@ -141,11 +152,13 @@ public final class SceneLightTable {
     public static void purge(Predicate<Class<?>> stale) {
         BATCHES.values().removeIf(b -> ScriptOwner.stale(stale, b.owner));
         CULLERS.removeIf(e -> ScriptOwner.stale(stale, e.owner));
+        if (painter != null && ScriptOwner.stale(stale, painterOwner)) painter = null;
     }
 
     public static void clear() {
         BATCHES.clear();
         CULLERS.clear();
+        painter = null;
         count = 0;
     }
 

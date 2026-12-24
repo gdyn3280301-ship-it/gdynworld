@@ -245,6 +245,7 @@ public final class ShaderFx {
         try {
             s = new ShaderInstance(Minecraft.getInstance().getResourceManager(), id, DefaultVertexFormat.BLOCK);
             BLOCK_CACHE.put(id, s);
+            mark(NEEDS_OPAQUE, id, jsonNeeds(id, OPAQUE_DEPTH));
         } catch (Exception e) {
             BLOCK_FAILED.add(id);
             LOGGER.error("Terrain shader {} could not be loaded (expected assets/{}/shaders/core/{}.json)", id, id.getNamespace(), id.getPath(), e);
@@ -291,8 +292,8 @@ public final class ShaderFx {
             d.addProperty("fragment", SODIUM_NS + ":" + base);
             Map<String, String> files = Map.of(
                     "shaders/core/" + base + ".json", d.toString(),
-                    "shaders/core/" + base + ".vsh", SodiumGlsl.main(vsh, true),
-                    "shaders/core/" + base + ".fsh", SodiumGlsl.main(fsh, false));
+                    "shaders/core/" + base + ".vsh", com.gaodynasty.gdynworld.internal.fx.ShaderIncludes.upgraded(vsh, SodiumGlsl.main(vsh, true)),
+                    "shaders/core/" + base + ".fsh", com.gaodynasty.gdynworld.internal.fx.ShaderIncludes.upgraded(fsh, SodiumGlsl.main(fsh, false)));
             net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
                 if (loc.getNamespace().equals(SODIUM_NS)) {
                     String text = files.get(loc.getPath());
@@ -320,10 +321,10 @@ public final class ShaderFx {
             SODIUM_FAILED.remove(id);
             LOGGER.info("Terrain shader {} compiled for Sodium (version {})", id, version);
         } catch (Exception e) {
-            LOGGER.error("Terrain shader {} failed to compile for Sodium; Sodium keeps drawing this layer", id, e);
+            LOGGER.error("Terrain shader {} failed to compile for Sodium; Sodium keeps drawing this layer: {}", id, reason(id, e), e);
             if (mc.player != null && mc.player.hasPermissions(2)) {
                 mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
-                        id + " (Sodium)", String.valueOf(e.getMessage())).withColor(0xFF6A5F), false);
+                        id + " (Sodium)", reason(id, e)).withColor(0xFF6A5F), false);
             }
             if (!SODIUM_CACHE.containsKey(id)) SODIUM_FAILED.add(id);
         }
@@ -372,6 +373,13 @@ public final class ShaderFx {
             LOGGER.error("Model shader {} could not be loaded (expected assets/{}/shaders/core/{}.json)", id, id.getNamespace(), id.getPath(), e);
         }
         return s;
+    }
+
+    /** 报错里的文件号和行号换成包里真实的文件。 */
+    private static String reason(ResourceLocation id, Exception e) {
+        var src = SOURCES.get(id.toString());
+        String message = String.valueOf(e.getMessage());
+        return src == null ? message : com.gaodynasty.gdynworld.internal.fx.ShaderIncludes.explain(message, src.fsh(), src.vsh());
     }
 
     /** 热编译一份服务端着色器。成功替换旧版；失败留着旧版。 */
@@ -438,10 +446,10 @@ public final class ShaderFx {
             failed.remove(id);
             LOGGER.info("Script shader {} compiled (version {}{})", id, version, model ? ", model" : kind == BLOCK ? ", terrain" : "");
         } catch (Exception e) {
-            LOGGER.error("Script shader {} failed to compile; keeping the previous version", id, e);
+            LOGGER.error("Script shader {} failed to compile; keeping the previous version: {}", id, reason(id, e), e);
             if (mc.player != null && mc.player.hasPermissions(2)) {
                 mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
-                        id.toString(), String.valueOf(e.getMessage())).withColor(0xFF6A5F), false);
+                        id.toString(), reason(id, e)).withColor(0xFF6A5F), false);
             }
             if (!cache.containsKey(id)) {
                 failed.add(id);   // 从来没编成过：先不画
@@ -546,7 +554,7 @@ public final class ShaderFx {
         };
         var effect = new Instance(handle, shader, shape, size, Shaders.yOf(look), Shaders.ticksOf(look),
                 Shaders.colorOf(look), Shaders.paramsOf(look).clone(), pos, entity, pos2, entity2, start,
-                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), defaultUniforms(shader, shape, Shaders.uniformsOf(look)), mesh, reach);
+                h, Shaders.topOf(look), Map.copyOf(Shaders.texturesOf(look)), new HashMap<>(defaultUniforms(shader, shape, Shaders.uniformsOf(look))), mesh, reach);
         register(effect);
         if (handle > 0) {
             CLIENT_OWNERS.tag(handle);
@@ -639,6 +647,13 @@ public final class ShaderFx {
         });
     }
 
+    public static void set(long handle, String uniform, float[] values) {
+        for (var i : ACTIVE) if (i.handle == handle) {
+            i.uniforms.put(uniform, values);
+            return;
+        }
+    }
+
     public static void stop(long handle) {
         ACTIVE.removeIf(i -> i.handle == handle);
         if (stages.planned) stages.removeIf(i -> i.handle == handle);
@@ -718,7 +733,7 @@ public final class ShaderFx {
 
     @SubscribeEvent
     static void onReloadListeners(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(() -> { ShaderFx.clearCache(); ComputePasses.onResourceReload(); }));
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(() -> { ShaderFx.clearCache(); BlockTones.clear(); ComputePasses.onResourceReload(); com.gaodynasty.gdynworld.internal.client.far.FarTerrain.reload(); ItemBatch.reload(); }));
     }
 
     @SubscribeEvent
@@ -766,6 +781,16 @@ public final class ShaderFx {
                 center, i.textures, i.uniforms);
     }
 
+    private static final Map<ShaderInstance, Map<String, String>> LAST_INPUTS = new java.util.WeakHashMap<>();
+
+    /** 上次给过、这次没给的图要摘掉：着色器会一直记着，图放掉以后再绑就报错。 */
+    private static void forgetInputs(ShaderInstance s, Map<String, String> textures) {
+        Map<String, String> last = LAST_INPUTS.put(s, textures);
+        if (last == null || last == textures) return;
+        for (String key : last.keySet())
+            if (!key.equals(PostTargets.OUTPUT) && !textures.containsKey(key)) s.setSampler(key.startsWith("@") ? key.substring(key.indexOf(':') + 1) : key, null);
+    }
+
     /** 绑一个着色器并设好所有 uniform、贴图。{@code center} 是锚点相对镜头的位置。 */
     private static boolean bindShader(ResourceLocation id, float radius, float time, float progress, float[] params, Vec3 center,
                                       Map<String, String> textures, Map<String, float[]> uniforms) {
@@ -773,6 +798,7 @@ public final class ShaderFx {
         if (s == null) {
             return false;
         }
+        forgetInputs(s, textures);
         s.safeGetUniform("EffectRadius").set(radius);
         s.safeGetUniform("Time").set(time);
         s.safeGetUniform("Progress").set(progress);
@@ -913,6 +939,7 @@ public final class ShaderFx {
 
     @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.HIGHEST)
     static void onCapture(RenderLevelStageEvent event) {
+        if (ZoomPass.active()) return;
         // Terrain and entities can change both attachments between script stages.
         RenderFrame.invalidate();
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
@@ -926,10 +953,12 @@ public final class ShaderFx {
 
     @SubscribeEvent
     static void onRenderLevel(RenderLevelStageEvent event) {
+        if (ZoomPass.active()) return;
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         int candidates=com.gaodynasty.gdynworld.internal.client.asset.GlbLights.finish();
         modelLightLastFrame=candidates>0;
         SceneLightTable.models(candidates);
+        if (SceneLightTable.painted()) candidates = 0;   // 光影自己画这些灯
         if (ACTIVE.isEmpty() && candidates==0) return;
         Minecraft mc = Minecraft.getInstance();
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
@@ -1152,6 +1181,7 @@ public final class ShaderFx {
     // World depth is cleared for the hand immediately after AFTER_LEVEL. Keep HUD effects separate.
     @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.LOWEST)
     static void finishWorld(RenderLevelStageEvent event) {
+        if (ZoomPass.active()) return;
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             if (!stages.planned) return;
             var stage = event.getStage();
@@ -1253,6 +1283,7 @@ public final class ShaderFx {
 
     /** All opaque world geometry is submitted (entities, block entities, banners, glints); translucent terrain not yet. */
     public static void opaque() {
+        if (ZoomPass.active()) return;
         ObjectPasses.draw();
         if (com.gaodynasty.gdynworld.internal.client.RenderMode.custom() && wantsOpaqueDepth()) DepthCopy.OPAQUE.copy();
         early(PostStages.OPAQUE);

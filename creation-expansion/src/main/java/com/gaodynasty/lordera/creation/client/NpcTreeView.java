@@ -4,18 +4,12 @@ import com.gaodynasty.gdynworld.api.script.BodyParts;
 import com.gaodynasty.gdynworld.api.script.ViewData;
 import com.gaodynasty.gdynworld.api.script.ViewTarget;
 import com.gaodynasty.gdynworld.api.script.client.ClientViews;
+import com.gaodynasty.gdynworld.api.render.InlineText;
+import com.gaodynasty.gdynworld.api.ui.Build;
+import com.gaodynasty.gdynworld.api.ui.Graph;
+import com.gaodynasty.gdynworld.api.ui.UiState;
+import com.gaodynasty.gdynworld.internal.client.uikit.text.Labels;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
-import com.lowdragmc.lowdraglib2.configurator.IConfigurable;
-import com.lowdragmc.lowdraglib2.editor.ui.View;
-import com.lowdragmc.lowdraglib2.editor.ui.view.InspectorView;
-import com.lowdragmc.lowdraglib2.gui.ui.UIElement;
-import com.lowdragmc.lowdraglib2.gui.ui.elements.Label;
-import com.lowdragmc.lowdraglib2.gui.ui.elements.ScrollerView;
-import com.lowdragmc.lowdraglib2.gui.ui.elements.TreeList;
-import com.lowdragmc.lowdraglib2.gui.ui.event.UIEvents;
-import com.lowdragmc.lowdraglib2.gui.util.TreeNode;
-import dev.vfyjxf.taffy.style.FlexDirection;
-import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -29,84 +23,70 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
 
-final class NpcTreeView extends View {
+/** NPC 行为树查看页签：从上往下的树，加右边的检查器。双击节点收起或展开它的子树。 */
+final class NpcTreeView {
     private static final String VIEW_ID = "lordera_creation:npc_tree";
     private static final String PREFIX = "gui.lordera_creation.tree.";
     private static final List<String> ZONES = List.of("commands", "residents");
 
-    private record Row(Component title, @Nullable ViewData data) {}
+    private static final class TreeItem {
+        final String id;
+        final String title, state;
+        final int color;
+        final @Nullable ViewData data;
+        final List<TreeItem> children = new ArrayList<>();
 
-    private final InspectorView inspector;
-    private final Runnable onInspect;
-    private final BooleanSupplier previewOwnsInspector;
-    private final Label heading = label(text("target_prompt"));
-    private final TreeList<TreeNode<String, Row>> tree = new TreeList<TreeNode<String, Row>>()
-            .setFlattenRoot(true)
-            .setStaticTree(true)
-            .setClickToExpand(true)
-            .setClickToExpandFilter(node -> node.getContent().data() == null)
-            .setRightClickToExpand(true)
-            .setSelectableNodeFilter(node -> node.getContent().data() != null)
-            .setNodeUISupplier(TreeList.textTemplate(node -> node.getContent().title()));
-    private final Map<String, TreeNode<String, Row>> rows = new HashMap<>();
-    @Nullable
-    private GdynNpc npc;
+        TreeItem(String id, Component title, @Nullable ViewData data) {
+            this.id = id;
+            this.title = title.getString();
+            state = data == null ? "" : state(data).getString();
+            color = data == null ? 0xFF6C9EF8 : data.flag("suspended") ? 0xFFE0B050 : switch (data.text("state").toLowerCase(Locale.ROOT)) {
+                case "running" -> 0xFF5FBF8A;
+                case "success" -> 0xFF4FA6B8;
+                case "failure", "aborted" -> 0xFFE5686A;
+                default -> 0xFF7A7F8C;
+            };
+            this.data = data;
+        }
+    }
+
+    private final Runnable onChanged;
+    private final Map<String, TreeItem> rows = new HashMap<>();
+    private List<TreeItem> roots = List.of();
+    private final Set<String> closed = new HashSet<>();
+    private final UiState<String> selected = new UiState<>(null);
+    private Graph graph = new Graph();
+    private float viewW, viewH;
+    private boolean fitted;
+    private float fitX, fitY, fitZoom;
+
+    @Nullable private GdynNpc npc;
     private ViewData last = ViewData.EMPTY;
-    private String selected = "";
-    private boolean wasSelected;
+    private Component headingText = text("target_prompt");
+    private boolean showHeading = true;
     private long openedAt;
 
-    NpcTreeView(InspectorView inspector, Runnable onInspect, BooleanSupplier previewOwnsInspector) {
-        super(PREFIX + "title");
-        this.inspector = inspector;
-        this.onInspect = onInspect;
-        this.previewOwnsInspector = previewOwnsInspector;
-        setCanRemove(false);
-        layout(l -> l.paddingAll(8).gapAll(5).flexDirection(FlexDirection.COLUMN));
-        var scroll = new ScrollerView();
-        scroll.layout(l -> l.flex(1));
-        scroll.addScrollViewChild(tree);
-        addChildren(heading, scroll);
-        tree.setOnSelectedChanged(nodes -> {
-            var node = nodes.stream().findFirst().orElse(null);
-            selected = node == null ? "" : node.getKey();
-            showInspector(node == null ? null : node.getContent().data());
-        });
-        addEventListener(UIEvents.TICK, event -> refresh());
+    NpcTreeView(Runnable onChanged) {
+        this.onChanged = onChanged;
     }
 
     void inspectNpc(@Nullable GdynNpc target) {
         npc = target;
         last = ViewData.EMPTY;
-        selected = "";
-        wasSelected = false;
+        selected.set(null);
+        closed.clear();
+        fitted = false;
         openedAt = Util.getMillis();
         rows.clear();
-        tree.setRoot(null);
-        heading.setValue(target == null ? text("target_prompt") : text("waiting", target.getDisplayName()));
-        heading.setDisplay(true);
-        if (getViewContainer() != null) {
-            getViewContainer().selectView(this);
-        }
-        showInspector(null);
+        roots = List.of();
+        headingText = target == null ? text("target_prompt") : text("waiting", target.getDisplayName());
+        showHeading = true;
+        notifyChanged();
     }
 
-    private void refresh() {
-        var container = getViewContainer();
-        boolean visible = container != null && container.isViewSelected(this);
-        if (!visible) {
-            wasSelected = false;
-            return;
-        }
-        if (!wasSelected || previewOwnsInspector.getAsBoolean()) {
-            wasSelected = true;
-            showInspector(selectedRow());
-        }
-        if (npc == null) {
-            return;
-        }
+    void tick(boolean visible) {
+        if (!visible || npc == null) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level != npc.level() || !npc.isAlive() || npc.isRemoved()) {
             clearTarget(text("target_gone"));
@@ -121,182 +101,210 @@ final class NpcTreeView extends View {
             if (!last.isEmpty()) {
                 last = ViewData.EMPTY;
                 rows.clear();
-                tree.setRoot(null);
-                showInspector(null);
+                roots = List.of();
             }
-            heading.setDisplay(true);
-            heading.setValue(Util.getMillis() - openedAt < 2000
-                    ? text("waiting", npc.getDisplayName()) : text("unavailable"));
+            showHeading = true;
+            headingText = Util.getMillis() - openedAt < 2000
+                    ? text("waiting", npc.getDisplayName()) : text("unavailable");
+            notifyChanged();
             return;
         }
-        heading.setDisplay(data.flag("denied"));
+        showHeading = data.flag("denied");
         if (data.flag("denied")) {
-            heading.setValue(text("denied"));
+            headingText = text("denied");
         }
-        if (data.tag().equals(last.tag())) {
-            return;
-        }
+        if (data.tag().equals(last.tag())) return;
         last = data;
         if (data.flag("denied")) {
             rows.clear();
-            tree.setRoot(null);
+            roots = List.of();
         } else {
             rebuildTree(data, npc);
         }
-        showInspector(selectedRow());
+        notifyChanged();
+    }
+
+    void buildMain(Build ui) {
+        ui.column().widthPercent(100).grow().gap(6).padding(8).build(() -> {
+            if (showHeading) {
+                ui.text(headingText).muted();
+            }
+            if (!roots.isEmpty()) {
+                ui.row().widthPercent(100).gap(6).center().build(() -> {
+                    ui.button(text("fit"), () -> {
+                        fitted = false;
+                        fit();
+                    });
+                    ui.text(text("hint")).muted().grow().ellipsis();
+                });
+                ui.graphView(graph, selected).widthPercent(100).grow().onDoubleClick(this::fold).onSize((w, h) -> {
+                    viewW = w;
+                    viewH = h;
+                    fit();
+                });
+            }
+        });
+    }
+
+    void buildInspector(Build ui) {
+        String sel = selected.get();
+        TreeItem item = sel == null ? null : rows.get(sel);
+        ViewData row = item == null ? null : item.data;
+        ui.scroll().widthPercent(100).grow().gap(4).padding(8).build(() -> {
+            if (row == null) {
+                ui.text(text("select_node")).muted();
+                return;
+            }
+            boolean isNode = row.has("path");
+            ui.text((isNode ? nodeTitle(row) : Component.translatable(row.text("label")))).fontSize(13);
+            ui.text(text("inspect_state", state(row)));
+            if (isNode) {
+                ui.text(text("inspect_kind", kind(row))).muted();
+                ui.text(text("inspect_path", row.text("path"))).muted();
+                if (!row.text("anchor").isBlank()) ui.text(text("inspect_anchor", row.text("anchor"))).muted();
+                if (row.flag("unexpanded")) ui.text(text("unexpanded")).muted();
+            } else {
+                ui.text(text("inspect_phase", enumName("phase", row))).muted();
+                ui.text(text("inspect_claim", enumName("claim", row))).muted();
+                ui.text(text("inspect_source", enumName("source", row))).muted();
+                ui.text(text("inspect_priority", row.integer("priority"))).muted();
+            }
+            if (row.has("body")) {
+                ui.text(text(isNode ? "inspect_required_body" : "inspect_held_body", body(row))).muted();
+            }
+            if (!row.text("step").isBlank()) {
+                ui.text(text("inspect_step", Component.translatable(row.text("step")))).muted();
+            }
+            var params = row.list("params");
+            if (!params.isEmpty()) {
+                ui.divider();
+                ui.text(text("inspect_params")).fontSize(12);
+                for (var param : params) {
+                    ui.text(text("inspect_param", param.text("name"), param.text("value"))).muted();
+                }
+                if (row.integer("params_more") > 0) {
+                    ui.text(text("params_more", row.integer("params_more"))).muted();
+                }
+            }
+        });
     }
 
     private void clearTarget(Component message) {
         npc = null;
         last = ViewData.EMPTY;
-        selected = "";
+        selected.set(null);
         rows.clear();
-        heading.setValue(message);
-        heading.setDisplay(true);
-        tree.setRoot(null);
-        showInspector(null);
+        roots = List.of();
+        headingText = message;
+        showHeading = true;
+        notifyChanged();
     }
 
-    private void rebuildTree(ViewData data, GdynNpc npc) {
-        Set<String> expanded = new HashSet<>();
-        boolean firstSnapshot = tree.getRoot() == null;
-        for (var node : tree.getExpandedNodes()) {
-            expanded.add(node.getKey());
-        }
-        String selection = selected;
+    private void rebuildTree(ViewData data, GdynNpc target) {
         rows.clear();
-        var model = new TreeNode<String, Row>("tree");
-        model.addContent("npc", new Row(text("root", npc.getDisplayName()), null));
-        var root = model.getOrCreateChild("npc");
+        TreeItem root = new TreeItem("npc", target.getDisplayName(), null);
+        rows.put("npc", root);
         for (String zone : ZONES) {
-            addZone(data, root, zone, expanded, firstSnapshot);
+            addZone(data, root, zone);
         }
-        tree.setRoot(model);
-        if (firstSnapshot) {
-            expanded.add("npc");
-            expanded.addAll(ZONES);
-        }
-        restoreExpansion(root, expanded);
-        var row = rows.get(selection);
-        selected = row == null ? "" : selection;
-        if (row != null) {
-            tree.setSelected(List.of(row), false);
-        }
+        roots = List.of(root);
+        layout();
     }
 
-    private void restoreExpansion(TreeNode<String, Row> node, Set<String> expanded) {
-        if (expanded.contains(node.getKey()) && !node.getChildren().isEmpty()) {
-            tree.expandNode(node);
-            node.getChildren().forEach(child -> restoreExpansion(child, expanded));
-        }
+    /** 按现在的数据重新排，镜头不动。 */
+    private void layout() {
+        Graph fresh = new Graph();
+        for (TreeItem root : roots) place(fresh, root, null);
+        fresh.autoLayoutTree(18f, 24f);
+        fresh.panX = graph.panX;
+        fresh.panY = graph.panY;
+        fresh.zoom = graph.zoom;
+        graph = fresh;
+        if (fitted && graph.panX == fitX && graph.panY == fitY && graph.zoom == fitZoom) fitted = false;   // 玩家没动过镜头，树变大了跟着看全
+        fit();
     }
 
-    private void addZone(ViewData data, TreeNode<String, Row> root, String zone, Set<String> expanded, boolean firstSnapshot) {
+    private void place(Graph g, TreeItem item, @Nullable TreeItem parent) {
+        var n = g.addNode(item.id, InlineText.escape(item.title), InlineText.escape(item.state), item.color);
+        n.width = Math.clamp(Math.max(Labels.width(n.title, 12), Labels.width(n.subtitle, 11)) + 38, 84, 200);
+        n.height = item.state.isEmpty() ? 24 : 42;
+        if (parent != null) g.connect(parent.id, "", item.id, "");
+        if (closed.contains(item.id)) n.folded = count(item);
+        else for (TreeItem c : item.children) place(g, c, item);
+    }
+
+    private static int count(TreeItem item) {
+        int n = item.children.size();
+        for (TreeItem c : item.children) n += count(c);
+        return n;
+    }
+
+    private void fold() {
+        TreeItem item = selected.peek() == null ? null : rows.get(selected.peek());
+        if (item == null || item.children.isEmpty()) return;
+        if (!closed.remove(item.id)) closed.add(item.id);
+        layout();
+        notifyChanged();
+    }
+
+    /** 整棵放进来；玩家动过镜头以后归玩家管。 */
+    private void fit() {
+        if (fitted || roots.isEmpty() || viewW < 10) return;
+        fitted = true;
+        graph.fit(viewW, viewH);
+        fitX = graph.panX;
+        fitY = graph.panY;
+        fitZoom = graph.zoom;
+    }
+
+    private void addZone(ViewData data, TreeItem root, String zone) {
         var branches = data.list(zone);
         int total = data.integer(zone + "_total");
-        root.addContent(zone, new Row(text(zone, total).withStyle(ChatFormatting.AQUA), null));
-        var parent = root.getOrCreateChild(zone);
+        TreeItem zoneItem = new TreeItem(zone, text(zone, total), null);
+        root.children.add(zoneItem);
+        rows.put(zone, zoneItem);
         if (branches.isEmpty()) {
-            parent.addContent(zone + "_empty", new Row(text("empty").withStyle(ChatFormatting.GRAY), null));
+            zoneItem.children.add(new TreeItem(zone + "_empty", text("empty"), null));
         }
         for (var row : branches) {
-            Component title = Component.translatable(row.text("label"));
-            Component name = text(row.flag("current") ? "current" : "branch", title, state(row)).withStyle(stateColor(row));
+            Component name = Component.translatable(row.text("label"));
             String id = row.text("id");
-            var branch = addRow(parent, id, name, row);
+            TreeItem branch = new TreeItem(id, name, row);
+            zoneItem.children.add(branch);
+            rows.put(id, branch);
             addNodes(branch, row);
-            if (firstSnapshot && row.flag("current")) {
-                expanded.add(id);
-                expanded.add(id + "/0");
-            }
         }
         if (total > branches.size()) {
-            parent.addContent(zone + "_more", new Row(text("more", total - branches.size()).withStyle(ChatFormatting.GRAY), null));
+            zoneItem.children.add(new TreeItem(zone + "_more", text("more", total - branches.size()), null));
         }
     }
 
-    private void addNodes(TreeNode<String, Row> branch, ViewData row) {
+    private void addNodes(TreeItem branch, ViewData row) {
         var nodes = row.list("nodes");
         for (var node : nodes) {
             String path = node.text("path");
             int split = path.lastIndexOf('/');
-            String id = branch.getKey() + "/" + path;
-            var parent = split < 0 ? branch : rows.get(branch.getKey() + "/" + path.substring(0, split));
+            String id = branch.id + "/" + path;
+            TreeItem parent = split < 0 ? branch : rows.get(branch.id + "/" + path.substring(0, split));
             if (parent != null) {
-                Component title = text("branch", nodeTitle(node), state(node)).withStyle(stateColor(node));
-                addRow(parent, id, title, node);
+                TreeItem item = new TreeItem(id, nodeTitle(node), node);
+                parent.children.add(item);
+                rows.put(id, item);
             }
         }
         for (var node : nodes) {
             if (node.flag("truncated")) {
-                addTruncation(rows.get(branch.getKey() + "/" + node.text("path")));
+                TreeItem p = rows.get(branch.id + "/" + node.text("path"));
+                if (p != null) p.children.add(new TreeItem(p.id + "/more", text("truncated"), null));
             }
         }
         if (row.flag("truncated")) {
-            addTruncation(branch);
+            branch.children.add(new TreeItem(branch.id + "/more", text("truncated"), null));
         }
     }
 
-    private TreeNode<String, Row> addRow(TreeNode<String, Row> parent, String id, Component title, ViewData data) {
-        parent.addContent(id, new Row(title, data));
-        var child = parent.getOrCreateChild(id);
-        rows.put(id, child);
-        return child;
-    }
-
-    private static void addTruncation(@Nullable TreeNode<String, Row> parent) {
-        if (parent != null) {
-            parent.addContent(parent.getKey() + "/more", new Row(text("truncated").withStyle(ChatFormatting.GRAY), null));
-        }
-    }
-
-    @Nullable
-    private ViewData selectedRow() {
-        var row = rows.get(selected);
-        return row == null ? null : row.getContent().data();
-    }
-
-    private void showInspector(@Nullable ViewData row) {
-        onInspect.run();
-        inspector.inspect(IConfigurable.create(group -> group.configuratorContainer(content -> populate(content, row))));
-    }
-
-    private void populate(UIElement content, @Nullable ViewData row) {
-        if (row == null) {
-            content.addChild(label(text("select_node")));
-            return;
-        }
-        boolean node = row.has("path");
-        content.addChildren(label((node ? nodeTitle(row) : Component.translatable(row.text("label"))).copy().withStyle(ChatFormatting.BOLD)),
-                label(text("inspect_state", state(row)).withStyle(stateColor(row))));
-        if (node) {
-            content.addChildren(label(text("inspect_kind", kind(row))), label(text("inspect_path", row.text("path"))));
-            if (!row.text("anchor").isBlank()) {
-                content.addChild(label(text("inspect_anchor", row.text("anchor"))));
-            }
-            if (row.flag("unexpanded")) {
-                content.addChild(label(text("unexpanded").withStyle(ChatFormatting.GRAY)));
-            }
-        } else {
-            content.addChildren(label(text("inspect_phase", enumName("phase", row))), label(text("inspect_claim", enumName("claim", row))),
-                    label(text("inspect_source", enumName("source", row))), label(text("inspect_priority", row.integer("priority"))));
-        }
-        if (row.has("body")) {
-            content.addChild(label(text(node ? "inspect_required_body" : "inspect_held_body", body(row))));
-        }
-        if (!row.text("step").isBlank()) {
-            content.addChild(label(text("inspect_step", Component.translatable(row.text("step")))));
-        }
-        var params = row.list("params");
-        if (!params.isEmpty()) {
-            content.addChild(label(text("inspect_params").withStyle(ChatFormatting.AQUA)));
-            for (var param : params) {
-                content.addChild(label(text("inspect_param", param.text("name"), param.text("value"))));
-            }
-            if (row.integer("params_more") > 0) {
-                content.addChild(label(text("params_more", row.integer("params_more"))));
-            }
-        }
+    private void notifyChanged() {
+        if (onChanged != null) onChanged.run();
     }
 
     private static Component nodeTitle(ViewData row) {
@@ -310,42 +318,18 @@ final class NpcTreeView extends View {
         return Component.translatableWithFallback(PREFIX + "kind." + kind, kind);
     }
 
-    private static ChatFormatting stateColor(ViewData row) {
-        if (row.flag("suspended") || row.text("phase").equals("WAITING")) {
-            return ChatFormatting.YELLOW;
-        }
-        return switch (row.text("state")) {
-            case "RUNNING" -> ChatFormatting.GREEN;
-            case "SUCCESS" -> ChatFormatting.AQUA;
-            case "FAILURE", "ABORTED" -> ChatFormatting.RED;
-            default -> ChatFormatting.GRAY;
-        };
-    }
-
     private static Component body(ViewData row) {
         long mask = Long.parseLong(row.text("body"));
-        if (mask == 0) {
-            return text("body.none");
-        }
-        if (row.has("path") && mask == -1L) {
-            return text("body.inherit");
-        }
+        if (mask == 0) return text("body.none");
+        if (row.has("path") && mask == -1L) return text("body.inherit");
         var parts = new ArrayList<Component>();
-        if ((mask & BodyParts.HANDS.bit()) != 0) {
-            parts.add(text("body.hands"));
-        }
-        if ((mask & BodyParts.LEGS.bit()) != 0) {
-            parts.add(text("body.legs"));
-        }
+        if ((mask & BodyParts.HANDS.bit()) != 0) parts.add(text("body.hands"));
+        if ((mask & BodyParts.LEGS.bit()) != 0) parts.add(text("body.legs"));
         long custom = mask & ~BodyParts.whole();
-        if (custom != 0) {
-            parts.add(text("body.custom", Long.toUnsignedString(custom, 16)));
-        }
+        if (custom != 0) parts.add(text("body.custom", Long.toUnsignedString(custom, 16)));
         MutableComponent result = Component.empty();
         for (var part : parts) {
-            if (result.getSiblings().size() > 0) {
-                result.append(" · ");
-            }
+            if (!result.getSiblings().isEmpty()) result.append(" · ");
             result.append(part);
         }
         return result;
@@ -357,10 +341,6 @@ final class NpcTreeView extends View {
 
     private static Component enumName(String field, ViewData row) {
         return text(field + "." + row.text(field).toLowerCase(Locale.ROOT));
-    }
-
-    private static Label label(Component text) {
-        return new Label().setValue(text);
     }
 
     private static MutableComponent text(String key, Object... args) {

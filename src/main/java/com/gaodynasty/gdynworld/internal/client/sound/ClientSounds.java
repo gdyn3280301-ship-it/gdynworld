@@ -46,6 +46,8 @@ import java.util.concurrent.CompletableFuture;
 public final class ClientSounds {
     /** 循环中的：句柄 → 声音。 */
     private static final Map<Long, Playing> LOOPS = new HashMap<>();
+    /** 刚体上循环的，记到服务端说停为止；离得近才真的在放。 */
+    private static final Map<Long, SoundNet.Play> ON_BODIES = new HashMap<>();
     /** 等下载的。 */
     private static final List<Waiting> WAITING = new ArrayList<>();
 
@@ -54,6 +56,10 @@ public final class ClientSounds {
     private ClientSounds() {}
 
     public static void play(SoundNet.Play p) {
+        if (p.body() >= 0 && p.handle() != 0) {
+            ON_BODIES.put(p.handle(), p);
+            return;
+        }
         play(p, null);
     }
 
@@ -80,13 +86,13 @@ public final class ClientSounds {
         original.resolve(Minecraft.getInstance().getSoundManager());
         var pos = new net.minecraft.world.phys.Vec3(original.getX(), original.getY(), original.getZ());
         play(new SoundNet.Play(0, id, pos, -1, original.getSource(), original.getVolume(), original.getPitch(),
-                original.isLooping(), 0), binding.getString("subtitle").isBlank() ? null
+                original.isLooping(), -1), binding.getString("subtitle").isBlank() ? null
                 : "subtitles.gdynworld." + original.getLocation().getPath());
     }
 
     /** 客户端脚本直接放（只有自己听得见）。 */
     public static void play(String id, double x, double y, double z, float volume, float pitch) {
-        play(new SoundNet.Play(0, id, new net.minecraft.world.phys.Vec3(x, y, z), -1, SoundSource.MASTER, volume, pitch, false, 0));
+        play(new SoundNet.Play(0, id, new net.minecraft.world.phys.Vec3(x, y, z), -1, SoundSource.MASTER, volume, pitch, false, -1));
     }
 
     // ---- 背景音乐（同一时间一首；放着时原版音乐让路） ----
@@ -110,7 +116,7 @@ public final class ClientSounds {
         mc.getMusicManager().stopPlaying();
         musicId = id;
         musicFade = fadeTicks;
-        musicWaiting = new SoundNet.Play(0, id, net.minecraft.world.phys.Vec3.ZERO, -1, SoundSource.MUSIC, volume, 1.0F, true, 0);
+        musicWaiting = new SoundNet.Play(0, id, net.minecraft.world.phys.Vec3.ZERO, -1, SoundSource.MUSIC, volume, 1.0F, true, -1);
         startMusic();
     }
 
@@ -157,7 +163,31 @@ public final class ClientSounds {
         }
     }
 
+    public static void tune(SoundNet.Tune t) {
+        SoundNet.Play p = ON_BODIES.get(t.handle());
+        if (p != null) ON_BODIES.put(t.handle(), new SoundNet.Play(p.handle(), p.id(), p.pos(), -1, p.source(), t.volume(), t.pitch(), true, p.body()));
+        Playing s = LOOPS.get(t.handle());
+        if (s != null) s.tune(t.volume(), t.pitch());
+    }
+
+    /** 刚体看得见、听得到的开始放，走远的停。 */
+    private static void bodies() {
+        var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        for (var p : ON_BODIES.values()) {
+            var pose = com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.shown(p.body(), 1);
+            Playing s = LOOPS.get(p.handle());
+            boolean on = s != null && !s.isStopped();
+            double reach = 16 * Math.max(1, p.volume()) + (on ? 12 : 4);
+            boolean near = pose != null && p.volume() > 0.001F && pose.position().distanceToSqr(cam) < reach * reach;
+            if (on && !near) {
+                LOOPS.remove(p.handle());
+                s.end();
+            } else if (near && !on) start(p, null);
+        }
+    }
+
     public static void stop(long handle) {
+        ON_BODIES.remove(handle);
         Playing s = LOOPS.remove(handle);
         if (s != null) {
             s.end();
@@ -202,6 +232,7 @@ public final class ClientSounds {
         if (musicWaiting != null) {
             startMusic();
         }
+        if (!ON_BODIES.isEmpty() && Minecraft.getInstance().level != null) bodies();
         if (WAITING.isEmpty()) {
             return;
         }
@@ -218,6 +249,7 @@ public final class ClientSounds {
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         LOOPS.values().forEach(Playing::end);
         LOOPS.clear();
+        ON_BODIES.clear();
         stopMusic(0);
         WAITING.clear();
     }
@@ -228,6 +260,8 @@ public final class ClientSounds {
         @Nullable private final byte[] data;
         @Nullable private final String subtitle;
         private final ResourceLocation id;
+        private final int body;
+        private float wantVolume = -1, wantPitch;
         private float fadeFrom, fadeTarget = -1;
         private int fadeTicks, fadeAge;
         boolean stopWhenSilent;
@@ -241,6 +275,11 @@ public final class ClientSounds {
             fadeTo(target, fade);
         }
 
+        void tune(float volume, float pitch) {
+            wantVolume = volume;
+            wantPitch = pitch;
+        }
+
         /** 音量在 {@code ticks} 刻里渐变到 {@code target}。 */
         void fadeTo(float target, int ticks) {
             fadeFrom = volume;
@@ -252,6 +291,7 @@ public final class ClientSounds {
         Playing(ResourceLocation id, SoundNet.Play p, @Nullable Entity follow, @Nullable byte[] data, @Nullable String subtitle) {
             super(SoundEvent.createVariableRangeEvent(id), p.source(), RandomSource.create());
             this.id = id;
+            this.body = p.body();
             this.follow = follow;
             this.data = data;
             this.subtitle = subtitle;
@@ -310,6 +350,20 @@ public final class ClientSounds {
             } else if (stopWhenSilent) {
                 stop();
                 return;
+            }
+            if (wantVolume >= 0) {
+                volume += (wantVolume - volume) * 0.4F;
+                pitch += (wantPitch - pitch) * 0.4F;
+            }
+            if (body >= 0) {
+                var pose = com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.shown(body, 1);
+                if (pose == null) {
+                    stop();
+                    return;
+                }
+                x = pose.position().x;
+                y = pose.position().y;
+                z = pose.position().z;
             }
             if (follow != null) {
                 if (follow.isRemoved()) {

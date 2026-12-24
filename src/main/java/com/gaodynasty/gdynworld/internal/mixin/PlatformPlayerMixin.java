@@ -19,6 +19,10 @@ abstract class PlatformPlayerMixin implements CarryHistory.Listener {
     @Shadow public ServerPlayer player;
     @Shadow private double firstGoodX,firstGoodY,firstGoodZ,lastGoodX,lastGoodY,lastGoodZ;
 
+    @Shadow private Vec3 awaitingPositionFromClient;
+
+    @Override public boolean gdynworld$waiting() { return awaitingPositionFromClient!=null; }
+
     @Override public void gdynworld$shiftBaseline(Vec3 d) {
         firstGoodX+=d.x; firstGoodY+=d.y; firstGoodZ+=d.z;
         lastGoodX+=d.x; lastGoodY+=d.y; lastGoodZ+=d.z;
@@ -31,7 +35,7 @@ abstract class PlatformPlayerMixin implements CarryHistory.Listener {
 
     @Inject(method="noBlocksAround",at=@At("RETURN"),cancellable=true)
     private void gdynworld$supported(Entity e,CallbackInfoReturnable<Boolean> result) {
-        if(result.getReturnValueZ() && Movement.standing(e)) result.setReturnValue(false);
+        if(result.getReturnValueZ() && Movement.held(e)) result.setReturnValue(false);
     }
 
     @Inject(method="isPlayerCollidingWithAnythingNew",at=@At("RETURN"),cancellable=true)

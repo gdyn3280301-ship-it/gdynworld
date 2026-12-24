@@ -40,6 +40,15 @@ public final class NpcBatch extends MultiBufferSource.BufferSource {
         return base == given ? INSTANCE : com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.rebase(given, INSTANCE);
     }
 
+    /** 画世界实体时的主缓冲，或者这里合批的缓冲。 */
+    public static boolean world(MultiBufferSource buffers) {
+        return active && (buffers == INSTANCE || buffers == Minecraft.getInstance().renderBuffers().bufferSource());
+    }
+
+    public static MultiBufferSource shared() {
+        return INSTANCE;
+    }
+
     @Override
     public VertexConsumer getBuffer(RenderType type) {
         if (type.canConsolidateConsecutiveGeometry() && !fixedBuffers.containsKey(type)) {

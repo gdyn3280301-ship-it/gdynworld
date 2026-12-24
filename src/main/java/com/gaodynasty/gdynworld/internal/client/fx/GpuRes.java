@@ -335,18 +335,25 @@ public final class GpuRes {
         @Override public int depth() { return d; }
         @Override public int layers() { return d; }
 
-        @Override public void set(int x, int y, int z, int w, int h, int d, float[] data) { region(x, y, z, w, h, d, data, null); }
-        @Override public void set(int x, int y, int z, int w, int h, int d, int[] data) { region(x, y, z, w, h, d, null, data); }
-        @Override public void set(int layer, int x, int y, int w, int h, float[] data) { region(x, y, layer, w, h, 1, data, null); }
-        @Override public void set(int layer, int x, int y, int w, int h, int[] data) { region(x, y, layer, w, h, 1, null, data); }
+        @Override public void set(int x, int y, int z, int w, int h, int d, float[] data) { region(x, y, z, w, h, d, data, null, false); }
+        @Override public void set(int x, int y, int z, int w, int h, int d, int[] data) { region(x, y, z, w, h, d, null, data, false); }
 
-        private void region(int x, int y, int z, int rw, int rh, int rd, float[] f, int[] i) {
+        @Override
+        public void pack(int x, int y, int z, int w, int h, int d, int[] rgba) {
+            if (format != Format.RGBA8) throw new IllegalArgumentException("RGBA8 only");
+            region(x, y, z, w, h, d, null, rgba, true);
+        }
+
+        @Override public void set(int layer, int x, int y, int w, int h, float[] data) { region(x, y, layer, w, h, 1, data, null, false); }
+        @Override public void set(int layer, int x, int y, int w, int h, int[] data) { region(x, y, layer, w, h, 1, null, data, false); }
+
+        private void region(int x, int y, int z, int rw, int rh, int rd, float[] f, int[] i, boolean packed) {
             check();
             if (x < 0 || y < 0 || z < 0 || rw <= 0 || rh <= 0 || rd <= 0 || x + rw > w || y + rh > h || z + rd > d)
                 throw new IndexOutOfBoundsException(name);
-            int n = rw * rh * rd * format.components;
+            int n = rw * rh * rd * (packed ? 1 : format.components);
             if ((f != null ? f.length : i.length) < n) throw new IllegalArgumentException("data too short");
-            if (format.integer != (i != null)) throw new IllegalArgumentException(format.integer ? "integer format" : "float format");
+            if (!packed && format.integer != (i != null)) throw new IllegalArgumentException(format.integer ? "integer format" : "float format");
             withBound(() -> {
                 int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING), align = glGetInteger(GL_UNPACK_ALIGNMENT),
                         row = glGetInteger(GL_UNPACK_ROW_LENGTH), image = glGetInteger(GL_UNPACK_IMAGE_HEIGHT),
@@ -359,7 +366,7 @@ public final class GpuRes {
                 glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
                 glPixelStorei(GL_UNPACK_SKIP_IMAGES, 0);
                 if (f != null) glTexSubImage3D(target, 0, x, y, z, rw, rh, rd, pixelFormat(format), GL_FLOAT, f);
-                else glTexSubImage3D(target, 0, x, y, z, rw, rh, rd, pixelFormat(format), GL_UNSIGNED_INT, i);
+                else glTexSubImage3D(target, 0, x, y, z, rw, rh, rd, pixelFormat(format), packed ? GL_UNSIGNED_INT_8_8_8_8_REV : GL_UNSIGNED_INT, i);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, align);
                 glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
                 glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, image);

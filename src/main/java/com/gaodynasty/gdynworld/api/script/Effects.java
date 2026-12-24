@@ -28,7 +28,7 @@ public final class Effects {
         return ScriptRuntime.effectTask(npc, key, target, charge);
     }
 
-    /** 建筑的效果当场放。不行返回原因（语言键），放了返回 null。 */
+    /** 建筑的效果当场放，要做一会儿的排进建筑自己的命令区。不行返回原因（语言键），放了返回 null。 */
     @Nullable
     public static String cast(ServerLevel level, BuildingInstance building, String key, SkillTarget target, boolean charge) {
         return ScriptRuntime.effectCast(level, building, key, target, charge);

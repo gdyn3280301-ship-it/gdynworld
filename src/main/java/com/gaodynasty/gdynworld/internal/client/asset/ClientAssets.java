@@ -230,6 +230,10 @@ public final class ClientAssets {
             debug.requested=lod.tier(options[0]);
             debug.path="missing";
         }
+        return resolveMesh(lod,options,debug);
+    }
+
+    private static GlbModel resolveMesh(GlbLod lod,String[] options,GlbDebug.Row debug) {
         boolean requested=false;
         for(String candidate:options) {
             String hash=INDEX.get(candidate);
@@ -247,8 +251,56 @@ public final class ClientAssets {
         return null;
     }
 
+    // Preserve per-instance light and the normal resident-tier fallback. Never
+    // combine unlike materials or reorder a translucent model.
+    public static int drawInstances(com.gaodynasty.gdynworld.api.script.client.WorldDraw draw,
+            com.gaodynasty.gdynworld.api.script.ScriptModel def,
+            java.util.List<com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance> copies,
+            com.mojang.blaze3d.vertex.PoseStack.Pose pose,net.minecraft.client.renderer.MultiBufferSource buffers,
+            net.minecraft.world.phys.Vec3 camera) {
+        if(!GlbGpu.enabled(buffers) || !def.texture().isEmpty() || !(def.scale()>0)) return -1;
+        var level=net.minecraft.client.Minecraft.getInstance().level;
+        if(level==null) return -1;
+        var id=ResourceLocation.parse(def.geometry());
+        if(!AssetSync.external(id.getNamespace())) return -1;
+        String path=AssetSync.key(id);
+        if(exists(path.substring(0,path.length()-4)+".png")) return -1;
+        var lod=LEVELS.computeIfAbsent(path,GlbLod::new);
+        record Tier(GlbModel mesh,boolean supported) {}
+        var tiers=lod.new Batch<Tier>(
+                RenderProfile.lodDistance(com.gaodynasty.gdynworld.internal.config.GdynClientConfig.lodMedium()),
+                RenderProfile.lodDistance(com.gaodynasty.gdynworld.internal.config.GdynClientConfig.lodFar()),
+                options->{
+                    var mesh=resolveMesh(lod,options,null);
+                    return mesh==null?null:new Tier(mesh,mesh.canInstance());
+                });
+        record Batch(GlbModel model,int light) {}
+        var groups=new java.util.LinkedHashMap<Batch,java.util.ArrayList<com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance>>();
+        for(var copy:copies) {
+            var pos=net.minecraft.core.BlockPos.containing(copy.position());
+            if(!level.hasChunkAt(pos)) continue;
+            var tier=tiers.mesh(copy.position().distanceToSqr(camera)/(def.scale()*def.scale()));
+            if(tier==null) continue;
+            if(!tier.supported()) return -1;
+            int light=com.gaodynasty.gdynworld.internal.client.physics.WorldLight.at(level,copy.position(),1);
+            groups.computeIfAbsent(new Batch(tier.mesh(),light),k->new java.util.ArrayList<>()).add(copy);
+        }
+        int submitted=0;
+        for(var group:groups.entrySet()) {
+            var key=group.getKey();
+            var instances=group.getValue();
+            for(int i=0;i<instances.size();i+=256) {
+                var batch=instances.subList(i,Math.min(i+256,instances.size()));
+                if(batch.size()>1 && key.model.drawInstances(pose,key.light,def,batch,camera)) submitted+=batch.size();
+                else for(var copy:batch) draw.drawCopy(def,copy);
+            }
+        }
+        return submitted;
+    }
+
     public static boolean drawGlb(com.gaodynasty.gdynworld.api.script.ScriptModel def,
-            com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,int light,double distanceSquared,net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model) {
+            com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,int light,double distanceSquared,net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model, net.minecraft.client.renderer.RenderType damage) {
+        if (com.gaodynasty.gdynworld.internal.client.physics.LimbCapture.on) return false;   // 直接画到显卡上的抄不下来
         var id=ResourceLocation.parse(def.geometry());
         if (!AssetSync.external(id.getNamespace())) return false;
         String path=AssetSync.key(id);
@@ -269,6 +321,7 @@ public final class ClientAssets {
             return false;
         }
         mesh.draw(pose,buffers,light,override,def,entity,model,debug);
+        if(damage!=null) mesh.damage(pose.last(),buffers.getBuffer(damage),light);
         return true;
     }
 

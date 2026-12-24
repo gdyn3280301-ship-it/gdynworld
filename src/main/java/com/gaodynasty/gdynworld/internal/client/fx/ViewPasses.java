@@ -316,11 +316,11 @@ public final class ViewPasses {
             if (actors == null) actors = new ViewActors();
             List<BlockEntity> list = v.spec.blockEntities ? blocks : List.of();
             var stream = actors.collect(origin, frustum, !v.spec.color, fast, RenderFrame.partial, list);
-            if (stream.empty() || !v.spec.entities && list.isEmpty()) return;
             glUseProgram(program);
             glUniformMatrix4fv(glGetUniformLocation(program, "transform"), false, scratch.get(new float[16]));
             glUniform3f(glGetUniformLocation(program, "offset"), 0, 0, 0);
-            stream.draw(program);
+            if (!stream.empty() && (v.spec.entities || !list.isEmpty())) stream.draw(program);
+            if (v.spec.entities) ViewBodies.draw(program, scratch, origin);
         } catch (RuntimeException e) {
             actorsFailed = true;
             LOGGER.warn("Render view models disabled", e);
@@ -445,6 +445,7 @@ public final class ViewPasses {
         if (views.isEmpty()) { atlases.clear(); arrays.clear(); }
         if (actors != null) actors.close();
         actors = null;
+        ViewBodies.close();
         actorsFailed = false;
         failed = false;
     }

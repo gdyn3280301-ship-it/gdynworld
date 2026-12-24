@@ -41,7 +41,7 @@ public final class GlbBloom {
         com.mojang.logging.LogUtils.getLogger().warn("GLB bloom disabled for this session",ex);
     }
 
-    static void capture(int shader,GlbModel.Part part) {
+    static void capture(int shader,GlbModel.Part part,int count) {
         if(!active || RenderSystem.getProjectionMatrix().m33()!=0 || glIsEnabled(GL_STENCIL_TEST)
                 || glIsEnabled(GL_SCISSOR_TEST) || glGetInteger(GL_SAMPLES)!=0) return;
         var main=Minecraft.getInstance().getMainRenderTarget();
@@ -58,7 +58,7 @@ public final class GlbBloom {
             }
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,mainPass.mask());
             glUniform1i(pass,1);
-            GlbGpu.drawMesh(part);
+            GlbGpu.drawMesh(part,count);
         } catch(RuntimeException ex) { disable(ex); }
         finally {
             glUniform1i(pass,0);

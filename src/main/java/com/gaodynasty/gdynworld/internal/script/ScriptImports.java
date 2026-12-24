@@ -41,7 +41,7 @@ public final class ScriptImports {
     private static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
-            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"), Root.LANG, Set.of(".json"));
+            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"), Root.LANG, Set.of(".json"), Root.VFX, Set.of(".json"));
 
     private static boolean importing;
 
@@ -239,6 +239,7 @@ public final class ScriptImports {
             case SHADERS -> com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS;
             case ASSETS -> com.gaodynasty.gdynworld.internal.pack.Packs.ASSETS;
             case LANG -> com.gaodynasty.gdynworld.internal.pack.Packs.LANG;
+            case VFX -> com.gaodynasty.gdynworld.internal.pack.Packs.VFX;
         };
     }
 
@@ -276,7 +277,7 @@ public final class ScriptImports {
         if ((kind == Root.SCRIPTS || kind == Root.CLIENT_SCRIPTS) && ScriptFiles.isIgnored(root, path)
                 || kind == Root.LANG && (path.getNameCount() != root.getNameCount() + 1
                         || !ResourceLocation.isValidPath(relative))
-                || (kind == Root.ASSETS || kind == Root.SHADERS) && !ResourceLocation.isValidPath(relative)) {
+                || (kind == Root.ASSETS || kind == Root.SHADERS || kind == Root.VFX) && !ResourceLocation.isValidPath(relative)) {
             throw new IOException("File name cannot be loaded from this directory");
         }
         if (data != null) {

@@ -36,7 +36,7 @@ public record SkyState(Vec3 sun, Vec3 moon, float dayTime, float rain, float thu
         var level = mc.level;
         if (level == null) return null;
         float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
-        float day = level.getTimeOfDay(partial);
+        float day = level.dimensionType().fixedTime().isPresent() ? level.getTimeOfDay(partial) : glide(level, partial);
         double t = day * Math.PI * 2;
         var sun = new Vec3(-Math.sin(t), Math.cos(t), 0);
         var camera = mc.gameRenderer.getMainCamera();
@@ -44,6 +44,28 @@ public record SkyState(Vec3 sun, Vec3 moon, float dayTime, float rain, float thu
         return new SkyState(sun, sun.scale(-1), day, level.getRainLevel(partial), level.getThunderLevel(partial), medium,
                 level.dimension().location(), effectsOf(level.effects()), level.dimensionType().hasSkyLight(),
                 level.getSkyDarken(partial), level.getStarBrightness(partial));
+    }
+
+    private static Object world;
+    private static double shown;
+    private static long last;
+
+    /** 原版的时间一刻跳一格，服务端每秒还要纠正一次；太阳和影子跟着它会一顿一顿的，这里逐帧走，差一点就慢慢追。 */
+    private static float glide(net.minecraft.client.multiplayer.ClientLevel level, float partial) {
+        long now = System.nanoTime();
+        double dt = Math.min(0.25, (now - last) / 1e9), rate = level.getDayTimePerTick() < 0 ? 1 : level.getDayTimePerTick();
+        boolean goes = level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DAYLIGHT) && !Minecraft.getInstance().isPaused() && level.tickRateManager().runsNormally();
+        double target = level.getDayTime() + (goes ? partial * rate : 0);
+        last = now;
+        if (goes) shown += dt * level.tickRateManager().tickrate() * rate;
+        double off = target - shown;
+        if (world != level || Math.abs(off) > 60) shown = target;
+        else shown += off * Math.min(1, dt * 1.5);
+        world = level;
+        // 和原版 DimensionType.timeOfDay 同一条曲线，只是不取整
+        double d = shown / 24000 - 0.25;
+        d -= Math.floor(d);
+        return (float) ((d * 2 + 0.5 - Math.cos(d * Math.PI) / 2) / 3);
     }
 
     static Effects effectsOf(DimensionSpecialEffects effects) {

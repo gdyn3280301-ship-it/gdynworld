@@ -1,0 +1,61 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "rate": 40,
+        "life": [
+          0.3,
+          0.6
+        ],
+        "max": 40,
+        "shape": {
+          "type": "sphere",
+          "radius": 0.12
+        },
+        "speed": [
+          0,
+          0.4
+        ],
+        "size": {
+          "curve": [
+            [
+              0,
+              1
+            ],
+            [
+              1,
+              0
+            ]
+          ],
+          "scale": [
+            0.1,
+            0.2
+          ],
+          "smooth": true
+        },
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#FFFFFF"
+            ],
+            [
+              0.3,
+              "color"
+            ],
+            [
+              1,
+              "color",
+              0
+            ]
+          ]
+        },
+        "blend": "add",
+        "light": 1
+      },
+      "y": "h*0.5",
+      "follow": true,
+      "loop": true
+    }
+  ]
+}

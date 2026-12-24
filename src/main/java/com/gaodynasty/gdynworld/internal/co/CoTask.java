@@ -131,6 +131,35 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
         return t;
     }
 
+    /** 测试用：{@code starter} 可以是协程，也可以是跑完就完的普通方法（返回 null）。 */
+    @Nullable
+    public static CoTask launchTest(Object owner, ServerLevel level, Runnable starter) {
+        Launch prev = LAUNCHING.get();
+        Launch l = new Launch();
+        LAUNCHING.set(l);
+        try {
+            starter.run();
+        } finally {
+            LAUNCHING.set(prev);
+        }
+        if (l.frame == null) return null;
+        CoTask t = new CoTask(l.frame, owner, level, null, false);
+        t.register();
+        t.advance();
+        return t;
+    }
+
+    /** 抛了异常结束的：失败原因；正常结束或还在跑是 null。 */
+    @Nullable
+    public String failure() {
+        return failed ? failReason : null;
+    }
+
+    /** 停在哪种等待上（超时报告用）。 */
+    public String waiting() {
+        return String.valueOf(f.kind);
+    }
+
     @Nullable
     public static CoTask find(Object owner, String key, boolean client) {
         List<CoTask> list = (client ? CLIENT : SERVER).byOwner.get(ownerKey(owner));

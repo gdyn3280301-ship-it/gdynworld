@@ -74,6 +74,8 @@ public final class GpuResources {
         int depth();
         void set(int x, int y, int z, int w, int h, int d, float[] data);
         void set(int x, int y, int z, int w, int h, int d, int[] data);
+        /** RGBA8 一格一个 int（低位是红），比浮点快得多。 */
+        void pack(int x, int y, int z, int w, int h, int d, int[] rgba);
     }
 
     /** 纹理数组：写某一层的一个矩形区域。 */

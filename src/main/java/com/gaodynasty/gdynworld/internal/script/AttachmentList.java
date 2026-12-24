@@ -127,6 +127,12 @@ public final class AttachmentList {
         return tag;
     }
 
+    public static AttachmentList of(CompoundTag tag) {
+        var out = new AttachmentList();
+        out.load(tag);
+        return out;
+    }
+
     public void load(CompoundTag tag) {
         recs.clear();
         defaultsDone.clear();

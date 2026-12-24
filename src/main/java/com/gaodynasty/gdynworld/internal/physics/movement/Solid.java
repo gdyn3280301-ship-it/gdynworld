@@ -39,11 +39,20 @@ final class Solid {
         }
     }
 
+    /** 球、胶囊：芯子的两头（世界坐标，相对中心）和半径。 */
+    private Vec3 core;
+    private double round;
+
     Solid(Pose root,Box box) {
         mesh=null;
         projections=null;
         pose=new Pose(root.world(box.local().position()),root.rotation().mul(box.local().rotation()));
         half=box.size().scale(.5);
+        if(box.form()!=null) {
+            axes=axes(box.form());
+            bounds=new AABB(pose.position(),pose.position()).inflate(axes[0].radius,axes[1].radius,axes[2].radius);
+            return;
+        }
         var u=pose.rotate(BASIS[0]);
         var v=pose.rotate(BASIS[1]);
         var w=pose.rotate(BASIS[2]);
@@ -65,11 +74,79 @@ final class Solid {
         list.add(new Axis(n,Math.abs(n.dot(u))*half.x+Math.abs(n.dot(v))*half.y+Math.abs(n.dot(w))*half.z));
     }
 
+    private Axis[] axes(com.gaodynasty.gdynworld.internal.physics.solver.Form f) {
+        List<Axis> list=new ArrayList<>();
+        int n=f.v.length/3;
+        Vec3[] v=new Vec3[n];
+        for(int i=0;i<n;i++) v[i]=pose.rotate(new Vec3(f.v[i*3],f.v[i*3+1],f.v[i*3+2]));
+        for(var b:BASIS) project(list,b,v,f.round);
+        float[] d=f.directions();
+        if(f.faceCount()==0) {
+            round=f.round;
+            core=v[n-1];   // 中心对称
+        }
+        for(int i=0;i<f.faceCount();i++) {
+            float[] p=f.face(i);
+            project(list,pose.rotate(new Vec3(p[0],p[1],p[2])),v,0);
+        }
+        for(int i=0;i<d.length;i+=3) for(var b:BASIS) project(list,pose.rotate(new Vec3(d[i],d[i+1],d[i+2])).cross(b),v,f.round);
+        return list.toArray(Axis[]::new);
+    }
+
+    private static void project(List<Axis> list,Vec3 n,Vec3[] v,double round) {
+        double len=n.length();
+        if(len<1e-9) return;
+        n=n.scale(1/len);
+        for(var a:list) if(Math.abs(a.n.dot(n))>1-1e-9) return;
+        double lo=1e300,hi=-1e300;
+        for(var p:v) { double d=n.dot(p); lo=Math.min(lo,d); hi=Math.max(hi,d); }
+        list.add(new Axis(n,(hi-lo)*.5+round,(hi+lo)*.5));
+    }
+
+    /** 圆的没有固定的面：从盒子最近的那一点看过去的方向就是分离轴，走到哪算哪，几次就准了。 */
+    private Hit roundSweep(AABB box,Vec3 c,Vec3 delta) {
+        List<Axis> list=new ArrayList<>(axes.length+5);
+        for(var a:axes) list.add(a);
+        double len=delta.lengthSqr();
+        toward(list,box,c.add(delta.scale(len<1e-14?0:Math.clamp(-c.dot(delta)/len,0,1))));
+        toward(list,box,c);
+        Hit hit=null;
+        for(int i=0;i<4;i++) {
+            Hit next=sweepAxes(list.toArray(Axis[]::new),box,c,delta);
+            if(next==null) return null;
+            boolean same=hit!=null && next.time-hit.time<1e-4;
+            hit=next;
+            if(same || next.depth>0) break;
+            toward(list,box,c.add(delta.scale(next.time)));
+        }
+        return hit;
+    }
+
+    /** {@code c}：盒子中心相对这个圆的。 */
+    private void toward(List<Axis> list,AABB box,Vec3 c) {
+        double x=box.getXsize()/2,y=box.getYsize()/2,z=box.getZsize()/2,lo=-1,hi=1;
+        for(int i=0;i<30 && core.lengthSqr()>0;i++) {   // 到盒子的距离沿芯子是凸的
+            double a=lo+(hi-lo)/3,b=hi-(hi-lo)/3;
+            if(gap(core.scale(a).subtract(c),x,y,z).lengthSqr()<gap(core.scale(b).subtract(c),x,y,z).lengthSqr()) hi=b;
+            else lo=a;
+        }
+        Vec3 n=gap(core.scale((lo+hi)/2).subtract(c),x,y,z);
+        double len=n.length();
+        if(len<1e-9) return;
+        n=n.scale(1/len);
+        list.add(new Axis(n,Math.abs(n.dot(core))+round));
+    }
+
+    private static Vec3 gap(Vec3 p,double x,double y,double z) {
+        return new Vec3(p.x-Math.clamp(p.x,-x,x),p.y-Math.clamp(p.y,-y,y),p.z-Math.clamp(p.z,-z,z));
+    }
+
     // Intersect time intervals on the 3 world axes, 3 box axes and 9 cross products.
     Hit sweep(AABB box,Vec3 delta) {
         if(!bounds.intersects(box.expandTowards(delta).inflate(EPS))) return null;
         if(axes==null) return mesh.sweep(pose,box,delta,projections);
-        return sweepAxes(axes,box,box.getCenter().subtract(pose.position()),delta);
+        Vec3 c=box.getCenter().subtract(pose.position());
+        return round>0?roundSweep(box,c,delta):sweepAxes(axes,box,c,delta);
     }
 
     static Hit sweepAxes(Axis[] axes,AABB box,Vec3 c,Vec3 delta) {

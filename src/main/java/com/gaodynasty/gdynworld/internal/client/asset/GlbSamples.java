@@ -33,6 +33,13 @@ final class GlbSamples {
         stream.watches=stream.watches.stream().filter(w->w!=watch).toList();
         if(stream.watches.isEmpty()) streams.remove(watch.id);
     }
+    static void drop(GlbAnimation.Events events) {
+        for(var stream:List.copyOf(streams.values())) for(var watch:stream.watches)
+            if(watch.listener instanceof GlbEvents e && e.serves(events)) {
+                owners.forget(watch);
+                remove(watch);
+            }
+    }
     static void purge(Predicate<Class<?>> stale) { owners.purge(stale,GlbSamples::remove); }
     static void clear() { streams.clear(); owners.clear(); }
     static void clearPlayers() { streams.values().forEach(s->s.clocks.clear()); }
@@ -49,28 +56,29 @@ final class GlbSamples {
     static final class Clock {
         private GlbAnimation.Sample last;
         private long event;
-        GlbAnimation.Sample next(String name,double duration,GlbModel.Playback state,double time) {
+        GlbAnimation.Sample next(String name,double duration,List<GlbAnimation.Marker> markers,GlbModel.Playback state,double time) {
             if(name==null || duration<=0 || state.seconds<0) { last=null; return null; }
             boolean restart=last==null || last.looping()==state.action || !name.equals(last.clip())
                     || state.action && event!=state.event || time<last.time() || state.seconds<last.seconds();
             if(!restart && last.time()==time) return null;
             event=state.event;
             long sequence=restart ? ++nextSequence : last.sequence();
-            return last=new GlbAnimation.Sample(name,state.seconds,duration,state.rate,!state.action,sequence,time);
+            return last=new GlbAnimation.Sample(name,state.seconds,duration,state.rate,!state.action,sequence,time,markers);
         }
     }
-    static void publish(String id,LivingEntity entity,String name,double duration,GlbModel.Playback state,double time) {
+    static void publish(String id,LivingEntity entity,String name,double duration,List<GlbAnimation.Marker> markers,
+                        GlbModel.Playback state,double time) {
         var stream=streams.get(id);
         if(stream==null) return;
         var clock=stream.clocks.computeIfAbsent(entity,k->new Clock());
         var previous=clock.last;
-        var sample=clock.next(name,duration,state,time);
+        var sample=clock.next(name,duration,markers,state,time);
         // A natural one-shot returns to the loop before the final key would be observed.
         if(previous!=null && !previous.looping() && previous.seconds()<previous.duration()
                 && (clock.last==null || previous.sequence()!=clock.last.sequence())
                 && previous.seconds()+(time-previous.time())*previous.rate()>=previous.duration()) {
             notify(stream,entity,new GlbAnimation.Sample(previous.clip(),previous.duration(),previous.duration(),
-                    previous.rate(),false,previous.sequence(),time));
+                    previous.rate(),false,previous.sequence(),time,previous.markers()));
         }
         if(sample!=null) notify(stream,entity,sample);
     }

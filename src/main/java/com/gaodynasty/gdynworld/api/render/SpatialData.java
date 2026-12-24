@@ -85,6 +85,17 @@ public final class SpatialData {
         return SpatialIndex.section(SectionPos.asLong(sectionX, sectionY, sectionZ));
     }
 
+    /**
+     * 一个区段每格大概什么颜色，体素化、光线追踪用。4096 项，下标同 {@link Section}，按 RGBA8 排（低位是红），能直接 {@code Volume.pack} 上传。
+     * 透明度那 8 位：高 4 位是挡多少光（15 整块不透光、9 树叶、0 不挡），低 4 位是发光等级，发光的格子颜色是光的颜色。
+     * 全是空气、没加载、超出世界高度时返回 null。每次现算，不缓存。
+     */
+    @Nullable
+    public static int[] tones(long key) { return com.gaodynasty.gdynworld.internal.client.fx.BlockTones.section(key); }
+
+    /** 这种方块发的光是什么颜色（0xRRGGBB），从贴图里亮的地方算。 */
+    public static int glow(net.minecraft.world.level.block.state.BlockState state) { return com.gaodynasty.gdynworld.internal.client.fx.BlockTones.glow(state); }
+
     /** 区段的版本号（0 = 没记过：订阅范围外或已卸载）。 */
     public static long version(long key) {
         return SpatialIndex.version(key);

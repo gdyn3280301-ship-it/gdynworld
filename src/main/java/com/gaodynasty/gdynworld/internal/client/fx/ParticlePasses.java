@@ -49,7 +49,7 @@ public final class ParticlePasses {
     /** GameRenderer.getParticleShader 的替换；null = 用原版。 */
     @Nullable
     public static ShaderInstance replace() {
-        if (RULES.isEmpty() || RenderCapabilities.first(RenderSupport.Feature.PARTICLE_LAYERS) != null) return null;
+        if (RULES.isEmpty() || ZoomPass.active() || RenderCapabilities.first(RenderSupport.Feature.PARTICLE_LAYERS) != null) return null;
         ParticleLayers.Sheet sheet = weather ? ParticleLayers.Sheet.WEATHER : current;
         for (int i = RULES.size() - 1; i >= 0; i--) {
             Rule r = RULES.get(i);

@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.physics.movement;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Colliders.*;
 import com.gaodynasty.gdynworld.internal.pack.Packs;
+import com.gaodynasty.gdynworld.internal.physics.backend.BuildArea;
 import com.google.gson.*;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -28,9 +29,42 @@ public final class CollisionGlb {
 
     public static boolean collisionNode(String name) {
         var n=name.toUpperCase(Locale.ROOT);
-        return n.startsWith("COL_BOX_") || n.startsWith("COL_CONVEX_") || n.startsWith("COL_MESH_");
+        return n.startsWith("BUILD_") || n.startsWith("TRG_") || n.startsWith("COL_BOX_") || n.startsWith("COL_CONVEX_") || n.startsWith("COL_MESH_");
     }
-    public static Shape asset(String asset) {
+    /** 能放方块的平面，part 是空串。 */
+    public static List<BuildArea> areas(String asset) {
+        var found=areas(read(asset));
+        if(found.isEmpty()) throw new IllegalArgumentException("No BUILD_ plane in "+asset);
+        return found;
+    }
+    public static List<BuildArea> areas(byte[] glb) {
+        return new CollisionGlb(glb,null).areas;
+    }
+    private final Map<String,Shape> triggers=new LinkedHashMap<>(0);
+    /** TRG_ 开头的感应区，键是后面的名字。 */
+    public static Map<String,Shape> triggers(String asset) { return triggers(read(asset)); }
+    public static Map<String,Shape> triggers(byte[] glb) {
+        return Collections.unmodifiableMap(new CollisionGlb(glb,null).triggers);
+    }
+    private final List<BuildArea> areas=new ArrayList<>(0);
+    /** 任意摆放的长方形平面：四个角定出中心、朝外的方向和两条边。 */
+    private BuildArea area(Shape plane,boolean mirrored) {
+        var mesh=plane.meshes().get(0);
+        var p=mesh.points().stream().distinct().toList();
+        check(p.size()==4,"BUILD_ node must be one rectangle with 4 corners, found "+p.size());
+        var f=mesh.faces().get(0);
+        Vec3 a=mesh.points().get(f.a()),n=mesh.points().get(f.b()).subtract(a).cross(mesh.points().get(f.c()).subtract(a)).normalize().scale(mirrored?-1:1);
+        Vec3 o=p.get(0);
+        var rest=p.stream().skip(1).sorted(Comparator.comparingDouble(v->v.distanceTo(o))).toList();
+        Vec3 u=rest.get(0).subtract(o),v=rest.get(1).subtract(o);
+        check(Math.abs(u.dot(v))<1e-3*u.length()*v.length() && o.add(u).add(v).distanceTo(rest.get(2))<1e-3,"BUILD_ node is not a rectangle");
+        // 右手系：X 沿 u，Y 朝外，Z = X × Y
+        Vec3 x=u.normalize(),z=x.cross(n);
+        var q=new Quaterniond().setFromNormalized(new org.joml.Matrix3d(x.x,x.y,x.z,n.x,n.y,n.z,z.x,z.y,z.z));
+        return new BuildArea("",new Pose(o.add(u.scale(.5)).add(v.scale(.5)),q),u.length(),v.length());
+    }
+    public static Shape asset(String asset) { return decode(read(asset)); }
+    private static byte[] read(String asset) {
         var id=ResourceLocation.parse(asset.endsWith(".glb")?asset:asset+".glb");
         if(!id.getPath().startsWith("models/") || id.getPath().contains(".."))
             throw new IllegalArgumentException("Expected namespace:models/path.glb");
@@ -40,7 +74,7 @@ public final class CollisionGlb {
                 var path=base.resolve(id.getPath()).toRealPath();
                 if(!path.startsWith(base) || !Files.isRegularFile(path) || Files.size(path)>LIMIT)
                     throw new IllegalArgumentException("Invalid collision asset "+id);
-                try(var stream=Files.newInputStream(path)) { return decode(stream.readNBytes(LIMIT+1)); }
+                try(var stream=Files.newInputStream(path)) { return stream.readNBytes(LIMIT+1); }
             } catch(IOException ex) { throw new IllegalArgumentException("Cannot load collision asset "+id,ex); }
         }
         throw new IllegalArgumentException("Unknown asset pack "+id.getNamespace());
@@ -113,7 +147,11 @@ public final class CollisionGlb {
             try {
                 check(parts.size()<64 && !node.has("skin") && world.isAffine() && world.isFinite(),
                         "Expected finite rigid collision node without skin");
-                parts.add(readMesh(get("meshes",node.get("mesh").getAsInt()),world,name.toUpperCase(Locale.ROOT)));
+                var upper=name.toUpperCase(Locale.ROOT);
+                var made=readMesh(get("meshes",node.get("mesh").getAsInt()),world,upper);
+                if(upper.startsWith("BUILD_")) areas.add(area(made,world.determinant3x3()<0));
+                else if(upper.startsWith("TRG_")) check(triggers.put(name.substring(4),made)==null,"Duplicate trigger name");
+                else parts.add(made);
             } catch(RuntimeException ex) {
                 throw new IllegalArgumentException("GLB collision node "+id+" ("+name+"): "+ex.getMessage(),ex);
             }
@@ -148,8 +186,15 @@ public final class CollisionGlb {
         return new Access(bytes,offset,stride,count,type);
     }
 
+    /** 是不是一个没转过的长方体：八个角，每个坐标只有两种值。 */
+    private static boolean boxed(List<Vec3> points) {
+        var p=points.stream().distinct().toList();
+        return p.size()==8 && p.stream().mapToDouble(v->v.x).distinct().count()==2
+                && p.stream().mapToDouble(v->v.y).distinct().count()==2 && p.stream().mapToDouble(v->v.z).distinct().count()==2;
+    }
+
     private Shape readMesh(JsonObject mesh,Matrix4d world,String name) {
-        boolean box=name.startsWith("COL_BOX_"), hull=name.startsWith("COL_CONVEX_");
+        boolean trigger=name.startsWith("TRG_"), box=trigger || name.startsWith("COL_BOX_"), hull=name.startsWith("COL_CONVEX_");
         List<Vec3> points=new ArrayList<>();
         var faces=new ArrayList<Face>();
         for(var value:mesh.getAsJsonArray("primitives")) {
@@ -178,6 +223,11 @@ public final class CollisionGlb {
         if(hull) return Colliders.convex(points.stream().distinct().toList());
         if(!box) return Colliders.mesh(points,faces);
         check(!points.isEmpty(),"Empty box");
+        if(trigger && !boxed(points)) {   // 不是方盒子的感应区按凸包算
+            var hullPoints=points.stream().distinct().map(p->world.transformPosition(new Vector3d(p.x,p.y,p.z)))
+                    .map(v->new Vec3(v.x,v.y,v.z)).toList();
+            return Colliders.convex(hullPoints);
+        }
         var lo=new Vector3d(Double.POSITIVE_INFINITY);
         var hi=new Vector3d(Double.NEGATIVE_INFINITY);
         for(var p:points) {
@@ -186,8 +236,8 @@ public final class CollisionGlb {
         var center=world.transformPosition(lo.lerp(hi,.5,new Vector3d()));
         var scale=world.getScale(new Vector3d());
         var size=hi.sub(lo).mul(scale);
-        if(world.determinant3x3()<0) world=new Matrix4d(world).scale(-1,1,1);
-        var unit=new Matrix4d(world).scale(1/scale.x,1/scale.y,1/scale.z);
+        var turned=world.determinant3x3()<0?new Matrix4d(world).scale(-1,1,1):world;
+        var unit=new Matrix4d(turned).scale(1/scale.x,1/scale.y,1/scale.z);
         check(Math.abs(unit.determinant3x3()-1)<1e-7,"Sheared box, use COL_CONVEX_");
         return Colliders.compound(new Box(new Pose(new Vec3(center.x,center.y,center.z),
                 unit.getNormalizedRotation(new Quaterniond())),new Vec3(size.x,size.y,size.z)));

@@ -11,7 +11,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.function.BooleanSupplier;
 
 /**
- * LDLib2-风格工具栏按钮，带有{@link PixelIcon}: 抬起贝绒，扣住或切开时按住( sunk)。 标签用于工具提示和描述。
+ * 工具栏按钮，画 {@link PixelIcon}：平时凸起，按住或选中时陷下去。 标签用于工具提示和描述。
  */
 public class IconButton extends AbstractButton {
     @org.jetbrains.annotations.Nullable

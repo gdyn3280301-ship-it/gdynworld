@@ -13,7 +13,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
- * LDLib2 风格的方形指令按钮，带较厚的凸起斜边，按住时呈下陷效果。图标随 GUI 缩放，快捷键显示在角落，点击播放原版音效。
+ * 方形指令按钮，带较厚的凸起斜边，按住时呈下陷效果。图标随 GUI 缩放，快捷键显示在角落，点击播放原版音效。
  */
 public class CommandButton extends AbstractButton {
     @org.jetbrains.annotations.Nullable

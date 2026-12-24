@@ -1,6 +1,7 @@
 package com.gaodynasty.lordera.creation.ai;
 
 import net.minecraft.ChatFormatting;
+import com.gaodynasty.gdynworld.api.ui.Ui;
 import com.gaodynasty.lordera.creation.sync.OpSyncSandbox;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -11,7 +12,6 @@ import java.util.concurrent.CompletableFuture;
 /** Client-thread session shared by the workbench and chat commands. All tasks are scoped to an OP sync mirror. */
 public final class ClientAgent {
     public record Timeline(List<Component> steps,long millis,String thinking,String body) {}
-    public static Timeline lastWork() { return active.lastWork; }
     public static Timeline working() { return active.runner==null ? null : active.runner.timeline(false); }
     public static Timeline timeline(AiClient.ChatMessage message) { return active.timelines.get(message); }
 
@@ -126,9 +126,14 @@ public final class ClientAgent {
         return Component.translatable("message.lordera_creation.ai." + key, args);
     }
 
+    /** 助手界面开着就在界面里弹条（灰字是进度，界面上本来就有，不弹），不然发聊天栏。 */
     private static void announce(Component message, ChatFormatting color) {
         var player = Minecraft.getInstance().player;
-        if (player != null) player.displayClientMessage(message.copy().withStyle(color), false);
+        if (player == null) return;
+        if (!com.gaodynasty.lordera.creation.api.hub.Hub.showing("agent")) player.displayClientMessage(message.copy().withStyle(color), false);
+        else if (color == ChatFormatting.RED) Ui.toast(message, Ui.ToastKind.BAD);
+        else if (color == ChatFormatting.GREEN) Ui.toast(message, Ui.ToastKind.GOOD);
+        else if (color == ChatFormatting.YELLOW || color == ChatFormatting.GOLD) Ui.toast(message, Ui.ToastKind.WARN);
     }
 
     public static int revision() { return revision; }
@@ -290,7 +295,6 @@ public final class ClientAgent {
     public static List<AgentAttachment> sent(AiClient.ChatMessage message) {
         return active.sent.getOrDefault(message,List.of());
     }
-    public static List<AgentAttachment> pendingFiles() { return active.pendingFiles; }
     public static void remove(AgentAttachment file) { active.attachments.remove(file); revision++; }
     public static void attach(Conversation owner,List<AgentAttachment> files) {
         if (owner!=active || busy()) return;
@@ -321,7 +325,8 @@ public final class ClientAgent {
         return ask(active.question,false,true);
     }
 
-    public static Component notice() { return label(active.local?"local_notice":"shared_notice"); }
+    /** 走自己的模型，还是经服务器共享。 */
+    public static boolean local() { return active.local; }
     public static AiChatSession.Question questionCard() { return active.session.pending(); }
     public static boolean canSteer() { return active.runner!=null; }
     public static String details() { return active.runner!=null ? active.runner.details() : active.details; }
@@ -348,23 +353,9 @@ public final class ClientAgent {
         }));
     }
 
-    public static String diff() {
-        var box=active.changes;
-        if (box==null) return "";
-        var out=new StringBuilder();
-        for (String path:box.changes()) {
-            out.append("\n").append(path).append("\n");
-            String[] old=box.before(path)==null ? new String[0] : box.before(path).split("\n",-1);
-            String[] next=box.after(path)==null ? new String[0] : box.after(path).split("\n",-1);
-            int first=0,tail=0;
-            while (first<Math.min(old.length,next.length) && old[first].equals(next[first])) first++;
-            while (first+tail<Math.min(old.length,next.length) && old[old.length-tail-1].equals(next[next.length-tail-1])) tail++;
-            for (int i=first;i<old.length-tail && out.length()<20000;i++) out.append("- ").append(old[i]).append('\n');
-            for (int i=first;i<next.length-tail && out.length()<20000;i++) out.append("+ ").append(next[i]).append('\n');
-            if (out.length()>=20000) return out.substring(0,20000)+"…";
-        }
-        return out.toString();
-    }
+    /** 改之前、改之后的内容，没有这个文件是 null。 */
+    public static String before(String path) { return active.changes==null ? null : active.changes.before(path); }
+    public static String after(String path) { return active.changes==null ? null : active.changes.after(path); }
 
     public static boolean save(boolean undo) {
         var owner=active;

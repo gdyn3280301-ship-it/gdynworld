@@ -1,0 +1,108 @@
+/* LordEra UIKit — Dusk (暮色) Theme */
+:root {
+  --bg: #101114;
+  --surface: #17181C;
+  --surface-raised: #1F2126;
+  --surface-hover: #2A2D34;
+  --surface-pressed: #191B20;
+  --line: #FFFFFF14;
+  --text: #ECEDEF;
+  --text-muted: #9A9EA8;
+  --accent: #6C9EF8;
+  --accent-hover: #82AEFA;
+  --on-accent: #0B1220;
+  --good: #5FBF8A;
+  --warn: #E0B050;
+  --bad: #E5686A;
+  --radius: 6px;
+  --space: 4px;
+}
+
+button {
+  background: var(--surface-raised);
+  color: var(--text);
+  border-color: var(--line);
+  border-width: 1px;
+  radius: 4px;
+  transition: background 120ms;
+}
+
+button:hover {
+  background: var(--surface-hover);
+}
+
+button:pressed {
+  background: var(--surface-pressed);
+}
+
+button:focus {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+}
+
+button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+button.primary:hover {
+  background: var(--accent-hover);
+}
+
+button.icon-button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px;
+}
+
+textfield {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--line);
+  border-width: 1px;
+  radius: 4px;
+}
+
+textfield:focus, textarea:focus, numberfield:focus {
+  border-color: var(--accent);
+}
+
+textfield.error, textarea.error, numberfield.error {
+  border-color: var(--bad);
+}
+
+dropdown:hover {
+  background: var(--surface-hover);
+}
+
+badge.good {
+  background: var(--good);
+  color: var(--on-accent);
+}
+
+badge.warn {
+  background: var(--warn);
+  color: var(--on-accent);
+}
+
+badge.bad {
+  background: var(--bad);
+  color: var(--on-accent);
+}
+
+badge.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+text.muted, icon.muted {
+  color: var(--text-muted);
+}
+
+list-row:hover {
+  background: var(--surface-hover);
+}

@@ -1,5 +1,6 @@
 package com.gaodynasty.lordera.creation.blueprint;
 
+import com.gaodynasty.gdynworld.internal.pack.Packs;
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.loading.FMLPaths;
 
@@ -22,7 +23,7 @@ public interface BlueprintService {
 
     DeployResult deploy(BlueprintGraph graph) throws IOException;
 
-    /** 默认实现：落盘到本机 {@code gdynworld/blueprints/}，单人集成服同时写入 {@code server_scripts/} 触发自动热重载。 */
+    /** 默认实现：蓝图存在本机 {@code gdynworld/blueprints/}，生成的脚本写进可写包 {@code local}，单人时文件监听会自动重载。 */
     static BlueprintService localDefault() {
         return new BlueprintService() {
             private Path bpFile(String id) {
@@ -47,7 +48,7 @@ public interface BlueprintService {
             public BlueprintGraph load(String id) throws IOException {
                 Path file = bpFile(id);
                 if (!Files.exists(file)) {
-                    throw new IOException("未找到蓝图文件：" + file.getFileName());
+                    throw new IOException(BlueprintText.of("not_found", file.getFileName()).getString());
                 }
                 return BlueprintGraph.load(file);
             }
@@ -64,17 +65,16 @@ public interface BlueprintService {
             public DeployResult deploy(BlueprintGraph graph) throws IOException {
                 save(graph);
                 BlueprintCodegen.Result res = BlueprintCodegen.generate(graph);
-                Path scriptFile = FMLPaths.GAMEDIR.get().resolve("gdynworld")
-                        .resolve("server_scripts").resolve(res.relativePath());
+                Path scriptFile = Packs.writable("server_scripts").resolve(res.relativePath());
                 Files.createDirectories(scriptFile.getParent());
                 Files.writeString(scriptFile, res.source(), StandardCharsets.UTF_8);
 
                 boolean singleplayer = Minecraft.getInstance().hasSingleplayerServer();
                 String msg = singleplayer
-                        ? "已生成 " + res.relativePath() + "（单人集成服自动热重载中）"
-                        : "已导出到本机 " + res.relativePath() + "（联机服请用 /lordera_creation sync push 同步）";
+                        ? BlueprintText.of("deployed", res.relativePath()).getString()
+                        : BlueprintText.of("exported", res.relativePath()).getString();
                 if (!res.warnings().isEmpty()) {
-                    msg += " · 提示：" + res.warnings().get(0);
+                    msg += " · " + res.warnings().get(0);
                 }
                 return new DeployResult(res, singleplayer, msg);
             }

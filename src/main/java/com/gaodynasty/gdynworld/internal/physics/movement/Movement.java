@@ -33,15 +33,37 @@ public final class Movement {
             catch(Throwable t) { throw new IllegalStateException(t); }
         }
     }
-    static boolean eligible(Entity e) {
-        return e instanceof LivingEntity && e.isAlive() && !e.noPhysics && !e.isSpectator() && !e.isPassenger() &&
-                (!e.level().isClientSide || e instanceof Player p && p.isLocalPlayer()) && !Sable.carries(e);
+    // Sable owns the displacement of riders, but their own movement must still
+    // collide with a scene shell in world space. Never carry a tracked rider twice.
+    /** 自己有客户端、位置由客户端算的玩家，和他正驾驶的坐骑、船。测试的假人没有客户端，和生物一样在服务端算。 */
+    static boolean remote(Entity e) {
+        return (e instanceof ServerPlayer ? e : e.getControllingPassenger()) instanceof ServerPlayer p && !LOCAL.contains(p);
+    }
+    public static final java.util.Set<ServerPlayer> LOCAL=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    /** 刚体的位置客户端晚一点点，服务端不拿自己的位置去否决玩家，免得来回拉。 */
+    private static List<Platform> around(Platforms world,Entity e,AABB area) {
+        var list=world.near(area);
+        if(!remote(e) || list.isEmpty()) return list;
+        for(var p:list) if(p.body) return list.stream().filter(q->!q.body).toList();
+        return list;
+    }
+    static boolean eligible(Entity e) { return collidable(e) && !Sable.carries(e); }
+    private static boolean collidable(Entity e) {
+        return falls(e) && e.isAlive() && !e.noPhysics && !e.isSpectator() && !e.isPassenger() &&
+                (!e.level().isClientSide || mine(e) || !(e instanceof LivingEntity) && !(e.getControllingPassenger() instanceof Player));
+    }
+    private static boolean mine(Entity e) { return (e instanceof Player p ? p : e.getControllingPassenger()) instanceof Player p && p.isLocalPlayer(); }
+    /** 刚体挪动时由这一端带着走的。客户端只带自己，别的由服务端说（{@link Riding.Theirs}）；掉落物这些自己会往下掉，只要接得住。 */
+    private static boolean carriedHere(Entity e) { return eligible(e) && (!e.level().isClientSide || mine(e)); }
+    /** 会往下掉的都踩得住：生物、掉落物、船、矿车、TNT、下落的方块，模组的也算。弹幕走自己那套命中。 */
+    public static boolean falls(Entity e) {
+        return e instanceof LivingEntity || !(e instanceof net.minecraft.world.entity.projectile.Projectile) && e.getGravity()>0;
     }
 
     private static Solid.Hit first(List<Platform> candidates,AABB box,Vec3 motion) {
         Solid.Hit best=null;
         var range=box.expandTowards(motion).inflate(1e-6);
-        for(var p:candidates) for(var s:p.solids) {
+        for(var p:candidates) for(var s:p.solids(range)) {
             if(!range.intersects(s.bounds)) continue;
             var hit=s.sweep(box,motion);
             if(hit==null || (hit.depth()>0 && hit.normal().dot(motion)>=0)) continue;
@@ -54,12 +76,18 @@ public final class Movement {
         return hit!=null && hit.normal().y>=Solid.WALK && hit.depth()<.003;
     }
     static boolean supported(Platform p,AABB box) {
-        for(var solid:p.solids) if(floor(solid.sweep(box,DOWN))) return true;
+        for(var solid:p.solids(box.inflate(.003))) if(floor(solid.sweep(box,DOWN))) return true;
         return false;
+    }
+    /** 踩着的刚体，没踩着是 null。 */
+    static Platform underfoot(Platforms world,Entity e) {
+        var box=e.getBoundingBox();
+        for(var p:world.near(box.inflate(.003))) if(p.body && supported(p,box)) return p;
+        return null;
     }
     static boolean underCeiling(Platform p,AABB box) {
         var up=new Vec3(0,.002,0);
-        for(var solid:p.solids) {
+        for(var solid:p.solids(box.inflate(.003))) {
             var hit=solid.sweep(box,up);
             if(hit!=null && hit.normal().y<=-Solid.WALK && hit.depth()<.003) return true;
         }
@@ -81,19 +109,27 @@ public final class Movement {
         var world=Platforms.WORLDS.get(e.level());
         if(world==null || !eligible(e)) return false;
         var box=e.getBoundingBox();
-        for(var p:world.near(box.inflate(.003))) if(supported(p,box)) return true;
+        for(var p:around(world,e,box.inflate(.003))) if(supported(p,box)) return true;
+        return false;
+    }
+    /** 防飞行检查用：站在刚体上的玩家，服务端看到的刚体位置会差一点，放宽到半格。 */
+    public static boolean held(Entity e) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(world==null) return false;
+        if(standing(e)) return true;
+        for(var p:world.near(e.getBoundingBox().inflate(.5))) if(p.body) return true;
         return false;
     }
     // The packet listener can otherwise restore the raw client Y even after move() clipped
     // a fall against a thin surface. Validate the full path, including a clear endpoint.
     public static boolean crosses(Entity e,AABB start,AABB end) {
         var world=Platforms.WORLDS.get(e.level());
-        if(world==null || !eligible(e)) return false;
+        if(world==null || !collidable(e)) return false;
         var delta=end.getCenter().subtract(start.getCenter());
         if(delta.lengthSqr()<1e-12) return false;
-        var candidates=world.near(start.minmax(end));
+        var candidates=around(world,e,start.minmax(end));
         if(candidates.isEmpty()) return false;
-        for(var p:candidates) for(var solid:p.solids) {
+        for(var p:candidates) for(var solid:p.solids(start.minmax(end))) {
             var hit=solid.sweep(start.deflate(1e-5),delta);
             if(hit!=null && hit.depth()==0 && hit.time()<1-Solid.EPS &&
                     delta.dot(hit.normal())< -Solid.EPS) return true;
@@ -105,14 +141,89 @@ public final class Movement {
         return Entity.collideBoundingBox(e,d,box,e.level(),hits);
     }
 
-    /** Start with the vanilla result, and re-check world geometry for any added slide or rise. */
+    // Keep the entity upright and use its real step allowance. A low ceiling limits
+    // the probe, not the final step height. Every leg is checked against both worlds.
+    private static Vec3 step(Entity e,AABB box,List<Platform> near,Vec3 across,double limit) {
+        // Probe with just the feet first: a full-height probe at maxUpStep would hit
+        // the lintel of a doorway even when the actual threshold fits comfortably.
+        var dest=box.move(across);
+        var foot=new AABB(dest.minX,dest.minY+limit+1e-6,dest.minZ,dest.maxX,dest.minY+limit+.001,dest.maxZ);
+        var down=new Vec3(0,-limit-.002,0);
+        var support=first(near,foot,down);
+        if(!floor(support) || support.depth()>0) return null;
+        double y=limit+1e-6+down.y*support.time();
+        if(y<=1e-6 || y>limit+1e-7) return null;
+        var up=new Vec3(0,y+1e-6,0);
+        var raised=box.move(up);
+        if(first(near,box,up)!=null || clipWorld(e,box,up).distanceToSqr(up)>1e-14 ||
+                first(near,raised,across)!=null || clipWorld(e,raised,across).distanceToSqr(across)>1e-14) return null;
+        return across.add(0,y,0);
+    }
+
+    // 只有本地玩家用：疾跑由客户端决定。
+    private static final Scrape SCRAPE=new Scrape();
+    private static boolean onlyBody;
+
     public static Vec3 resolve(Entity e,Vec3 requested,Vec3 vanilla) {
+        var result=slide(e,requested,vanilla);
+        if(result!=vanilla && CARRY.get()!=e) {   // 顶着刚体走：使劲推它
+            double x=vanilla.x-result.x, z=vanilla.z-result.z, lost=x*x+z*z;
+            if(lost>1e-4 && lost>.1*vanilla.horizontalDistanceSqr() && against(e,vanilla)) {
+                if(!e.level().isClientSide) {
+                    if(!remote(e) && e instanceof LivingEntity l) com.gaodynasty.gdynworld.internal.physics.backend.BodyEvents.shove(l,new Vec3(x,0,z));
+                } else if(e instanceof Player p && p.isLocalPlayer()) com.gaodynasty.gdynworld.internal.physics.ShovePayload.send(x,z);
+            }
+        }
+        if(!e.level().isClientSide || !(e instanceof Player p) || !p.isLocalPlayer() || CARRY.get()==e) return result;
+        onlyBody=false;
+        double want=vanilla.horizontalDistanceSqr();
         var world=Platforms.WORLDS.get(e.level());
-        if(world==null || !eligible(e) || CARRY.get()==e) return vanilla;
+        if(world==null || want<1e-10) return result;
+        for(var q:world.near(e.getBoundingBox().expandTowards(vanilla).inflate(.01))) if(q.body) {
+            SCRAPE.note(e.level().getGameTime(),(result.x*vanilla.x+result.z*vanilla.z)/want);
+            // 同时撞着真方块的照原版判断
+            onlyBody=Math.abs(requested.x-vanilla.x)<1e-5 && Math.abs(requested.z-vanilla.z)<1e-5;
+            break;
+        }
+        return result;
+    }
+    private static boolean against(Entity e,Vec3 way) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(world!=null) for(var p:world.near(e.getBoundingBox().expandTowards(way).inflate(.01))) if(p.body) return true;
+        return false;
+    }
+    /** 水平撞上了算不算轻微擦碰（不打断疾跑）。 */
+    public static boolean minor(Entity e,boolean vanilla) {
+        return vanilla || onlyBody && e.level().isClientSide && e instanceof Player p && p.isLocalPlayer()
+                && CARRY.get()!=e && !SCRAPE.blocked();
+    }
+
+    /** Start with the vanilla result, and re-check world geometry for any added slide or rise. */
+    private static Vec3 slide(Entity e,Vec3 requested,Vec3 vanilla) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(world==null || !collidable(e) || CARRY.get()==e) return vanilla;
         AABB start=e.getBoundingBox();
-        var candidates=world.near(start.expandTowards(vanilla).inflate(.001, .65, .001));
+        var candidates=around(world,e,start.expandTowards(vanilla).inflate(.001, .65, .001));
         if(candidates.isEmpty()) return vanilla;
         boolean grounded=requested.y<=0 && floor(first(candidates,start,DOWN));
+        // A client walking up a lip requests gravity and resolves up then across.
+        // Its movement packet contains only the positive net rise. Replaying that
+        // diagonal as one sweep hits the riser and rolls the player back. Rebuild
+        // both legs only for a supported start and the exact measured landing Y.
+        boolean packetStep=e instanceof ServerPlayer && requested.y>0 && requested.y<=e.maxUpStep()+1e-6
+                && Math.abs(vanilla.y-requested.y)<1e-6 && (e.onGround() || floor(first(candidates,start,DOWN))
+                || clipWorld(e,start,DOWN).y>DOWN.y+1e-7);
+        if(vanilla.horizontalDistanceSqr()>1e-12 && (packetStep || vanilla.y<=0 && (grounded || e.onGround()
+                || requested.y<0 && vanilla.y>requested.y)) && e.maxUpStep()>0) {
+            var across=new Vec3(vanilla.x,0,vanilla.z);
+            var side=first(candidates,start,across);
+            if(side!=null && Math.abs(side.normal().y)<Solid.WALK) {
+                double limit=e.maxUpStep();
+                var near=limit<=.64?candidates:around(world,e,start.expandTowards(across.add(0,limit+.002,0)).inflate(.001));
+                var stepped=step(e,start,near,across,limit);
+                if(stepped!=null && (!packetStep || Math.abs(stepped.y-requested.y)<1e-6)) return stepped;
+            }
+        }
         // At a convex seam the ramp tangent overshoots the flat top and an edge
         // axis can cancel the rest of XZ. First verify an up/across/down path,
         // limited by the ascent of the actual supporting slope. Never snap a jump.
@@ -169,7 +280,9 @@ public final class Movement {
                 // jump onto the underside would inject sideways travel on every tick.
                 rest=rest.add(0,-vn/n.y,0);
             } else {
-                rest=rest.subtract(n.scale(vn));
+                // 陡的侧面只在水平方向让开，竖直速度不变：歪着的箱子不会吃掉起跳，走着也不会被它往上带。
+                double flat=n.x*n.x+n.z*n.z;
+                rest=rest.subtract(new Vec3(n.x,0,n.z).scale(vn/flat));
             }
             left=clipWorld(e,start.move(total),rest);
         }
@@ -186,7 +299,8 @@ public final class Movement {
             var hit=first(candidates,start,safe);
             if(hit!=null) safe=safe.scale(hit.time());
         }
-        return safe;
+        // 原版拿 y 完全相等判断有没有上下撞着：分段相加差一个末位就会把起跳速度清零
+        return safe.y!=vanilla.y && Math.abs(safe.y-vanilla.y)<1e-7 ? new Vec3(safe.x,vanilla.y,safe.z) : safe;
     }
 
     // A rider stays upright. As a slope turns, the highest foot corner changes even
@@ -203,26 +317,113 @@ public final class Movement {
         return Double.isFinite(time)?want.add(0,margin+down.y*time,0):want;
     }
 
-    private record Shift(LivingEntity entity, Vec3 delta, boolean riding) {}
+    /**
+     * 被带着走、被推开不是自己走的，不能冲掉自己那一步的结果：撞没撞上丢了疾跑会断断续续，
+     * 踩没踩着地丢了这一刻就跳不起来。离开边缘的由它自己下一步更正。
+     */
+    private static void shift(Entity e,Vec3 d) {
+        boolean ground=e.onGround(), side=e.horizontalCollision, slight=e.minorHorizontalCollision;
+        CARRY.set(e);
+        try { e.move(MoverType.SELF,d); }
+        finally { CARRY.remove(); }
+        e.horizontalCollision=side;
+        e.minorHorizontalCollision=slight;
+        if(ground && d.y<=.05) e.setOnGround(true);
+    }
+
+    /** 刚体挡不住也会过来，身体可能陷进去一点。每刻推出来一些，不然会卡住脚。 */
+    public static void free(Entity e) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(world==null || !eligible(e)) return;
+        Vec3 total=Vec3.ZERO;
+        for(int i=0;i<4;i++) {
+            var box=e.getBoundingBox().move(total);
+            Solid.Hit worst=null;
+            for(var p:world.near(box)) if(p.body) {
+                var h=penetration(p.solids(box),box);
+                if(h!=null && h.depth()>.001 && (worst==null || h.depth()>worst.depth())) worst=h;
+            }
+            if(worst==null) break;
+            var n=worst.normal();
+            double flat=n.horizontalDistance(), depth=worst.depth()+Solid.EPS;
+            Vec3 d;
+            if(n.y>=Solid.WALK) d=new Vec3(0,depth/n.y,0);
+            else if(flat>.1) d=new Vec3(n.x,0,n.z).scale(depth/(flat*flat));   // 踩在地上往下推不动，往旁边让
+            else d=n.scale(depth);
+            if(d.length()>.2) d=d.normalize().scale(.2);
+            d=clipWorld(e,box,d);
+            if(d.lengthSqr()<1e-12) break;
+            total=total.add(d);
+        }
+        if(total.lengthSqr()>1e-10) shift(e,total);
+    }
+
+    private record Shift(Entity entity, Vec3 delta, boolean riding) {}
+
+    /** 静摩擦能给的加速度，按原版重力的几成算：普通地面大约 11 格/秒²，比真鞋底稳一点。打滑以后再小两成。 */
+    private static final double HOLD=.6, SLIDING=.8;
+
+    private static Vec3 flat(Vec3 v) { return new Vec3(v.x,0,v.z); }
+
+    /**
+     * 脚底相对甲板该滑多少（格/刻）。甲板的速度变得不比摩擦给得起的快就完全跟着，不漂；
+     * 变得更快就只跟上给得起的那部分，剩下的是滑动，追平了重新踩稳。
+     */
+    private static Vec3 slip(Platform p,Entity e,java.util.function.UnaryOperator<Vec3> flow) {
+        double grip=com.gaodynasty.gdynworld.internal.config.GdynServerConfig.footGrip();
+        if(flow==null || grip<=0) return null;
+        var ride=p.world.rides.get(e);
+        long now=p.world.level.getGameTime();
+        if(ride!=null && ride.tick==now && ride.platform!=p && !ride.air) return null;   // 同时踩着两个，听先动的
+        Vec3 deck=flat(flow.apply(e.position()));
+        Vec3 was=ride!=null && now-ride.tick<=2 ? flat(ride.carried) : e.tickCount<20 ? deck : Vec3.ZERO;
+        Vec3 need=deck.subtract(was);
+        var at=e.getOnPos();
+        double rub=com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.rub(e.level().getBlockState(at).getFriction(e.level(),at,e));
+        double most=rub*HOLD*grip*e.getGravity(), much=need.length();
+        if(much<=most) return Vec3.ZERO;
+        return was.add(need.scale(most*SLIDING/much)).subtract(deck);
+    }
+
+    /** 这里站得下人，不和任何物体重叠。 */
+    public static boolean clear(Entity e,AABB box) { return clear(e,box,null); }
+    /** except 不算。 */
+    public static boolean clear(Entity e,AABB box,Platforms.Surface except) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(!e.level().noCollision(e,box)) return false;
+        if(world!=null) for(var p:world.near(box)) if((except==null || except.id()!=p.id) && penetration(p.solids(box),box)!=null) return false;
+        return true;
+    }
+
+    /** 往下多远踩到物体，踩不到是 -1。 */
+    public static double drop(Entity e,AABB box,double most) {
+        var world=Platforms.WORLDS.get(e.level());
+        var down=new Vec3(0,-most,0);
+        var hit=world==null?null:first(world.near(box.expandTowards(down)),box,down);
+        return floor(hit)?hit.time()*most:-1;
+    }
+
+    /** 一小步里推开超过这么远，就是卡在缝里了。 */
+    private static final double WEDGED=.4;
 
     // Try the whole platform step before moving anybody. If there is no safe slide, stall the
     // platform instead of forcing an entity into a wall or teleporting it out through the deck.
-    static boolean advance(Platform p,Pose target,long revision) {
+    static boolean advance(Platform p,Pose target,long revision,java.util.function.UnaryOperator<Vec3> flow) {
         var old=p.pose;
         double angle=old.rotation().difference(target.rotation(),new Quaterniond()).angle();
         angle=Math.min(angle,2*Math.PI-angle);
         double distance=old.position().distanceTo(target.position())+angle*p.radius;
         if(distance>32) return false;
         var region=new AABB(old.position(),target.position()).inflate(p.radius+.01);
-        var entities=p.world.level.getEntitiesOfClass(LivingEntity.class,region,Movement::eligible);
+        var entities=p.world.level.getEntitiesOfClass(Entity.class,region,p.body?e->!remote(e) && carriedHere(e):Movement::carriedHere);
         if(entities.isEmpty()) {
             p.world.unindex(p);
-            p.install(target,p.geometry(target));
+            p.install(target,p.body?null:p.geometry(target));
             return true;
         }
-        Map<LivingEntity,Vec3> shifts=new LinkedHashMap<>();
-        Set<LivingEntity> riders=new HashSet<>();
-        List<LivingEntity> jumping=new ArrayList<>();
+        Map<Entity,Vec3> shifts=new LinkedHashMap<>();
+        Set<Entity> riders=new HashSet<>();
+        List<Entity> jumping=new ArrayList<>();
         for(var e:entities) {
             var b=e.getBoundingBox();
             if(b.intersects(p.bounds.inflate(distance+.01))) {
@@ -234,19 +435,33 @@ public final class Movement {
             }
         }
         int steps=shifts.isEmpty()?1:Math.max(1,(int)Math.ceil(distance/.125));
-        Map<LivingEntity,Vec3> anchors=new HashMap<>();
-        for(var rider:riders) anchors.put(rider,old.local(rider.position()));
-        var before=p.solids;
+        Map<Entity,Vec3> anchors=new HashMap<>();
+        Map<Entity,Vec3> slips=null;
+        for(var rider:riders) {
+            anchors.put(rider,old.local(rider.position()));
+            var s=slip(p,rider,flow);
+            if(s!=null) (slips==null?slips=new HashMap<>():slips).put(rider,s);
+        }
+        // 大船只看生物附近的那些盒子
+        int[] pick=null;
+        if(p.body) {
+            AABB all=null;
+            for(var e:shifts.keySet()) all=all==null?e.getBoundingBox():all.minmax(e.getBoundingBox());
+            pick=all==null?new int[0]:p.near(old,all.inflate(2*distance+.2));
+        }
+        var before=p.geometry(old,pick);
         Solid[] next=null;
         for(int i=1;i<=steps;i++) {
             Pose frame=i==steps?target:old.interpolate(target,(double)i/steps);
-            next=p.geometry(frame);
+            next=p.geometry(frame,pick);
             for(var entry:shifts.entrySet()) {
                 var e=entry.getKey();
                 Vec3 pos=e.position(), at=entry.getValue();
                 AABB current=e.getBoundingBox().move(at);
                 boolean riding=riders.contains(e);
                 Vec3 want=riding?frame.world(anchors.get(e)).subtract(pos.add(at)):Vec3.ZERO;
+                Vec3 slide=riding && slips!=null ? slips.get(e) : null;
+                if(slide!=null && slide!=Vec3.ZERO) want=want.add(slide.scale((double)i/steps));
                 // Riders already move in the rigid frame. Subtracting only the mesh centre
                 // velocity invents a second impact at an off-centre rotating rail. Resolve
                 // the upright footprint against the new pose below, every <= 1/8 block.
@@ -273,10 +488,15 @@ public final class Movement {
                     if(riding && Math.abs(n.y)<Solid.WALK) corrected=settle(next,current,corrected,angle/steps);
                     d=clipWorld(e,current,corrected);
                 }
+                if(p.body && d.distanceToSqr(want)>WEDGED*WEDGED) {
+                    // 上下左右都顶着方块（歪着的船上刚点着的 TNT）：推哪边都会挤穿，留在原处跟着走
+                    entry.setValue(at.add(clipWorld(e,current,want)));
+                    continue;
+                }
                 if(penetration(next,current.move(d))!=null) return false;
                 var swept=current.expandTowards(d).inflate(1e-6);
                 for(var other:p.world.near(swept)) if(other!=p)
-                    for(var solid:other.solids) {
+                    for(var solid:other.solids(swept)) {
                         var hit=solid.sweep(current,d);
                         if(hit!=null && hit.time()<1-Solid.EPS && hit.normal().dot(d)<0) return false;
                     }
@@ -293,30 +513,37 @@ public final class Movement {
             moves.add(new Shift(e,d,riders.contains(e)));
         }
         p.world.unindex(p);
-        p.install(target,next);
+        p.install(target,p.body?null:next);
         // A jump may be queued before LevelTick.Pre. Do not pin the feet in that case,
         // but keep the contact-point velocity until the first airborne tick.
         for(var e:jumping) {
             var d=target.world(old.local(e.position())).subtract(e.position());
-            p.world.contacts.put(e,new Platforms.Contact(p,p.world.level.getGameTime(),d));
+            var ride=p.world.rides.get(e);
+            if(p.body && (ride==null || !ride.air)) shift(e,clipWorld(e,e.getBoundingBox(),flat(d)));
+            if(ride==null || !ride.air) p.world.rides.put(e,new Platforms.Ride(p,p.world.level.getGameTime(),d,d));
         }
         for(var move:moves) {
             if(p.closed) break;
             var e=move.entity;
             var start=e.position();
-            CARRY.set(e);
-            try { e.move(MoverType.SELF,move.delta); }
-            finally { CARRY.remove(); }
+            shift(e,move.delta);
             if(move.riding && supported(p,e.getBoundingBox())) {
                 e.setOnGround(true);
                 e.resetFallDistance();
                 // The local player integrates its own velocity. Server mobs do so on the server.
-                if(!(e instanceof ServerPlayer)) p.world.contacts.put(e,new Platforms.Contact(p,
-                        p.world.level.getGameTime(),e.position().subtract(start)));
+                if(!remote(e)) {
+                    Vec3 went=e.position().subtract(start), carried=went, slide=slips==null?null:slips.get(e);
+                    if(slide!=null) {
+                        Vec3 deck=flat(flow.apply(start));
+                        // 滑着撞上了栏杆，就只剩真滑动的那么多
+                        carried=slide==Vec3.ZERO?deck:deck.add(flat(went.subtract(target.world(anchors.get(e)).subtract(start))));
+                    }
+                    p.world.rides.put(e,new Platforms.Ride(p,p.world.level.getGameTime(),carried,went));
+                }
             }
             if(e instanceof ServerPlayer player && player.connection!=null) {
                 CarryHistory.record(p,player,revision,start,move.riding);
-            } else if(e.level().isClientSide) {
+            } else if(e.level().isClientSide && !p.body) {
                 PlatformPayload.acknowledge(p,revision);
             }
         }

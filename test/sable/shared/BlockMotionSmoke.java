@@ -108,7 +108,15 @@ public final class BlockMotionSmoke {
             var obb=BlockMotion.sweep(level,shape,new Pose(start.position(),q),east,SOLID);
             expect(test,obb,new Vec3(1.5-.4*Math.sqrt(2),0,0),"rotated box");
             var compound=Colliders.combine(shape,Colliders.compound(new Box(new Pose(new Vec3(.75,0,0)),new Vec3(.5,.5,.5))));
-            expect(test,BlockMotion.sweep(level,compound,start,east,SOLID),new Vec3(.5,0,0),"compound");
+            var composite=BlockMotion.sweep(level,compound,start,east,SOLID);
+            expect(test,composite,new Vec3(.5,0,0),"compound");
+            var front=composite.contacts().getFirst();
+            var center=Vec3.atCenterOf(wall).add(-.5,0,0);
+            test.assertTrue(front.part()==1 && front.offset().equals(composite.delta()) &&
+                    front.closingSpeed(east)==3 && front.closingSpeed(east.reverse())==0 &&
+                    front.boxPoint(compound,start).orElseThrow().distanceTo(center)<1e-5,"Compound contact "+front);
+            var edge=obb.contacts().getFirst().boxPoint(shape,new Pose(start.position(),q)).orElseThrow();
+            test.assertTrue(edge.distanceTo(center)<1e-5,"Rotated contact "+edge);
             var pts=List.of(new Vec3(.25,0,.3),new Vec3(.25,0,-.3),new Vec3(.25,.25,0),Vec3.ZERO);
             var mesh=Colliders.mesh(pts,List.of(new Face(0,1,2)));
             for(var part:List.of(mesh,Colliders.convex(pts)))

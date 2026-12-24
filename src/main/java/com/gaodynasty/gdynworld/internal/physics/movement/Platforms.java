@@ -64,8 +64,26 @@ public final class Platforms {
         }
     }
     private final Set<Platform> dirty=new LinkedHashSet<>();
-    record Contact(Platform platform,long tick,net.minecraft.world.phys.Vec3 velocity) {}
-    final Map<net.minecraft.world.entity.Entity,Contact> contacts=new WeakHashMap<>();
+    /** 谁被哪个带着：carried 是脚底跟上的速度（格/刻），went 是这一刻实际被带了多少。跳起来、下了车以后 air，速度留着。 */
+    static final class Ride {
+        Platform platform;
+        long tick;
+        final net.minecraft.world.phys.Vec3 carried,went;
+        boolean air;
+        Ride(Platform platform,long tick,net.minecraft.world.phys.Vec3 carried,net.minecraft.world.phys.Vec3 went) {
+            this.platform=platform;
+            this.tick=tick;
+            this.carried=carried;
+            this.went=went;
+        }
+    }
+    final Map<net.minecraft.world.entity.Entity,Ride> rides=new WeakHashMap<>();
+    /** 刚体的表面，按发给客户端的编号。 */
+    final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Platform> bodies=new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+    /** 见 {@link Riding}：踩在刚体上的真玩家；刚下来、还没收到位置的；告诉过客户端在哪上面的。 */
+    final Map<ServerPlayer,Riding.Aboard> aboard=new WeakHashMap<>();
+    final Set<ServerPlayer> landed=Collections.newSetFromMap(new WeakHashMap<>());
+    final Map<net.minecraft.world.entity.Entity,Object> told=new WeakHashMap<>();
     final Map<ServerPlayer,CarryHistory> history=new WeakHashMap<>();
     Platforms(Level level){ this.level=level; }
 
@@ -91,9 +109,50 @@ public final class Platforms {
         for(int x=chunk(area.minX);x<=chunk(area.maxX);x++)
             for(int z=chunk(area.minZ);z<=chunk(area.maxZ);z++) consumer.accept(ChunkPos.asLong(x,z));
     }
+    /** 刚体给生物站的表面。服务端只管生物，玩家由自己的客户端管。 */
+    public static final class Surface {
+        private final Platform p;
+        private Surface(Platform p) { this.p=p; }
+        public long id() { return p.id; }
+        /** someone：附近有没有要带着走或推开的。没有就只换位置。 */
+        public void move(Pose next,boolean someone) { move(next,someone,null); }
+        /** flow：真世界里一点这一刻的速度（格/刻），脚底滑不滑看它；null 是不知道，就完全跟着。 */
+        public void move(Pose next,boolean someone,java.util.function.UnaryOperator<net.minecraft.world.phys.Vec3> flow) {
+            if(p.closed) return;
+            var world=p.world;
+            long tick=world.physicsTick();
+            if(world.sweepTick!=tick) { world.sweepTick=tick; world.sweepRadius=0; }
+            var from=p.pose;
+            if(!someone || !Movement.advance(p,next,p.revision+1,flow)) {
+                world.unindex(p);
+                p.install(next,null);
+            }
+            p.projectileTick=tick;
+            world.sweepRadius=Math.max(world.sweepRadius,from.position().distanceTo(next.position())
+                    +2*Math.acos(Math.min(1,Math.abs(from.x()*next.x()+from.y()*next.y()+from.z()*next.z()+from.w()*next.w())))*p.radius);
+            p.revision++;
+        }
+        public void close() { p.close(); }
+        public void reshape(List<Box> boxes) { if(!p.closed) p.reshape(boxes); }
+        public AABB bounds() { return p.bounds; }
+    }
+    /** id 是这个刚体发给客户端用的编号。 */
+    public static Surface surface(Level level,int id,List<Box> boxes,Pose pose) {
+        var world=WORLDS.computeIfAbsent(level,Platforms::new);
+        var p=new Platform(world,null,IDS.incrementAndGet(),Shape.NONE,pose,Motion.KINEMATIC,true);
+        p.net=id;
+        p.reshape(boxes);
+        world.bodies.put(id,p);
+        world.all.put(p.id,p);
+        return new Surface(p);
+    }
+    /** 服务端由刚体带着走的生物。 */
+    public static boolean carried(net.minecraft.world.entity.Entity e) {
+        return !Movement.remote(e) && Movement.eligible(e);
+    }
     void index(Platform p) {
         each(p.bounds,k->chunks.computeIfAbsent(k,key->new ArrayList<>()).add(p));
-        if(!level.isClientSide) dirty.add(p);
+        if(!level.isClientSide && !p.body) dirty.add(p);
     }
     void unindex(Platform p) {
         each(p.bounds,k->{
@@ -105,11 +164,12 @@ public final class Platforms {
     void remove(Platform p) {
         unindex(p);
         all.remove(p.id);
+        if(p.body) bodies.remove(p.net,p);
         pending.remove(p);
         dirty.remove(p);
-        contacts.values().removeIf(c->c.platform()==p);
+        rides.values().removeIf(r->!r.air && r.platform==p);
         history.values().removeIf(h->h.platform==p);
-        if(all.isEmpty()) WORLDS.remove(level,this);
+        if(all.isEmpty() && rides.isEmpty()) WORLDS.remove(level,this);
     }
     List<Platform> near(AABB area) {
         if(area.getXsize()>512 || area.getZsize()>512)
@@ -136,7 +196,7 @@ public final class Platforms {
     }
     void change(Platform p,Pose next,long rev) {
         var old=p.bounds;
-        if(!Movement.advance(p,next,rev)) {p.blocked=true;return;}
+        if(!Movement.advance(p,next,rev,null)) {p.blocked=true;return;}
         long tick=physicsTick();
         if(sweepTick!=tick) { sweepTick=tick; sweepRadius=0; }
         p.projectileTick=tick;
@@ -165,19 +225,55 @@ public final class Platforms {
         } else for(var player:p.viewers)
             if(player.level()==level && !player.isRemoved()) PlatformPayload.send(player,p,false);
     }
+    /** 原版在空中每刻丢掉水平速度的这一份。被带出来的速度不丢，不然在开着的船上跳一下就落到后面去。 */
+    private static double drag(net.minecraft.world.entity.Entity e) {
+        return e instanceof net.minecraft.world.entity.LivingEntity ? .09 : e instanceof net.minecraft.world.entity.vehicle.Boat ? .1 : .02;
+    }
+
+    /** 带着这个速度（格/刻）离开了座位。它自己的速度由调用的人给。 */
+    public static void launch(net.minecraft.world.entity.LivingEntity e,net.minecraft.world.phys.Vec3 speed) {
+        if(Movement.remote(e) || speed.horizontalDistanceSqr()<1e-6) return;
+        var ride=new Ride(null,e.level().getGameTime(),speed,speed);
+        ride.air=true;
+        WORLDS.computeIfAbsent(e.level(),Platforms::new).rides.put(e,ride);
+    }
     @SubscribeEvent
     static void departure(net.neoforged.neoforge.event.tick.EntityTickEvent.Post event) {
         var e=event.getEntity();
         var world=WORLDS.get(e.level());
-        if(world==null || world.contacts.isEmpty()) return;
-        var last=world.contacts.get(e);
-        if(last==null) return;
-        if(world.level.getGameTime()-last.tick()>1 || !Movement.eligible(e) ||
-                e instanceof net.minecraft.world.entity.player.Player player && player.getAbilities().flying) {
-            world.contacts.remove(e);
-        } else if(!Movement.supported(last.platform(),e.getBoundingBox())) {
-            world.contacts.remove(e);
-            if(!e.onGround() && !Movement.standing(e)) e.setDeltaMovement(e.getDeltaMovement().add(last.velocity()));
+        if(world==null || world.rides.isEmpty()) return;
+        var ride=world.rides.get(e);
+        if(ride==null) return;
+        long now=world.level.getGameTime();
+        if(!Movement.eligible(e) || e.isInWater() || e.isInLava() || e.isNoGravity() || e instanceof net.minecraft.world.entity.LivingEntity l && l.isFallFlying()
+                || e instanceof net.minecraft.world.entity.player.Player player && player.getAbilities().flying) {
+            world.rides.remove(e);
+            return;
+        }
+        var v=e.getDeltaMovement();
+        double x=ride.carried.x, z=ride.carried.z, drag=drag(e);
+        if(ride.air) {
+            boolean deck=Movement.standing(e);
+            if(deck && v.y<=.01) {   // 落到甲板上：带来的速度交给脚底的摩擦，不然和甲板的加在一起
+                e.setDeltaMovement(v.x-x*(1-drag),v.y,v.z-z*(1-drag));
+                ride.air=false;
+                ride.tick=now;
+            } else if(e.onGround() || e.horizontalCollision) {
+                world.rides.remove(e);
+                if(e.horizontalCollision && !world.level.isClientSide && e instanceof net.minecraft.world.entity.LivingEntity l)
+                    com.gaodynasty.gdynworld.internal.physics.backend.BodyEvents.slam(l,new net.minecraft.world.phys.Vec3(x-v.x,0,z-v.z).scale(20));
+            }
+            else e.setDeltaMovement(v.x+x*drag,v.y,v.z+z*drag);
+        } else if(now-ride.tick>1) world.rides.remove(e);
+        else if(ride.platform!=null && !Movement.supported(ride.platform,e.getBoundingBox())) {
+            if(Movement.standing(e)) ride.platform=null;   // 走到另一个上面了，速度带过去
+            else if(e.onGround()) {
+                world.rides.remove(e);
+                e.setDeltaMovement(v.x+x,v.y,v.z+z);
+            } else {
+                e.setDeltaMovement(v.x+x,v.y+ride.went.y,v.z+z);
+                ride.air=true;
+            }
         }
     }
     @SubscribeEvent
@@ -196,7 +292,7 @@ public final class Platforms {
         var world=WORLDS.get(event.getLevel());
         if(world==null) return;
         var list=world.chunks.get(event.getPos().toLong());
-        if(list!=null) for(var p:list) { p.trackingDirty=true; world.dirty.add(p); }
+        if(list!=null) for(var p:list) if(!p.body) { p.trackingDirty=true; world.dirty.add(p); }
     }
     @SubscribeEvent
     static void tick(LevelTickEvent.Pre event) {
@@ -218,7 +314,7 @@ public final class Platforms {
     }
     public static void purge(Predicate<Class<?>> stale) {
         for(var world:WORLDS.values()) if(!world.level.isClientSide)
-            for(var p:List.copyOf(world.all.values())) if(stale.test(p.owner.getClass())) p.close();
+            for(var p:List.copyOf(world.all.values())) if(p.owner!=null && stale.test(p.owner.getClass())) p.close();
     }
     @SubscribeEvent
     static void unload(LevelEvent.Unload event) {

@@ -34,7 +34,8 @@ public final class RenderMode {
             : BACKEND_MOD.equals("sodium") && sodiumSupported() ? TerrainBackend.SODIUM : TerrainBackend.OTHER;
 
     private static MethodHandle shaderPack, shadowPass;
-    private static int attempts, retryAt, frames, version;
+    private static int version;
+    private static final ShaderPackState STATE = new ShaderPackState(HAS_PIPELINE ? RenderMode::find : null);
     private static Pipeline pipeline = HAS_PIPELINE ? Pipeline.UNKNOWN : Pipeline.NONE;
     private static boolean shadow, custom, initialized;
 
@@ -71,7 +72,6 @@ public final class RenderMode {
 
     /** 每个主帧开头一次（渲染线程）：取光影包状态、自定义渲染开关，变了加版本号。返回这一帧有没有变。 */
     public static boolean frame() {
-        frames++;
         Pipeline next = query();
         boolean nextCustom = GdynClientConfig.customRendering() && !pack(next);
         boolean changed = !initialized || next != pipeline || nextCustom != custom;
@@ -83,24 +83,29 @@ public final class RenderMode {
         return changed;
     }
 
+    private static java.util.concurrent.Callable<Boolean> find() {
+        return lookup() ? () -> {
+            try {
+                return (boolean) shaderPack.invokeExact();
+            } catch (Throwable t) {
+                throw new IllegalStateException(t);
+            }
+        } : null;
+    }
+
     private static Pipeline query() {
-        if (!HAS_PIPELINE) return Pipeline.NONE;
-        if (shaderPack == null) {
-            // 接口没拿到：前 20 帧每帧试，之后每 600 帧试一次（资源重载、换世界后 Iris 才就绪的情况）。
-            if (frames < retryAt) return Pipeline.UNKNOWN;
-            attempts++;
-            retryAt = frames + (attempts < 20 ? 1 : 600);
-            if (!lookup()) return Pipeline.UNKNOWN;
-        }
+        Pipeline now = switch (STATE.frame()) {
+            case NONE -> Pipeline.NONE;
+            case OFF -> Pipeline.OFF;
+            case ON -> Pipeline.ON;
+            case UNKNOWN -> Pipeline.UNKNOWN;
+        };
         try {
-            boolean on = (boolean) shaderPack.invokeExact();
-            shadow = on && shadowPass != null && (boolean) shadowPass.invokeExact();
-            return on ? Pipeline.ON : Pipeline.OFF;
+            shadow = now == Pipeline.ON && shadowPass != null && (boolean) shadowPass.invokeExact();
         } catch (Throwable t) {
-            shaderPack = null;   // 下次按上面的节奏重新找
-            retryAt = frames + 600;
-            return Pipeline.UNKNOWN;
+            shadow = false;
         }
+        return now;
     }
 
     private static boolean pack(Pipeline p) {

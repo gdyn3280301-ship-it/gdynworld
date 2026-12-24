@@ -1,0 +1,11 @@
+{
+  "vertex": "gdynworld:ui_box",
+  "fragment": "gdynworld:ui_box",
+  "attributes": ["Position", "BoxShape", "BoxRadii", "BoxEdge", "BoxMix", "BoxColors"],
+  "samplers": [{"name": "Sampler0"}, {"name": "Sampler1"}],
+  "uniforms": [
+    {"name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]},
+    {"name": "Pixels", "type": "float", "count": 2, "values": [1, 1]}
+  ]
+}

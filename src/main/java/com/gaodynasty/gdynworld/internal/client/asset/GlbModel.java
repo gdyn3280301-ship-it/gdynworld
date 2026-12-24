@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 
 import com.google.gson.*;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import com.gaodynasty.gdynworld.api.script.client.GlbAnimation;
 import com.gaodynasty.gdynworld.api.script.ScriptMaterial;
 import net.minecraft.world.entity.LivingEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -32,6 +33,8 @@ final class GlbModel implements AutoCloseable {
     static final class Node {
         final Node parent;
         final Matrix4f local=new Matrix4f(),world=new Matrix4f();
+        /** 静止姿势下 节点坐标 → 文件坐标（不含根翻转）。 */
+        final Matrix4f rest=new Matrix4f();
         final Vector3f translation=new Vector3f(),scale=new Vector3f(1);
         final Quaternionf rotation=new Quaternionf();
         final Vector3f t=new Vector3f(),s=new Vector3f();
@@ -55,6 +58,8 @@ final class GlbModel implements AutoCloseable {
                 a=json.getAsJsonArray("rotation");
                 if(a!=null) rotation.set(f(a,0),f(a,1),f(a,2),f(a,3)).normalize();
             }
+            if(fixed) rest.set(local); else rest.translationRotateScale(translation,rotation,scale);
+            if(parent!=null) parent.rest.mul(rest,rest);
         }
         void reset(){ t.set(translation); s.set(scale); r.set(rotation); }
         void update(){
@@ -82,7 +87,27 @@ final class GlbModel implements AutoCloseable {
             }
         }
     }
-    private record Clip(List<Track> tracks,float duration) {}
+    private record Clip(List<Track> tracks,float duration,List<GlbAnimation.Marker> markers) {}
+
+    /** animations[].extras.lorderaEvents：[{"name":"step","time":0.24}, …]，time 是片段里的秒数。写错的一条跳过。 */
+    private static List<GlbAnimation.Marker> markers(JsonObject animation,float duration) {
+        if(!(duration>0) || !animation.has("extras") || !animation.get("extras").isJsonObject()) return List.of();
+        var list=animation.getAsJsonObject("extras").get("lorderaEvents");
+        if(list==null || !list.isJsonArray()) return List.of();
+        var out=new ArrayList<GlbAnimation.Marker>();
+        for(var item:list.getAsJsonArray()) {
+            if(out.size()>=256) break;
+            try {
+                var o=item.getAsJsonObject();
+                double at=o.get("time").getAsDouble()/duration;
+                String name=o.get("name").getAsString();
+                if(at>=0 && at<=1.0001 && !name.isBlank() && name.length()<=128)
+                    out.add(new GlbAnimation.Marker(name,Math.min(at,1)));
+            } catch(RuntimeException ignored) {}
+        }
+        out.sort(Comparator.comparingDouble(GlbAnimation.Marker::at));
+        return List.copyOf(out);
+    }
     private void animations() {
         if(!doc.has("animations")) return;
         var all=doc.getAsJsonArray("animations");
@@ -120,7 +145,7 @@ final class GlbModel implements AutoCloseable {
                 int kind=path.equals("rotation")?ROTATION:path.equals("translation")?TRANSLATION:SCALE;
                 tracks.add(new Track(node,kind,times,values,mode.equals("STEP")));
             }
-            if(!tracks.isEmpty()) clips.put(name,new Clip(tracks,duration));
+            if(!tracks.isEmpty()) clips.put(name,new Clip(tracks,duration,markers(animation,duration)));
         }
     }
 
@@ -167,6 +192,7 @@ final class GlbModel implements AutoCloseable {
         long version=-1;
         // CPU skinning only runs on the render thread (or a single test thread).
         private static final Matrix4f MATRIX=new Matrix4f();
+        private static final Matrix4f IDENTITY=new Matrix4f();
         private static final Matrix3f NORMAL=new Matrix3f();
         private static final Vector3f VECTOR=new Vector3f();
 
@@ -187,12 +213,17 @@ final class GlbModel implements AutoCloseable {
         /** CPU-skinned vertices for the current pose; allocated on first use. */
         float[] vertices() {
             if(vertices==null) {
-                vertices=new float[source.length];
-                for(int k=0;k<source.length;k+=8) { vertices[k+3]=source[k+3]; vertices[k+4]=source[k+4]; }
+                vertices=source.clone();
                 update();
             }
-            return vertices;
+            if(GlbDents.count()==0) return vertices;
+            float[] out=source.clone();
+            posed(GlbDents.carve(source,dentSpace()),out);
+            return out;
         }
+
+        /** 坑用的坐标：带骨骼的顶点本来就按绑定姿势写，其余按节点的静止位置。 */
+        Matrix4f dentSpace() { return binding==null?node.rest:IDENTITY; }
 
         Matrix4f transform(int k,Matrix4f matrix) {
             if(binding==null) return node.world;
@@ -205,7 +236,11 @@ final class GlbModel implements AutoCloseable {
         }
 
         void update() {
-            if(vertices==null) { vertices(); return; }
+            if(vertices==null) vertices=source.clone();
+            posed(source,vertices);
+        }
+
+        private void posed(float[] source,float[] vertices) {
             var matrix=MATRIX;
             var normal=NORMAL;
             var v=VECTOR;
@@ -231,6 +266,25 @@ final class GlbModel implements AutoCloseable {
     private long poseVersion;
     private GlbGpu gpu;
     private boolean gpuFailed;
+    boolean canInstance() {
+        if(gpuFailed || !clips.isEmpty() || !skins.isEmpty()) return false;
+        for(var part:parts) if(part.binding()!=null || part.material().translucent()) return false;
+        return true;
+    }
+    boolean drawInstances(PoseStack.Pose pose,int light,ScriptModel def,
+            List<com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance> copies,net.minecraft.world.phys.Vec3 camera) {
+        double seconds=net.minecraft.Util.getMillis()*.001;
+        animate(null,def,seconds,null,true,null);
+        try {
+            if(gpu==null) gpu=new GlbGpu();
+            return gpu.draw(parts,pose,poseVersion,light,null,def,seconds,this::texture,copies,camera);
+        } catch(RuntimeException | LinkageError ex) {
+            com.mojang.logging.LogUtils.getLogger().warn("GLB instance fallback for {}",def.id(),ex);
+            close();
+            gpuFailed=true;
+            return false;
+        }
+    }
 
     void sample(String name,double seconds) {
         pose(name,seconds);
@@ -245,7 +299,43 @@ final class GlbModel implements AutoCloseable {
     }
 
     private static final ScriptModel.Motion[] PRIORITY=ScriptModel.Motion.values();
-    private final Map<LivingEntity,Map<String,Playback>> players=new WeakHashMap<>();
+    /** 远近几档共用一份播放进度，换档时动作和过渡接着走。只在渲染线程用。 */
+    private static final Map<LivingEntity,Map<String,Playback>> players=new WeakHashMap<>();
+    static void clearPlayers() { players.clear(); }
+    /** 和 nodes 同一个顺序，没名字的是空串。 */
+    private String[] nodeNames;
+
+    private String[] nodeNames() {
+        if(nodeNames==null) {
+            nodeNames=new String[nodes.size()];
+            Arrays.fill(nodeNames,"");
+            int i=0;
+            var byNode=new IdentityHashMap<Node,String>();
+            names.forEach((name,node)->byNode.put(node,name));
+            for(Node n:nodes.values()) nodeNames[i++]=byNode.getOrDefault(n,"");
+        }
+        return nodeNames;
+    }
+
+    /** 过渡的起点是另一档存下的：按节点名字对上，对不上的填 NaN（那个节点不过渡）。 */
+    private float[] source(Playback state) {
+        String[] mine=nodeNames();
+        if(state.source==null || state.sourceNames==mine) return state.source;
+        if(state.mappedNames!=mine) {
+            var index=new HashMap<String,Integer>();
+            for(int i=0;i<state.sourceNames.length;i++) index.putIfAbsent(state.sourceNames[i],i);
+            index.remove("");
+            float[] out=new float[mine.length*10];
+            for(int i=0;i<mine.length;i++) {
+                Integer from=index.get(mine[i]);
+                if(from==null) out[i*10]=Float.NaN;
+                else System.arraycopy(state.source,from*10,out,i*10,10);
+            }
+            state.mapped=out;
+            state.mappedNames=mine;
+        }
+        return state.mapped;
+    }
     private final Map<String,Node> names=new HashMap<>();
 
     Matrix4f nodeMatrix(String name) {
@@ -304,7 +394,7 @@ final class GlbModel implements AutoCloseable {
                 debug.phase=duration<=0?0:state.action?state.seconds:state.seconds%duration;
                 debug.rate=playing==null?0:state.rate;
             }
-            GlbSamples.publish(def.id(),entity,name,duration,state,(entity.tickCount+(double)partial)/20);
+            GlbSamples.publish(def.id(),entity,name,duration,playing==null?List.of():playing.markers,state,(entity.tickCount+(double)partial)/20);
         }
     }
 
@@ -357,6 +447,9 @@ final class GlbModel implements AutoCloseable {
         boolean action;
         long event;
         float[] source;
+        /** source 是哪一档的节点顺序；mapped 是换算到另一档的。 */
+        String[] sourceNames,mappedNames;
+        float[] mapped;
         private double previousTime=Double.NaN,previousY;
         private float bend,velocity;
 
@@ -403,6 +496,9 @@ final class GlbModel implements AutoCloseable {
                     i+=10;
                 }
                 state.source=source;
+                state.sourceNames=nodeNames();
+                state.mapped=null;
+                state.mappedNames=null;
                 state.started=now;
                 state.duration=fade;
             } else state.source=null;
@@ -422,7 +518,7 @@ final class GlbModel implements AutoCloseable {
         if(state.source==null) { pose(state.clip,time,null,0,state.action,deferMatrices); return; }
         float progress=(float)Math.clamp((now-state.started)/state.duration,0,1);
         float u=progress*progress*(3-2*progress);
-        pose(state.clip,time,state.source,1-u,state.action,deferMatrices);
+        pose(state.clip,time,source(state),1-u,state.action,deferMatrices);
     }
 
     private void pose(String name,double seconds) { pose(name,seconds,null,0,false,false); }
@@ -441,6 +537,7 @@ final class GlbModel implements AutoCloseable {
             var q=blendRotation;
             int i=0;
             for(Node n:nodes.values()) {
+                if(Float.isNaN(source[i])) { i+=10; continue; }
                 n.t.lerp(v.set(source[i],source[i+1],source[i+2]),mix);
                 n.s.lerp(v.set(source[i+3],source[i+4],source[i+5]),mix);
                 n.r.slerp(q.set(source[i+6],source[i+7],source[i+8],source[i+9]),mix);
@@ -836,6 +933,13 @@ final class GlbModel implements AutoCloseable {
         gpu=null;
         gpuFailed=false;
         emissionLayers.clear();
+    }
+
+    // Project vanilla breaking decals on the already posed mesh, independent of atlas UVs.
+    void damage(PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer layer,int light) {
+        updateCpu();
+        var decal=new com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator(layer,pose,1f);
+        for(var part:parts) emit(part,pose,decal,-1,light);
     }
 
     private static void emit(Part part,PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer out,int color,int light) {

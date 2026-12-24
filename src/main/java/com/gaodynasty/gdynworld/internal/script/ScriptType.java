@@ -29,7 +29,7 @@ import java.util.Set;
 final class ScriptType {
     /** 宿主种类，也是优先级的第一层：规则 > 维度 > 建筑 / NPC。 */
     enum Kind {
-        NPC, BUILDING, DIMENSION, RULE, CHUNK, PLAYER, MOB, LIVING, BLOCK, ITEM, CONTENT;
+        NPC, BUILDING, DIMENSION, RULE, CHUNK, PLAYER, MOB, LIVING, BODY, BLOCK, ITEM, CONTENT;
 
         boolean content() { return this == BLOCK || this == ITEM || this == CONTENT; }
 
@@ -187,7 +187,7 @@ final class ScriptType {
         if (!content) {
             patches.addAll(Hooks.parsePatches(type));
             for (ScriptInherit.PartRef part : parts) Hooks.parsePatches(part.type()).forEach(d -> patches.add(d.in(part)));
-            if (kind != Kind.BUILDING && kind != Kind.CHUNK) {
+            if (kind != Kind.BUILDING && kind != Kind.CHUNK && kind != Kind.BODY) {
                 hookList.addAll(Hooks.parse(type, kind));
                 for (ScriptInherit.PartRef part : parts) Hooks.parse(part.type(), kind).forEach(d -> hookList.add(d.in(part)));
             }
@@ -315,6 +315,9 @@ final class ScriptType {
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, ATTACH, "onLoad", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, DETACH, "onUnload", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, WAKE, "onWake", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
+        } else if (com.gaodynasty.gdynworld.api.physics.BodyScript.class.isAssignableFrom(cls)) {
+            kind = Kind.BODY;
+            hooks |= ATTACH | DETACH;
         } else if (com.gaodynasty.gdynworld.api.script.BlockScript.class.isAssignableFrom(cls)) {
             kind = Kind.BLOCK;
         } else if (com.gaodynasty.gdynworld.api.script.ItemScript.class.isAssignableFrom(cls)) {
@@ -339,13 +342,14 @@ final class ScriptType {
             tags.addAll(List.of(d.tags()));
             cancels.addAll(List.of(d.cancels()));
         }
-        boolean defaultOn = decl != null && decl.defaultOn(), multi = decl != null && decl.multi();
+        boolean defaultOn = decl != null && decl.defaultOn() && kind != Kind.BODY, multi = decl != null && decl.multi();
         Class<?> owner = switch (kind) {
             case NPC -> GdynNpc.class;
             case BUILDING -> BuildingInstance.class;
             case DIMENSION -> ServerLevel.class;
             case RULE -> net.minecraft.server.MinecraftServer.class;
             case CHUNK -> com.gaodynasty.gdynworld.api.script.ChunkArea.class;
+            case BODY -> com.gaodynasty.gdynworld.api.physics.RigidBody.class;
             case PLAYER -> net.minecraft.server.level.ServerPlayer.class;
             case MOB -> net.minecraft.world.entity.Mob.class;
             case LIVING -> net.minecraft.world.entity.LivingEntity.class;
@@ -415,7 +419,7 @@ final class ScriptType {
             } else if (kind == Kind.CHUNK) {
                 elem = UpdateDef.Elem.CHUNK;
                 single = com.gaodynasty.gdynworld.api.script.ChunkArea.class;
-            } else if (kind == Kind.PLAYER || kind == Kind.MOB || kind == Kind.LIVING) {
+            } else if (kind == Kind.PLAYER || kind == Kind.MOB || kind == Kind.LIVING || kind == Kind.BODY) {
                 elem = UpdateDef.Elem.SELF;   // 参数就是实体本身
                 single = owner;
             } else if ((kind == Kind.RULE || kind == Kind.DIMENSION) && (m.getParameterCount() == 1 || m.getParameterCount() == 2 && m.getParameterTypes()[1] == int.class)

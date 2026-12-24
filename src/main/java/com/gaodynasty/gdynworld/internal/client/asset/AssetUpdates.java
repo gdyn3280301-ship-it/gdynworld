@@ -78,6 +78,7 @@ final class AssetUpdates {
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         READY.clear();
+        com.gaodynasty.gdynworld.internal.client.uikit.world.WorldUiPanel.closeAll();
     }
 
     @SubscribeEvent
@@ -86,7 +87,18 @@ final class AssetUpdates {
                 .then(Commands.literal("assets")
                         .then(Commands.literal("reload")
                                 .executes(c -> reload(false))
-                                .then(Commands.literal("purge").executes(c -> reload(true))))));
+                                .then(Commands.literal("purge").executes(c -> reload(true)))))
+                .then(Commands.literal("ui")
+                        .then(Commands.literal("gallery").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.UiGalleryView::new)))
+                        .then(Commands.literal("widgets").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.WidgetGalleryView::new)))
+                        .then(Commands.literal("editor").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.VisualUiEditorView::new)))
+                        .then(Commands.literal("graph").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.BehaviorTreeGraphDemoView::new)))));
+    }
+
+    /** 聊天框关掉以后再开，不然刚打开就被它一起关了。 */
+    private static int show(java.util.function.Supplier<com.gaodynasty.gdynworld.api.ui.View> view) {
+        Minecraft.getInstance().tell(() -> com.gaodynasty.gdynworld.api.ui.Ui.open(view.get()));
+        return 1;
     }
 
     private static int reload(boolean purge) {

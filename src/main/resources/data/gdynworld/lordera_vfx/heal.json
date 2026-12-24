@@ -1,0 +1,69 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "rate": 26,
+        "life": [
+          0.9,
+          1.5
+        ],
+        "max": 60,
+        "shape": {
+          "type": "ring",
+          "radius": "max(w,0.8)"
+        },
+        "speed": [
+          -0.15,
+          0.05
+        ],
+        "gravity": 1.6,
+        "size": {
+          "curve": [
+            [
+              0,
+              0
+            ],
+            [
+              0.2,
+              1
+            ],
+            [
+              1,
+              0
+            ]
+          ],
+          "scale": [
+            0.06,
+            0.12
+          ],
+          "smooth": true
+        },
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#F2FFE0"
+            ],
+            [
+              0.4,
+              "#7CE38B"
+            ],
+            [
+              1,
+              "#34C759",
+              0
+            ]
+          ]
+        },
+        "blend": "add",
+        "light": 0.9,
+        "trail": {
+          "seconds": 0.35,
+          "width": 0.5
+        }
+      },
+      "follow": true,
+      "seconds": 1.5
+    }
+  ]
+}

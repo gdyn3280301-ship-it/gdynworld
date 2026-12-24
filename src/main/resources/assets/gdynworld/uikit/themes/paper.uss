@@ -1,0 +1,61 @@
+/* LordEra UIKit — Paper (浅色「纸」) Theme */
+:root {
+  --bg: #F4F3EF;
+  --surface: #FFFFFF;
+  --surface-raised: #ECEAE3;
+  --surface-hover: #E2DFD6;
+  --surface-pressed: #D6D2C7;
+  --line: #00000018;
+  --text: #1B1D22;
+  --text-muted: #525763;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --on-accent: #FFFFFF;
+  --good: #15803D;
+  --warn: #B45309;
+  --bad: #B91C1C;
+  --radius: 6px;
+  --space: 4px;
+}
+
+button {
+  background: var(--surface-raised);
+  color: var(--text);
+  border-color: var(--line);
+  border-width: 1px;
+  radius: 4px;
+  transition: background 120ms;
+}
+
+button:hover { background: var(--surface-hover); }
+button:pressed { background: var(--surface-pressed); }
+button:focus { border-color: var(--accent); }
+button:disabled { opacity: 0.45; }
+
+button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+button.primary:hover { background: var(--accent-hover); }
+
+textfield, textarea, numberfield {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+  border-width: 1px;
+  radius: 4px;
+}
+
+textfield:focus, textarea:focus, numberfield:focus { border-color: var(--accent); }
+textfield.error, textarea.error, numberfield.error { border-color: var(--bad); }
+
+dropdown:hover { background: var(--surface-hover); }
+
+badge.good { background: var(--good); color: var(--on-accent); }
+badge.warn { background: var(--warn); color: var(--on-accent); }
+badge.bad { background: var(--bad); color: var(--on-accent); }
+badge.accent { background: var(--accent); color: var(--on-accent); }
+
+text.muted, icon.muted { color: var(--text-muted); }
+list-row:hover { background: var(--surface-hover); }

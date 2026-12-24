@@ -129,11 +129,9 @@ public final class Production {
         if (s.progress < p.ticks()) {
             return;
         }
-        // 交付：先模拟，放得下、原料还在才真做
-        for (var e : p.outputs().entrySet()) {
-            if (e.getKey().isStock() && Stock.insert(level, b, e.getKey(), e.getValue(), true) < e.getValue()) {
-                return;   // 放不下：等有人取走
-            }
+        // 交付：所有产物一起放得下、原料还在才真做
+        if (!Stock.fits(level, b, p.inputs(), p.outputs())) {
+            return;   // 放不下：等有人取走
         }
         for (var e : p.inputs().entrySet()) {
             if (Stock.extract(level, b, e.getKey(), e.getValue(), true) < e.getValue()) {

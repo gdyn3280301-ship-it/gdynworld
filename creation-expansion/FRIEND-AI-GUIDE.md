@@ -47,7 +47,7 @@
 
 ### 1.2 对齐模组构建
 
-本次开发环境使用 Minecraft 1.21.1、NeoForge 21.1.267、Java 21、领主纪元核心、领主纪元-创造、LDLib2 2.2.44 all、Photon 2.2.9 all。优先使用服主为这台服务器实际部署的整合包。以下是本次构建的参考值，不能用来证明正在运行的服务器已经更新。
+本次开发环境使用 Minecraft 1.21.1、NeoForge 21.1.267、Java 21、领主纪元核心、领主纪元-创造。优先使用服主为这台服务器实际部署的整合包。以下是本次构建的参考值，不能用来证明正在运行的服务器已经更新。
 
 | 文件 | 本次构建 SHA-256 |
 |---|---|
@@ -63,7 +63,7 @@ $game = 'D:\替换成当前游戏实例目录'
 Get-Item -LiteralPath (Join-Path $game 'logs\latest.log') |
     Select-Object FullName, LastWriteTime
 Get-ChildItem -LiteralPath (Join-Path $game 'mods') -File -Filter '*.jar' |
-    Where-Object { $_.Name -match 'gdynworld|lordera|ldlib2|photon' } |
+    Where-Object { $_.Name -match 'gdynworld|lordera' } |
     ForEach-Object {
         [pscustomobject]@{
             File = $_.Name

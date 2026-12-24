@@ -1,13 +1,13 @@
 package com.gaodynasty.gdynworld.crystaltest;
 
-import com.gaodynasty.gdynworld.api.physics.MovingSpaces;
+import com.gaodynasty.gdynworld.internal.physics.SablePoints;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
-import com.gaodynasty.gdynworld.api.physics.RigidBodies;
+import com.gaodynasty.gdynworld.api.physics.Bodies;
+import com.gaodynasty.gdynworld.api.physics.Joints;
 import com.gaodynasty.gdynworld.api.physics.SpatialNode;
 import com.gaodynasty.gdynworld.api.physics.PartRay;
 import com.gaodynasty.gdynworld.internal.physics.PhysicsEngine;
-import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import net.minecraft.world.level.block.Blocks;
@@ -26,29 +26,6 @@ import org.joml.Vector3d;
 @GameTestHolder("gdynworld_crystal_test")
 @PrefixGameTestTemplate(false)
 public final class SableSmoke {
-    @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=150)
-    public static void sceneLifecycle(GameTestHelper test) {
-        var level=test.getLevel();
-        var storage=level.getServer().getCommandStorage();
-        var key=net.minecraft.resources.ResourceLocation.parse("demo:scene_probe");
-        // The hinge test releases its own ticket at tick 24. Keep the pair's flight path loaded.
-        boolean forced=level.setChunkForced(5,0,true);
-        boolean next=level.setChunkForced(5,1,true);
-        level.getChunk(5,0);
-        level.getChunk(5,1);
-        var start=new net.minecraft.nbt.CompoundTag();
-        start.putBoolean("start",true);
-        storage.set(key,start);
-        test.runAfterDelay(110,()->{
-            if(forced) level.setChunkForced(5,0,false);
-            if(next) level.setChunkForced(5,1,false);
-            var result=storage.get(key);
-            storage.set(key,new net.minecraft.nbt.CompoundTag());
-            test.assertTrue(result.getBoolean("done"),"Scene lifecycle probe failed "+result+" "+ScriptRuntime.errors());
-            test.succeed();
-        });
-    }
-
     @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=40)
     public static void sight(GameTestHelper test) {
         test.runAfterDelay(12,()->checkSight(test));
@@ -142,7 +119,7 @@ public final class SableSmoke {
             if(forced) level.setChunkForced(6,0,false);
         };
         test.runAfterDelay(38,()->{
-            var at=MovingSpaces.worldPosition(level,stored);
+            var at=SablePoints.world(level,stored);
             System.out.println("SABLE_SURFACE landing "+at+" expected "+start.add(0,.625,0));
             try {
                 test.assertTrue(Math.abs(at.y-start.y-.625)<.08,"Sable block missed surface "+at);
@@ -151,14 +128,14 @@ public final class SableSmoke {
                     test.runAfterDelay(i,()->body.moveTo(new Pose(start.add(0,.05*step,0))));
                 }
                 test.runAfterDelay(26,()->{
-                    var lifted=MovingSpaces.worldPosition(level,stored);
+                    var lifted=SablePoints.world(level,stored);
                     System.out.println("SABLE_SURFACE lift "+lifted);
                     try {
                         test.assertTrue(Math.abs(lifted.y-start.y-1.375)<.08,"Sable block missed lift "+lifted);
                         body.close();
                         test.runAfterDelay(15,()->{
                             try {
-                                var end=MovingSpaces.worldPosition(level,stored);
+                                var end=SablePoints.world(level,stored);
                                 test.assertTrue(end.y<lifted.y-.25,"Ghost surface "+end);
                                 System.out.println("SABLE_SURFACE released "+end);
                                 test.succeed();
@@ -168,52 +145,6 @@ public final class SableSmoke {
                 });
             } catch(Throwable e) { clean.run(); throw e; }
         });
-    }
-
-    @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=100)
-    public static void freshBuildGrid(GameTestHelper test) {
-        var level=test.getLevel();
-        var owner=new BoxOwner();
-        var start=Vec3.atCenterOf(test.absolutePos(BlockPos.ZERO).atY(261));
-        var tilt=new org.joml.Quaterniond().rotationZ(.31);
-        var grid=MovingSpaces.newGrid(owner,level,new Pose(start,tilt),Blocks.REDSTONE_BLOCK.defaultBlockState()).orElseThrow();
-        var base=grid.origin().block();
-        var lamp=base.above();
-        var box=lamp.above();
-        Runnable clear=()->{
-            owner.engineCloseOwned();
-            if(grid.origin().equals(MovingSpaces.anchor(level,base))) {
-                level.setBlockAndUpdate(box,Blocks.AIR.defaultBlockState());
-                level.setBlockAndUpdate(lamp,Blocks.AIR.defaultBlockState());
-                level.setBlockAndUpdate(base,Blocks.AIR.defaultBlockState());
-            }
-        };
-        try {
-            test.assertTrue(grid.put(BlockPos.ZERO.above(),Blocks.REDSTONE_LAMP.defaultBlockState()),"Lamp placement");
-            test.assertTrue(!grid.put(BlockPos.ZERO,Blocks.STONE.defaultBlockState()),"Replaced occupied seed");
-            test.assertTrue(grid.put(BlockPos.ZERO.above(2),Blocks.BARREL.defaultBlockState()),"Barrel placement");
-            for(int i=1;i<=20;i++) {
-                int n=i;
-                test.runAfterDelay(i,()->{
-                    try {
-                        var pose=new Pose(start.add(.03*n,.02*n,0),new org.joml.Quaterniond().rotationY(.02*n).mul(tilt));
-                        test.assertTrue(grid.follow(pose),"Grid disappeared at "+n);
-                        var actual=MovingSpaces.worldPosition(level,Vec3.atCenterOf(lamp));
-                        test.assertTrue(actual.distanceTo(pose.world(new Vec3(0,1.5,0)))<.002,"Grid drift "+actual+" "+pose);
-                        if(n==20) {
-                            test.assertTrue(level.getBlockState(lamp).getValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT),"Unpowered lamp");
-                            test.assertTrue(level.getBlockEntity(box) instanceof net.minecraft.world.Container,"No barrel");
-                            test.assertTrue(level.isEmptyBlock(BlockPos.containing(start)),"World block changed");
-                            grid.close();
-                            test.assertTrue(!grid.active() && level.getBlockState(box).is(Blocks.BARREL),"Release deleted cargo");
-                            System.out.println("GRID_SMOKE tilted lamp, container, follow and release passed");
-                            clear.run();
-                            test.succeed();
-                        }
-                    } catch(Throwable error) { clear.run(); throw error; }
-                });
-            }
-        } catch(Throwable error) { clear.run(); throw error; }
     }
 
     static final class LinkOwner extends com.gaodynasty.gdynworld.api.script.RuleScript {}
@@ -227,10 +158,9 @@ public final class SableSmoke {
         boolean forced=level.setChunkForced(3,0,true);
         level.getChunk(3,0);
         var owner=new BoxOwner();
-        var half=new Vec3(.2,.2,.2);
-        var a=RigidBodies.box(owner,level,new Vec3(55,120,8),half,1);
-        var b=RigidBodies.box(owner,level,new Vec3(57,120,8),half,1);
-        var hinge=RigidBodies.hinge(owner,a,b,new Vec3(56,120,8),new Vec3(0,1,0));
+        var a=Bodies.create(owner,level,Colliders.box(.4,.4,.4)).at(new Vec3(55,120,8)).mass(1).spawn();
+        var b=Bodies.create(owner,level,Colliders.box(.4,.4,.4)).at(new Vec3(57,120,8)).mass(1).spawn();
+        var hinge=Joints.hinge(owner,a,b,new Vec3(56,120,8),new Vec3(0,1,0));
         hinge.limits(-30,30);
         hinge.servo(65,120,16,25);
         test.runAfterDelay(24,()->{
@@ -258,7 +188,7 @@ public final class SableSmoke {
         var owner=new BoxOwner();
         var at=new BlockPos(8008,90,8008);
         test.assertTrue(!level.hasChunkAt(at),"Expected an unloaded chunk");
-        var box=RigidBodies.box(owner,level,Vec3.atCenterOf(at),new Vec3(.2,.2,.2),1);
+        var box=Bodies.create(owner,level,Colliders.box(.4,.4,.4)).at(Vec3.atCenterOf(at)).mass(1).spawn();
         test.runAfterDelay(10,()->{
             try {
                 test.assertTrue(!box.active(),"Unloaded box still active");
@@ -277,19 +207,16 @@ public final class SableSmoke {
     }
     private static void checkBoxes(GameTestHelper test) {
         var level=test.getLevel();
-        test.assertTrue(ScriptRuntime.namesOf(ScriptRuntime.entityScriptIds()).contains("RigidPair"),
-                "External script not loaded: "+ScriptRuntime.errors());
-        test.assertTrue(RigidBodies.available(level),"Sable rigid bodies unavailable");
+        test.assertTrue(Bodies.available(level),"Sable rigid bodies unavailable");
         boolean forced=level.setChunkForced(1,0,true);
         level.getChunk(1,0);
-        var half=new Vec3(.25,.25,.25);
         var owner=new BoxOwner();
-        var a=RigidBodies.box(owner,level,new Vec3(22,80,8),half,2);
-        var b=RigidBodies.box(owner,level,new Vec3(24,80,8),half,2);
-        var joint=RigidBodies.fix(new LinkOwner(),a,b);
+        var a=Bodies.create(owner,level,Colliders.box(.5,.5,.5)).at(new Vec3(22,80,8)).mass(2).spawn();
+        var b=Bodies.create(owner,level,Colliders.box(.5,.5,.5)).at(new Vec3(24,80,8)).mass(2).spawn();
+        var joint=Joints.fix(new LinkOwner(),a,b);
         var root=new SpatialNode().follow(a);
         var child=new SpatialNode().reparent(root,false).follow(b);
-        a.impulse(new Vec3(8,0,0));
+        a.push(new Vec3(8,0,0));
         test.runAfterDelay(8,()->{
             try {
                 System.out.println("SABLE_SMOKE joined "+a.position()+" "+b.position()+" "+b.velocity());
@@ -300,10 +227,10 @@ public final class SableSmoke {
                 test.assertTrue(b.orientation(new org.joml.Quaterniond()).isFinite(),"Invalid orientation");
                 PhysicsEngine.purge(c->c==LinkOwner.class);
                 test.assertTrue(!joint.active() && a.active() && b.active(),"Joint cleanup");
-                var second=RigidBodies.fix(owner,a,b);
+                var second=Joints.fix(owner,a,b);
                 a.close();
                 test.assertTrue(!second.active() && b.active(),"Body cleanup");
-                b.impulseAt(new Vec3(0,.1,0),new Vec3(1,0,0));
+                b.pushAt(b.position().add(0,.1,0),new Vec3(1,0,0));
                 owner.engineCloseOwned();
                 test.assertTrue(!b.active(),"Owner cleanup");
             } finally {
@@ -319,36 +246,19 @@ public final class SableSmoke {
     @GameTest(templateNamespace="minecraft", template="bastion/blocks/air", timeoutTicks=80)
     public static void projection(GameTestHelper test) {
         var level=test.getLevel();
-        test.assertTrue(MovingSpaces.available(),"Sable bridge unavailable");
         var anchor=new BlockPos(40,80,8);
         boolean forced=level.setChunkForced(2,0,true);
         try {
             level.getChunk(2,0);
             var world=Vec3.atCenterOf(anchor);
-            test.assertTrue(MovingSpaces.worldPosition(level,world).equals(world),"World point changed");
+            test.assertTrue(SablePoints.world(level,world).equals(world),"World point changed");
             level.setBlockAndUpdate(anchor,Blocks.STONE.defaultBlockState());
             var space=SubLevelAssemblyHelper.assembleBlocks(level,anchor,java.util.List.of(anchor),
                     new BoundingBox3i(anchor,anchor));
             var stored=Vec3.atCenterOf(space.getPlot().getCenterBlock());
             test.assertTrue(stored.distanceToSqr(world)>1,"Expected distinct storage coordinates");
-            test.assertTrue(MovingSpaces.distanceSquared(level,stored,world)<1e-8,"Projection mismatch");
-            var frame=MovingSpaces.anchor(level,space.getPlot().getCenterBlock());
-            var root=new SpatialNode();
-            test.assertTrue(space.getUniqueId().equals(frame.space()) && frame.sample(level,root,-1),"Missing plot frame");
-            var socketBox=new net.minecraft.world.phys.AABB(-.249,-.249,-.249,.249,.249,.249);
-            test.assertTrue(frame.canPlace(level,root.toWorld(new Vec3(0,.75,0)),socketBox),"Sable top mount rejected");
-            test.assertTrue(!frame.canPlace(level,root.worldPosition(),socketBox),"Sable hull overlap allowed");
-            test.assertTrue(root.worldPosition().distanceToSqr(world)<1e-8,"Wrong anchor origin");
-            var saved=new org.joml.Quaterniond(space.logicalPose().orientation());
-            try {
-                space.logicalPose().orientation().rotationY(Math.PI/2);
-                test.assertTrue(frame.sample(level,root,-1),"Lost moving anchor");
-                var tip=root.toWorld(new Vec3(1,0,0));
-                test.assertTrue(tip.distanceToSqr(root.worldPosition().add(0,0,-1))<1e-8,"Rotation lost");
-                test.assertTrue(tip.distanceToSqr(MovingSpaces.worldPosition(level,stored.add(1,0,0)))<1e-8,"Offset projected twice");
-                test.assertTrue(!new MovingSpaces.Anchor(level.dimension(),frame.block(),java.util.UUID.randomUUID()).sample(level,root,-1),"Wrong vessel accepted");
-            } finally { space.logicalPose().orientation().set(saved); }
-            System.out.println("SABLE_SMOKE projected "+stored+" to "+MovingSpaces.worldPosition(level,stored));
+            test.assertTrue(SablePoints.world(level,stored).distanceToSqr(world)<1e-8,"Projection mismatch");
+            System.out.println("SABLE_SMOKE projected "+stored+" to "+SablePoints.world(level,stored));
             level.setBlockAndUpdate(space.getPlot().getCenterBlock(),Blocks.AIR.defaultBlockState());
         } finally {
             if(forced) level.setChunkForced(2,0,false);

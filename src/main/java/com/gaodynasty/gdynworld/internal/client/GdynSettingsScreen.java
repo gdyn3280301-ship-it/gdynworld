@@ -36,7 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 领主纪元统一设置中心（LDLib2 风格窗口）：
+ * 领主纪元统一设置中心：
  * <ul>
  *   <li>顶部作用域栏：在「客户端」与「服务端 (OP)」之间一键切换，并提供「打开本地文件夹」快捷入口；</li>
  *   <li>左侧分类栏：按当前作用域独立展示客户端或服务端各自的二级分类；</li>
@@ -266,6 +266,47 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "custom_rendering.desc"),
                 GdynClientConfig::customRendering,
                 GdynClientConfig::setCustomRendering);
+        page.toggle("item_physics", Component.translatable(P + "item_physics"),
+                Component.translatable(P + "item_physics.desc"),
+                GdynClientConfig::itemPhysics, GdynClientConfig::setItemPhysics);
+        page.toggle("item_batching", Component.translatable(P + "item_batching"),
+                Component.translatable(P + "item_batching.desc"),
+                GdynClientConfig::itemBatching, GdynClientConfig::setItemBatching);
+        page.toggle("bending", Component.translatable(P + "bending"),
+                Component.translatable(P + "bending.desc"),
+                GdynClientConfig::bending, GdynClientConfig::setBending);
+        page.cycle("ui_theme", Component.translatable(P + "ui_theme"),
+                Component.translatable(P + "ui_theme.desc"),
+                () -> Component.translatable(P + "ui_theme." + lower(GdynClientConfig.uiTheme().name())),
+                () -> {
+                    var all = GdynClientConfig.UiTheme.values();
+                    GdynClientConfig.setUiTheme(all[(GdynClientConfig.uiTheme().ordinal() + 1) % all.length]);
+                });
+        page.number("ui_frost", Component.translatable(P + "ui_frost"),
+                Component.translatable(P + "ui_frost.desc"), 0, 100, 10,
+                () -> (double) GdynClientConfig.uiFrost(),
+                v -> GdynClientConfig.setUiFrost((int) Math.round(v)));
+        page.cycle("airflow", Component.translatable(P + "airflow"),
+                Component.translatable(P + "airflow.desc"),
+                () -> Component.translatable(P + "airflow." + lower(GdynClientConfig.airflow().name())),
+                () -> GdynClientConfig.setAirflow(GdynClientConfig.airflow().next()));
+        page.number("ship_view", Component.translatable(P + "ship_view"),
+                Component.translatable(P + "ship_view.desc"), 0, 100, 10,
+                () -> (double) GdynClientConfig.shipView(),
+                v -> GdynClientConfig.setShipView((int) Math.round(v)));
+        page.toggle("sound_echo", Component.translatable(P + "sound_echo"),
+                Component.translatable(P + "sound_echo.desc"),
+                GdynClientConfig::soundEcho, GdynClientConfig::setSoundEcho);
+        page.toggle("sound_muffle", Component.translatable(P + "sound_muffle"),
+                Component.translatable(P + "sound_muffle.desc"),
+                GdynClientConfig::soundMuffle, GdynClientConfig::setSoundMuffle);
+        page.toggle("sound_doppler", Component.translatable(P + "sound_doppler"),
+                Component.translatable(P + "sound_doppler.desc"),
+                GdynClientConfig::soundDoppler, GdynClientConfig::setSoundDoppler);
+        page.number("decor", Component.translatable(P + "decor"),
+                Component.translatable(P + "decor.desc"), 0, 2000, 50,
+                () -> (double) GdynClientConfig.decor(),
+                v -> GdynClientConfig.setDecor((int) Math.round(v)));
         page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
                 Component.translatable(P + "model_bloom.desc"),
                 GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
@@ -277,6 +318,24 @@ public class GdynSettingsScreen extends Screen {
                     GdynClientConfig.setGlbTextureFiltering(GdynClientConfig.glbTextureFiltering().next());
                     com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.refreshGlbTextureFiltering();
                 });
+        page.toggle("far_terrain", Component.translatable(P + "far_terrain"),
+                Component.translatable(P + "far_terrain.desc"),
+                GdynClientConfig::farTerrain, GdynClientConfig::setFarTerrain);
+        page.toggle("far_generate", Component.translatable(P + "far_generate"),
+                Component.translatable(P + "far_generate.desc"),
+                GdynClientConfig::farGenerate, GdynClientConfig::setFarGenerate);
+        page.number("far_distance", Component.translatable(P + "far_distance"),
+                Component.translatable(P + "far_distance.desc"), 32, 256, 16,
+                () -> (double) GdynClientConfig.farDistance(),
+                v -> GdynClientConfig.setFarDistance((int) Math.round(v)));
+        page.cycle("far_quality", Component.translatable(P + "far_quality"),
+                Component.translatable(P + "far_quality.desc"),
+                () -> Component.translatable(P + "far_quality." + lower(GdynClientConfig.farQuality().name())),
+                () -> GdynClientConfig.setFarQuality(GdynClientConfig.farQuality().next()));
+        page.number("far_disk", Component.translatable(P + "far_disk"),
+                Component.translatable(P + "far_disk.desc"), 64, 4096, 64,
+                () -> (double) GdynClientConfig.farDisk(),
+                v -> GdynClientConfig.setFarDisk((int) Math.round(v)));
         page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
                 Component.translatable(P + "world_hdr.desc"),
                 GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
@@ -481,7 +540,8 @@ public class GdynSettingsScreen extends Screen {
             }
             case ENUM -> {
                 TextButton b = new TextButton(0, 0, 116, 16,
-                        () -> Component.literal(draftOrServer(f)),
+                        () -> f.label().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                                ? Component.translatableWithFallback(t.getKey() + "." + draftOrServer(f), draftOrServer(f)) : Component.literal(draftOrServer(f)),
                         () -> {
                             if (!editable || f.options().isEmpty()) return;
                             String cur = draftOrServer(f);
@@ -1152,7 +1212,7 @@ public class GdynSettingsScreen extends Screen {
     }
 
     /**
-     * LDLib2 风格数值滑条（兼支持右键/双击直接键盘输入精确数值，回车确认、Esc 取消）。
+     * 数值滑条（兼支持右键/双击直接键盘输入精确数值，回车确认、Esc 取消）。
      */
     private final class NumberSlider extends AbstractWidget {
         private final double min, max, step;

@@ -88,6 +88,9 @@ public final class TerrainAtlas {
 
     private TerrainAtlas() {}
 
+    /** 方块图集第几代。贴图重排后加一，存着贴图坐标的网格都要重做。 */
+    public static int generation() { return generation; }
+
     @SubscribeEvent
     static void onStitched(TextureAtlasStitchedEvent event) {
         if (!TextureAtlas.LOCATION_BLOCKS.equals(event.getAtlas().location())) return;

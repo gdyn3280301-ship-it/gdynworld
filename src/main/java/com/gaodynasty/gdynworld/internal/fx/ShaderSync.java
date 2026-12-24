@@ -29,8 +29,9 @@ import java.util.Objects;
 /**
  * 脚本包里的着色器：放在包的 {@code shaders/} 下，{@code 名字.fsh}（必须）、{@code 名字.vsh}（可选，不写用内置的
  * {@code gdynworld:fx_quad}）、{@code 名字.json}（可选，不写由客户端按源码里声明的 uniform 生成）。子文件夹也行，ID 是 {@code 包ID:相对路径}。
+ * 公共的 {@code .glsl} 用 {@code #include} 引用，可以引用依赖的包，见 {@link ShaderIncludes}。
  * <p>
- * 玩家进服时把全部源码发过去；之后每秒看一次文件，改了、加了、删了的只发那一个。客户端收到后热编译：成功替换，失败保留上一版并报错。
+ * 玩家进服时把全部源码发过去；之后每秒看一次文件，改了、加了、删了的只发那一个（公共文件改了，发用到它的）。客户端收到后热编译：成功替换，失败保留上一版并报错。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ShaderSync {
@@ -61,10 +62,10 @@ public final class ShaderSync {
         return com.gaodynasty.gdynworld.internal.pack.Packs.externalNamespace(namespace);
     }
 
-    /** 扫一遍目录：文件名 → 修改时间和大小（没变就不读内容）。 */
+    /** 扫一遍目录：文件名 → 修改时间和大小（没变就不读内容）。只在服务端用的包也看：别的包可能引用它的公共文件。 */
     private static Map<Path, Long> stamp() {
         Map<Path, Long> out = new HashMap<>();
-        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, true)) {
+        for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, false)) {
         Path root = r.dir();
         try (var walk = Files.walk(root)) {
             for (Path p : (Iterable<Path>) walk::iterator) {
@@ -112,46 +113,44 @@ public final class ShaderSync {
         }
     }
 
-    private static final java.util.regex.Pattern LOCAL_INCLUDE = java.util.regex.Pattern.compile(
-            "(?m)^\\h*#moj_import\\h+\"([a-z0-9_./-]+[.]glsl)\"\\h*$");
+    /** 引用展不开的着色器：ID → 原因。这些继续用上一版。 */
+    private static final Map<String, String> ERRORS = new LinkedHashMap<>();
 
-    /** 展开相对于当前着色器的 .glsl；资源包中的其他 #moj_import 仍由客户端解析。 */
-    private static String withIncludes(Path root, Path file) {
-        return expand(root, file, new java.util.HashSet<>());
-    }
+    private static final ShaderIncludes.Files FILES = new ShaderIncludes.Files() {
+        @Override
+        public String read(String pack, String path) {
+            var p = com.gaodynasty.gdynworld.internal.pack.Packs.get(pack);
+            if (p == null) return null;
+            Path root = p.dir(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS), file = root.resolve(path).normalize();
+            return inside(root, file) ? ShaderSync.read(file) : null;
+        }
 
-    private static String expand(Path root, Path file, java.util.Set<Path> visited) {
-        if (!visited.add(file)) return ""; // 同一个 include 只展开一次，避免循环
-        String text = read(file);
-        var matches = LOCAL_INCLUDE.matcher(text);
-        var expanded = new StringBuilder();
-        while (matches.find()) {
-            Path include = file.getParent().resolve(matches.group(1)).normalize();
-            if (isLocalInclude(root, include)) {
-                if (visited.size() >= 64) {
-                    throw new IllegalArgumentException("Too many local shader includes: " + file);
-                }
-                matches.appendReplacement(expanded, java.util.regex.Matcher.quoteReplacement(expand(root, include, visited)));
-                if (expanded.length() > MAX_SOURCE) {
-                    throw new IllegalArgumentException("Expanded shader is too large: " + file);
-                }
+        @Override
+        public String denied(String from, String pack, String path) {
+            if (!com.gaodynasty.gdynworld.internal.pack.Packs.visibleFrom(from).contains(pack)) {
+                return "add \"" + pack + "\" to \"depends\" or \"optionalDepends\" in the pack.json of '" + from + "'";
             }
+            var p = com.gaodynasty.gdynworld.internal.pack.Packs.get(pack);
+            return p == null || p.exported("shaders/" + path) ? null : "script pack '" + pack + "' does not export it";
         }
-        matches.appendTail(expanded);
-        if (expanded.length() > MAX_SOURCE) {
-            throw new IllegalArgumentException("Expanded shader is too large: " + file);
-        }
-        return expanded.toString();
-    }
+    };
 
-    private static boolean isLocalInclude(Path root, Path include) {
-        if (!include.startsWith(root) || !Files.isRegularFile(include, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+    private static boolean inside(Path root, Path file) {
+        if (!file.startsWith(root) || !Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
         try {
-            return include.toRealPath().startsWith(root.toRealPath());
+            return file.toRealPath().startsWith(root.toRealPath());
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    /** 展不开的告诉在线的 OP。 */
+    private static void report(ServerPlayer to, String name, String message) {
+        if (to.hasPermissions(2)) {
+            to.sendSystemMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed", name, message)
+                    .withStyle(net.minecraft.ChatFormatting.RED));
         }
     }
 
@@ -159,6 +158,7 @@ public final class ShaderSync {
     private static Map<String, Source> rescan() {
         Map<String, Source> now = new LinkedHashMap<>();
         USED.clear();
+        Map<String, String> failed = new LinkedHashMap<>();
         for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.SHADERS, true)) {
             Path root = r.dir();
             try (var walk = Files.walk(root)) {
@@ -173,18 +173,28 @@ public final class ShaderSync {
                         LOGGER.warn("Script shader {} has an invalid name (use a-z 0-9 _ - / .)", rel);
                         continue;
                     }
-                    String base = p.toString().substring(0, p.toString().length() - 4);
+                    String base = rel.substring(0, rel.length() - 4);
                     try {
-                        now.put(name, new Source(name, withIncludes(root, p), withIncludes(root, Path.of(base + ".vsh")),
-                                read(Path.of(base + ".json")), false));
-                    } catch (IllegalArgumentException e) {
-                        LOGGER.warn("Could not expand shader {}", name, e);
+                        now.put(name, new Source(name, ShaderIncludes.expand(r.namespace(), rel, false, MAX_SOURCE, FILES),
+                                ShaderIncludes.expand(r.namespace(), base + ".vsh", true, MAX_SOURCE, FILES),
+                                read(root.resolve(base + ".json")), false));
+                    } catch (ShaderIncludes.Failed e) {
+                        failed.put(name, e.getMessage());
+                        if (CURRENT.containsKey(name)) now.put(name, CURRENT.get(name));
                     }
                 }
             } catch (IOException e) {
                 LOGGER.warn("Could not scan script shaders", e);
             }
         }
+        for (var e : failed.entrySet()) {
+            if (e.getValue().equals(ERRORS.get(e.getKey()))) continue;
+            LOGGER.warn("Script shader {}: {}", e.getKey(), e.getValue());
+            var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server != null) for (ServerPlayer player : server.getPlayerList().getPlayers()) report(player, e.getKey(), e.getValue());
+        }
+        ERRORS.clear();
+        ERRORS.putAll(failed);
         TEXTS.keySet().retainAll(USED);
         USED.clear();
         Map<String, Source> changed = new LinkedHashMap<>();
@@ -215,6 +225,7 @@ public final class ShaderSync {
             for (Source s : CURRENT.values()) {
                 PacketDistributor.sendToPlayer(player, new Payload(s));
             }
+            ERRORS.forEach((name, message) -> report(player, name, message));
         }
     }
 
@@ -324,7 +335,7 @@ public final class ShaderSync {
         var args = com.gaodynasty.gdynworld.api.script.Vfx.args(p).at(at).from(at.add(0, 25, 0)).to(at)
                 .radius(4).seconds(3).color(0x8E5BFF).target(near.isEmpty() ? null : near.get(0));
         var h = com.gaodynasty.gdynworld.api.script.Vfx.play(id, args);
-        if (h.parts().length > 0 || h.sounds().length > 0) {
+        if (h.playing()) {
             com.gaodynasty.gdynworld.api.script.Gdyn.later(level, 100, h::stop);   // 一直挂着的，5 秒后撤掉
         }
         return 1;

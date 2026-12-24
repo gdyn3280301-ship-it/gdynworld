@@ -31,6 +31,7 @@ public final class ClientHud {
         CROSSHAIR(VanillaGuiLayers.CROSSHAIR), HOTBAR(VanillaGuiLayers.HOTBAR), HEALTH(VanillaGuiLayers.PLAYER_HEALTH),
         ARMOR(VanillaGuiLayers.ARMOR_LEVEL), FOOD(VanillaGuiLayers.FOOD_LEVEL), AIR(VanillaGuiLayers.AIR_LEVEL),
         EXPERIENCE(VanillaGuiLayers.EXPERIENCE_BAR), EFFECTS(VanillaGuiLayers.EFFECTS), CHAT(VanillaGuiLayers.CHAT),
+        TAB_LIST(VanillaGuiLayers.TAB_LIST),
         HAND(null);
 
         final ResourceLocation layer;

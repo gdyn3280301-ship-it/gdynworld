@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * 每个建筑物上面浮着的标签：一个小的，方形的LDLib样式的板块，上面有名称和百分比，完整性以钟表方向绕着边界的环形绘制。标签的尺寸是按距离 (就像世界对象一样),因此放大大使它更大。
+ * 每个建筑物上面浮着的标签：一个小的，方形板块，上面有名称和百分比，完整性以钟表方向绕着边界的环形绘制。标签的尺寸是按距离 (就像世界对象一样),因此放大大使它更大。
  */
 public final class BuildingTags {
     private static final double RANGE = 160.0;

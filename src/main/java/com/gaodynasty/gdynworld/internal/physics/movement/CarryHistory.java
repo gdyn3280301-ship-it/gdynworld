@@ -8,7 +8,7 @@ import java.util.ArrayDeque;
 
 /** Client receipts can only retire offsets measured by the server, never add movement credit. */
 public final class CarryHistory {
-    public interface Listener { void gdynworld$shiftBaseline(Vec3 delta); }
+    public interface Listener { void gdynworld$shiftBaseline(Vec3 delta); boolean gdynworld$waiting(); }
     // Rebase the displacement relative to the last server contact, including any slide
     // that the server actually allowed. A translation alone loses the player's walking
     // direction as the platform turns between sending a move and receiving it.
@@ -48,6 +48,8 @@ public final class CarryHistory {
     public static ServerboundMovePlayerPacket rebase(ServerPlayer player,ServerboundMovePlayerPacket packet) {
         var world=Platforms.WORLDS.get(player.level());
         if(world==null || !packet.hasPosition() || !player.serverLevel().getServer().isSameThread() || player.isPassenger() || player.isSpectator()) return packet;
+        Vec3 aboard=Riding.place(player,packet);
+        if(aboard!=null) return with(packet,aboard);
         var h=world.history.get(player);
         if(h==null) return packet;
         // An underside push also needs its packet baseline until the client receives
@@ -70,8 +72,11 @@ public final class CarryHistory {
         // the new one is already on a slope. Re-evaluate the upright feet in this pose.
         if(turn>0 && packet.isOnGround() && Movement.supported(h.platform,player.getBoundingBox())) {
             var offset=pos.subtract(player.position());
-            pos=player.position().add(Movement.settle(h.platform.solids,player.getBoundingBox(),offset,turn));
+            pos=player.position().add(Movement.settle(h.platform.solids(player.getBoundingBox().inflate(1)),player.getBoundingBox(),offset,turn));
         }
+        return with(packet,pos);
+    }
+    private static ServerboundMovePlayerPacket with(ServerboundMovePlayerPacket packet,Vec3 pos) {
         return packet.hasRotation()
                 ? new ServerboundMovePlayerPacket.PosRot(pos.x,pos.y,pos.z,packet.getYRot(0),packet.getXRot(0),packet.isOnGround())
                 : new ServerboundMovePlayerPacket.Pos(pos.x,pos.y,pos.z,packet.isOnGround());

@@ -1,6 +1,6 @@
 # 领主纪元-创造
 
-领主纪元的开发工具附属，技术 ID 为 `lordera_creation`。依赖领主纪元核心 `gdynworld`，客户端使用 LDLib2 2.2.44 和 Photon 2.2.9。工程和依赖版本独立于本体的构建配置。
+领主纪元的开发工具附属，技术 ID 为 `lordera_creation`。只依赖领主纪元核心 `gdynworld`，界面用核心的[自有界面库](../docs/UI-KIT-PLAN.md)。工程和依赖版本独立于本体的构建配置。
 
 ## MCP 工具
 
@@ -13,6 +13,8 @@
 - `lordera_sync_push` 上传指定全局包，`lordera_sync_pull` 下载到同步镜像，`lordera_sync_rollback` 回滚服务端。三者默认等 250 毫秒。若 done=false，请用返回的 job 调用 `lordera_sync_result`，可传 waitMs=1500，最多 5000。只有 done=true 且 ok=true 才表示收到成功回执。previous_pending 表示正在核对上笔交易，本次操作未开始。重启 MCP 会清除查询记录，不会撤销已提交的修改。
 - `lordera_list_scripts`、`lordera_read_script` 和 `lordera_recent_logs` 读取本机文件。联机时，这些文件可能与远端服务器不同。
 - `lordera_status` 返回本机世界和玩家状态。联机获取服务端诊断、调用 `lordera_list_slots` 和 `lordera_import_files` 需要服务器安装支持该通道的创造附属，并具有二级 OP 权限。单人集成服直接调用核心接口。
+- `lordera_screenshot` 返回当前画面，`mark=true` 取玩家最近按「标记问题」（默认 F8）存下的画面和现场。`lordera_inspect` 查看准星或 `id` 指定的 NPC、实体、刚体。`lordera_trace` 逐刻记录，最多 200 刻。三者仅限本机单人存档。
+- `lordera_test` 跑脚本测试，仅限从源码工程启动的游戏，见 [AI 调试和测试](../docs/AI-TESTING.md)。45 秒没跑完返回 job，用 job 再调一次。
 - `lordera_run_command` 需要单独开启，仅限单人集成服，使用玩家自身权限。
 
 连接其他 MCP 服务时，编辑 `config/lordera_creation_mcp.json` 的 `clients` 数组，保留其他字段。下例为一个数组元素。服务名须唯一，地址需指向 Streamable HTTP 端点。无鉴权的本机服务可把 `bearerToken` 留空。
@@ -29,15 +31,53 @@
 
 保存后点击「刷新工具」，从磁盘重新读取客户端列表。环境变量需在启动游戏前设置。刷新仅发现工具，不会执行工具。后续对话框可通过 `McpClientManager.cachedTools()` 读取列表，再按服务名和工具名调用 `callTool`。
 
+## 总界面
+
+按 F7（可改键）或输入 `/lordera_creation hub` 打开。左边选，右边用：AI 助手、文件与同步、特效编辑器、设置、界面陈列室。
+
+附属和客户端脚本可以加自己的页，页就是普通的 `View`，里面别再套 `ui.window`：
+
+```java
+Hub.page("mypack:shop", "folder", Component.translatable("hub.mypack.shop"), 50, ShopPage::new);   // 同一个 ID 再登记就替换
+Hub.link("mypack:wiki", "info", Component.translatable("hub.mypack.wiki"), 60, () -> Ui.open(new WikiView()));   // 点了开别的界面
+```
+
+脚本重载、关掉或删掉时，它登记的页自动撤；想提前撤用 `Hub.remove(ID)`。
+
+### 文件与同步
+
+就是 `/lordera_creation sync` 的界面。能看本机和服务端各有哪些文件、内容和逐行对比，勾选后推送、拉取或在服务端删除，OP 还能看历史和回滚。每次都先列出文件问一句。你看过以后服务端又变了，就停下来不动。
+
+- 「同步工作区」比 `gdynworld/op_sync` 里的那份，分得清是哪边改的。拉下来盖掉的旧文件备份在它的 `.backup`。
+- 「脚本包」直接比 `gdynworld/packs`。单人世界没有这一项，因为服务端用的就是这份。
+- 不是 OP 也行，只看得到、改得了自己是所有者的包。服务端会再查一遍。
+
 ## 游戏内领主助手（客户端开发版）
 
-在设置中心「AI 设置」选择模型，输入 `/lordera_creation ai` 打开 LDLib2 面板。也可从工作台预览页点击「领主助手」。回车发送，Shift + Enter 换行，也可点击输入框右下角的箭头。关闭界面仍可在聊天中看到请求进度、耗时和错误。面板可逐条复制回复、重试未完成的提问、停止等待或清空会话。
+在设置中心「AI 设置」选择模型，按 F7 或输入 `/lordera_creation ai` 打开。回车发送，Shift + Enter 换行；助手在做的时候也能发，算补充要求。图片和文字文件可以拖进来当附件。「改动」逐行看它改了什么，「试编记录」看编译诊断。关闭界面仍可在聊天中看到请求进度、耗时和错误。双击左边的标题改名。
 
 命令 `/lordera_creation ai <问题>` 直接在聊天中收发，和面板共用最近十轮成功对话。`status` 查看状态，`stop` 忽略未返回的回复，`clear` 清除历史与草稿。停止等待无法保证服务商停止计费。所有会话均支持自动调用工具，无需 @。已完成的对话按账号、服务器和模型配置隔离保存。保存本地修改、投稿和推送需要玩家确认。
 
 ## 创造窥视镜
 
-在创造模式物品栏打开「领主纪元-创造」，取出创造窥视镜。手持或佩戴时瞄准 NPC，右侧显示名字、生命值、最多两项附属注册的数值及背包占用。手持在世界中右键打开创造自己的 LDLib2 开发台，无需选中 NPC。开发台沿用 LDLib2 的编辑器窗口和检查器样式，中央为实时预览，右侧可修改示例面板标题和按钮文字。改动仅作用于本次预览。
+在创造模式物品栏打开「领主纪元-创造」，取出创造窥视镜。手持或佩戴时瞄准 NPC，右侧显示名字、生命值、最多两项附属注册的数值及背包占用。手持在世界中右键打开创造的开发台，无需选中 NPC。面板可以拖动停靠，也能拖成单独的系统窗口。中央为实时预览，右侧可修改示例面板标题和按钮文字。改动仅作用于本次预览。
+
+## 物理调试物品和过山车
+
+创造栏「领主纪元-物理调试」，创造模式用。全部是内置脚本，在 `src/main/resources/lordera_scripts/physics/`，没有改核心的地方，可以照抄。
+
+| 物品 | 怎么用 |
+|---|---|
+| 物理化工具 | 右键两个角框住方块，变成会动的物体，箱子里的东西带着。右键物体放回世界，潜行右键取消。登记成建筑的方块拿不起来 |
+| 抓取手柄 | 右键抓住、放下，左键定在原地不动、再点松开。按住 Tab 用鼠标直接转，滚轮拉远拉近，潜行或疾跑加滚轮一格一格转，潜行左键扔出去 |
+| 调节器 | 右键选中连接或物体，再点换下一项，滚轮调数。拿着时附近每一处受力画成箭头：黄的是接触、连接、推力，蓝的是翅膀的升力，红的是失速的翅膀 |
+| 轴承、弹簧、扭簧、绳子、滑轨、焊点 | 右键点两头。其中一头可以是世界。绳子改长度会像绞盘那样慢慢收放 |
+| 阻尼器 | 右键点两头。只拦着不使劲，和弹簧并排装就是减震器 |
+| 气球、推进器、陀螺仪 | 右键粘上去。气球打一下就破，推进器、陀螺仪右键开关。陀螺仪让整个物体转得慢、站得正，力矩和回正快慢用调节器调 |
+| 过山车轨道 | 右键一处一处点过去，自动接上；点已有的控制点接成圈。滚轮升降，潜行加滚轮倾斜，疾跑加滚轮抬头。用调节器设链条、刹车、弹射 |
+| 过山车 | 右键轨道放一辆，挨着放会挂成一列，右键上车。冲出断头的轨道会真的飞出去，落在另一段上会重新扣住；甩得太狠会脱轨 |
+
+轨道画成钢轨和枕木，本身没有碰撞箱。
 
 ## NPC 行为树
 
@@ -54,7 +94,13 @@
 .\gradlew.bat -p creation-expansion build stageClientMods
 ```
 
-产物是 `creation-expansion/build/libs/lordera-creation-0.1.0.jar`。本地开发依赖放在 `creation-expansion/run/client/mods/`。可用 `.\gradlew.bat -p creation-expansion runClient` 启动该独立实例。若核心 JAR 不在默认位置，传入 `-PcoreJar=<JAR 的绝对路径>`。正式安装将创造、领主纪元核心、LDLib2 和 Photon 放入同一个 NeoForge 1.21.1 客户端的 `mods`。使用 Photon 的 `all` JAR，其中包含 KilaGraph。
+产物是 `creation-expansion/build/libs/lordera-creation-0.1.0.jar`。本地开发依赖放在 `creation-expansion/run/client/mods/`。可用 `.\gradlew.bat -p creation-expansion runClient` 启动该独立实例。若核心 JAR 不在默认位置，传入 `-PcoreJar=<JAR 的绝对路径>`。正式安装只要创造和领主纪元核心两个 JAR，放进同一个 NeoForge 1.21.1 客户端的 `mods`。
+
+## 写脚本用的工程
+
+`/lordera_creation ide` 给本机的脚本包生成 IntelliJ IDEA 工程（`gdynworld/ide/`），`/lordera_creation ide gradle` 生成 Gradle 工程（`gdynworld/ide-gradle/`），打开就有补全和跳转。一个包一个模块，只看得到自己依赖的包；游戏、核心和其他模组的 jar 都已配好，模组自带的脚本抄了一份供跳转。需要 Java 21。
+
+加了包、改了依赖、换了模组版本就再输一次。`lordera/` 文件夹和 `.idea/libraries/lordera_api.xml` 每次重写，其余工程文件你改过就不动，只在 `.idea/modules.xml` 里增减脚本包那几行。检查：`.\gradlew.bat -p creation-expansion ideCheck`。
 
 ## OP 文件镜像
 
@@ -87,18 +133,9 @@
 
 客户端发包前保存事务编号和摘要。若上一笔仍待确认，再次推送或回滚只会查询旧事务，请根据回执决定是否重新发起。不要使用 force 猜测上次是否成功。服务端恢复和测试说明见 [客户端脚本发布与恢复](../docs/client-script-delivery.md)。
 
-## Photon Shader Graph
+## 特效编辑
 
-在单人创造世界输入 `/photon_editor`，打开 Photon 的项目编辑器。
-
-1. 新建 FX 项目，在 Resources 创建一个 Shader Graph，再创建 Shader Graph Material 并引用这张图。
-2. 给粒子发射器的 Renderer 指定该 Material。图负责算颜色和透明度，材质负责为同一张图选择贴图、颜色和其他参数。
-3. 先将粒子的 UV 接到贴图采样。采样颜色接 Base Color，采样透明度乘玩家可调的淡入淡出值后接 Alpha。加上 Depth Fade 后，粒子进入地面时可以柔和淡出。保存图后，在场景中查看效果。
-4. 常见火焰、传送门、护盾或热浪也可从 Kila Material 的预设开始。需要加自己的计算时，再导出为 Shader Graph 继续编辑。同一张图可以被多个材质复用。
-
-当前可在 Photon 内创建和预览特效。创造开发台与领主纪元技能的 Photon 播放入口尚待接入。已有的 `Shaders`、`ModelFx` 和手写 GLSL 继续走现有入口。
-
-参考 [Photon 入门](https://low-drag-mc.github.io/LowDragMC-Doc/en/photon2/getting-started.html)、[Shader Graph 指南](https://low-drag-mc.github.io/LowDragMC-Doc/en/photon2/shaders-and-gpu/shader-graph-getting-started.html)和 [Kila Material](https://low-drag-mc.github.io/LowDragMC-Doc/en/photon2/shaders-and-gpu/kila-material.html)。
+Photon 已移除，改做自己的简单特效编辑器，见[方案](../docs/VFX-EDITOR-PLAN.md)。做好之前用 `.json` 组合特效和手写 GLSL，`/lordera vfx <ID>` 试。
 
 ## 开发顺序
 
@@ -109,7 +146,11 @@
 | 3 · AI 工具 | 台词与脚本创作分模型路由，例如 DeepSeek。脚本可调用台词接口。游戏内指令生成候选脚本并给出编译诊断，发布复用核心的 OP 权限和热重载流程。 | 死亡事件用说话者快照异步生成台词；一条写码指令生成候选，通过编译且获得授权后可启用。 |
 | 4 · 多语言 | 语言适配和编译器依赖放创造，具体语言和接入顺序待定。 | 至少一种新语言的错误定位回作者源文件，产物按核心脚本生命周期加载。 |
 
-核心提供内联富文本 API。创造附属内置物品、PNG 图标和方括号转义脚本。在世界中使用 `/lordera_creation richtext` 预览，详见[脚本扩展、测试和交接](docs/inline-example/README.md)。
+核心提供内联标记的解析器，创造附属内置一套常用标记（粗体、颜色、物品、按钮、提示等），脚本可以加自己的。在世界中使用 `/lordera_creation richtext` 预览，写法见[内联标记](docs/inline-example/README.md)。
+
+**蓝图编程。** 窥视镜右键 NPC，「蓝图编程」页连节点，「编译并重载」把生成的脚本写进可写包 `gdynworld/packs/local/server_scripts/blueprints/`，单人自动重载，再用脚本法杖挂到 NPC 上。联机时用 `/lordera_creation sync upload local` 发到服务器。
+
+**界面测试。** `python test/run.py CreationUiTest --view --addon --packs creation-expansion/test/packs`，在隐藏的测试客户端里逐个打开界面并截图。
 
 ## 核心接口请求
 

@@ -40,8 +40,22 @@ public final class BlockMotion {
 
     public enum Status { OK, OVERLAP, UNLOADED, LIMIT }
 
-    /** Normal points out of the obstacle. Fraction is local to the current sweep leg. */
-    public record Contact(BlockPos block, Vec3 normal, double fraction, double response) {}
+    /** Normal points out of the obstacle. Fraction is local to the current sweep leg.
+     * Part indices follow Shape order (boxes first, then meshes). Offset is cumulative
+     * translation at impact, including completed slide/step legs. Obstacle is the actual
+     * world-space voxel sub-box. The optional point calculation runs only on request. */
+    public record Contact(BlockPos block, Vec3 normal, double fraction, double response,
+                          int part, Vec3 offset, net.minecraft.world.phys.AABB obstacle) {
+        /** Incoming speed along the blocking normal, in the supplied velocity units. */
+        public double closingSpeed(Vec3 velocity) { return Math.max(0,-normal.dot(velocity)); }
+
+        /** Representative world point for box contacts. Supply the original shape and
+         * starting pose. Empty for meshes or when no common point can be recovered. */
+        public java.util.Optional<Vec3> boxPoint(Shape shape, Pose start) {
+            if(part>=shape.boxes().size()) return java.util.Optional.empty();
+            return java.util.Optional.ofNullable(BlockSweep.boxPoint(start,shape.boxes().get(part),offset,obstacle));
+        }
+    }
 
     /** Path entries are successive cumulative offsets relative to the start, excluding zero.
      * Follow the legs in order, especially for steps. No motion is returned on failure.

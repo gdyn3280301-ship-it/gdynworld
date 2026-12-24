@@ -35,8 +35,13 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
     private static final float SHADOW = 0.5F;
     private static final float HYSTERESIS = 0.1F;
 
+    private final NpcModel wide, slim;
+
     public NpcRenderer(EntityRendererProvider.Context context) {
-        super(context, new NpcModel(context.bakeLayer(ModelLayers.PLAYER)), SHADOW);
+        super(context, new NpcModel(context.bakeLayer(ModelLayers.PLAYER), false), SHADOW);
+        wide = model;
+        slim = new NpcModel(context.bakeLayer(ModelLayers.PLAYER_SLIM), true);
+        SkinShape.clear();   // 资源重载时渲染器会重建
         addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidArmorModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR)),
                 new HumanoidArmorModel<>(context.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR)),
@@ -114,12 +119,14 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         if (com.gaodynasty.gdynworld.api.script.client.ClientModels.render(npc, yaw, partialTick, pose, NpcBatch.route(buffers), light)) {
             return;   // 换了外观模型：交给模型适配器（脚本登记的，或者原版实体的渲染器）
         }
+        model = SkinShape.slim(skin(npc)) ? slim : wide;
         BASE.set(pose.last().pose());
         super.render(npc, yaw, partialTick, pose, ghostPass ? buffers : NpcBatch.route(buffers), light);   // 合批：同一种贴图整帧只提交一次
     }
 
     /** 这一帧的档位（带滞回，记在实体上，模型也读它决定要不要采样脚本动画）。 */
     private static int lodOf(GdynNpc npc) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return 0;   // 镜片里放大了看
         var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         // 看上去的大小：高度 / 距离，按 1.8 格高的人折算成「等效距离」
         double d = Math.sqrt(npc.distanceToSqr(cam)) * 1.8 / Math.max(0.5, npc.getBbHeight());

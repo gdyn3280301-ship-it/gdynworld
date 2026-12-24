@@ -21,7 +21,7 @@ import java.util.List;
  */
 public record ContentSpec(String id, int look, List<String> textures, String model, boolean emissive, String renderType,
                           String shader, int shaderColor, boolean facing, int light, float hardness, String tool, boolean needsTool,
-                          String sound, List<float[]> shape, boolean hasUse, DataComponentPatch components, boolean entity,
+                          String sound, List<float[]> shape, boolean hasUse, boolean useFirst, DataComponentPatch components, boolean entity,
                           int signal, List<ContentSpec> stages) {
     /** 方块最多几个状态（{@code stage} 属性 0～15）。 */
     public static final int MAX_STAGES = 16;
@@ -73,6 +73,7 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
             }
         }
         buf.writeBoolean(s.hasUse);
+        buf.writeBoolean(s.useFirst);
         DataComponentPatch.STREAM_CODEC.encode(buf, s.components);
         buf.writeBoolean(s.entity);
         buf.writeByte(s.signal);
@@ -108,7 +109,7 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
             }
             shape.add(b);
         }
-        boolean hasUse = buf.readBoolean();
+        boolean hasUse = buf.readBoolean(), useFirst = buf.readBoolean();
         DataComponentPatch comps = DataComponentPatch.STREAM_CODEC.decode(buf);
         boolean entity = buf.readBoolean();
         int signal = buf.readByte();
@@ -118,6 +119,6 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
             stages.add(read(buf));
         }
         return new ContentSpec(id, look, List.copyOf(tex), model, emissive, rt, shader, sc, facing, light, hardness, tool, needsTool,
-                sound, List.copyOf(shape), hasUse, comps, entity, signal, List.copyOf(stages));
+                sound, List.copyOf(shape), hasUse, useFirst, comps, entity, signal, List.copyOf(stages));
     }
 }

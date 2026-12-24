@@ -67,7 +67,8 @@ final class ViewActors implements AutoCloseable {
 
     private static Shape shape(LivingEntity e) {
         if(e instanceof AbstractClientPlayer player) return player.getSkin().model()==PlayerSkin.Model.SLIM?SLIM:WIDE;
-        if(e instanceof GdynNpc npc) return npc.modelId().isEmpty()?WIDE:null;
+        if(e instanceof GdynNpc npc) return !npc.modelId().isEmpty()?null:
+                com.gaodynasty.gdynworld.internal.client.npc.SkinShape.slim(com.gaodynasty.gdynworld.internal.client.npc.NpcRenderer.skin(npc))?SLIM:WIDE;
         return TYPES.get(e.getType());
     }
 

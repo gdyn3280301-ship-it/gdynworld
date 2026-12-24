@@ -25,9 +25,9 @@ public final class Colliders {
         public final long collider;
         public final int index;
         public final Vec3 local,normal;
-        public SurfaceHit(long collider,int index,Vec3 point,Vec3 local,Vec3 normal) {
-            super(point,net.minecraft.core.Direction.getNearest(normal.x,normal.y,normal.z),
-                    net.minecraft.core.BlockPos.containing(point),false);
+        /** @param cell 打中的是船上的方块时是那一格的坐标，{@code face} 是它自己的面；不是就传 null */
+        public SurfaceHit(long collider,int index,Vec3 point,Vec3 local,Vec3 normal,net.minecraft.core.BlockPos cell,net.minecraft.core.Direction face) {
+            super(point,face!=null?face:net.minecraft.core.Direction.getNearest(normal.x,normal.y,normal.z),cell,false);
             this.collider=collider;
             this.index=index;
             this.local=local;
@@ -40,6 +40,8 @@ public final class Colliders {
     public record Pose(Vec3 position, double x, double y, double z, double w) {
         public Pose(Vec3 p, Quaterniondc q) { this(p,q.x(),q.y(),q.z(),q.w()); }
         public Pose(Vec3 p) { this(p,0,0,0,1); }
+        /** Pose of a child placed at {@code child} in this frame. */
+        public Pose then(Pose child) { return new Pose(world(child.position),rotation().mul(child.rotation())); }
         public Pose {
             double n = Math.sqrt(x*x+y*y+z*z+w*w);
             if (!(n > 1e-10 && Double.isFinite(n) && position.lengthSqr() < 4e15))
@@ -62,11 +64,31 @@ public final class Colliders {
         }
     }
 
-    public record Box(Pose local, Vec3 size) {
+    /**
+     * @param form 不是盒子的（球、胶囊、圆柱、凸包）是什么样，{@code size} 是包住它的盒子。不要自己造，用 {@link #sphere} 这些
+     * @param skin 各面的摩擦和弹性，null = 用整个物体的。用 {@link #grip} 写
+     */
+    public record Box(Pose local, Vec3 size, @org.jetbrains.annotations.Nullable com.gaodynasty.gdynworld.internal.physics.solver.Form form,
+                      @org.jetbrains.annotations.Nullable com.gaodynasty.gdynworld.internal.physics.solver.Skin skin) {
+        public Box(Pose local, Vec3 size) { this(local,size,null,null); }
+        /** 每个面都是这样。 */
+        public Box grip(double friction, double bounce) {
+            return new Box(local,size,form,com.gaodynasty.gdynworld.internal.physics.solver.Skin.all((float)friction,(float)bounce));
+        }
+        /** 只改一个面的摩擦，方向按盒子自己的。 */
+        public Box grip(net.minecraft.core.Direction face, double friction) {
+            var s=skin!=null?skin:com.gaodynasty.gdynworld.internal.physics.solver.Skin.all(-1,-1);
+            return new Box(local,size,form,s.face(face.getAxis().ordinal()*2+(face.getAxisDirection()==net.minecraft.core.Direction.AxisDirection.POSITIVE?1:0),(float)friction));
+        }
+        /** 这个面自己的摩擦，没写过是 -1。 */
+        public float grip(net.minecraft.core.Direction face) {
+            return skin==null?-1:skin.friction(face.getAxis().ordinal()*2+(face.getAxisDirection()==net.minecraft.core.Direction.AxisDirection.POSITIVE?1:0));
+        }
+        public double volume() { return form!=null?form.volume:size.x*size.y*size.z; }
         public Box {
             if (!(Math.min(size.x,Math.min(size.y,size.z)) >= .001 &&
-                    local.position.length()+size.length()*.5 <= 64))
-                throw new IllegalArgumentException("Box must fit within 64 blocks of origin");
+                    local.position.length()+size.length()*.5 <= 256))
+                throw new IllegalArgumentException("Box must fit within 256 blocks of origin");
         }
     }
     public record Face(int a,int b,int c) {}
@@ -101,18 +123,52 @@ public final class Colliders {
         public Shape {
             boxes=List.copyOf(boxes);
             meshes=List.copyOf(meshes);
-            if(boxes.size()+meshes.size()<1 || boxes.size()+meshes.size()>64 ||
+            if(boxes.size()+meshes.size()>64 ||
                     meshes.stream().mapToInt(s->s.points.size()).sum()>8192 ||
                     meshes.stream().mapToInt(s->s.faces.size()).sum()>8192)
-                throw new IllegalArgumentException("Shape budget: 1..64 parts, 8192 points and 8192 triangles");
+                throw new IllegalArgumentException("Shape budget: 64 parts, 8192 points and 8192 triangles");
         }
         public Shape(List<Box> boxes) { this(boxes,List.of()); }
+        /** 摩擦（默认跟整个刚体，冰约 0.05，橡胶约 1）和弹性，只对刚体有用。 */
+        public Shape grip(double friction, double bounce) {
+            return new Shape(com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).boxes().stream().map(b->b.grip(friction,bounce)).toList());
+        }
+        /** 只改一个面，方向按形状自己的。 */
+        public Shape grip(net.minecraft.core.Direction face, double friction) {
+            return new Shape(com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).boxes().stream().map(b->b.grip(face,friction)).toList());
+        }
+        /** 整个挪到 {@code at}，拼复合形状用。 */
+        public Shape moved(Pose at) {
+            if(!meshes.isEmpty()) return com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).moved(at);
+            return new Shape(boxes.stream().map(b->new Box(at.then(b.local),b.size,b.form,b.skin)).toList());
+        }
+        /** Only for rigid bodies made of blocks. */
+        public static final Shape NONE=new Shape(List.of());
     }
     /** Double-sided shell, coordinates in blocks relative to the collider root. */
     public static Shape mesh(List<Vec3> points,List<Face> faces) {
         return new Shape(List.of(),List.of(new Mesh(points,faces,false)));
     }
-    /** Solid convex hull of 4..128 non-coplanar local points. */
+    /** 球。 */
+    public static Shape sphere(double radius) {
+        return compound(com.gaodynasty.gdynworld.internal.physics.Forms.of(new double[3],radius));
+    }
+    /** 胶囊，竖着（沿 Y）；{@code height} 是连两头圆顶一起的总高。 */
+    public static Shape capsule(double radius,double height) {
+        double h=height/2-radius;
+        if(!(h>1e-3)) throw new IllegalArgumentException("A capsule must be taller than it is wide");
+        return compound(com.gaodynasty.gdynworld.internal.physics.Forms.of(new double[]{0,-h,0,0,h,0},radius));
+    }
+    /** 圆柱，竖着（沿 Y），按十六棱柱算。 */
+    public static Shape cylinder(double radius,double height) {
+        double[] p=new double[96];
+        for(int i=0;i<16;i++) for(int s=0;s<2;s++) {
+            int o=(i*2+s)*3;
+            p[o]=Math.cos(i*Math.PI/8)*radius; p[o+1]=(s-.5)*height; p[o+2]=Math.sin(i*Math.PI/8)*radius;
+        }
+        return compound(com.gaodynasty.gdynworld.internal.physics.Forms.of(p,0));
+    }
+    /** Solid convex hull of 4..128 non-coplanar local points. Rigid bodies take at most 64. */
     public static Shape convex(List<Vec3> points) {
         return new Shape(List.of(),List.of(new Mesh(points,List.of(),true)));
     }
@@ -133,11 +189,14 @@ public final class Colliders {
         return CollisionGlb.decode(glb,Objects.requireNonNull(node));
     }
     public static Shape fromGlb(String asset) { return CollisionGlb.asset(asset); }
+    /** 模型里名字以 {@code TRG_} 开头的感应区，键是后面那段名字，坐标同 {@link #fromGlb}。拿去给 {@code Bodies.sensor}。长方体按盒子算，别的按凸包。 */
+    public static java.util.Map<String,Shape> triggers(String asset) { return CollisionGlb.triggers(asset); }
     public static Shape box(double x, double y, double z) {
         return compound(new Box(new Pose(Vec3.ZERO),new Vec3(x,y,z)));
     }
     /** Pure OBB test in a common coordinate system (blocks). Touching faces are allowed. */
     public static boolean overlaps(Pose a,Box first,Pose b,Box second) {
+        if(first.form!=null || second.form!=null) return com.gaodynasty.gdynworld.internal.physics.backend.Probe.overlaps(a,first,b,second);
         return com.gaodynasty.gdynworld.internal.physics.movement.BlockSweep.overlaps(a,first,b,second);
     }
 
@@ -167,7 +226,8 @@ public final class Colliders {
 
     /** Owned by this script, automatically removed on detach, replacement or level unload. */
     public static Collider create(ScriptBase owner, ServerLevel level, Shape shape, Pose pose, Motion motion) {
-        return Platforms.create(Objects.requireNonNull(owner),level,Objects.requireNonNull(shape),
+        if(shape.boxes().isEmpty() && shape.meshes().isEmpty()) throw new IllegalArgumentException("Empty shape");
+        return Platforms.create(Objects.requireNonNull(owner),level,shape,
                 Objects.requireNonNull(pose),Objects.requireNonNull(motion));
     }
 

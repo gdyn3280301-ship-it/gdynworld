@@ -76,35 +76,43 @@ final class ScriptRewriter {
 
     private ScriptRewriter() {}
 
-    static Result run(Map<String, String> sources) {
-        Map<String, CompilationUnitDeclaration> parsed = new HashMap<>();
+    /** 一个目标上次改写的结果：源码和要改的位置都没变就直接用。{@code out} 为 null 表示和原文一样。 */
+    record Rewrite(String text, List<Anchor> anchors, @Nullable String out, Map<String, List<String>> problems) {}
+
+    static Result run(Map<String, ScriptSource> sources, Map<String, Rewrite> cache) {
         Map<String, List<Anchor>> byTarget = new LinkedHashMap<>();
         Map<String, List<String>> problems = new HashMap<>();
-        for (var e : sources.entrySet()) {
-            CompilationUnitDeclaration cud = parse(e.getKey(), e.getValue());
-            parsed.put(e.getKey(), cud);
-            for (Anchor a : collectAnchors(e.getKey(), cud)) {
+        for (ScriptSource s : sources.values()) {
+            for (Anchor a : s.anchors) {
                 byTarget.computeIfAbsent(a.target, k -> new ArrayList<>()).add(a);
             }
         }
+        cache.keySet().retainAll(byTarget.keySet());
         Map<String, String> rewritten = new HashMap<>();
         Map<String, Set<String>> keys = new HashMap<>();
         for (var e : byTarget.entrySet()) {
             String target = e.getKey();
-            String text = sources.get(target);
-            if (text == null) {
+            ScriptSource source = sources.get(target);
+            if (source == null) {
                 for (Anchor a : e.getValue()) {
                     problem(problems, a, "no script " + target);
                 }
                 continue;
             }
-            Set<String> ks = new TreeSet<>();
-            e.getValue().forEach(a -> ks.add(a.key()));
-            keys.put(target, ks);
-            String out = rewrite(text, parsed.get(target), e.getValue(), problems);
-            if (!out.equals(text)) {
-                rewritten.put(target, out);
+            Rewrite rw = cache.get(target);
+            if (rw == null || !rw.text.equals(source.text) || !rw.anchors.equals(e.getValue())) {
+                Map<String, List<String>> bad = new HashMap<>();
+                String out = rewrite(source.text, parse(target, source.text), e.getValue(), bad);
+                rw = new Rewrite(source.text, List.copyOf(e.getValue()), out.equals(source.text) ? null : out, bad);
+                cache.put(target, rw);
             }
+            if (rw.out != null) rewritten.put(target, rw.out);
+            Set<String> ks = new TreeSet<>();   // 没找到位置的不算，不为它重编目标
+            for (Anchor a : e.getValue()) {
+                if (rw.problems.getOrDefault(a.patchScript, List.of()).stream().noneMatch(m -> m.startsWith("patch " + a.key() + ": "))) ks.add(a.key());
+            }
+            keys.put(target, ks);
+            rw.problems.forEach((id, list) -> problems.computeIfAbsent(id, k -> new ArrayList<>()).addAll(list));
         }
         return new Result(rewritten, keys, problems);
     }
@@ -124,8 +132,10 @@ final class ScriptRewriter {
         return parser.parse(unit, new CompilationResult(unit, 0, 1, options.maxProblemsPerUnit));
     }
 
-    private static List<Anchor> collectAnchors(String patchScript, CompilationUnitDeclaration cud) {
+    /** 这份源码作为改写方声明的所有位置。 */
+    static List<Anchor> anchors(String patchScript, String text) {
         List<Anchor> out = new ArrayList<>();
+        CompilationUnitDeclaration cud = parse(patchScript, text);
         cud.traverse(new ASTVisitor() {
             @Override
             public boolean visit(MethodDeclaration md, ClassScope scope) {
@@ -174,7 +184,7 @@ final class ScriptRewriter {
                 return true;
             }
         }, (CompilationUnitScope) null);
-        return out;
+        return List.copyOf(out);
     }
 
     private static int intOf(Expression e) {

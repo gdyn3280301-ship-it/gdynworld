@@ -15,9 +15,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class LevelChunkMixin {
     @Inject(method = "setBlockState", at = @At("RETURN"))
     private void gdynworld$sectionChanged(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> cir) {
-        if (cir.getReturnValue() != null && ((LevelChunk) (Object) this).getLevel() instanceof ServerLevel level) {
+        if (cir.getReturnValue() != null && ((LevelChunk) (Object) this).getLevel() instanceof ServerLevel level
+                && !(level instanceof com.gaodynasty.gdynworld.internal.physics.space.SpaceLevel)) {   // 船上的方块不是地形
+            com.gaodynasty.gdynworld.internal.world.BlastCache.changed();
             SectionSnapshots.changed(level, pos);
+            com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.blockChanged(level, pos);
             com.gaodynasty.gdynworld.internal.building.BuildingManager.blockChanged(level, pos);   // 建筑完整度按通知复核
+            com.gaodynasty.gdynworld.internal.far.FarServer.blockChanged(level, pos);
         }
     }
 }

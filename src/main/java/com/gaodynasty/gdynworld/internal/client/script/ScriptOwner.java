@@ -19,13 +19,22 @@ import java.util.function.Predicate;
 public final class ScriptOwner {
     private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
+    private static final List<Consumer<Predicate<Class<?>>>> TABLES = new ArrayList<>();
+
     private ScriptOwner() {}
+
+    /** 核心以外的登记表（{@code ScriptTable}）：每次要撤脚本登记的东西时叫一声。 */
+    public static void onPurge(Consumer<Predicate<Class<?>>> table) { TABLES.add(table); }
+
+    static void purgeTables(Predicate<Class<?>> stale) { TABLES.forEach(t -> t.accept(stale)); }
 
     /** 调用方是哪个脚本类（最外层类）；不是脚本调的返回 null。只在登记时调，开销是一次栈遍历。 */
     public static Class<?> caller() {
         return WALKER.walk(s -> s.map(StackWalker.StackFrame::getDeclaringClass)
                 .filter(ClientScriptLoader::isScript).findFirst().map(Class::getNestHost).orElse(null));
     }
+
+    public static boolean isScript(Class<?> c) { return ClientScriptLoader.isScript(c); }
 
     /** 这个登记者被新一代顶掉了（null 是引擎登记的，不算）。 */
     public static boolean stale(Predicate<Class<?>> stale, Class<?> owner) {

@@ -8,7 +8,8 @@ import static org.lwjgl.opengl.GL32C.*;
 final class StreamMesh implements AutoCloseable {
     private final int vertices;
     final boolean opaque;
-    private float[] data;
+    /** 留着：让出渲染时显存会放掉，回来要重传。 */
+    private final float[] data;
     private int vao, buffer, sampler;
 
     StreamMesh(Mesh shape, int count, boolean opaque) {
@@ -29,7 +30,6 @@ final class StreamMesh implements AutoCloseable {
         glBufferData(GL_ARRAY_BUFFER,data,GL_STATIC_DRAW);
         if (glGetBufferParameteri(GL_ARRAY_BUFFER,GL_BUFFER_SIZE) != data.length*4)
             throw new IllegalStateException("GPU mesh allocation failed");
-        data = null;
         for (int i=0; i<3; i++) glEnableVertexAttribArray(i);
         glVertexAttribPointer(0,3,GL_FLOAT,false,24,0L);
         glVertexAttribPointer(1,2,GL_FLOAT,false,24,12L);
@@ -46,8 +46,8 @@ final class StreamMesh implements AutoCloseable {
     }
 
     @Override public void close() {
-        data = null;
         if (vao != 0) glDeleteVertexArrays(vao);
         if (buffer != 0) glDeleteBuffers(buffer);
+        vao = buffer = 0;
     }
 }

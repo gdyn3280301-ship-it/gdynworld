@@ -30,10 +30,8 @@ jobs:
         run: ./gradlew --no-daemon --console=plain build
       - name: Build and test Creation
         run: ./gradlew --no-daemon --console=plain -p creation-expansion build
-      - name: Package demo and verify downloads
-        run: |
-          python3 examples/sable/package_demo.py
-          python3 .github/release.py
+      - name: Verify downloads
+        run: python3 .github/release.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: downloads
@@ -64,16 +62,15 @@ jobs:
           Minecraft 1.21.1 · NeoForge 21.1.267 · Java 21
 
           - **gdynworld** 是核心模组。请先移出旧版 JAR，客户端和服务端保持同版。
-          - **lordera-creation** 是可选创造附属，客户端另需 LDLib2 2.2.44 和 Photon 2.2.9。
-          - **gdynworld-scene-demo** 含核心和三槽锁、装配器。直接解压到游戏目录，勿重复安装核心。操作见包内 GdynWorld-Scene-Demo.md。无需 Sable。
+          - **lordera-creation** 是可选创造附属，只依赖本体。
           - **SHA256SUMS.txt** 可用于核对文件。源码压缩包供开发者使用。
           NOTES
           tag="$GITHUB_REF_NAME"
           test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
           if gh release view "$tag" --json isDraft > ../state.json; then
             jq -e '.isDraft == true' ../state.json || { echo 'Already published, refusing to replace files'; exit 1; }
-            gh release upload "$tag" ./*.jar ./*.zip SHA256SUMS.txt --clobber
+            gh release upload "$tag" ./*.jar SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" --verify-tag --draft --title "领主纪元 $tag" --notes-file ../notes.md ./*.jar ./*.zip SHA256SUMS.txt
+            gh release create "$tag" --verify-tag --draft --title "领主纪元 $tag" --notes-file ../notes.md ./*.jar SHA256SUMS.txt
           fi
           gh release edit "$tag" --draft=false --latest

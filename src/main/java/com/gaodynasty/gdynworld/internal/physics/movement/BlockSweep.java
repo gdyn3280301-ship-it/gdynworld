@@ -55,7 +55,7 @@ public final class BlockSweep {
         if(platform.closed || !(platform.world.level instanceof ServerLevel level))
             throw new IllegalStateException("Expected an active server collider");
         check(level,delta);
-        return new BlockSweep(level,platform.solids,options).solve(delta,slide);
+        return new BlockSweep(level,platform.solids(),options).solve(delta,slide);
     }
 
     private static void check(ServerLevel level, Vec3 delta) {
@@ -93,7 +93,8 @@ public final class BlockSweep {
     private Contact cast(Vec3 offset, Vec3 motion, boolean includeSlow) {
         Vec3 inverse=motion.reverse();
         Contact best=null;
-        for(var solid:solids) {
+        for(int part=0;part<solids.length;part++) {
+            var solid=solids[part];
             var area=solid.bounds.move(offset).expandTowards(motion).inflate(2*EPS);
             if(!available(area)) return null;
             var blocks=new BlockCollisions<>(level,null,area,false,(pos,shape)->new Obstacle(pos.immutable(),shape));
@@ -108,17 +109,56 @@ public final class BlockSweep {
                     var normal=hit.normal().reverse();
                     if(hit.depth()>EPS && response==0) {
                         failure=Status.OVERLAP;
-                        return new Contact(obstacle.pos,normal,0,0);
+                        return new Contact(obstacle.pos,normal,0,0,part,offset,box);
                     }
                     if(hit.depth()==0 && motion.dot(normal)>=-EPS) continue;
                     if(best==null || hit.time()<best.fraction()-EPS ||
                             Math.abs(hit.time()-best.fraction())<=EPS &&
                             (response<best.response() || response==best.response() && normal.y>best.normal().y))
-                        best=new Contact(obstacle.pos,normal,hit.time(),response);
+                        best=new Contact(obstacle.pos,normal,hit.time(),response,part,offset.add(motion.scale(hit.time())),box);
                 }
             }
         }
         return best;
+    }
+
+    // Clip the twelve edges of each box against the other. The mean of the
+    // surviving segments lies in the convex intersection, including edge hits.
+    public static Vec3 boxPoint(Pose start,Box box,Vec3 offset,AABB obstacle) {
+        var moving=new Pose(start.world(box.local().position()).add(offset),start.rotation().mul(box.local().rotation()));
+        var fixed=new Pose(obstacle.getCenter());
+        var a=box.size().scale(.5);
+        var b=new Vec3(obstacle.getXsize(),obstacle.getYsize(),obstacle.getZsize()).scale(.5);
+        var points=new ArrayList<Vec3>();
+        clipEdges(moving,a,fixed,b,points);
+        clipEdges(fixed,b,moving,a,points);
+        if(points.isEmpty()) return null;
+        var sum=Vec3.ZERO;
+        for(var point:points) sum=sum.add(point);
+        return sum.scale(1.0/points.size());
+    }
+
+    private static void clipEdges(Pose from,Vec3 size,Pose to,Vec3 limit,List<Vec3> points) {
+        Vec3[] corners=new Vec3[8];
+        for(int i=0;i<8;i++) corners[i]=to.local(from.world(new Vec3(
+                (i&1)==0?-size.x:size.x,(i&2)==0?-size.y:size.y,(i&4)==0?-size.z:size.z)));
+        for(int i=0;i<8;i++) for(int bit=1;bit<=4;bit*=2) {
+            if((i&bit)!=0) continue;
+            var p=corners[i];
+            var d=corners[i|bit].subtract(p);
+            double lo=0,hi=1;
+            for(var axis:net.minecraft.core.Direction.Axis.values()) {
+                double x=p.get(axis),v=d.get(axis),r=limit.get(axis)+EPS;
+                if(Math.abs(v)<1e-12) {
+                    if(Math.abs(x)>r) { hi=-1; break; }
+                } else {
+                    double t=-x/v,h=r/Math.abs(v);
+                    lo=Math.max(lo,t-h);
+                    hi=Math.min(hi,t+h);
+                }
+            }
+            if(lo<=hi) points.add(to.world(p.add(d.scale((lo+hi)*.5))));
+        }
     }
 
     private static final class Route {

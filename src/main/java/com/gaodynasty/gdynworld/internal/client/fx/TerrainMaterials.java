@@ -85,6 +85,7 @@ public final class TerrainMaterials {
     private static List<Rule> rules = List.of();
     private static volatile Tables tables;
     private static boolean dirty;
+    private static int version;
 
     private TerrainMaterials() {}
 
@@ -171,6 +172,11 @@ public final class TerrainMaterials {
         return t.fluids[id] & 0xFF;
     }
 
+    /** 换过几次编号表。自己存着带编号的网格的（船身方块）看它变了就重建。 */
+    public static int version() {
+        return version;
+    }
+
     public static boolean active() {
         return tables != null;
     }
@@ -204,6 +210,7 @@ public final class TerrainMaterials {
         dirty = false;
         Tables before = tables;
         tables = rules.isEmpty() ? null : build(rules);
+        version++;
         if (before != null || tables != null) mc.levelRenderer.allChanged();
     }
 

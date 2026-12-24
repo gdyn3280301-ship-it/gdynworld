@@ -24,6 +24,11 @@ public final class GlbControllers {
         validate(id);
         GlbSamples.observe(id,Objects.requireNonNull(observer));
     }
+    public static void events(String id,GlbAnimation.Events listener) {
+        validate(id);
+        GlbSamples.observe(id,new GlbEvents(Objects.requireNonNull(listener)));
+    }
+    public static void tick() { GlbEvents.flush(); }
     public static void register(String id,GlbAnimation controller) {
         validate(id);
         Objects.requireNonNull(controller);
@@ -46,6 +51,8 @@ public final class GlbControllers {
     public static void clearPlayers() {
         entries.values().forEach(e->e.states.clear());
         GlbSamples.clearPlayers();
+        GlbEvents.clear();
+        GlbModel.clearPlayers();
         GlbDebug.reset();
     }
 

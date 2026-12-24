@@ -66,6 +66,22 @@ public final class SceneLights {
     /** 上一帧实际上传了几盏。 */
     public static int count() { return SceneLightTable.count(); }
 
+    /**
+     * 这一帧点一盏会动的灯：火把、着火的东西。每帧在 {@code renderStage(ENTITIES)} 里调，不调就灭，位置随便动，不改世界光照。
+     * 没开光影时核心直接画在画面上（最近的几盏），开了光影就进 {@code LightBuffer}。{@code power} 0～1，火把大约 0.9；白天的室外自动变淡。
+     */
+    public static void glow(long key, Vec3 pos, int rgb, float power, float range) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level == null) return;
+        power *= (float) com.gaodynasty.gdynworld.internal.client.asset.GlbLights.dark(mc.level, pos, 1);
+        if (power < 0.03F) return;
+        com.gaodynasty.gdynworld.internal.client.asset.GlbLights.offer(new com.gaodynasty.gdynworld.internal.client.asset.GlbLights.Light(
+                key, pos, 0xFF000000 | rgb, power, range, pos.distanceToSqr(mc.gameRenderer.getMainCamera().getPosition())));
+    }
+
+    /** 光影自己在着色器里画会动的灯：登记以后核心不再往画面上画一遍，撤掉就恢复。 */
+    public static RenderHooks.Binding paint() { return SceneLightTable.paint(); }
+
     /** 是否把 GLB 模型的发光部件也算进来（默认是）。 */
     public static void includeModelLights(boolean on) { SceneLightTable.includeModels(on); }
 }

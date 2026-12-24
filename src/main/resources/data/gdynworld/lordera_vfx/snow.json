@@ -1,0 +1,58 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "rate": 60,
+        "life": [
+          4,
+          6
+        ],
+        "max": 400,
+        "shape": {
+          "type": "box",
+          "size": [
+            12,
+            1,
+            12
+          ]
+        },
+        "direction": "down",
+        "speed": [
+          0.8,
+          1.4
+        ],
+        "turbulence": 0.8,
+        "collide": "stop",
+        "size": [
+          0.03,
+          0.06
+        ],
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#FFFFFF",
+              0
+            ],
+            [
+              0.1,
+              "#FFFFFF"
+            ],
+            [
+              0.85,
+              "#FFFFFF"
+            ],
+            [
+              1,
+              "#FFFFFF",
+              0
+            ]
+          ]
+        }
+      },
+      "y": 6,
+      "follow": true,
+      "loop": true
+    }
+  ]
+}

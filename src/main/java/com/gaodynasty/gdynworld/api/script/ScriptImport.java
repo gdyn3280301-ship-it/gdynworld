@@ -13,7 +13,7 @@ import java.util.List;
 public final class ScriptImport {
     private ScriptImport() {}
 
-    public enum Root { SCRIPTS, CLIENT_SCRIPTS, SHADERS, ASSETS, LANG }
+    public enum Root { SCRIPTS, CLIENT_SCRIPTS, SHADERS, ASSETS, LANG, VFX }
 
     /**
      * {@code path} 是「包ID/包里这一种子目录下的相对路径」，比如 {@code local/custom/Foo.java}、{@code mypack/zh_cn.json}（语言）。

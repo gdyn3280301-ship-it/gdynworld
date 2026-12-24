@@ -11,6 +11,7 @@ gradle.beforeProject { p ->
         p.neoForge.runs.server.gameDirectory.set(dir)
         p.tasks.named('runServer').configure {
             systemProperty 'neoforge.gameTestServer', 'true'
+            systemProperty 'lordera.physics', enabled ? 'sable' : 'builtin'
             systemProperty 'neoforge.enabledGameTestNamespaces', 'minecraft'
             doLast {
                 def log = new File(dir,'logs/latest.log')
@@ -25,14 +26,13 @@ gradle.beforeProject { p ->
         }
         p.tasks.named('runServer').configure {
             doFirst {
+                p.delete new File(dir,'gdynworld/packs/local') // 上次复制进来的，源文件删了也要跟着没
                 p.copy {
-                    from 'examples/sable/server_scripts'
                     from 'examples/movement/server_scripts'
-                    from 'test/sable/sharedscripts'
+                    from('run/gdynworld/packs/local/server_scripts') { include 'physics/Placing.java', 'physics/parts/**', 'demo/machines/**' }
                     into new File(dir,'gdynworld/packs/local/server_scripts')
                 }
                 p.copy {
-                    from 'examples/sable/assets'
                     from 'examples/movement/assets'
                     into new File(dir,'gdynworld/packs/local/assets')
                 }
@@ -52,17 +52,17 @@ gradle.beforeProject { p ->
             if (!file.isFile()) throw new GradleException("Missing $file")
             file
         } : []
-        def checks = p.tasks.register('compileSceneCheck', JavaCompile) {
-            source p.fileTree('examples/movement/server_scripts'), p.fileTree('examples/movement/client_scripts'), p.fileTree('test/sable/check'), p.fileTree('examples/sable/server_scripts'), p.fileTree('examples/sable/client_scripts')
+        def checks = p.tasks.register('compileMovementCheck', JavaCompile) {
+            source p.fileTree('examples/movement/server_scripts'), p.fileTree('examples/movement/client_scripts'), p.fileTree('test/sable/check')
             destinationDirectory = p.layout.buildDirectory.dir('sable-smoke/check-classes')
             classpath = p.sourceSets.main.output + p.sourceSets.main.compileClasspath
             options.encoding = 'UTF-8'
         }
-        p.tasks.register('sceneCheck', JavaExec) {
+        p.tasks.register('movementCheck', JavaExec) {
             dependsOn checks
             enableAssertions = true
             classpath = p.files(checks) + p.sourceSets.main.output + p.sourceSets.main.compileClasspath
-            mainClass = 'demo.SceneStreamCheck'
+            mainClass = 'demo.PhysicsCheck'
         }
         p.neoForge.runs.client.gameDirectory.set(clientDir)
         p.tasks.named('runClient').configure {
@@ -72,6 +72,7 @@ gradle.beforeProject { p ->
             systemProperty 'gdynworld.expectedPipeline', pipeline
             systemProperty 'gdynworld.smokeTicks', p.findProperty('smokeTicks') ?: '80'
             systemProperty 'gdynworld.sableSmoke', 'true'
+            systemProperty 'lordera.physics', 'sable'
             doFirst {
                 p.copy { from jar; into new File(clientDir,'mods') }
                 if (aero) p.copy { from addons; into new File(clientDir,'mods') }
@@ -92,17 +93,12 @@ gradle.beforeProject { p ->
                     from p.fileTree('run/mods') { include 'sodium-*.jar', 'iris-*.jar' }
                     into new File(clientDir,'mods')
                 }
-                p.copy { from 'examples/sable/client_scripts'; into new File(clientDir,'scene-test') }
+                p.delete new File(clientDir,'scene-test/demo'), new File(clientDir,'gdynworld/packs/local')
+                p.copy { from 'examples/movement/client_scripts'; into new File(clientDir,'scene-test') }
                 if (p.hasProperty('platformSmoke')) {
                     p.copy {
-                        from 'examples/sable/server_scripts'
-                        include 'demo/Stack*.java', 'demo/Scene*.java', 'demo/BuildSurface.java', 'demo/DeckSupport.java', 'demo/FallingParts.java'
-                        into new File(clientDir,'gdynworld/packs/local/server_scripts')
-                    }
-                    p.copy {
-                        from 'examples/sable/client_scripts'
-                        include 'demo/RigidSceneView.java','demo/SceneInput.java','demo/SceneOutline.java','demo/StackView.java'
-                        into new File(clientDir,'gdynworld/packs/local/client_scripts')
+                        from 'examples/glb-tool/assets/models/survey_orb.glb'
+                        into new File(clientDir,'gdynworld/packs/local/assets/models')
                     }
                     p.copy { from 'examples/movement/assets/models/deck.glb'; into new File(clientDir,'scene-test') }
                     p.copy { from 'examples/movement/server_scripts'; into new File(clientDir,'gdynworld/packs/local/server_scripts') }
@@ -143,11 +139,7 @@ gradle.beforeProject { p ->
                 p.copy { from jar; into new File(dir,'mods') }
                 if (aero) p.copy { from addons; into new File(dir,'mods') }
                 p.copy {
-                    from 'test/sable/scripts'
-                    into new File(dir,'gdynworld/packs/local/server_scripts')
-                }
-                p.copy {
-                    from 'examples/sable/client_scripts'
+                    from 'examples/movement/client_scripts'
                     into new File(dir,'gdynworld/packs/local/client_scripts')
                 }
                 p.copy {
@@ -156,5 +148,12 @@ gradle.beforeProject { p ->
                 }
             }
         }
+    }
+}
+
+// 上一轮在第二个维度留下的刚体存档会让那边提前建好物理世界，恢复测试就测不到读档了
+gradle.projectsEvaluated {
+    rootProject.tasks.named('runServer') {
+        doFirst { new File(rootProject.projectDir, 'build/sable-smoke/plain/world/DIM1/data/lordera_bodies.dat').delete() }
     }
 }

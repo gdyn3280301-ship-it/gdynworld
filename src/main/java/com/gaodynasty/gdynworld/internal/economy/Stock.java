@@ -11,6 +11,11 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
+import net.neoforged.neoforge.items.ItemStackHandler;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 通用库存：按资源类型读 / 放 / 取。建筑的物品、液体、电都在它蓝图位置上的真实方块里（玩家、漏斗、管道动的也是这些），
@@ -148,6 +153,112 @@ public final class Stock {
             }
             default -> 0;
         };
+    }
+
+    /**
+     * 拿走 {@code inputs} 以后，{@code outputs} 能不能一起全放下（几样东西共用空格、罐子，不能一样一样单独试）。
+     * 不是库存的资源不算。
+     */
+    public static boolean fits(ServerLevel level, BuildingInstance b, Map<Res, Long> inputs, Map<Res, Long> outputs) {
+        Shelf items = null;
+        Tanks fluids = null;
+        for (var e : outputs.entrySet()) {
+            Res res = e.getKey();
+            long n = e.getValue();
+            switch (res.kind()) {
+                case ITEM -> {
+                    if (items == null) {
+                        items = new Shelf(BuildingStorage.of(level, b));
+                        for (var in : inputs.entrySet()) {
+                            if (in.getKey().kind() == res.kind()) {
+                                takeItems(items, in.getKey().asItem(), (int) Math.min(in.getValue(), Integer.MAX_VALUE), false);
+                            }
+                        }
+                    }
+                    if (res.asItem() == null || insertItems(items, res.asItem(), n, false) < n) {
+                        return false;
+                    }
+                }
+                case FLUID -> {
+                    if (fluids == null) {
+                        fluids = new Tanks(BuildingStorage.fluids(level, b));
+                        for (var in : inputs.entrySet()) {
+                            if (in.getKey().kind() == res.kind()) {
+                                fluids.add(in.getKey().asFluid(), -in.getValue());
+                            }
+                        }
+                    }
+                    if (fluids.add(res.asFluid(), n) != n) {
+                        return false;
+                    }
+                }
+                case ENERGY -> {
+                    if (insert0(level, b, res, n, true) < n) {   // 只有一种电，单独试就够
+                        return false;
+                    }
+                }
+                default -> {}
+            }
+        }
+        return true;
+    }
+
+    /** 物品栏的一份草稿：格子上限、能不能放照原来的，改了不影响真的。 */
+    private static final class Shelf extends ItemStackHandler {
+        private final IItemHandler real;
+
+        Shelf(IItemHandler real) {
+            super(real.getSlots());
+            this.real = real;
+            for (int i = 0; i < real.getSlots(); i++) {
+                stacks.set(i, real.getStackInSlot(i).copy());
+            }
+        }
+
+        @Override
+        public int getSlotLimit(int slot) {
+            return real.getSlotLimit(slot);
+        }
+
+        @Override
+        public boolean isItemValid(int slot, ItemStack stack) {
+            return real.isItemValid(slot, stack);
+        }
+    }
+
+    /** 罐子的一份草稿。 */
+    private static final class Tanks {
+        private record Tank(IFluidHandler of, int index) {}
+
+        private final List<Tank> tanks = new ArrayList<>();
+        private final List<FluidStack> held = new ArrayList<>();
+
+        Tanks(List<IFluidHandler> handlers) {
+            for (IFluidHandler h : handlers) {
+                for (int i = 0; i < h.getTanks(); i++) {
+                    tanks.add(new Tank(h, i));
+                    held.add(h.getFluidInTank(i).copy());
+                }
+            }
+        }
+
+        /** 加进去（负数是抽出来），返回实际加了多少。 */
+        long add(Fluid fluid, long amount) {
+            long left = amount;
+            for (int i = 0; i < tanks.size() && left != 0; i++) {
+                Tank t = tanks.get(i);
+                FluidStack has = held.get(i);
+                boolean same = !has.isEmpty() && has.getFluid() == fluid;
+                if (left < 0 ? !same : !same && !(has.isEmpty() && t.of.isFluidValid(t.index, new FluidStack(fluid, 1)))) {
+                    continue;
+                }
+                long before = same ? has.getAmount() : 0;
+                long after = Math.clamp(before + left, 0, Math.max(before, t.of.getTankCapacity(t.index)));
+                held.set(i, after == 0 ? FluidStack.EMPTY : new FluidStack(fluid, (int) after));
+                left -= after - before;
+            }
+            return amount - left;
+        }
     }
 
     // ---- 物品栏工具 ----

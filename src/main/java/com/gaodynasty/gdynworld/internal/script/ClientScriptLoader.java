@@ -37,6 +37,9 @@ public final class ClientScriptLoader {
         return library.stale(c);
     }
 
+    /** 现在这一代里叫这个名字的类，没有是 null。 */
+    public synchronized Class<?> current(String name) { return library.current(name); }
+
     private ClientScriptLoader(ScriptLibrary library) { this.library = library; }
 
     public synchronized ClientScriptLoader fork() {

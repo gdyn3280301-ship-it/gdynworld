@@ -28,7 +28,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
 /**
- * 控制模式的单元窗口(LDLib2样式。移动，调整大小，崩溃，关闭)。
+ * 控制模式的单位窗口（能移动、拉大小、折叠、关闭）。
  * <ul>
  * <li>左边：一个 NPC →肖像 (点击 = 打开其详细视图),名称，水平，当前行动，统计条。几个 →肖像网与健康条 (点击一个 = 选择它).</li>
  * <li>你拖拉的两个井间的高度差距 left/right.</li>

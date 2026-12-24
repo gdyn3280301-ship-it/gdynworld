@@ -27,6 +27,19 @@ public abstract class PlayerListMixin {
     @Final
     private List<ServerPlayer> players;
 
+    /** 船上方块所在的隐藏世界里没有玩家：换算到真世界再发。 */
+    @Inject(method = "broadcast", at = @At("HEAD"), cancellable = true)
+    private void gdynworld$fromHiddenLevel(@Nullable Player except, double x, double y, double z, double radius,
+                                           ResourceKey<Level> dimension, Packet<?> packet, CallbackInfo ci) {
+        if (com.gaodynasty.gdynworld.internal.physics.space.Aboard.acting()) {
+            com.gaodynasty.gdynworld.internal.physics.space.Aboard.out(() -> {
+                ((PlayerList) (Object) this).broadcast(except, x, y, z, radius, dimension, packet);
+                return null;
+            });
+            ci.cancel();
+        } else if (com.gaodynasty.gdynworld.internal.physics.space.SpaceLevel.route(except, x, y, z, radius, dimension, packet)) ci.cancel();
+    }
+
     @Inject(method = "broadcast", at = @At("TAIL"))
     private void gdynworld$alsoNearControlFocus(@Nullable Player except, double x, double y, double z, double radius,
                                                  ResourceKey<Level> dimension, Packet<?> packet, CallbackInfo ci) {

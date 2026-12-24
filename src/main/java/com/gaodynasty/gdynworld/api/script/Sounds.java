@@ -39,7 +39,7 @@ public final class Sounds {
             level.playSound(null, pos.x, pos.y, pos.z, event(id), source, volume, pitch);
             return;
         }
-        SoundNet.play(level, new SoundNet.Play(0, id, pos, -1, source, volume, pitch, false, 0), pos, volume);
+        SoundNet.play(level, new SoundNet.Play(0, id, pos, -1, source, volume, pitch, false, -1), pos, volume);
     }
 
     /** 跟着实体放一次（声音随它移动）。 */
@@ -53,12 +53,12 @@ public final class Sounds {
             level.playSeededSound(null, e, event(id), source, volume, pitch, level.getRandom().nextLong());
             return;
         }
-        SoundNet.play(level, new SoundNet.Play(0, id, e.position(), e.getId(), source, volume, pitch, false, 0), e.position(), volume);
+        SoundNet.play(level, new SoundNet.Play(0, id, e.position(), e.getId(), source, volume, pitch, false, -1), e.position(), volume);
     }
 
     /** 只给一个玩家放（界面提示音、私人提示）。 */
     public static void to(ServerPlayer player, String id, float volume, float pitch) {
-        SoundNet.to(player, new SoundNet.Play(0, id, player.position(), -1, SoundSource.MASTER, volume, pitch, false, 0));
+        SoundNet.to(player, new SoundNet.Play(0, id, player.position(), -1, SoundSource.MASTER, volume, pitch, false, -1));
     }
 
     /** 跟着实体一直循环（{@code seconds} 后停；0 = 直到 {@link #stop} 或实体没了）。后来才看见这个实体的玩家也会听到。返回句柄。 */
@@ -68,6 +68,19 @@ public final class Sounds {
 
     public static long loop(Entity e, String id, float volume, float pitch) {
         return loop(e, id, volume, pitch, 0);
+    }
+
+    /**
+     * 跟着刚体一直循环：引擎、螺旋桨、风声。返回句柄，{@link #tune} 随时改音量和音调，{@link #stop} 停，刚体没了自动停。
+     * 走远了客户端自己停，回来接着响。音调在 0.5～2 之间。
+     */
+    public static long loop(com.gaodynasty.gdynworld.api.physics.RigidBody body, String id, float volume, float pitch) {
+        return SoundNet.loop(body, id, SoundSource.NEUTRAL, volume, pitch);
+    }
+
+    /** 改一个循环音效的音量和音调，客户端平滑过渡。可以每刻调：没怎么变的不发。 */
+    public static void tune(long handle, float volume, float pitch) {
+        SoundNet.tune(handle, volume, pitch);
     }
 
     /** 停掉一个循环音效。 */

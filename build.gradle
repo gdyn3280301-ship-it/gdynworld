@@ -18,7 +18,7 @@ java {
 
 sourceSets {
     gameScripts {
-        java.srcDirs = ['run/gdynworld/packs/local/server_scripts', 'run/gdynworld/packs/demo-lib/server_scripts', 'run/gdynworld/packs/demo-arena/server_scripts', 'src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
+        java.srcDirs = ['run/gdynworld/packs/local/server_scripts', 'run/gdynworld/packs/local/tests', 'run/gdynworld/packs/demo-lib/server_scripts', 'run/gdynworld/packs/demo-arena/server_scripts', 'src/main/resources/lordera_scripts', 'creation-expansion/src/main/resources/lordera_scripts/physics']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
         java.exclude('**/.*/**', '**/out/**', '**/build/**')
         compileClasspath += sourceSets.main.output
     }
@@ -30,6 +30,33 @@ sourceSets {
         java.srcDirs = ['test/client-sync']
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
     }
+    uikitTest {
+        java.srcDirs = ['test/uikit']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    modelTest {
+        // 只收不要显卡的几项，其余的要开隐藏窗口，单独跑
+        java.srcDirs = ['test/model']
+        java.include 'GlbPlaybackCheck.java', 'GlbObserverCheck.java', 'ShaderPackStateCheck.java'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    physicsTest {
+        java.srcDirs = ['test/physics']
+        compileClasspath += sourceSets.main.output
+    }
+}
+
+// 物理求解器的 SIMD 内核用孵化中的 Vector API。只有编译必须带，运行时不带就自动用普通写法
+tasks.named('compileJava', JavaCompile) {
+    options.compilerArgs += ['--add-modules', 'jdk.incubator.vector']
+}
+tasks.register('physicsCheck', JavaExec) {
+    group = 'verification'
+    description = '自研刚体求解器的离线检查，有耗时门槛，不挂在 check 下面'
+    classpath = sourceSets.physicsTest.output + sourceSets.main.output
+    mainClass = 'SolverCheck'
+    jvmArgs '--add-modules', 'jdk.incubator.vector', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
 
 tasks.register('clientSyncCheck', JavaExec) {
@@ -37,6 +64,41 @@ tasks.register('clientSyncCheck', JavaExec) {
     dependsOn tasks.named('clientSyncTestClasses')
     classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
     mainClass = 'com.gaodynasty.gdynworld.internal.script.ClientSyncCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.register('reloadCheck', JavaExec) {
+    group = 'verification'
+    description = '脚本增量编译的离线检查'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.ReloadCheck'
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.register('shaderIncludeCheck', JavaExec) {
+    group = 'verification'
+    description = '着色器跨包引用的离线检查'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.ShaderIncludeCheck'
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.register('packCheck', JavaExec) {
+    group = 'verification'
+    description = '脚本包依赖、导出名单和权限清单的离线检查'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.PackCheck'
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.register('reloadBench', JavaExec) {
+    group = 'verification'
+    description = '用真实脚本量热重载：改一个文件重编几个、多久。只出数字，不挂在 check 下面'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.ReloadBench'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
 tasks.register('inheritCheck', JavaExec) {
@@ -53,7 +115,33 @@ tasks.register('coroutineCheck', JavaExec) {
     mainClass = 'com.gaodynasty.gdynworld.internal.script.CoroutineCheck'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
-tasks.named('check') { dependsOn 'clientSyncCheck', 'inheritCheck', 'coroutineCheck' }
+tasks.register('uikitCheck', JavaExec) {
+    group = 'verification'
+    description = '界面库的离线检查'
+    dependsOn tasks.named('uikitTestClasses')
+    classpath = sourceSets.uikitTest.output + sourceSets.uikitTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.client.uikit.UiKitCheck'
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+def modelChecks = ['com.gaodynasty.gdynworld.internal.client.asset.GlbPlaybackCheck',
+                   'com.gaodynasty.gdynworld.internal.client.asset.GlbObserverCheck', 'ShaderPackStateCheck'].collect { type ->
+    tasks.register(type.tokenize('.').last().uncapitalize(), JavaExec) {
+        group = 'verification'
+        description = '模型动画、光影包切换的离线检查'
+        dependsOn tasks.named('modelTestClasses')
+        classpath = sourceSets.modelTest.output + sourceSets.modelTest.compileClasspath
+        mainClass = type
+        jvmArgs '-ea', '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    }
+}
+tasks.register('modelCheck') {
+    group = 'verification'
+    description = '模型动画、光影包切换的离线检查'
+    dependsOn modelChecks
+}
+tasks.named('check') { dependsOn 'modelCheck', 'clientSyncCheck', 'reloadCheck', 'packCheck', 'shaderIncludeCheck', 'inheritCheck', 'coroutineCheck', 'uikitCheck' }
 
 neoForge {
     version = project.neo_version
@@ -69,11 +157,50 @@ neoForge {
         client {
             client()
             systemProperty 'lordera.devTrustAllClientScripts', 'true'
+            // 物理求解器的向量指令，不带也能跑，慢一些
+            jvmArguments.addAll '--add-modules', 'jdk.incubator.vector'
         }
 
         server {
             server()
             programArgument '--nogui'
+            jvmArguments.addAll '--add-modules', 'jdk.incubator.vector'
+        }
+
+        // 常开的测试进程，由 test/run.py 启动，说明见 docs/AI-TESTING.md
+        testServer {
+            server()
+            gameDirectory = file('build/test-server/run')
+            systemProperty 'neoforge.gameTestServer', 'true'
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'minecraft'
+            systemProperty 'lordera.test', file('build/test-server').absolutePath
+            systemProperty 'lordera.packs', file(providers.gradleProperty('testPacks').getOrElse('run/gdynworld/packs')).absolutePath
+            systemProperty 'lordera.physics', 'builtin'
+            systemProperty 'lordera.extraScripts', 'lordera_creation=' + ['physics', 'markup'].collect { file('creation-expansion/src/main/resources/lordera_scripts/' + it).absolutePath }.join(File.pathSeparator)
+            jvmArguments.addAll '--add-modules', 'jdk.incubator.vector', '-Xmx2g', '-XX:+UseSerialGC'
+        }
+
+        testClient {
+            client()
+            gameDirectory = file('build/test-client/run')
+            systemProperty 'lordera.test', file('build/test-client').absolutePath
+            systemProperty 'lordera.packs', file(providers.gradleProperty('testPacks').getOrElse('run/gdynworld/packs')).absolutePath
+            systemProperty 'lordera.physics', 'builtin'
+            systemProperty 'lordera.extraScripts', 'lordera_creation=' + ['physics', 'markup'].collect { file('creation-expansion/src/main/resources/lordera_scripts/' + it).absolutePath }.join(File.pathSeparator)
+            systemProperty 'lordera.devTrustAllClientScripts', 'true'
+            programArguments.addAll '--width', '1280', '--height', '720', '--username', 'Camera'
+            jvmArguments.addAll '--add-modules', 'jdk.incubator.vector', '-Xmx3g'
+        }
+
+        // 联机测试里连进测试服的真客户端，run.py --guest 启动
+        testGuest {
+            client()
+            gameDirectory = file('build/test-guest/run')
+            systemProperty 'lordera.guest', file('build/test-guest').absolutePath
+            systemProperty 'lordera.physics', 'builtin'
+            systemProperty 'lordera.devTrustAllClientScripts', 'true'
+            programArguments.addAll '--width', '1280', '--height', '720', '--username', 'Guest'
+            jvmArguments.addAll '--add-modules', 'jdk.incubator.vector', '-Xmx2g'
         }
     }
 
@@ -86,6 +213,8 @@ neoForge {
         }
     }
 }
+// 测试进程只加载本体，不带水晶测试模组和 test/sable 编进去的那些
+['testServer', 'testClient', 'testGuest'].each { neoForge.runs.named(it).configure { loadedMods = [neoForge.mods.named(mod_id).get()] } }
 
 tasks.named('processCrystalTestResources', ProcessResources) {
     // 沿用 test 根目录的手绘碎片图，作为新物品的材质。
@@ -136,7 +265,7 @@ dependencies {
 
 // Sodium 0.8 的实现放在 NeoForge Jar-in-Jar 内。仅编译时解出实现，不打入主模组。
 def sodiumApi = tasks.register('extractSodiumApi', Sync) {
-    def local = file('run/mods/sodium-neoforge-0.8.13+mc1.21.1.jar')
+    def local = file('run/mods-disabled/sodium-neoforge-0.8.13+mc1.21.1.jar')
     def bundle = providers.provider { local.isFile() ? local : configurations.sodiumBundle.singleFile }
     from({ zipTree(bundle.get()) }) {
         include 'META-INF/jarjar/net.caffeinemc.sodium-neoforge-*-mod.jar'

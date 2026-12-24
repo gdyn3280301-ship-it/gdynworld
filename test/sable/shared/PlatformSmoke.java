@@ -57,7 +57,9 @@ public final class PlatformSmoke {
     public static void realProjectiles(GameTestHelper test) {
         var owner=new Owner();
         var level=test.getLevel();
-        var origin=Vec3.atCenterOf(test.absolutePos(BlockPos.ZERO).atY(252));
+        // A random test origin can put just the snowball outside the ticking chunk.
+        var at=test.absolutePos(BlockPos.ZERO).atY(252);
+        var origin=Vec3.atCenterOf(at.offset((at.getX()&15)==0?1:(at.getX()&15)==15?-1:0,0,0));
         var pose=new Pose(origin,new Quaterniond().rotationZ(.22));
         var surface=Colliders.create(owner,level,Colliders.box(3,.16,2),pose,Motion.KINEMATIC);
         var snow=new net.minecraft.world.entity.projectile.Snowball(level,origin.x-.7,origin.y+4,origin.z);
@@ -73,7 +75,7 @@ public final class PlatformSmoke {
         }
         test.runAfterDelay(6,()->{
             try {
-                test.assertTrue(snow.isRemoved(),"Snowball passed through");
+                test.assertTrue(snow.isRemoved(),"Snowball missed at "+snow.position()+" ticks="+snow.tickCount);
                 for(var shot:java.util.List.of(arrow,trident)) {
                     var local=pose.local(shot.position());
                     test.assertTrue(!shot.isRemoved() && Math.abs(local.y-.08)<.002,"Missed tilted panel "+shot+" local="+local);
@@ -207,6 +209,53 @@ public final class PlatformSmoke {
             player.discard();
             owner.engineCloseOwned();
         }
+    }
+
+    @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=100)
+    public static void threshold(GameTestHelper test) {
+        var owner=new Owner();
+        var level=test.getLevel();
+        var origin=Vec3.atBottomCenterOf(test.absolutePos(BlockPos.ZERO).atY(192));
+        var mob=EntityType.COW.create(level);
+        mob.setNoAi(true);
+        mob.setNoGravity(true);
+        level.addFreshEntity(mob);
+        try {
+            for(int variant=0;variant<3;variant++) {
+                double h=variant==1?1.5:.24;
+                var floor=Colliders.create(owner,level,Colliders.box(2,h,3),
+                        new Pose(origin.add(1,h/2,0)),Motion.KINEMATIC);
+                var roof=Colliders.create(owner,level,Colliders.box(2,.1,3),
+                        new Pose(origin.add(1,mob.getBbHeight()+.05+(variant==2?.16:.44),0)),Motion.KINEMATIC);
+                mob.setPos(origin.add(-mob.getBbWidth()/2-.04,0,0));
+                mob.setOnGround(true);
+                mob.move(MoverType.SELF,new Vec3(.18,0,0));
+                var d=mob.position().subtract(origin);
+                test.assertTrue(variant==0?Math.abs(d.y-.24)<1e-5 && d.x>-.4:
+                        Math.abs(d.y)<1e-5 && d.x<-.4,"Threshold "+variant+" "+d);
+                roof.close();
+                floor.close();
+            }
+            // Replay the *net* positive Y from a walking client, not its gravity request.
+            var player=new net.neoforged.neoforge.common.util.FakePlayer(level,
+                    new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(),"StepPlayer")) {};
+            for(double h:new double[]{.01,.05,.10,.24,.59}) {
+                var deck=Colliders.create(owner,level,Colliders.compound(
+                        new Box(new Pose(new Vec3(-1,-.5,0)),new Vec3(2,1,3)),
+                        new Box(new Pose(new Vec3(1,h-.5,0)),new Vec3(2,1,3))),
+                        new Pose(origin),Motion.KINEMATIC);
+                for(boolean exact:new boolean[]{true,false}) {
+                    player.setPos(origin.add(-.34,0,0));
+                    player.setOnGround(true);
+                    player.move(MoverType.PLAYER,new Vec3(.18,exact?h:h*.5,0));
+                    var d=player.position().subtract(origin);
+                    test.assertTrue(exact?Math.abs(d.y-h)<1e-6 && Math.abs(d.x+.16)<1e-6:
+                            d.x<=-.29999,"Step replay "+h+" exact="+exact+" "+d);
+                }
+                deck.close();
+            }
+            test.succeed();
+        } finally { mob.discard(); owner.engineCloseOwned(); }
     }
 
     @GameTest(templateNamespace="minecraft",template="bastion/blocks/air",timeoutTicks=100)

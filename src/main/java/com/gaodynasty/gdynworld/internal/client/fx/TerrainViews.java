@@ -26,6 +26,7 @@ public final class TerrainViews {
     private static int secondaryDepth;
     private static int program;
     private static ViewActors actors;
+    private static Vec3 bodyOrigin;
     private static boolean actorsFailed;
     private static boolean failed;
     /** 方块实体有没有副视图能画的模型（给 Sodium 接入层用）。 */
@@ -110,8 +111,10 @@ public final class TerrainViews {
         boolean pole=Math.abs(dir.z)>.999f;
         var rotation=new Matrix4f().lookAt(0,0,0,-dir.x,-dir.y,-dir.z,0,pole?1:0,pole?0:1);
         double texel=2.0*extent/size;
-        double x=eye.x*rotation.m00()+eye.y*rotation.m10()+eye.z*rotation.m20();
-        double y=eye.x*rotation.m01()+eye.y*rotation.m11()+eye.z*rotation.m21();
+        // 对齐用附近的一点当原点：用世界原点的话，太阳每转一点点，离得远的地方网格就乱跳，影子一直抖
+        double ex=eye.x-Math.rint(eye.x/64)*64, ey=eye.y-Math.rint(eye.y/64)*64, ez=eye.z-Math.rint(eye.z/64)*64;
+        double x=ex*rotation.m00()+ey*rotation.m10()+ez*rotation.m20();
+        double y=ex*rotation.m01()+ey*rotation.m11()+ez*rotation.m21();
         matrix.setOrtho(-extent,extent,-extent,extent,-2*extent,2*extent)
                 .translate((float)(x-Math.rint(x/texel)*texel),(float)(y-Math.rint(y/texel)*texel),0).mul(rotation);
     }
@@ -252,13 +255,14 @@ public final class TerrainViews {
         try {
             if(actors==null) actors=new ViewActors();
             var stream=actors.collect(origin,new FrustumIntersection(transform),sun,fast,RenderFrame.partial,terrain.blocks);
-            if(stream.empty()) {
+            if(stream.empty() && !(sun && ViewBodies.any())) {
                 if(terrain.composite!=null && System.nanoTime()-terrain.composite.used>=2_000_000_000L) {
                     terrain.composite.close();
                     terrain.composite=null;
                 }
                 return terrain;
             }
+            bodyOrigin=sun?origin:null;
             return overlay(terrain,transform,sun,stream,program,!sun && stream.emits()
                     && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.modelBloom());
         } catch(RuntimeException error) {
@@ -305,7 +309,10 @@ public final class TerrainViews {
             } else if(output.bloom.bytes()!=0 && output.used-output.bloomUsed>2_000_000_000L) {
                 output.bloom.release();
             }
-            try { stream.draw(shader); }
+            try {
+                stream.draw(shader);
+                if(bodyOrigin!=null) ViewBodies.draw(shader,transform,bodyOrigin);
+            }
             finally {
                 if(capture) {
                     glDrawBuffer(GL_COLOR_ATTACHMENT0);

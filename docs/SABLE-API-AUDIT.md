@@ -4,7 +4,7 @@
 
 ## 机械动力航空学联调
 
-场景脚本使用[移动空间 API](MOVING-SPACES.md) 处理方块锚点、位姿、命中和放置。自动测试只在隔离目录使用测试方块，不对日常世界或既有建筑做装配、转移或刚体转换。
+旧场景脚本和 `MovingSpaces` 已删（2026-12-23），这里留的是接口调查。自动测试只在隔离目录使用测试方块，不对日常世界或既有建筑做装配、转移或刚体转换。
 
 Minecraft 1.21.1，NeoForge 21.1.267。使用 [Create 6.0.10](https://modrinth.com/mod/create/version/UjX6dr61)、[航空学整合包 1.3.3](https://modrinth.com/mod/create-aeronautics/version/demX2roU) 和 [Sable 2.0.6](https://modrinth.com/mod/sable/version/fg9dTRz9)。整合包包含 Aeronautics、Simulated、Offroad，无需再安装内部模块。仅用于开发联调，主模组不直接依赖 Create。
 
@@ -13,7 +13,7 @@ Minecraft 1.21.1，NeoForge 21.1.267。使用 [Create 6.0.10](https://modrinth.c
 ```powershell
 ./test/sable/install.ps1
 ./test/sable/aeronautics.ps1
-./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics sceneCheck runServer
+./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics movementCheck runServer
 ./gradlew.bat -I test/sable/smoke.gradle -PwithAeronautics runClient
 ./test/sable/aeronautics.ps1 -Install
 ```
@@ -46,30 +46,30 @@ Minecraft 1.21.1，NeoForge 21.1.267。使用 [Create 6.0.10](https://modrinth.c
 
 ```powershell
 .\test\sable\install.ps1
-.\gradlew.bat -I test/sable/smoke.gradle sceneCheck
+.\gradlew.bat -I test/sable/smoke.gradle movementCheck
 .\gradlew.bat -I test/sable/smoke.gradle runServer
 .\gradlew.bat -I test/sable/smoke.gradle -PwithoutSable runServer
 .\gradlew.bat -I test/sable/smoke.gradle runClient
 ```
 
-sceneCheck 用脚本实际产生的事件数据检查增量、插值、拆分、重新挂载、迟到恢复和移除，无需打开游戏窗口。其余三项检查 GameTest 的通过数和 SABLE_SMOKE 日志。仅凭 Gradle 成功退出无法判断游戏是否正常启动。
+movementCheck 检查射线选面、移动表面的网络包和 GLB 碰撞网格，无需打开游戏窗口。其余三项检查 GameTest 的通过数和 SABLE_SMOKE 日志。仅凭 Gradle 成功退出无法判断游戏是否正常启动。
 
-脚本可调用 [MovingSpaces](../src/main/java/com/gaodynasty/gdynworld/api/physics/MovingSpaces.java) 的 available、worldPosition 和 distanceSquared。输入是世界位置或 Sable 存储区中的绝对位置，例如子空间方块中心。请勿传入 GLB 骨骼相对偏移。投影仅用于显示、测距等世界空间计算，原始方块坐标仍用于读取方块。
+坐标投影现在只在核心内部用（`internal/physics/SablePoints`），让射线和 Sable 船上的方块比得出远近，不对脚本开放。
 
 * 在 NeoForge 21.1.267 的 GameTest 专服中，质量 2 的独立盒体接受水平冲量 4，8 刻后 X 从 8.5 到 9.3，速度为 2，移除成功。实际组装一块石头后，子空间存储位置投影回 (40.5, 80.5, 8.5)。无 Sable 时世界坐标原样返回，距离测试通过。
 * 初次随机远坐标的盒体位移断言失败，换为原点附近明确加载的区块后通过。坐标精度和加载状态尚未分开验证。无 Create 时 Sable 记录 Unknown block: create:flywheel，未阻止上述测试。尚未验证多人站立、自由行走、持久化或渲染模组联用。
 
-* 隔离客户端已加载到标题画面，MovingSpaces.available() 返回 true。内嵌 Veil 4.3.2 的 veil:light/indirect_sphere 计算着色器报告 readonly 编译错误，尚未验证对应光照效果。此测试没有加载 Iris、Sodium、Distant Horizons，不代表组合兼容。
+* 隔离客户端已加载到标题画面，坐标投影可用。内嵌 Veil 4.3.2 的 veil:light/indirect_sphere 计算着色器报告 readonly 编译错误，尚未验证对应光照效果。此测试没有加载 Iris、Sodium、Distant Horizons，不代表组合兼容。
 
 ## 临时刚体接口
 
-在 [铰链示例](../examples/sable/README.md) 中，hinge 使用 Sable 的 GenericConstraintConfiguration 锁住三个平移轴和两个旋转轴。两个局部坐标架共享同一个世界轴心，局部 X 轴对齐脚本指定的世界轴。脚本传入角度，适配器转换为弧度。servo 是位置伺服，尚未暴露恒速电机。专服测试沿世界 Y 轴驱动两个盒体，目标 65°、限位 ±30°，24 刻后角度约 30.0004°，两侧轴心间距约 0.0000034 格。
+在 旧铰链示例（已删） 中，hinge 使用 Sable 的 GenericConstraintConfiguration 锁住三个平移轴和两个旋转轴。两个局部坐标架共享同一个世界轴心，局部 X 轴对齐脚本指定的世界轴。脚本传入角度，适配器转换为弧度。servo 是位置伺服，尚未暴露恒速电机。专服测试沿世界 Y 轴驱动两个盒体，目标 65°、限位 ±30°，24 刻后角度约 30.0004°，两侧轴心间距约 0.0000034 格。
 
 PartRay 的交互选区使用节点的局部盒，独立于 Rapier 求解器。客户端做准星预览，服务端按玩家的实际视线复算。演示脚本只提交玩家自身这一组。场景测试验证旋转、最近命中、距离截断、重复键拒绝，以及最大示例组的 NBT 大小。专服测试验证实体和方块遮挡。测试用生物必须处于实体查询已能找到它的区块。物品拾取仅有 [设计草案](COMPONENT-PICKUP.md)。
 
-服务端 [RigidBodies](../src/main/java/com/gaodynasty/gdynworld/api/physics/RigidBodies.java) 提供盒体、姿态读取、局部冲量、偏心冲量和固定连接。用 RigidBodies.available(level) 检测当前维度的 Rapier 管线，不能只根据坐标投影可用性推断。资源由 ScriptBase 挂载管理，关闭时解除连接并撤销登记。固定部件优先用变换层级，只有要分离或参与独立碰撞的部件才值得创建刚体。
+服务端 [Bodies](../src/main/java/com/gaodynasty/gdynworld/api/physics/Bodies.java) 选了 Sable 后端时，提供盒体、姿态读取、冲量、偏心冲量、固定连接和铰链。用 Bodies.available(level) 检测当前维度的 Rapier 管线，不能只根据坐标投影可用性推断。资源由 ScriptBase 挂载管理，关闭时解除连接并撤销登记。固定部件优先用变换层级，只有要分离或参与独立碰撞的部件才值得创建刚体。
 
-隔离专服加载了 [RigidPair](../examples/sable/README.md) 外部脚本。两个质量均为 2 的盒体间距 2 格，仅对第一个施加 8 的水平冲量，8 刻后两者 X 均增加约 0.8 格。测试覆盖连接所有者过期、单端关闭、宿主撤销、重复关闭和未加载区块回收。未进行多人视觉验收。
+隔离专服加载了 旧示例 RigidPair（已删）。两个质量均为 2 的盒体间距 2 格，仅对第一个施加 8 的水平冲量，8 刻后两者 X 均增加约 0.8 格。测试覆盖连接所有者过期、单端关闭、宿主撤销、重复关闭和未加载区块回收。未进行多人视觉验收。
 
 ## 两种对象有不同的职责
 

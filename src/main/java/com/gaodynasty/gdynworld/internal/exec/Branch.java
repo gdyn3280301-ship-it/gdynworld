@@ -70,10 +70,12 @@ public final class Branch<A> {
     boolean suspended;
     /** 上一刻拿到的资源（掩码）。 */
     long held;
-    /** 等资源等了多少刻（防饥饿）。 */
-    int waited;
+    /** 之前几段一共等了多少刻资源（防饥饿）；正在等的这一段从执行器的第 {@code since} 刻算起（没在等是 -1）。 */
+    long waited, since = -1;
     /** 预计全程资源（第一次问的时候算好）。 */
     long planned = Long.MIN_VALUE;
+    /** 上次仲裁时它的全程资源（变了要重新仲裁）。 */
+    long plan;
     @Nullable
     String reason;
 
@@ -190,6 +192,9 @@ public final class Branch<A> {
     /** 节点运行中改优先级（需求变急了）。下一次仲裁生效。 */
     public void setPriority(int p) {
         priority = p;
+        if (owner != null) {
+            owner.wake();
+        }
     }
 
     @Nullable

@@ -54,12 +54,13 @@ public final class Packs {
     /** 包里的子目录。 */
     public static final String SERVER_SCRIPTS = "server_scripts", CLIENT_SCRIPTS = "client_scripts", SHADERS = "shaders",
             ASSETS = "assets", LANG = "lang", BLUEPRINTS = "blueprints", VFX = "vfx",
-            NPCS = "npcs", SPAWNS = "spawns", STRUCTURES = "structures";
+            TESTS = "tests", NPCS = "npcs", SPAWNS = "spawns", STRUCTURES = "structures";
 
     public record Dep(String id, String range) {}
 
     public record Pack(String id, String version, String name, String side, Path root, boolean world, boolean zipped,
-                       List<Dep> depends, List<Dep> optional, List<String> after) {
+                       List<Dep> depends, List<Dep> optional, List<String> after,
+                       @Nullable List<String> exports, List<String> permissions) {
         public Path dir(String kind) {
             return root.resolve(kind);
         }
@@ -67,6 +68,18 @@ public final class Packs {
         /** 客户端那一半（客户端脚本、着色器、素材）要不要发给客户端。 */
         public boolean client() {
             return !side.equals("server");
+        }
+
+        /**
+         * 别的包能不能用这个包里的一样东西。{@code what} 是类的全名，或 {@code shaders/路径.glsl}。
+         * 没写 {@code exports} 时全部开放；写了就只开放列出来的，末尾的 {@code *} 表示下面的全部。类名连它的内部类一起算。
+         */
+        public boolean exported(String what) {
+            if (exports == null) return true;
+            for (String e : exports) {
+                if (e.endsWith("*") ? what.startsWith(e.substring(0, e.length() - 1)) : what.equals(e) || what.startsWith(e + "$")) return true;
+            }
+            return false;
         }
     }
 
@@ -83,6 +96,7 @@ public final class Packs {
     private Packs() {}
 
     public static Path globalRoot() {
+        if (com.gaodynasty.gdynworld.internal.testing.TestMode.PACKS != null) return com.gaodynasty.gdynworld.internal.testing.TestMode.PACKS;
         return FMLPaths.GAMEDIR.get().resolve("gdynworld").resolve("packs");
     }
 
@@ -132,6 +146,17 @@ public final class Packs {
     public static synchronized Set<String> visibleFrom(String id) {
         refreshIfChanged();
         return visible.getOrDefault(id, Set.of(id));
+    }
+
+    /** 这个包能用到什么的规则，写成一串字：变了说明它的脚本要按新规则重查一遍。 */
+    public static synchronized String rules(String id) {
+        refreshIfChanged();
+        StringBuilder out = new StringBuilder();
+        for (String v : new java.util.TreeSet<>(visible.getOrDefault(id, Set.of(id)))) {
+            Pack p = byId.get(v);
+            out.append(v).append(v.equals(id) || p == null ? "" : String.valueOf(p.exports())).append(';');
+        }
+        return out.toString();
     }
 
     public static synchronized List<String> problems() {
@@ -198,9 +223,12 @@ public final class Packs {
         return writable().resolve(kind);
     }
 
+    /** 测试进程没装、但把脚本带进来了的那个附属，当装了看。 */
+    private static final String TEST_MOD = com.gaodynasty.gdynworld.internal.testing.TestMode.ON ? System.getProperty("lordera.extraScripts", "").split("=")[0] : "";
+
     /** 外置（脚本包）的命名空间：不是原版、不是装了的模组、不是内置的 core。两端都能用（客户端不知道服务端有哪些包）。 */
     public static boolean externalNamespace(String namespace) {
-        return !namespace.equals("minecraft") && !namespace.equals("core") && !ModList.get().isLoaded(namespace);
+        return !namespace.equals("minecraft") && !namespace.equals("core") && !namespace.equals(TEST_MOD) && !ModList.get().isLoaded(namespace);
     }
 
     /** {@code 包ID:路径} 形式的外置引用。 */
@@ -491,8 +519,17 @@ public final class Packs {
             return null;
         }
         String name = str(o, "name");
-        return new Pack(id, version, name == null ? id : name, side, root, world, zipped,
-                deps(o, "depends", id, bad), deps(o, "optionalDepends", id, bad), list(o, "after"));
+        try {
+            for (String p : list(o, "permissions")) {
+                if (!com.gaodynasty.gdynworld.internal.script.ScriptAudit.KNOWN.contains(p)) bad.add(problem(id, "unknown permission", p));
+            }
+            return new Pack(id, version, name == null ? id : name, side, root, world, zipped,
+                    deps(o, "depends", id, bad), deps(o, "optionalDepends", id, bad), list(o, "after"),
+                    o.has("exports") ? list(o, "exports") : null, list(o, "permissions"));
+        } catch (RuntimeException e) {   // 该写列表的写成了别的
+            bad.add(problem(id, "bad pack.json", e.getMessage()));
+            return null;
+        }
     }
 
     @Nullable

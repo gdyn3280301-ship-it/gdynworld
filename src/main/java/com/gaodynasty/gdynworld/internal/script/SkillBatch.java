@@ -481,6 +481,9 @@ final class SkillBatch {
             SkillTarget t = ScriptNet.withMode(target != null ? target : SkillTarget.none(center), e, chosenMode);
             String reason = e.skill.spec().range() > 0 && t.type() != TargetType.NONE && center.distanceTo(t.currentPos()) > e.skill.spec().range()
                     ? "fail.gdynworld.out_of_range" : ScriptRuntime.blockReason(host, e, t);
+            if (reason == null && e.inFlight > 0) {
+                reason = "gui.gdynworld.skill.in_progress";
+            }
             if (reason == null) {
                 reason = SelectionRules.checkImplied(host, e, t, player, center);
             }
@@ -534,7 +537,7 @@ final class SkillBatch {
         }
     }
 
-    /** 建筑发动的：不会走、不加入任务，当场放。 */
+    /** 建筑发动的：不会走、不加入任务，当场放；要做一会儿的交给建筑自己的执行器。 */
     static final class BuildingCasters extends Casters<BuildingInstance> {
         private final Map<BuildingInstance, Actor> actorOf;
         private final ServerPlayer player;
@@ -568,7 +571,7 @@ final class SkillBatch {
                 Actor a = actorOf.get(b);
                 if (a != null) {
                     SkillTarget mine = perActorNone && t.type() == TargetType.NONE ? t.atPos(Vec3.atCenterOf(b.bounds().getCenter())) : t;
-                    ScriptRuntime.begin(a.host(), a.entry(), mine.withParticipants(null));
+                    ScriptRuntime.castBuilding(a.host(), a.entry(), b, mine.withParticipants(null), true, command);
                 }
             }
         }

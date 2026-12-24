@@ -191,6 +191,7 @@ public final class RenderHooks {
 
     /** Engine lifecycle. Old bindings cannot unregister listeners from a new script generation. */
     public static void clearAll() {
+        com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.clear();
         com.gaodynasty.gdynworld.internal.client.fx.ParticlePasses.clear();
         com.gaodynasty.gdynworld.internal.client.fx.ComputePasses.clear();
         com.gaodynasty.gdynworld.internal.client.fx.ShaderPackManager.clear();
@@ -217,6 +218,7 @@ public final class RenderHooks {
 
     /** 引擎用：撤掉这些脚本登记的全部渲染内容（不动光影包定义；光影包撤下时也走这里）。 */
     public static void purgeResources(java.util.function.Predicate<Class<?>> stale) {
+        com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.ParticlePasses.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.ComputePasses.purge(stale);
         com.gaodynasty.gdynworld.internal.client.fx.GpuRes.purge(stale);

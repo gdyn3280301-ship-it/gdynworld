@@ -114,6 +114,14 @@ public final class SlotItem extends Item {
     }
 
     @Override
+    public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
+        if (spec == null || !spec.useFirst()) return InteractionResult.PASS;
+        // 点的是船上的方块时人被临时换算到了隐藏世界，工具要看的是真世界
+        return context.getPlayer() instanceof net.minecraft.server.level.ServerPlayer p
+                ? com.gaodynasty.gdynworld.internal.physics.space.Aboard.outside(p, () -> useOn(context)) : useOn(context);
+    }
+
+    @Override
     public InteractionResult useOn(UseOnContext context) {
         if (context.getLevel().isClientSide) {
             return spec != null && spec.hasUse() ? InteractionResult.SUCCESS : InteractionResult.PASS;

@@ -45,7 +45,7 @@ public interface Behavior<A> {
 
     /**
      * 这一刻要占的资源（执行者自己的资源掩码：NPC 是身体部位 {@code BodyParts}，建筑是工位）。组合节点报当前在跑的子节点的。
-     * 阶段变了由执行器先放掉旧的再整组申请新的。
+     * 阶段变了由执行器先放掉旧的再整组申请新的。只应该在自己被推进时变：等着的不会每刻再问，外面的事让它变了要调 {@code Executor.wake()}。
      */
     default long body() {
         return INHERIT;

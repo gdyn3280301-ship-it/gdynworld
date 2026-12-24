@@ -227,7 +227,7 @@ public final class OpSyncSandbox {
         if (!top.equals("server_scripts")) return ScriptValidation.validate(ScriptValidation.Side.CLIENT,sources).diagnostics();
         var strict=ScriptValidation.validate(ScriptValidation.Side.SERVER,sources).diagnostics();
         if (source==null || strict.isEmpty()) return strict;
-        // Integrated games can already run LDLib screens in existing scripts. Never relax
+        // Integrated games can already run client-only screens in existing scripts. Never relax
         // the dedicated-server check for the requested file, drafts or mirror-only code.
         for (var d:strict) {
             String path=d.path();

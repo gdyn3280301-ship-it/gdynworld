@@ -1,0 +1,42 @@
+/* LordEra UIKit — 液态玻璃。--glass 是底色占多少，越小越透；--lens 是边缘折射多强 */
+:root {
+  --bg: #0B0D1266;
+  --surface: #1A1D24;
+  --surface-raised: #FFFFFF1C;
+  --surface-hover: #FFFFFF30;
+  --surface-pressed: #FFFFFF12;
+  --line: #FFFFFF2A;
+  --text: #FFFFFF;
+  --text-muted: #E4E8F0;
+  --accent: #7FB2FF;
+  --accent-hover: #9AC3FF;
+  --on-accent: #0B1220;
+  --good: #6FD39B;
+  --warn: #F0C264;
+  --bad: #FF8B8D;
+  --radius: 14px;
+  --space: 4px;
+  --glass: 0.68;
+  --lens: 1;
+}
+
+window, dialog { radius: 16px; border-width: 0px; }
+button { radius: 8px; }
+button:hover { background: var(--surface-hover); }
+button:pressed { background: var(--surface-pressed); }
+button:focus { border-color: var(--accent); }
+button:disabled { opacity: 0.45; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button.primary:hover { background: var(--accent-hover); }
+textfield, textarea, numberfield, dropdown, segmented { radius: 8px; }
+textfield:focus, textarea:focus, numberfield:focus { border-color: var(--accent); }
+textfield.error, textarea.error, numberfield.error { border-color: var(--bad); }
+dropdown:hover { background: var(--surface-hover); }
+badge.good { background: var(--good); color: var(--on-accent); }
+badge.warn { background: var(--warn); color: var(--on-accent); }
+badge.bad { background: var(--bad); color: var(--on-accent); }
+badge.accent { background: var(--accent); color: var(--on-accent); }
+text.muted, icon.muted { color: var(--text-muted); }
+list-row { radius: 6px; }
+list-row:hover { background: var(--surface-hover); }
+.dock-pane { radius: 10px; }

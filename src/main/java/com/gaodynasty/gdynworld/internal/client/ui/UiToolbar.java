@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /**
- * 沿底边的细长 LDLib2-风格条：轮廓，带小起落的条形条形，从左侧铺设。
+ * 沿底边的细长条：轮廓，带小起落的条形条形，从左侧铺设。
  * <p>
  * 用法：在 {@code Screen.init()}中创建，添加按钮，用 {@code addRenderableWidget} 注册，在部件渲染前调用 {@link #renderBackground}。
  */

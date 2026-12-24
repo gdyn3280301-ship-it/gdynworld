@@ -49,6 +49,7 @@ final class VanillaTerrain implements TerrainAccess {
                 glUseProgram(program);
                 set(script, "ProjMat", viewProj);
                 set(script, "ModelViewMat", new Matrix4f());
+                set(script, "BodyMat", new Matrix4f());   // 同一个程序上一帧画过会动的物体，姿态还留在显卡上
                 var u = script.getUniform("ViewPass");
                 if (u != null) { u.set(1f); u.upload(); }
                 var color = script.getUniform("ColorModulator");

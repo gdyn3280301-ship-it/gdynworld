@@ -55,11 +55,19 @@ public final class OpSyncNetwork {
         return (id & UPLOAD) != 0;
     }
 
-    /** 文件键的第一段是包 ID（{@code 包ID/相对路径}）。 */
+    /**
+     * 文件键的第一段是包 ID（{@code 包ID/相对路径}）；没写包的落在 {@code local}，和 {@link OpSyncFiles#file} 一致，
+     * 不然查权限的包和真正读写的包对不上。键里不可能有 {@code ..}、盘符、反斜杠，{@link OpSyncFiles.Key} 建的时候就拒绝。
+     */
     static String packOf(Key key) {
         String path = key.path();
         int slash = path.indexOf('/');
-        return slash > 0 ? path.substring(0, slash) : path;
+        return slash > 0 ? path.substring(0, slash) : Packs.LOCAL;
+    }
+
+    /** 要的文件是不是全在能动的包里。空的不算。 */
+    static boolean within(List<FileMeta> files, java.util.function.Predicate<String> editable) {
+        return !files.isEmpty() && files.stream().allMatch(m -> editable.test(packOf(m.key())));
     }
 
     private OpSyncNetwork() {}
@@ -335,8 +343,8 @@ public final class OpSyncNetwork {
     }
 
     /**
-     * OP（二级）什么都能做。包所有者只能用按包上传：要清单（只列自己能改的包）、推送（逐片按包查 {@code Packs.mayEdit}），
-     * 以及查自己发起的事务结果。
+     * OP（二级）什么都能做。包所有者只能动自己能改的包：要清单（只列这些包）、读这些包的文件、
+     * 推送（逐片按包查 {@code Packs.mayEdit}），以及查自己发起的事务结果。
      */
     private static boolean permitted(ServerPlayer player, Message packet) {
         if (player.hasPermissions(2)) return true;
@@ -344,6 +352,7 @@ public final class OpSyncNetwork {
             case ResultReq request -> true;
             case ManifestReq request -> upload(request.id()) && !Packs.ownedBy(player.getUUID()).isEmpty();
             case PushReq request -> upload(request.id());
+            case PullReq request -> upload(request.id()) && within(request.files(), id -> Packs.mayEdit(player, id));
             default -> false;
         };
     }

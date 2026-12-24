@@ -55,6 +55,12 @@ public final class ClientModels {
     static boolean drawAttached(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
                                 MultiBufferSource buffers,int light,double distanceSquared,
                                 net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model) {
+        return drawAttached(def,pose,buffers,light,distanceSquared,entity,model,null);
+    }
+
+    static boolean drawAttached(com.gaodynasty.gdynworld.api.script.ScriptModel def, PoseStack pose,
+                                MultiBufferSource buffers,int light,double distanceSquared,
+                                net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model,net.minecraft.client.renderer.RenderType damage) {
         pose.pushPose();
         try {
             var p = def.offset();
@@ -65,7 +71,7 @@ public final class ClientModels {
             float scale = (float)def.scale();
             pose.scale(scale, scale, scale);
             if (def.geometry().endsWith(".glb"))
-                return com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.drawGlb(def,pose,buffers,light,distanceSquared,entity,model);
+                return com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.drawGlb(def,pose,buffers,light,distanceSquared,entity,model,damage);
             var geo=com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.model(def.geometry());
             if (geo==null) return false;
             String texture=def.texture().isEmpty() ? geo.texture() : def.texture();

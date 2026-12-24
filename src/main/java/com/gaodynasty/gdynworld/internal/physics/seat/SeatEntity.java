@@ -1,0 +1,204 @@
+package com.gaodynasty.gdynworld.internal.physics.seat;
+
+import com.gaodynasty.gdynworld.api.physics.Colliders;
+import com.gaodynasty.gdynworld.api.physics.RigidBody;
+import com.gaodynasty.gdynworld.api.physics.Seats;
+import com.gaodynasty.gdynworld.internal.mixin.LivingInputAccessor;
+import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
+import com.gaodynasty.gdynworld.internal.registry.GdynEntities;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3f;
+
+import java.util.function.IntFunction;
+
+/** 看不见的座位：跟着刚体走，坐的人骑着它。没人坐、刚体没了就消失，不存档。 */
+public final class SeatEntity extends Entity {
+    private static final EntityDataAccessor<Integer> BODY = SynchedEntityData.defineId(SeatEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Vector3f> LOCAL = SynchedEntityData.defineId(SeatEntity.class, EntityDataSerializers.VECTOR3);
+    /** 客户端世界里的座位。 */
+    private static final java.util.Set<SeatEntity> CLIENT = new java.util.LinkedHashSet<>();
+
+    private BodyBase body;
+    private Float heading;
+    private boolean led;
+
+    public SeatEntity(EntityType<?> type, Level level) {
+        super(type, level);
+        noPhysics = true;
+    }
+
+    public static boolean sit(LivingEntity who, BodyBase body, Vec3 local) {
+        if (rider(body, local) != null) return false;
+        var seat = new SeatEntity(GdynEntities.SEAT.get(), body.level());
+        seat.body = body;
+        seat.entityData.set(BODY, body.net);
+        seat.entityData.set(LOCAL, local.toVector3f());
+        seat.setPos(body.pose().world(local));
+        body.level().addFreshEntity(seat);
+        if (who.startRiding(seat, true)) return true;
+        seat.discard();
+        return false;
+    }
+
+    public static @Nullable LivingEntity rider(RigidBody body, Vec3 local) {
+        if (!(body instanceof BodyBase b)) return null;
+        double r = b.radius + 2;
+        for (var s : b.level().getEntitiesOfClass(SeatEntity.class, new AABB(b.position(), b.position()).inflate(r), s -> s.body == b))
+            if (new Vec3(s.entityData.get(LOCAL)).distanceToSqr(local) < 0.01 && s.getFirstPassenger() instanceof LivingEntity e) return e;
+        return null;
+    }
+
+    /** 坐着的刚体编号，两端都有。 */
+    public int net() {
+        return entityData.get(BODY);
+    }
+
+    public @Nullable RigidBody body() {
+        return body;
+    }
+
+    public static Seats.Input input(LivingEntity who) {
+        if (!(who instanceof ServerPlayer p)) return Seats.Input.NONE;
+        return new Seats.Input(Mth.clamp(p.zza, -1, 1), Mth.clamp(p.xxa, -1, 1), ((LivingInputAccessor) p).gdynworld$jumping());
+    }
+
+    @Override protected void defineSynchedData(SynchedEntityData.Builder b) {
+        b.define(BODY, 0);
+        b.define(LOCAL, new Vector3f());
+    }
+
+    @Override public void tick() {
+        xo = xOld = getX();
+        yo = yOld = getY();
+        zo = zOld = getZ();
+        if (level().isClientSide) return;   // 客户端等刚体都挪好了再跟（follow）
+        if (body == null || !body.active() || !body.simulated() || getPassengers().isEmpty()) {
+            ejectPassengers();
+            discard();
+            return;
+        }
+        place(body.pose());
+    }
+
+    /** 挪到刚体上的位置，返回这一刻刚体转了多少度。 */
+    private float place(Colliders.Pose pose) {
+        setPos(pose.world(new Vec3(entityData.get(LOCAL))));
+        Vec3 front = pose.rotate(new Vec3(0, 0, 1));
+        if (front.x * front.x + front.z * front.z < 1e-4) return 0;   // 竖着的时候没有朝向
+        float now = (float) Math.toDegrees(Math.atan2(-front.x, front.z));
+        float turn = heading == null ? 0 : Mth.wrapDegrees(now - heading);
+        heading = now;
+        setYRot(now);
+        return turn;
+    }
+
+    /** 客户端每刻末尾，刚体都挪好以后：自己和坐着的人跟过去，自己的视线跟着车转。 */
+    public static void follow(IntFunction<Colliders.Pose> shown) {
+        for (var s : CLIENT) {
+            var pose = shown.apply(s.entityData.get(BODY));
+            s.led = pose != null;
+            if (pose == null) continue;
+            boolean first = s.heading == null;
+            float turn = s.place(pose);
+            for (Entity e : s.getPassengers()) {
+                s.positionRider(e);
+                if (e instanceof net.minecraft.world.entity.player.Player p && p.isLocalPlayer()) p.setYRot(p.getYRot() + turn);
+            }
+            if (!first) continue;
+            s.setOldPosAndRot();
+            for (Entity e : s.getPassengers()) e.setOldPosAndRot();
+        }
+    }
+
+    @Override public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (level().isClientSide) CLIENT.add(this);
+    }
+
+    @Override public void onRemovedFromLevel() {
+        super.onRemovedFromLevel();
+        CLIENT.remove(this);
+    }
+
+    // 位置由刚体决定，不收服务端的
+    @Override public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
+        if (!led) super.lerpTo(x, y, z, yRot, xRot, steps);
+    }
+
+    @Override protected Vec3 getPassengerAttachmentPoint(Entity e, net.minecraft.world.entity.EntityDimensions d, float scale) {
+        return Vec3.ZERO;
+    }
+
+    /** 下来的人带着车的速度，不会一下子停住。 */
+    @Override protected void removePassenger(Entity e) {
+        super.removePassenger(e);
+        if (!(e instanceof LivingEntity who) || !who.isAlive()) return;
+        if (level().isClientSide) {
+            com.gaodynasty.gdynworld.internal.physics.movement.Platforms.launch(who, position().subtract(xo, yo, zo));
+            return;
+        }
+        if (body == null) return;
+        Vec3 v = body.velocityAt(position()).scale(0.05);
+        if (v.lengthSqr() < 1e-5) return;
+        who.setDeltaMovement(v);
+        who.hurtMarked = true;   // 玩家的位置由客户端算，告诉它一声
+        com.gaodynasty.gdynworld.internal.physics.movement.Platforms.launch(who, v);
+    }
+
+    /** 甲板上的座位：旁边站得住就站旁边。 */
+    private net.minecraft.world.phys.@Nullable Vec3 aside(LivingEntity who, Colliders.Pose pose, Vec3 seat) {
+        double r = who.getBbWidth() / 2 + 0.55;
+        for (double[] d : new double[][]{{r, 0}, {-r, 0}, {0, -r}, {0, r}}) for (double up = 1; up >= 0; up -= 0.5) {
+            Vec3 at = pose.world(seat.add(d[0], 0, d[1])).add(0, up, 0);
+            AABB box = who.getDimensions(who.getPose()).makeBoundingBox(at);
+            if (!com.gaodynasty.gdynworld.internal.physics.movement.Movement.clear(who, box)) continue;
+            double drop = com.gaodynasty.gdynworld.internal.physics.movement.Movement.drop(who, box, up + 0.6);
+            if (drop >= 0) return at.add(0, 0.002 - drop, 0);
+            break;
+        }
+        return null;
+    }
+
+    /** 从车旁边下来：左、右、后、前，再不行就站到顶上。 */
+    @Override public Vec3 getDismountLocationForPassenger(LivingEntity who) {
+        if (body == null) return super.getDismountLocationForPassenger(who);
+        var pose = body.pose();
+        Vec3 deck = body.pieces().isEmpty() ? null : aside(who, pose, new Vec3(entityData.get(LOCAL)));
+        if (deck != null) return deck;
+        double x0 = 9e9, x1 = -9e9, z0 = 9e9, z1 = -9e9;
+        for (var b : body.shape().boxes()) {
+            Vec3 c = b.local().position();
+            double r = Math.max(b.size().x, b.size().z) / 2;   // 盒子转过的话偏大一点没关系
+            double hx = b.local().w() > 0.999 ? b.size().x / 2 : r, hz = b.local().w() > 0.999 ? b.size().z / 2 : r;
+            x0 = Math.min(x0, c.x - hx); x1 = Math.max(x1, c.x + hx);
+            z0 = Math.min(z0, c.z - hz); z1 = Math.max(z1, c.z + hz);
+        }
+        Vec3 l = new Vec3(entityData.get(LOCAL));
+        double w = who.getBbWidth() / 2 + 0.25;
+        Vec3 left = new Vec3(x1 + w, l.y, l.z), right = new Vec3(x0 - w, l.y, l.z);
+        Vec3[] tries = {l.x >= 0 ? left : right, l.x >= 0 ? right : left, new Vec3(0, l.y, z0 - w), new Vec3(0, l.y, z1 + w)};
+        for (Vec3 t : tries) for (double up = 0; up <= 1.5; up += 0.5) {
+            Vec3 at = pose.world(t).add(0, up, 0);
+            AABB box = who.getDimensions(who.getPose()).makeBoundingBox(at);
+            if (level().noCollision(who, box)) return at;
+        }
+        return new Vec3(getX(), body.position().y + body.radius, getZ());
+    }
+
+    @Override protected void readAdditionalSaveData(CompoundTag t) {}
+    @Override protected void addAdditionalSaveData(CompoundTag t) {}
+    @Override public boolean hurt(net.minecraft.world.damagesource.DamageSource source, float amount) { return false; }
+    @Override public boolean shouldRender(double x, double y, double z) { return false; }
+}

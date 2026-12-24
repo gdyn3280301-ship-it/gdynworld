@@ -38,7 +38,7 @@ public final class SpatialNode {
     }
 
     /** 读取物理世界姿态，相对父节点反算局部姿态。不会驱动物理或创建约束。 */
-    public SpatialNode follow(RigidBodies.Box body) {
+    public SpatialNode follow(RigidBody body) {
         var rot=body.orientation(sampled);
         var pos=body.position();
         if(parent==null) return local(pos,rot);

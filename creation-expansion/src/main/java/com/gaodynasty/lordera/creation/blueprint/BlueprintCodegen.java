@@ -22,21 +22,26 @@ public final class BlueprintCodegen {
         StringBuilder sb = new StringBuilder();
         sb.append("package blueprints;\n\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.After;\n");
+        sb.append("import com.gaodynasty.gdynworld.api.script.Args;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Effect;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Explosions;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Gdyn;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.NpcScript;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Script;\n");
+        sb.append("import com.gaodynasty.gdynworld.api.script.Select;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.SelectionSpec;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Shaders;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Skill;\n");
+        sb.append("import com.gaodynasty.gdynworld.api.script.SkillTarget;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Sounds;\n");
         sb.append("import com.gaodynasty.gdynworld.api.script.Update;\n");
         sb.append("import com.gaodynasty.gdynworld.internal.npc.GdynNpc;\n");
+        sb.append("import com.gaodynasty.gdynworld.internal.npc.ai.Node;\n");
         sb.append("import net.minecraft.network.chat.Component;\n");
         sb.append("import net.minecraft.server.level.ServerLevel;\n");
         sb.append("import net.minecraft.sounds.SoundSource;\n");
         sb.append("import net.minecraft.world.damagesource.DamageSource;\n");
+        sb.append("import net.minecraft.world.entity.Entity;\n");
         sb.append("import net.minecraft.world.entity.LivingEntity;\n");
         sb.append("import net.minecraft.world.phys.Vec3;\n\n");
         sb.append("/** 由创造附属「蓝图可视化编辑器」自动生成（源文件：blueprints/").append(id).append(".bp.json）。 */\n");
@@ -55,7 +60,7 @@ public final class BlueprintCodegen {
         }
 
         if (eventIndex == 0) {
-            warnings.add("蓝图中还没有任何「事件入口」节点");
+            warnings.add(BlueprintText.of("no_event").getString());
         }
         sb.append("}\n");
         return new Result(className, "blueprints/" + className + ".java", sb.toString(), warnings);
@@ -103,7 +108,7 @@ public final class BlueprintCodegen {
             BlueprintNodes.Def def = BlueprintNodes.get(next.type);
             if (def == null || def.execEmitter() == null) return;
             if (!activePath.add(next.id)) {
-                warnings.add("检测到执行环路，已在节点 " + next.id + " 处截断");
+                warnings.add(BlueprintText.of("loop", next.id).getString());
                 return;
             }
             Set<String> prevPath = activePath;

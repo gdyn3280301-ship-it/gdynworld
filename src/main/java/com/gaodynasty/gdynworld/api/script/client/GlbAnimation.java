@@ -20,7 +20,15 @@ public interface GlbAnimation {
     enum Blend { ADD, REST }
     /** 主视图实际采样。seconds 是未取模的片段秒数，time 是实体游戏秒数。 */
     record Sample(String clip, double seconds, double duration, double rate,
-                  boolean looping, long sequence, double time) {}
+                  boolean looping, long sequence, double time, java.util.List<Marker> markers) {}
+
+    /** 文件里给这个片段打的标记，at 是归一化的位置 0..1，按先后排好。 */
+    record Marker(String name, double at) {}
+
+    @FunctionalInterface
+    interface Events {
+        void at(LivingEntity entity, String clip, String event);
+    }
 
     @FunctionalInterface
     interface Observer {
@@ -30,6 +38,15 @@ public interface GlbAnimation {
     /** 与控制器独立，可同时观察同一 ID。渲染时只记录事件，修改世界的工作放到 tick。 */
     static void observe(String id, Observer observer) {
         GlbControllers.observe(id, observer);
+    }
+
+    /**
+     * 听动画里打的标记：落脚、挥到位、开火。标记写在 GLB 文件里（动画的 extras.lorderaEvents，Blender 插件从动作标记导出），这里只管名字。
+     * 变速、暂停、跳帧、循环跨圈、远近换档都按实际播放位置算，一次不多一次不少；跳得太多只补最近 8 个，离开画面半秒以上的不补。
+     * 只有主画面算，阴影和镜片不会重复触发。在客户端刻里回调，可以直接放声音、粒子。只管表现，伤害这些在服务端算。
+     */
+    static void events(String id, Events listener) {
+        GlbControllers.events(id, listener);
     }
 
     static void register(String id, GlbAnimation controller) {

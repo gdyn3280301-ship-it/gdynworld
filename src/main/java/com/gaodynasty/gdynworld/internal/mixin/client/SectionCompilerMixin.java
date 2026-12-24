@@ -22,17 +22,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** 区块编译线程：画每个方块 / 流体前把材质编号交给顶点缓冲（只读 {@link TerrainMaterials} 的不可变表，不碰脚本和 GL）。 */
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
-    @Inject(method = "compile", require = 0, at = @At("HEAD"))
+    /** 有两个同名的，只写名字会挂到转手的那个上，里面什么都没有。 */
+    @org.spongepowered.asm.mixin.Unique
+    private static final String COMPILE = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;";
+
+    @Inject(method = SectionCompilerMixin.COMPILE, at = @At("HEAD"))
     private void gdynworld$pinMaterials(CallbackInfoReturnable<?> cir) {
         TerrainMaterials.pin();
     }
 
-    @Inject(method = "compile", require = 0, at = @At("RETURN"))
+    @Inject(method = SectionCompilerMixin.COMPILE, at = @At("RETURN"))
     private void gdynworld$unpinMaterials(CallbackInfoReturnable<?> cir) {
         TerrainMaterials.unpin();
     }
 
-    @WrapOperation(method = "compile", require = 0, at = @At(value = "INVOKE",
+    @WrapOperation(method = SectionCompilerMixin.COMPILE, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderBatched(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;ZLnet/minecraft/util/RandomSource;Lnet/neoforged/neoforge/client/model/data/ModelData;Lnet/minecraft/client/renderer/RenderType;)V"))
     private void gdynworld$blockMaterial(BlockRenderDispatcher dispatcher, BlockState state, BlockPos pos, BlockAndTintGetter level,
                                          PoseStack pose, VertexConsumer consumer, boolean cull, RandomSource random,
@@ -50,7 +54,7 @@ public abstract class SectionCompilerMixin {
         }
     }
 
-    @WrapOperation(method = "compile", require = 0, at = @At(value = "INVOKE",
+    @WrapOperation(method = SectionCompilerMixin.COMPILE, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/block/BlockRenderDispatcher;renderLiquid(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/BlockAndTintGetter;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/material/FluidState;)V"))
     private void gdynworld$fluidMaterial(BlockRenderDispatcher dispatcher, BlockPos pos, BlockAndTintGetter level,
                                          VertexConsumer consumer, BlockState state, FluidState fluid, Operation<Void> original) {

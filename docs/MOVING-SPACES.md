@@ -1,20 +1,6 @@
-# 移动空间与场景物品
+# 瓦尔基里接入调研
 
-## 上层约定
-
-脚本只引用 api.physics 和场景脚本库，不导入第三方模组类。普通世界、已装配的 Sable 子空间共享下列入口。现有建筑和蓝图不参与装配，禁止自动扫描、搬移、转换或添加刚体。点击一个方块只读取锚点。玩家事先用航空学创建的移动平台可以作为参照物。
-
-| 需求 | 入口及坐标约定 |
-|---|---|
-| 玩家命中方块 | MovingSpaces.pickBlock(player, reach, partial) 返回方块参照、方块局部面、世界命中点。不可直接拿命中点的数值与眼睛相减 |
-| 已知方块 | MovingSpaces.anchor(level, block) 传方块存储地址。Anchor.block 用于读取方块状态。不要先把地址转换到世界再查方块 |
-| 服务器姿态 | Anchor.sample(level, root, -1) 把方块中心和旋转写入根节点。失败时暂停或回收，不能以存储地址代替世界坐标 |
-| 客户端显示 | Anchor.sample(level, root, partialTick) 取渲染姿态，没收到对应平台时暂不画。场景只同步本地部件，禁止再给平台叠加第二层位置插值 |
-| 局部点和朝向 | SpatialNode.toWorld / toLocal 变换点，worldRotation 变换方向。局部偏移与绝对地址分开 |
-| 放置 | Anchor.canPlace 检查以支撑方块各轴为基准的局部盒。旋转平台对外界障碍采用保守包围盒，狭窄处可能拒放。模板另查自己的插槽和占用 |
-| 距离与部件选中 | MovingSpaces.distanceSquared 用于世界点或绝对存储点。SceneObjects.pick 共用一条 PartRay，按最近命中处理 |
-
-Anchor 的编码只用于已按维度分发的临时场景快照。平台移除、同一地块被不同身份复用、客户端还没收到平台时拒用旧锚点。重启存档、迁移、跨维度追踪另行设计。物理刚体可用性与坐标变换可用性分开。
+原来的 `MovingSpaces` 接口和旧场景物品已删（2026-12-23）。换算船上方块的坐标用 `BlockPiece`，见 [物体、零件和方块空间](BLOCK-SPACE-DESIGN.md)。下面只留调研。
 
 ## Valkyrien Skies 2 调研，暂不实现
 

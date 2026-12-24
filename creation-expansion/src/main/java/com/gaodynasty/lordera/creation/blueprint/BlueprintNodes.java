@@ -106,11 +106,17 @@ public final class BlueprintNodes {
                         pin("damage", "伤害值", PinType.NUMBER, null)),
                 (ctx, ev, idx) -> {
                     ctx.line("@After(\"hurt\")");
-                    ctx.line("public void onBpHurt" + idx + "(GdynNpc self, DamageSource source, float amount) {");
+                    ctx.line("public boolean onBpHurt" + idx + "(GdynNpc self, Args args, boolean done) {");
+                    ctx.indent();
+                    ctx.line("if (done) bpHurt" + idx + "(self, args);");
+                    ctx.line("return done;");
+                    ctx.dedent();
+                    ctx.line("}");
+                    ctx.line("private void bpHurt" + idx + "(GdynNpc self, Args args) {");
                     ctx.indent();
                     ctx.line("if (!(self.level() instanceof ServerLevel level)) return;");
-                    ctx.line("LivingEntity _ev_" + ev.id + "_attacker = source.getEntity() instanceof LivingEntity le ? le : null;");
-                    ctx.line("double _ev_" + ev.id + "_damage = amount;");
+                    ctx.line("LivingEntity _ev_" + ev.id + "_attacker = args.<DamageSource>get(0).getEntity() instanceof LivingEntity le ? le : null;");
+                    ctx.line("double _ev_" + ev.id + "_damage = args.<Float>get(1);");
                     ctx.emitExec(ev, "exec");
                     ctx.dedent();
                     ctx.line("}");
@@ -123,11 +129,17 @@ public final class BlueprintNodes {
                         pin("exec", "执行", PinType.EXEC, null),
                         pin("victim", "被杀者", PinType.ENTITY, null)),
                 (ctx, ev, idx) -> {
-                    ctx.line("@After(\"kill\")");
-                    ctx.line("public void onBpKill" + idx + "(GdynNpc self, LivingEntity victim) {");
+                    ctx.line("@After(\"killedEntity\")");
+                    ctx.line("public boolean onBpKill" + idx + "(GdynNpc self, Args args, boolean done) {");
+                    ctx.indent();
+                    ctx.line("if (done) bpKill" + idx + "(self, args);");
+                    ctx.line("return done;");
+                    ctx.dedent();
+                    ctx.line("}");
+                    ctx.line("private void bpKill" + idx + "(GdynNpc self, Args args) {");
                     ctx.indent();
                     ctx.line("if (!(self.level() instanceof ServerLevel level)) return;");
-                    ctx.line("LivingEntity _ev_" + ev.id + "_victim = victim;");
+                    ctx.line("LivingEntity _ev_" + ev.id + "_victim = args.<LivingEntity>get(1);");
                     ctx.emitExec(ev, "exec");
                     ctx.dedent();
                     ctx.line("}");
@@ -162,13 +174,19 @@ public final class BlueprintNodes {
                 (ctx, ev, idx) -> {
                     int cd = Math.max(10, ctx.parseInt(ev.values.get("cooldown"), 100));
                     ctx.line("@Effect(cooldown = " + cd + ", tags = {\"attack\"})");
-                    ctx.line("public static final class BpSkill" + idx + " extends Skill<GdynNpc> {");
+                    ctx.line("public static final class " + skillName(ev.values.get("name"), idx) + " extends Skill<GdynNpc> {");
                     ctx.indent();
-                    ctx.line("@Override public SelectionSpec selection() { return SelectionSpec.root().enemyUnits(16); }");
-                    ctx.line("@Override public void run(GdynNpc self, com.gaodynasty.gdynworld.api.script.SkillContext ctx) {");
+                    ctx.line("@Override public SelectionSpec selection() { return SelectionSpec.root().then(Select.enemyUnits(\"target\")); }");
+                    ctx.line("@Override public Node task(SkillTarget to) {");
+                    ctx.indent();
+                    ctx.line("cast(to.actor(GdynNpc.class), to.entity() != null || to.args().entities(\"target\").isEmpty() ? to.entity() : to.args().entities(\"target\").getFirst());");
+                    ctx.line("return null;");
+                    ctx.dedent();
+                    ctx.line("}");
+                    ctx.line("private static void cast(GdynNpc self, Entity aim) {");
                     ctx.indent();
                     ctx.line("if (!(self.level() instanceof ServerLevel level)) return;");
-                    ctx.line("LivingEntity _ev_" + ev.id + "_target = ctx.target() instanceof LivingEntity le ? le : self.getTarget();");
+                    ctx.line("LivingEntity _ev_" + ev.id + "_target = aim instanceof LivingEntity le ? le : self.getTarget();");
                     ctx.emitExec(ev, "exec");
                     ctx.dedent();
                     ctx.line("}");
@@ -286,7 +304,7 @@ public final class BlueprintNodes {
                     ctx.line("{");
                     ctx.indent();
                     ctx.line("LivingEntity _t = " + ctx.evalEntity(n, "target", "self.getTarget()") + ";");
-                    ctx.line("if (_t != null) Shaders.beam(level, self.getEyePosition(), _t.getBoundingBox().getCenter(), \"server:vfx_chain_tether\", Shaders.beam("
+                    ctx.line("if (_t != null) Shaders.beam(level, self.getEyePosition(), _t.getBoundingBox().getCenter(), \"gdynworld:energy_beam\", Shaders.beam("
                             + ctx.evalNumber(n, "width", 0.14) + ").ticks(8).color(" + String.format("0x%08X", color) + "));");
                     ctx.dedent();
                     ctx.line("}");
@@ -304,8 +322,8 @@ public final class BlueprintNodes {
                     ctx.indent();
                     ctx.line("LivingEntity _t = " + ctx.evalEntity(n, "target", "self") + ";");
                     ctx.line("Vec3 _p = _t != null ? _t.position() : self.position();");
-                    ctx.line("Explosions.at(level, _p).source(self).radius((float)(" + ctx.evalNumber(n, "radius", 3.5)
-                            + ")).damage((float)(" + ctx.evalNumber(n, "damage", 12.0) + ")).breakBlocks(false).detonate();");
+                    ctx.line("Explosions.at(level, _p).source(self).sphere((float)(" + ctx.evalNumber(n, "radius", 3.5)
+                            + ")).damage((float)(" + ctx.evalNumber(n, "damage", 12.0) + ")).breaksBlocks(false).detonate();");
                     ctx.dedent();
                     ctx.line("}");
                     ctx.emitExec(n, "exec");
@@ -374,6 +392,13 @@ public final class BlueprintNodes {
                     if (!List.of("<", "<=", ">", ">=", "==", "!=").contains(op)) op = "<";
                     return "((" + a + ") " + op + " (" + b + "))";
                 });
+    }
+
+    /** 技能按类名显示，把作者写的名字整理成能当类名的样子。 */
+    private static String skillName(String raw, int idx) {
+        String name = raw == null ? "" : raw.replaceAll("[^\\p{L}\\p{N}_]", "");
+        if (name.isEmpty() || !Character.isJavaIdentifierStart(name.charAt(0))) name = "Skill" + name;
+        return name + "_" + idx;   // 后缀避开关键字、同名技能和引入的类
     }
 
     public static Pin pin(String id, String label, PinType type, String def) {

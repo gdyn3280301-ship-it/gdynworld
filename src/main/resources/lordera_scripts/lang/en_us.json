@@ -31,5 +31,16 @@
   "script.CrystalRegalia": "Crystal Regalia",
   "script.PlayerHud": "Player skill bar & menu",
   "script.BasicLifesteal": "Lifesteal",
-  "param.BasicLifesteal.ratio": "Lifesteal ratio (of damage dealt)"
+  "param.BasicLifesteal.ratio": "Lifesteal ratio (of damage dealt)",
+  "script.BasicGlow": "Moving lights",
+  "script.BasicImpacts": "Object impacts",
+  "param.BasicImpacts.cracks": "Breaking effects (cracks, debris; 0 = off)",
+  "param.BasicImpacts.dents": "Model denting (0 = off)",
+  "param.BasicImpacts.volume": "Impact volume",
+  "param.BasicImpacts.damage": "Ramming damage multiplier",
+  "param.BasicImpacts.safe": "Harmless ramming speed (blocks/s)",
+  "param.BasicImpacts.knockback": "Ramming knockback multiplier",
+  "script.BasicRagdolls": "Death ragdolls",
+  "param.BasicRagdolls.force": "How hard the last hit throws them",
+  "script.CelestialShaders": "Celestial Shaders"
 }

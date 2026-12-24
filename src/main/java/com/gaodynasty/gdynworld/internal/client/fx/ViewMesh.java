@@ -16,7 +16,8 @@ final class ViewMesh implements VertexConsumer, AutoCloseable {
     private final boolean[] blended=new boolean[256];
     private final double[] depths=new double[256];
 
-    void reset() { groups=base=0; full=false; data.clear(); }
+    private boolean uploaded;
+    void reset() { groups=base=0; full=uploaded=false; data.clear(); }
     boolean emits() {
         for(int i=0;i<groups;i++) if(colors[i]!=0) return true;
         return false;
@@ -90,7 +91,8 @@ final class ViewMesh implements VertexConsumer, AutoCloseable {
         if(vao==0) init();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,vbo);
-        glBufferData(GL_ARRAY_BUFFER,data.flip(),GL_STREAM_DRAW);
+        if(!uploaded) glBufferData(GL_ARRAY_BUFFER,data.flip(),GL_STREAM_DRAW);
+        uploaded=true;   // 几个视图共用一份时只传一次
         int tint=glGetUniformLocation(shader,"emission"), alpha=glGetUniformLocation(shader,"transparent");
         glUniform1i(glGetUniformLocation(shader,"glowMask"),1);
         int n=0;

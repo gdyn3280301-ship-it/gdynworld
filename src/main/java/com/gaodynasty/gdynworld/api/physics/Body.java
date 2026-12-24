@@ -8,7 +8,13 @@ import net.minecraft.world.phys.Vec3;
  * 单位：格、秒、自定义质量单位。只在 {@link ForceSource#apply} 里用，不要留着：引擎下一个物体会复用这个对象。
  */
 public interface Body {
-    Entity entity();
+    /** 原版实体；是刚体时返回 null，用 {@link #rigid}。 */
+    @org.jetbrains.annotations.Nullable Entity entity();
+
+    /** 刚体；是原版实体时返回 null。 */
+    default @org.jetbrains.annotations.Nullable RigidBody rigid() {
+        return null;
+    }
 
     /** 位置（格）。 */
     Vec3 position();

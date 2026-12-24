@@ -66,6 +66,11 @@ public final class ClientShaders {
         return h;
     }
 
+    /** 改一个正在放的特效的 uniform，下一帧生效，不用停了重放（每帧在变的值用它）。 */
+    public static void set(long handle, String uniform, float... values) {
+        ShaderFx.set(handle, uniform, values);
+    }
+
     public static void stop(long handle) {
         ShaderFx.stop(handle);
     }

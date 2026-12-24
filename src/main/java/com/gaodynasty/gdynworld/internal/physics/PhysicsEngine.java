@@ -7,6 +7,11 @@ import com.gaodynasty.gdynworld.api.physics.Forces;
 import com.gaodynasty.gdynworld.api.physics.Handle;
 import com.gaodynasty.gdynworld.api.physics.Physics;
 import com.gaodynasty.gdynworld.api.physics.Region;
+import com.gaodynasty.gdynworld.api.physics.RigidBody;
+import com.gaodynasty.gdynworld.internal.physics.backend.Backends;
+import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
+import com.gaodynasty.gdynworld.internal.physics.backend.BodyEvents;
+import com.gaodynasty.gdynworld.internal.physics.backend.BodySync;
 import com.gaodynasty.gdynworld.internal.registry.GdynAttributes;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -43,6 +48,8 @@ public final class PhysicsEngine {
 
     private static final Map<ResourceKey<Level>, LevelState> LEVELS = new HashMap<>();
     private static final Map<Entity, Double> MASSES = new WeakHashMap<>();
+    private static final Map<ServerLevel, BodySync> SYNC = new WeakHashMap<>();
+    private static final Map<ServerLevel, com.gaodynasty.gdynworld.internal.physics.soft.SoftSync> SOFTS = new WeakHashMap<>();
     private static long seq;
     private static long rejected;
     private static String lastError = "";
@@ -58,6 +65,14 @@ public final class PhysicsEngine {
         var entry = new Entry(level.dimension(), source, null, ++seq);
         entry.target = entity;
         state(level).attached.computeIfAbsent(entity, e -> new ArrayList<>(2)).add(entry);
+        return entry;
+    }
+
+    public static Handle attach(RigidBody body, ForceSource source) {
+        if (!(body instanceof BodyBase b) || !b.active()) throw new IllegalStateException("Closed rigid body");
+        var entry = new Entry(b.level().dimension(), source, null, ++seq);
+        entry.rigid = b;
+        state(b.level()).rigid.computeIfAbsent(b, e -> new ArrayList<>(2)).add(entry);
         return entry;
     }
 
@@ -84,7 +99,8 @@ public final class PhysicsEngine {
     public static double mass(Entity entity) {
         if (entity instanceof LivingEntity living) {
             var attr = living.getAttribute(GdynAttributes.MASS);
-            if (attr != null) return attr.getValue();
+            if (attr != null) return living instanceof net.minecraft.world.entity.player.Player
+                    ? attr.getValue() * com.gaodynasty.gdynworld.internal.config.GdynServerConfig.playerMass() : attr.getValue();
         }
         Double m = MASSES.get(entity);
         return m == null ? 1.0 : m;
@@ -106,7 +122,8 @@ public final class PhysicsEngine {
 
     /** 脚本重载：撤掉被换掉的脚本类（lambda 按所在类算）登记的来源。 */
     public static void purge(Predicate<Class<?>> stale) {
-        SableBodies.purge(stale);
+        Backends.current().purge(stale);
+        com.gaodynasty.gdynworld.internal.physics.backend.Zone.purge(stale);
         com.gaodynasty.gdynworld.internal.physics.movement.Platforms.purge(stale);
         for (var s : LEVELS.values()) {
             s.regions.removeIf(e -> {
@@ -118,6 +135,11 @@ public final class PhysicsEngine {
                 return false;
             }));
             s.attached.values().removeIf(List::isEmpty);
+            s.rigid.values().forEach(list -> list.removeIf(e -> {
+                if (stale.test(e.source.getClass())) { e.alive = false; return true; }
+                return false;
+            }));
+            s.rigid.values().removeIf(List::isEmpty);
         }
     }
 
@@ -141,9 +163,20 @@ public final class PhysicsEngine {
             lastSamples = 0;
             lastNanos = 0;
         }
-        if (s == null || s.empty()) return;
         long start = System.nanoTime();
-        s.step(level);
+        // 刚体：取回后台算好的上一步 → 带着生物走、发给客户端 → 收这一刻的力 → 交出下一步
+        var backend = Backends.of(level);
+        boolean run = level.tickRateManager().runsNormally();
+        if (run) backend.begin(level);
+        com.gaodynasty.gdynworld.internal.physics.space.Layers.tick(level);
+        var rigid = backend.all(level);
+        if (run && !rigid.isEmpty()) BodyEvents.surfaces(level, rigid);
+        if (run) com.gaodynasty.gdynworld.internal.physics.backend.Zone.tick(level);
+        var softs = backend.shownSofts(level);
+        if (!softs.isEmpty() || SOFTS.containsKey(level)) SOFTS.computeIfAbsent(level, l -> new com.gaodynasty.gdynworld.internal.physics.soft.SoftSync()).tick(level, softs);
+        if (!rigid.isEmpty() || SYNC.containsKey(level)) SYNC.computeIfAbsent(level, l -> new BodySync()).tick(level, backend.shown(level));
+        if (run && s != null && !s.empty()) s.step(level, rigid);
+        if (run) backend.end(level);
         lastNanos += System.nanoTime() - start;
     }
 
@@ -158,11 +191,18 @@ public final class PhysicsEngine {
     }
 
     @SubscribeEvent
+    static void onUnload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) com.gaodynasty.gdynworld.internal.physics.backend.Zone.unload(level);
+    }
+
+    @SubscribeEvent
     static void onStopped(ServerStoppedEvent event) {
         for (var s : LEVELS.values()) {
             s.regions.forEach(e -> e.alive = false);
             s.attached.values().forEach(l -> l.forEach(e -> e.alive = false));
+            s.rigid.values().forEach(l -> l.forEach(e -> e.alive = false));
         }
+        SYNC.clear();
         LEVELS.clear();
         MASSES.clear();
         rejected = 0;
@@ -171,19 +211,21 @@ public final class PhysicsEngine {
 
     private static final class LevelState {
         final Map<Entity, List<Entry>> attached = new IdentityHashMap<>();
+        final Map<BodyBase, List<Entry>> rigid = new IdentityHashMap<>();
         final List<Entry> regions = new ArrayList<>();
         final Map<Entity, double[]> impulses = new IdentityHashMap<>();
         /** 这一步受影响的物体 → 它的来源（复用）。 */
         private final Map<Entity, List<Entry>> bodies = new LinkedHashMap<>();
         private final List<List<Entry>> spare = new ArrayList<>();
         private final State snapshot = new State();
+        private final RigidState rigidState = new RigidState();
         private final Sum sum = new Sum();
 
         boolean empty() {
-            return attached.isEmpty() && regions.isEmpty() && impulses.isEmpty();
+            return attached.isEmpty() && rigid.isEmpty() && regions.isEmpty() && impulses.isEmpty();
         }
 
-        void step(ServerLevel level) {
+        void step(ServerLevel level, java.util.Collection<? extends BodyBase> all) {
             // 区域：按登记先后，问范围里的实体（成本只跟附近的实体数有关）
             for (Entry r : regions) {
                 for (Entity e : level.getEntities((Entity) null, r.bounds, r.filter)) {
@@ -237,11 +279,72 @@ public final class PhysicsEngine {
                 lastBodies++;
             }
             impulses.clear();
+            if (!all.isEmpty()) push(all, time, dt);
             for (var list : bodies.values()) {
                 list.clear();
                 spare.add(list);
             }
             bodies.clear();
+        }
+
+        /** 刚体：范围里的（没有自定过滤的区域）和单独挂的来源，合成一个力，作用在质心。 */
+        private void push(java.util.Collection<? extends BodyBase> all, double time, double dt) {
+            rigid.keySet().removeIf(b -> {
+                if (b.active()) return false;
+                rigid.get(b).forEach(e -> e.alive = false);
+                return true;
+            });
+            if (rigid.isEmpty() && regions.isEmpty()) return;
+            for (BodyBase b : all) {
+                if (!b.simulated()) continue;
+                Vec3 at = null;
+                double x = 0, y = 0, z = 0;
+                boolean any = false;
+                for (Entry r : regions) {
+                    if (r.filter != DEFAULT_FILTER) continue;
+                    if (at == null) at = b.center();
+                    if (!r.bounds.contains(at)) continue;
+                    if (!any) rigidState.set(b, time, dt);
+                    any = true;
+                    if (!ask(r, b)) continue;
+                    x += sum.fx + sum.ax * b.mass();
+                    y += sum.fy + sum.ay * b.mass();
+                    z += sum.fz + sum.az * b.mass();
+                }
+                var own = rigid.get(b);
+                if (own != null) for (Entry r : own) {
+                    if (!any) rigidState.set(b, time, dt);
+                    any = true;
+                    if (!ask(r, b)) continue;
+                    x += sum.fx + sum.ax * b.mass();
+                    y += sum.fy + sum.ay * b.mass();
+                    z += sum.fz + sum.az * b.mass();
+                }
+                if (!any) continue;
+                lastBodies++;
+                if (x != 0 || y != 0 || z != 0) b.force(x, y, z, 0, 0, 0);
+            }
+        }
+
+        private boolean ask(Entry r, BodyBase b) {
+            sum.reset();
+            sum.rigid = true;
+            try {
+                r.source.apply(rigidState, sum);
+            } catch (Throwable t) {
+                reject(r.source.getClass().getName(), t.toString());
+                return false;
+            } finally {
+                sum.rigid = false;
+            }
+            lastSamples++;
+            if (sum.finite()) {
+                for (int i = 0; i < sum.points.size(); i += 2) b.forceAt(sum.points.get(i), sum.points.get(i + 1));
+                if (sum.torque.lengthSqr() > 0) b.force(0, 0, 0, sum.torque.x, sum.torque.y, sum.torque.z);
+                return true;
+            }
+            reject(r.source.getClass().getName(), "non-finite contribution");
+            return false;
         }
 
         private List<Entry> sourcesOf(Entity e) {
@@ -281,6 +384,7 @@ public final class PhysicsEngine {
         final Predicate<Entity> filter;
         final long seq;
         Entity target;
+        BodyBase rigid;
         AABB bounds;
         boolean alive = true;
 
@@ -297,7 +401,13 @@ public final class PhysicsEngine {
             alive = false;
             LevelState s = LEVELS.get(dimension);
             if (s == null) return;
-            if (target != null) {
+            if (rigid != null) {
+                var list = s.rigid.get(rigid);
+                if (list != null) {
+                    list.remove(this);
+                    if (list.isEmpty()) s.rigid.remove(rigid);
+                }
+            } else if (target != null) {
                 var list = s.attached.get(target);
                 if (list != null) {
                     list.remove(this);
@@ -320,7 +430,7 @@ public final class PhysicsEngine {
 
         @Override
         public void move(AABB box) {
-            if (target != null) throw new IllegalStateException("attached source has no bounds");
+            if (target != null || rigid != null) throw new IllegalStateException("attached source has no bounds");
             double max = Physics.MAX_REGION;
             Vec3 c = box.getCenter();
             double hx = Math.min(box.getXsize(), max) / 2, hy = Math.min(box.getYsize(), max) / 2, hz = Math.min(box.getZsize(), max) / 2;
@@ -360,16 +470,57 @@ public final class PhysicsEngine {
         @Override public boolean eyesInFluid() { return !entity.getEyeInFluidType().isAir(); }
     }
 
+    /** 刚体的快照（复用）。 */
+    private static final class RigidState implements Body {
+        BodyBase b;
+        double time, dt, wet;
+
+        void set(BodyBase body, double t, double step) {
+            b = body;
+            time = t;
+            dt = step;
+            wet = -1;
+        }
+
+        @Override public Entity entity() { return null; }
+        @Override public RigidBody rigid() { return b; }
+        @Override public Vec3 position() { return b.center(); }
+        @Override public Vec3 velocity() { return b.velocity(); }
+        @Override public double mass() { return b.mass(); }
+        @Override public double time() { return time; }
+        @Override public double dt() { return dt; }
+        @Override public boolean onGround() { return b.asleep(); }
+        @Override public boolean inFluid() { return submerged() > 0; }
+        @Override public double gravity() { return b.gravity(); }
+        /** 质心那一列里，流体没过包围盒的几成。 */
+        @Override public double submerged() {
+            if (wet >= 0) return wet;
+            var box = b.bounds();
+            var at = net.minecraft.core.BlockPos.containing(b.center()).mutable();
+            double top = Double.NEGATIVE_INFINITY;
+            for (int y = net.minecraft.util.Mth.floor(box.minY); y <= net.minecraft.util.Mth.floor(box.maxY); y++) {
+                at.setY(y);
+                var fluid = b.level().getFluidState(at);
+                if (!fluid.isEmpty()) top = y + fluid.getHeight(b.level(), at);
+            }
+            return wet = Math.max(0, Math.min(1, (top - box.minY) / (box.maxY - box.minY)));
+        }
+        @Override public boolean eyesInFluid() { return submerged() >= 1; }
+    }
+
     /** 一个来源的贡献（复用）。 */
     private static final class Sum implements Forces {
         double fx, fy, fz, ax, ay, az;
 
         void reset() {
             fx = fy = fz = ax = ay = az = 0;
+            points.clear();
+            torque = Vec3.ZERO;
         }
 
         boolean finite() {
-            return Double.isFinite(fx) && Double.isFinite(fy) && Double.isFinite(fz)
+            for (Vec3 p : points) if (!Double.isFinite(p.lengthSqr())) return false;
+            return Double.isFinite(torque.lengthSqr()) && Double.isFinite(fx) && Double.isFinite(fy) && Double.isFinite(fz)
                     && Double.isFinite(ax) && Double.isFinite(ay) && Double.isFinite(az);
         }
 
@@ -381,6 +532,24 @@ public final class PhysicsEngine {
         @Override
         public void accel(double x, double y, double z) {
             ax += x; ay += y; az += z;
+        }
+
+        /** 只有刚体有：力和作用点，一对一对的；力矩。 */
+        final List<Vec3> points = new ArrayList<>(0);
+        Vec3 torque = Vec3.ZERO;
+        boolean rigid;
+
+        @Override public void force(Vec3 at, Vec3 f) {
+            if (!rigid) {
+                force(f);
+                return;
+            }
+            points.add(at);
+            points.add(f);
+        }
+
+        @Override public void torque(Vec3 t) {
+            torque = torque.add(t);
         }
     }
 }

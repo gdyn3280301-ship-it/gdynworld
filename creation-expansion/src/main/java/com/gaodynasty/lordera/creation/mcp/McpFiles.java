@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 final class McpFiles {
-    static final List<String> ROOTS = List.of("server_scripts", "client_scripts", "shaders", "assets", "lang");
+    static final List<String> ROOTS = List.of("server_scripts", "client_scripts", "shaders", "assets", "lang", "vfx");
     private static final int READ_LIMIT = 512 * 1024;
     private static final int LIST_LIMIT = 500;
     private static final Set<String> BINARY_EXTS = Set.of(
@@ -92,6 +92,7 @@ final class McpFiles {
                 require(leaf.matches("[a-z0-9_.-]+\\.json"));
                 yield ScriptImport.Root.LANG;
             }
+            case "vfx" -> { require(suffix.equals("json")); yield ScriptImport.Root.VFX; }
             default -> throw new IllegalArgumentException();
         };
     }

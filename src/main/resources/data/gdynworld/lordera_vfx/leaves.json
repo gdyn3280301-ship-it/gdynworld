@@ -1,0 +1,58 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "rate": 8,
+        "life": [
+          4,
+          6
+        ],
+        "max": 60,
+        "shape": {
+          "type": "box",
+          "size": [
+            6,
+            1,
+            6
+          ]
+        },
+        "direction": "down",
+        "speed": [
+          0.5,
+          1
+        ],
+        "turbulence": 1.6,
+        "collide": "stop",
+        "size": [
+          0.05,
+          0.09
+        ],
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#6E9A3C"
+            ],
+            [
+              0.8,
+              "#A9823A"
+            ],
+            [
+              1,
+              "#A9823A",
+              0
+            ]
+          ]
+        },
+        "spin": [
+          -160,
+          160
+        ],
+        "render": "mesh"
+      },
+      "y": 4,
+      "follow": true,
+      "loop": true
+    }
+  ]
+}

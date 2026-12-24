@@ -138,13 +138,13 @@ public final class NpcInventoryScreen extends AbstractContainerScreen<NpcInvento
     @Override
     protected void renderLabels(GuiGraphics gui, int mouseX, int mouseY) {
         // 顶栏标题
-        int maxTitleWidth = imageWidth - 62;
+        Component escHint = Component.translatable("gui.lordera_creation.inv.esc_hint");
+        int escW = font.width(escHint);
+        int maxTitleWidth = imageWidth - 22 - escW - 9 - 6;
         var clippedTitle = Language.getInstance().getVisualOrder(font.substrByWidth(title, maxTitleWidth));
         gui.drawString(font, clippedTitle, 9, 7, TEXT_TITLE, false);
 
         // 右上角 ESC 提示
-        Component escHint = Component.translatable("gui.lordera_creation.inv.esc_hint");
-        int escW = font.width(escHint);
         gui.drawString(font, escHint, imageWidth - 22 - escW, 7, TEXT_MUTED, false);
 
         // 分区标题

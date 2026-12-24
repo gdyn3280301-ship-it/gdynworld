@@ -52,6 +52,7 @@ public final class CreationExpansion {
         MENUS.register(modBus);
         modBus.addListener(OpSyncNetwork::register);
         modBus.addListener(com.gaodynasty.lordera.creation.ai.AgentNetwork::register);
+        modBus.addListener(com.gaodynasty.lordera.creation.vfx.VfxFiles::register);
     }
 
     @EventBusSubscriber(modid = MOD_ID, value = Dist.CLIENT)
@@ -59,6 +60,11 @@ public final class CreationExpansion {
         @SubscribeEvent
         static void registerMenuScreens(RegisterMenuScreensEvent event) {
             event.register(NPC_INVENTORY_MENU.get(), NpcInventoryScreen::new);
+        }
+
+        @SubscribeEvent
+        static void pages(net.neoforged.fml.event.lifecycle.FMLClientSetupEvent event) {
+            event.enqueueWork(com.gaodynasty.lordera.creation.client.CreationPages::register);
         }
     }
 }

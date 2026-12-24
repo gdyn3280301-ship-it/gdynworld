@@ -45,9 +45,9 @@ import java.util.function.ToDoubleFunction;
  * 组合特效的定义（数据驱动）：
  * <ul>
  *   <li><b>内置</b>：数据包 {@code data/<命名空间>/lordera_vfx/<名字>.json} → {@code 命名空间:名字}（模组、数据包都能加，{@code /reload} 重载）。</li>
- *   <li><b>外置</b>：服务端 {@code gdynworld/vfx/<名字>.json} → {@code local:名字}，改了自动重载。</li>
+ *   <li><b>外置</b>：脚本包 {@code vfx/<名字>.json} → {@code 包:名字}，改了自动重载。</li>
  * </ul>
- * 格式见脚本说明「组合特效」。每个定义是一串层（着色器、光束、粒子、音效、震屏），数值可以写表达式。
+ * 格式见脚本说明「组合特效」。每个定义是一串层（着色器、光束、粒子发射器 {@link EmitterDef}、粒子、音效、震屏），数值可以写表达式。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class VfxDefs {
@@ -124,7 +124,7 @@ public final class VfxDefs {
                 try {
                     out.put(id, Def.parse(JsonParser.parseString(Files.readString(p, StandardCharsets.UTF_8)).getAsJsonObject()));
                 } catch (RuntimeException e) {
-                    LOGGER.error("Bad vfx definition {}: {}", id, e.getMessage());
+                    LOGGER.error("Bad vfx definition {}: {}", p, e.getMessage());
                 }
             }
         } catch (IOException e) {
@@ -138,28 +138,34 @@ public final class VfxDefs {
 
     /** 一个组合特效：一串层。 */
     public record Def(List<Layer> layers) {
-        static Def parse(JsonObject o) {
+        /** 写错了抛 {@link IllegalArgumentException}，说第几层的哪一项。 */
+        public static Def parse(JsonObject o) {
             List<Layer> layers = new ArrayList<>();
-            for (JsonElement e : o.getAsJsonArray("layers")) {
-                layers.add(Layer.parse(e.getAsJsonObject()));
+            if (!(o.get("layers") instanceof JsonArray list)) throw new IllegalArgumentException("needs a layers array");
+            for (int i = 0; i < list.size(); i++) {
+                try {
+                    JsonObject l = list.get(i).getAsJsonObject();
+                    Layer layer = Layer.parse(l);
+                    if (!l.has("off") || !l.get("off").getAsBoolean()) layers.add(layer);   // 编辑器里关掉的层：留着不放
+                } catch (RuntimeException x) {
+                    throw new IllegalArgumentException("layer " + (i + 1) + ": " + x.getMessage(), x);
+                }
             }
             return new Def(List.copyOf(layers));
         }
 
-        public void play(Vfx.Args args, List<Long> shaderHandles, List<Long> soundHandles) {
+        public void play(Vfx.Args args, Vfx.Handle handle, VfxOut out) {
             for (Layer l : layers) {
                 double delay = l.delay.applyAsDouble(args);
-                if (delay > 0) {
-                    com.gaodynasty.gdynworld.api.script.Gdyn.later(args.level(), (int) Math.round(delay * 20),
-                            () -> l.run(args, shaderHandles, soundHandles));
-                } else {
-                    l.run(args, shaderHandles, soundHandles);
-                }
+                if (delay <= 0) l.run(args, handle, out);
+                else out.later(handle, delay, () -> {
+                    if (!handle.stopped()) l.run(args, handle, out);
+                });
             }
         }
     }
 
-    private enum Kind { SHADER, BEAM, PARTICLE, SOUND, SHAKE }
+    private enum Kind { SHADER, BEAM, PARTICLE, SOUND, SHAKE, EMITTER }
 
     /** 一层。字段按种类取，用不到的是默认值。 */
     private record Layer(Kind kind, String id, String at, String from, String to, boolean follow, boolean loop,
@@ -169,7 +175,8 @@ public final class VfxDefs {
                          @Nullable ParticleOptions particle, ToDoubleFunction<VfxExpr.Vars> count,
                          ToDoubleFunction<VfxExpr.Vars>[] spread, ToDoubleFunction<VfxExpr.Vars> speed,
                          ToDoubleFunction<VfxExpr.Vars> volume, ToDoubleFunction<VfxExpr.Vars> pitch, SoundSource source,
-                         ToDoubleFunction<VfxExpr.Vars> strength, ToDoubleFunction<VfxExpr.Vars> delay) {
+                         ToDoubleFunction<VfxExpr.Vars> strength, ToDoubleFunction<VfxExpr.Vars> delay,
+                         @Nullable EmitterDef emitter) {
 
         @SuppressWarnings("unchecked")
         static Layer parse(JsonObject o) {
@@ -180,7 +187,8 @@ public final class VfxDefs {
             else if (o.has("particle")) { kind = Kind.PARTICLE; id = o.get("particle").isJsonPrimitive() ? o.get("particle").getAsString() : ""; }
             else if (o.has("sound")) { kind = Kind.SOUND; id = o.get("sound").getAsString(); }
             else if (o.has("shake")) { kind = Kind.SHAKE; id = ""; }
-            else throw new IllegalArgumentException("layer needs one of shader / beam / particle / sound / shake");
+            else if (o.has("emitter")) { kind = Kind.EMITTER; id = ""; }
+            else throw new IllegalArgumentException("needs one of shader / beam / emitter / particle / sound / shake");
 
             ParticleOptions particle = null;
             if (kind == Kind.PARTICLE) {
@@ -225,59 +233,51 @@ public final class VfxDefs {
                     particle, numOr(o, "count", 1), spread, numOr(o, "speed", 0),
                     numOr(o, "volume", 1), numOr(o, "pitch", 1),
                     SoundSource.valueOf(str(o, "source", "hostile").toUpperCase(Locale.ROOT)),
-                    numOr(o, "strength", 10), numOr(o, "delay", 0));
+                    numOr(o, "strength", 10), numOr(o, "delay", 0),
+                    kind == Kind.EMITTER ? EmitterDef.parse(o.get("emitter")) : null);
         }
 
-        void run(Vfx.Args a, List<Long> shaders, List<Long> sounds) {
-            ServerLevel level = a.level();
+        void run(Vfx.Args a, Vfx.Handle handle, VfxOut out) {
+            Vec3 p = point(a);
+            Entity on = follow ? a.entity(anchor()) : null;
             switch (kind) {
                 case SHADER -> {
                     Shaders.Look look = look(a, switch (shape) {
                         case GROUND -> Shaders.ground(size.applyAsDouble(a));
-                        case BEAM -> Shaders.beam(size.applyAsDouble(a));
                         case SCREEN -> Shaders.screen();
                         default -> Shaders.billboard(size.applyAsDouble(a));
                     });
-                    Entity e = follow ? a.entity(anchor()) : null;
-                    if (e != null) {
-                        shaders.add(Shaders.on(e, id, look.y(y.applyAsDouble(a))));
-                    } else {
-                        Vec3 p = point(a);
-                        if (p != null) shaders.add(Shaders.at(level, p, id, look));
-                    }
+                    if (on != null) look.y(y.applyAsDouble(a));
+                    if (p != null) out.shader(handle, id, look, p, on, p, null);
                 }
                 case BEAM -> {
-                    Shaders.Look look = look(a, Shaders.beam(size.applyAsDouble(a))).y(y.applyAsDouble(a));
-                    Entity fe = a.entity(from), te = a.entity(to);
                     Vec3 fp = a.pos(from), tp = a.pos(to);
-                    if (fe != null && te != null) shaders.add(Shaders.beam(fe, te, id, look));
-                    else if (fe != null && tp != null) shaders.add(Shaders.beam(fe, tp, id, look));
-                    else if (fp != null && tp != null) shaders.add(Shaders.beam(level, fp, tp, id, look));
+                    if (fp != null && tp != null)
+                        out.shader(handle, id, look(a, Shaders.beam(size.applyAsDouble(a))).y(y.applyAsDouble(a)), fp, a.entity(from), tp, a.entity(from) == null ? null : a.entity(to));
                 }
                 case PARTICLE -> {
-                    Vec3 p = point(a);
-                    if (p != null && particle != null) {
-                        level.sendParticles(particle, p.x, p.y, p.z, (int) Math.round(count.applyAsDouble(a)),
-                                spread[0].applyAsDouble(a), spread[1].applyAsDouble(a), spread[2].applyAsDouble(a), speed.applyAsDouble(a));
-                    }
+                    if (p != null && particle != null) out.particle(particle, p, (int) Math.round(count.applyAsDouble(a)),
+                            new Vec3(spread[0].applyAsDouble(a), spread[1].applyAsDouble(a), spread[2].applyAsDouble(a)), speed.applyAsDouble(a));
                 }
                 case SOUND -> {
-                    float v = (float) volume.applyAsDouble(a), pt = (float) pitch.applyAsDouble(a);
-                    Entity e = a.entity(anchor());
-                    if (loop && e != null) {
-                        sounds.add(Sounds.loop(e, id, v, pt, seconds.applyAsDouble(a)));
-                    } else if (follow && e != null) {
-                        Sounds.on(e, id, source, v, pt);
-                    } else {
-                        Vec3 p = point(a);
-                        if (p != null) Sounds.at(level, p, id, source, v, pt);
-                    }
+                    if (p != null) out.sound(handle, id, source, (float) volume.applyAsDouble(a), (float) pitch.applyAsDouble(a), p,
+                            loop ? a.entity(anchor()) : on, loop, seconds.applyAsDouble(a));
+                }
+                case EMITTER -> {
+                    if (p == null) return;
+                    Vec3 end = a.pos(to);
+                    Vec3 way = switch (emitter.direction) {
+                        case "up" -> new Vec3(0, 1, 0);
+                        case "down" -> new Vec3(0, -1, 0);
+                        case "forward" -> a.facing();
+                        case "target" -> end == null ? a.facing() : end.subtract(p);
+                        default -> new Vec3(emitter.vector[0], emitter.vector[1], emitter.vector[2]);
+                    };
+                    out.emitter(handle, emitter.resolve(a), loop ? -1 : seconds.applyAsDouble(a), p, way.toVector3f(), on,
+                            (float) y.applyAsDouble(a), end == null ? p : end, a.entity(to));
                 }
                 case SHAKE -> {
-                    Vec3 p = point(a);
-                    if (p != null) {
-                        Vfx.shake(level, p, size.applyAsDouble(a), seconds.applyAsDouble(a), strength.applyAsDouble(a));
-                    }
+                    if (p != null) out.shake(p, size.applyAsDouble(a), seconds.applyAsDouble(a), strength.applyAsDouble(a));
                 }
             }
         }

@@ -74,6 +74,18 @@ final class McpTools {
         add(tools,"list_slots",schema());
         add(tools,"recent_logs",schema("lines",lines,"filter",property("string")));
         add(tools,"run_command",schema("command",property("string")),"command");
+        var ticks = property("integer");
+        ticks.addProperty("minimum",1);
+        ticks.addProperty("maximum",200);
+        ticks.addProperty("default",60);
+        var times = property("integer");
+        times.addProperty("minimum",1);
+        times.addProperty("maximum",50);
+        add(tools,"screenshot",schema("mark",property("boolean")));
+        add(tools,"inspect",schema("id",property("string")));
+        add(tools,"trace",schema("id",property("string"),"ticks",ticks));
+        add(tools,"test",schema("filter",property("string"),"changed",property("boolean"),"view",property("boolean"),
+                "verbose",property("boolean"),"times",times,"job",property("string")));
         var out = new JsonObject();
         out.add("tools",tools);
         return out;
@@ -111,7 +123,23 @@ final class McpTools {
         String name = McpFiles.string(params,"name");
         var a = McpFiles.present(params,"arguments") ? params.getAsJsonObject("arguments") : new JsonObject();
         try {
+            if (name.equals("lordera_screenshot")) {
+                var shot = McpDebug.screenshot(McpFiles.optionalBoolean(a,"mark",false));
+                var result = result(shot.text() == null ? "" : config.redact(shot.text()),false);
+                var image = new JsonObject();
+                image.addProperty("type","image");
+                image.addProperty("data",java.util.Base64.getEncoder().encodeToString(shot.png()));
+                image.addProperty("mimeType","image/png");
+                var content = result.getAsJsonArray("content");
+                if (shot.text() == null) content.remove(0);
+                content.add(image);
+                return result;
+            }
             String text = switch (name) {
+                case "lordera_inspect" -> McpDebug.inspect(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "");
+                case "lordera_trace" -> McpDebug.trace(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "",
+                        McpFiles.present(a,"ticks") ? a.get("ticks").getAsInt() : 60);
+                case "lordera_test" -> McpDebug.test(a);
                 case "lordera_status", "lordera_check_errors" -> McpGame.invoke(config,active,Operation.STATUS,List.of(),null);
                 case "lordera_list_dir" -> files.listDir(a).toString();
                 case "lordera_read_file" -> files.readGameFile(a);
@@ -134,7 +162,7 @@ final class McpTools {
                 default -> throw new Failure("tool");
             };
             boolean failed = false;
-            if (name.equals("lordera_import_files") || name.startsWith("lordera_sync_")) {
+            if (name.equals("lordera_import_files") || name.startsWith("lordera_sync_") || name.equals("lordera_test")) {
                 var response = JsonParser.parseString(text).getAsJsonObject();
                 failed = response.has("ok") && !response.get("ok").getAsBoolean();
             }

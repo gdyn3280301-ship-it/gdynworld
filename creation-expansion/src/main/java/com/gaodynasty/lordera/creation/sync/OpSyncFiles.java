@@ -33,7 +33,7 @@ final class OpSyncFiles {
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
             Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"),
-            Root.LANG, Set.of(".json"));
+            Root.LANG, Set.of(".json"), Root.VFX, Set.of(".json"));
 
     private OpSyncFiles() {}
 
@@ -53,7 +53,7 @@ final class OpSyncFiles {
             }
             if ((root == Root.SCRIPTS && parts.length > 1 && parts[0].equalsIgnoreCase("lang"))
                     || (root == Root.LANG && ((parts.length != 1 && parts.length != 2) || !net.minecraft.resources.ResourceLocation.isValidPath(path)))
-                    || ((root == Root.ASSETS || root == Root.SHADERS) && !net.minecraft.resources.ResourceLocation.isValidPath(path))) {
+                    || ((root == Root.ASSETS || root == Root.SHADERS || root == Root.VFX) && !net.minecraft.resources.ResourceLocation.isValidPath(path))) {
                 throw new IllegalArgumentException("Invalid path in " + root + ": " + path);
             }
         }
@@ -87,6 +87,7 @@ final class OpSyncFiles {
             case SHADERS -> Packs.SHADERS;
             case ASSETS -> Packs.ASSETS;
             case LANG -> Packs.LANG;
+            case VFX -> Packs.VFX;
         };
     }
 
@@ -101,6 +102,7 @@ final class OpSyncFiles {
             case SHADERS -> "shaders";
             case ASSETS -> "assets";
             case LANG -> "server_scripts/lang";
+            case VFX -> "vfx";
         });
     }
 

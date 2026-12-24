@@ -1,0 +1,270 @@
+package com.gaodynasty.gdynworld.internal.physics.backend;
+
+import com.gaodynasty.gdynworld.api.physics.Colliders;
+import com.gaodynasty.gdynworld.api.script.ScriptModel;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 刚体发给客户端：每个玩家每刻最多一个包，装下这一刻动了的。每个 17～20 字节；远的发得稀，睡着的不发。
+ * 只发姿态和外观，力和速度留在服务端。
+ */
+public final class BodySync {
+    private static final double RANGE = 160;
+
+    /** 玩家手上有哪些：编号 → 上次发的服务器刻。 */
+    private final Map<ServerPlayer, Int2IntOpenHashMap> views = new HashMap<>();
+
+    /** 玩家手上有哪些方块片。 */
+    private final Map<ServerPlayer, it.unimi.dsi.fastutil.ints.IntOpenHashSet> blocks = new HashMap<>();
+
+    /** 方块片跟在刚体后面：新看见的发一整份，变了的发变的那几格。 */
+    private void pieces(ServerLevel level, Collection<? extends Shown> bodies) {
+        List<com.gaodynasty.gdynworld.internal.physics.space.Piece> all = null;
+        for (Shown s : bodies) if (s instanceof BodyBase b && !b.pieces().isEmpty()) (all == null ? all = new ArrayList<>() : all).addAll(b.pieces());
+        blocks.keySet().removeIf(p -> !views.containsKey(p));
+        if (all == null && blocks.isEmpty()) return;
+        if (all == null) all = List.of();
+        var deltas = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Delta[all.size()];
+        for (int i = 0; i < deltas.length; i++) deltas[i] = all.get(i).body().visible() ? all.get(i).delta() : null;
+        var bends = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Bend[all.size()];
+        for (int i = 0; i < bends.length; i++) bends[i] = all.get(i).body().visible() ? all.get(i).bending() : null;
+        var airs = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Air[all.size()];
+        if (level.getServer().getTickCount() % 4 == 0) for (int i = 0; i < airs.length; i++) airs[i] = all.get(i).body().visible() ? all.get(i).air.delta() : null;
+        for (var e : views.entrySet()) {
+            var had = blocks.computeIfAbsent(e.getKey(), k -> new it.unimi.dsi.fastutil.ints.IntOpenHashSet());
+            var now = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+            for (int i = 0; i < deltas.length; i++) {
+                var p = all.get(i);
+                if (!e.getValue().containsKey(p.body().net)) continue;
+                now.add(p.net);
+                if (!had.contains(p.net)) PacketDistributor.sendToPlayer(e.getKey(), p.full());
+                else if (deltas[i] != null) PacketDistributor.sendToPlayer(e.getKey(), deltas[i]);
+                var bend = had.contains(p.net) ? bends[i] : p.bentAlready();
+                if (bend != null) PacketDistributor.sendToPlayer(e.getKey(), bend);
+                var air = had.contains(p.net) ? airs[i] : p.air.now();
+                if (air != null) PacketDistributor.sendToPlayer(e.getKey(), air);
+            }
+            int[] gone = had.intStream().filter(i -> !now.contains(i)).toArray();
+            if (gone.length > 0) PacketDistributor.sendToPlayer(e.getKey(), new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Gone(gone));
+            blocks.put(e.getKey(), now);
+        }
+    }
+
+    public void tick(ServerLevel level, Collection<? extends Shown> bodies) {
+        if (bodies.isEmpty() && views.isEmpty()) return;
+        send(level, bodies);
+        pieces(level, bodies);
+    }
+
+    private void send(ServerLevel level, Collection<? extends Shown> bodies) {
+        int now = level.getServer().getTickCount();
+        views.keySet().removeIf(p -> p.level() != level || p.isRemoved() || p.hasDisconnected());
+        double range = Math.min(RANGE, level.getServer().getPlayerList().getViewDistance() * 16);
+        for (ServerPlayer p : level.players()) {
+            var known = views.get(p);
+            if (known == null) {
+                if (bodies.isEmpty()) continue;
+                views.put(p, known = new Int2IntOpenHashMap());
+            }
+            List<Add> adds = new ArrayList<>(0);
+            IntArrayList ids = new IntArrayList();
+            List<Shown> moves = new ArrayList<>();
+            List<Dented> dents = null;
+            int seen = 0;
+            for (Shown b : bodies) {
+                boolean had = known.containsKey(b.net);
+                double dx = b.x - p.getX(), dz = b.z - p.getZ(), d = dx * dx + dz * dz, far = range + b.radius + (had ? 16 : 0);
+                if (!b.visible() || d > far * far) continue;
+                seen++;
+                int last = had ? known.get(b.net) : -1;
+                if (!had || b.dressed > last) {
+                    adds.add(new Add(b.net, b.shape, b.block, b.model, b.pose(), b.solid(), b.looks, b.looked, b.digList, b.digged, b.cells(), b.rules(), b.dents, b.still()));
+                } else {
+                    if (b.dented == now) (dents == null ? dents = new ArrayList<>() : dents).add(new Dented(b.net, b.dents));
+                    int every = d < 48 * 48 ? 1 : d < 96 * 96 ? 2 : 4;
+                    if (b.moved <= last || every > 1 && (now + b.net) % every != 0) continue;
+                    ids.add(b.net);
+                    moves.add(b);
+                }
+                known.put(b.net, now);
+            }
+            int[] gone = {};
+            if (seen < known.size()) {
+                var keep = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
+                for (Shown b : bodies) {
+                    double dx = b.x - p.getX(), dz = b.z - p.getZ(), far = range + b.radius + 16;
+                    if (b.visible() && dx * dx + dz * dz <= far * far) keep.add(b.net);
+                }
+                gone = known.keySet().intStream().filter(i -> !keep.contains(i)).toArray();
+                for (int i : gone) known.remove(i);
+            }
+            if (adds.isEmpty() && ids.isEmpty() && gone.length == 0 && dents == null) continue;
+            double[] poses = new double[ids.size() * 7];
+            for (int i = 0; i < moves.size(); i++) {
+                Shown b = moves.get(i);
+                poses[i * 7] = b.x; poses[i * 7 + 1] = b.y; poses[i * 7 + 2] = b.z;
+                poses[i * 7 + 3] = b.qx; poses[i * 7 + 4] = b.qy; poses[i * 7 + 5] = b.qz; poses[i * 7 + 6] = b.qw;
+            }
+            PacketDistributor.sendToPlayer(p, new Payload(level.dimension().location(), now, p.blockPosition(), gone, adds, dents == null ? List.of() : dents, ids.toIntArray(), poses));
+        }
+    }
+
+    public record Add(int id, Colliders.Shape shape, @Nullable BlockState block, @Nullable ScriptModel model, Colliders.Pose pose, boolean solid,
+                      List<PartLook> looks, byte[] looked, List<PartDig> digs, byte[] digged, int[] cells, BuildRules rules, float[] dents, boolean still) {}
+
+    /** 撞出了新的坑：整份换掉。 */
+    public record Dented(int id, float[] dents) {}
+
+    /** {@code poses} 每个 7 个数：位置和四元数。 */
+    public record Payload(ResourceLocation dimension, int time, BlockPos origin, int[] gone, List<Add> adds, List<Dented> dents, int[] ids, double[] poses)
+            implements CustomPacketPayload {
+        public static final Type<Payload> TYPE = new Type<>(ResourceLocation.parse("gdynworld:bodies"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Payload> CODEC = StreamCodec.of((b, p) -> p.write(b), Payload::read);
+        /** 位置精度 1/4096 格，相对玩家 ±2048 格。 */
+        private static final double UNIT = 4096;
+        private static final int LIMIT = (1 << 23) - 1;
+
+        @Override public Type<Payload> type() {
+            return TYPE;
+        }
+
+        private void write(RegistryFriendlyByteBuf b) {
+            b.writeResourceLocation(dimension);
+            b.writeVarInt(time);
+            b.writeBlockPos(origin);
+            b.writeVarIntArray(gone);
+            b.writeVarInt(adds.size());
+            for (Add a : adds) {
+                b.writeVarInt(a.id);
+                b.writeByte((a.block != null ? 1 : a.model != null ? 2 : 0) | (a.solid ? 4 : 0) | (a.still ? 8 : 0));
+                if (a.block != null) b.writeVarInt(Block.getId(a.block));
+                else if (a.model != null) b.writeNbt(a.model.save());
+                pose(b, a.pose);
+                b.writeVarInt(a.shape.boxes().size());
+                for (var box : a.shape.boxes()) {
+                    pose(b, box.local());
+                    com.gaodynasty.gdynworld.internal.physics.Forms.write(b, box);
+                }
+                b.writeVarInt(a.looks.size());
+                for (PartLook l : a.looks) l.write(b);
+                if (!a.looks.isEmpty()) b.writeByteArray(a.looked);
+                b.writeVarInt(a.digs.size());
+                for (PartDig d : a.digs) d.write(b);
+                if (!a.digs.isEmpty()) b.writeByteArray(a.digged);
+                b.writeVarIntArray(a.cells);
+                a.rules.write(b);
+                Dents.write(b, a.dents);
+            }
+            b.writeVarInt(dents.size());
+            for (Dented d : dents) {
+                b.writeVarInt(d.id);
+                Dents.write(b, d.dents);
+            }
+            b.writeVarInt(ids.length);
+            for (int i = 0; i < ids.length; i++) {
+                b.writeVarInt(ids[i]);
+                b.writeMedium(fix(poses[i * 7] - origin.getX()));
+                b.writeMedium(fix(poses[i * 7 + 1] - origin.getY()));
+                b.writeMedium(fix(poses[i * 7 + 2] - origin.getZ()));
+                b.writeLong(pack(poses, i * 7 + 3));
+            }
+        }
+
+        private static int fix(double v) {
+            return (int) Math.max(-LIMIT, Math.min(LIMIT, Math.round(v * UNIT)));
+        }
+
+        /** 四元数：最大的一个不发（由其余三个算出），其余各 20 位。 */
+        private static long pack(double[] q, int o) {
+            int m = 0;
+            for (int i = 1; i < 4; i++) if (Math.abs(q[o + i]) > Math.abs(q[o + m])) m = i;
+            double s = q[o + m] < 0 ? -1 : 1;
+            long out = m;
+            for (int i = 0; i < 4; i++) if (i != m) out = out << 20 | Math.round((s * q[o + i] / Math.sqrt(0.5) + 1) * 0.5 * 0xFFFFF) & 0xFFFFF;
+            return out;
+        }
+
+        private static void unpack(long v, double[] q, int o) {
+            int m = (int) (v >>> 60) & 3;
+            double sum = 0;
+            for (int i = 3; i >= 0; i--) {
+                if (i == m) continue;
+                double d = ((v & 0xFFFFF) / (double) 0xFFFFF * 2 - 1) * Math.sqrt(0.5);
+                v >>>= 20;
+                q[o + i] = d;
+                sum += d * d;
+            }
+            q[o + m] = Math.sqrt(Math.max(0, 1 - sum));
+        }
+
+        private static void pose(RegistryFriendlyByteBuf b, Colliders.Pose p) {
+            b.writeVec3(p.position());
+            b.writeFloat((float) p.x()).writeFloat((float) p.y()).writeFloat((float) p.z()).writeFloat((float) p.w());
+        }
+
+        private static Colliders.Pose pose(RegistryFriendlyByteBuf b) {
+            return new Colliders.Pose(b.readVec3(), b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat());
+        }
+
+        private static Payload read(RegistryFriendlyByteBuf b) {
+            var dim = b.readResourceLocation();
+            int time = b.readVarInt();
+            var origin = b.readBlockPos();
+            int[] gone = b.readVarIntArray();
+            List<Add> adds = new ArrayList<>();
+            for (int n = b.readVarInt(); n > 0; n--) {
+                int id = b.readVarInt(), flags = b.readByte(), kind = flags & 3;
+                BlockState block = kind == 1 ? Block.stateById(b.readVarInt()) : null;
+                ScriptModel model = kind == 2 ? ScriptModel.load(b.readNbt()) : null;
+                var pose = pose(b);
+                List<Colliders.Box> boxes = new ArrayList<>();
+                for (int k = b.readVarInt(); k > 0; k--) boxes.add(com.gaodynasty.gdynworld.internal.physics.Forms.read(b, pose(b)));
+                List<PartLook> looks = new ArrayList<>(0);
+                for (int k = b.readVarInt(); k > 0; k--) looks.add(PartLook.read(b));
+                byte[] looked = looks.isEmpty() ? new byte[boxes.size()] : b.readByteArray();
+                List<PartDig> digs = new ArrayList<>(0);
+                for (int k = b.readVarInt(); k > 0; k--) digs.add(PartDig.read(b));
+                byte[] digged = digs.isEmpty() ? new byte[boxes.size()] : b.readByteArray();
+                int[] cells = b.readVarIntArray();
+                adds.add(new Add(id, new Colliders.Shape(boxes, List.of()), block, model, pose, (flags & 4) != 0, looks, looked, digs, digged, cells, BuildRules.read(b), Dents.read(b), (flags & 8) != 0));
+            }
+            List<Dented> dents = new ArrayList<>(0);
+            for (int k = b.readVarInt(); k > 0; k--) dents.add(new Dented(b.readVarInt(), Dents.read(b)));
+            int n = b.readVarInt();
+            if (n < 0 || n > b.readableBytes() / 18) throw new IllegalArgumentException("Invalid body count");
+            int[] ids = new int[n];
+            double[] poses = new double[n * 7];
+            for (int i = 0; i < n; i++) {
+                ids[i] = b.readVarInt();
+                poses[i * 7] = b.readMedium() / UNIT + origin.getX();
+                poses[i * 7 + 1] = b.readMedium() / UNIT + origin.getY();
+                poses[i * 7 + 2] = b.readMedium() / UNIT + origin.getZ();
+                unpack(b.readLong(), poses, i * 7 + 3);
+            }
+            return new Payload(dim, time, origin, gone, adds, dents, ids, poses);
+        }
+
+        public static void handle(Payload p, IPayloadContext ctx) {
+            ctx.enqueueWork(() -> com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.receive(p));
+        }
+    }
+}

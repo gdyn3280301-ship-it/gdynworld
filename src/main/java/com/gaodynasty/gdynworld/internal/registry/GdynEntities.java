@@ -49,5 +49,15 @@ public final class GdynEntities {
                     .noSummon()
                     .build("natural_npc"));
 
+    /** 坐在刚体上用的，看不见（{@link com.gaodynasty.gdynworld.api.physics.Seats}）。 */
+    public static final DeferredHolder<EntityType<?>, EntityType<com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity>> SEAT = REGISTER.register("seat",
+            () -> EntityType.Builder.<com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity>of(com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity::new, MobCategory.MISC)
+                    .sized(0.01F, 0.01F)
+                    .clientTrackingRange(10)
+                    .updateInterval(20)   // 客户端按刚体自己算
+                    .noSave()
+                    .noSummon()
+                    .build("seat"));
+
     private GdynEntities() {}
 }

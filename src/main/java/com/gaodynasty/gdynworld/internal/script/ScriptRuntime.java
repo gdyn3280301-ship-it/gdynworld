@@ -13,6 +13,7 @@ import com.gaodynasty.gdynworld.api.script.Skill;
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
 import com.mojang.logging.LogUtils;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -220,6 +221,7 @@ public final class ScriptRuntime {
             affected = full ? null : LIBRARY.lastAffected();
             Set<String> sourceIds = new java.util.HashSet<>();
             for (var entry : LIBRARY.entries().values()) sourceIds.add(entry.id);
+            TestScripts.begin(LIBRARY);
             for (ScriptLibrary.Entry e : LIBRARY.entries().values()) {
                 if (!e.errors.isEmpty() || !e.notes.isEmpty()) {
                     List<String> all = new ArrayList<>(e.errors);
@@ -232,6 +234,7 @@ public final class ScriptRuntime {
                 }
                 try {
                     Class<?> main = loader.loadClass(e.mainClass());
+                    if (TestScripts.take(e, main)) continue;
                     com.gaodynasty.gdynworld.internal.slot.content.ContentSlots.collect(main);   // 脚本物品、方块的静态句柄
                     com.gaodynasty.gdynworld.internal.slot.dimension.DimensionSlots.collect(main);   // 脚本维度
                     com.gaodynasty.gdynworld.internal.slot.data.DataSlots.collect(main);       // 脚本附魔、伤害类型
@@ -286,7 +289,7 @@ public final class ScriptRuntime {
         if (full) {
             com.gaodynasty.gdynworld.internal.fx.FxLibrary.clearCustom(); // 脚本挂载时重新注册视觉效果
             com.gaodynasty.gdynworld.internal.physics.PhysicsEngine.purge(LIBRARY::stale);   // 物理来源由脚本重新登记
-            purgeScriptOwned(ScriptClasses.serverOwned());   // 订阅、延时、协程由脚本重新登记
+            purgeScriptOwned(ScriptClasses.serverStale());   // 只撤上一代的：新一代的静态块在上面收集时已经跑过，登记的要留下
             List<LivingEntity> hosted = List.copyOf(LIVING_HOSTED);
             detachAll(server);
             timer.mark("detach");
@@ -408,6 +411,9 @@ public final class ScriptRuntime {
                 if (h != null) update(h, npc.attachments(), ScriptType.Kind.NPC, global, counts);
             }
         }
+        for (ScriptHost h : List.copyOf(BODY_HOSTS.values())) {
+            if (h.alive && h.owner instanceof BodyBase b) update(h, b.scripts(), ScriptType.Kind.BODY, global, counts);
+        }
         for (LivingEntity e : List.copyOf(LIVING_HOSTED)) {
             if (((ScriptCarrier) e).lordera$host() instanceof ScriptHost h && h.alive) {
                 update(h, listOf(e), layerOf(e), global, counts);
@@ -481,6 +487,7 @@ public final class ScriptRuntime {
     private static void purgeScriptOwned(java.util.function.Predicate<Class<?>> stale) {
         com.gaodynasty.gdynworld.internal.co.Signals.purge(stale);
         com.gaodynasty.gdynworld.internal.co.LaterJob.purge(stale);
+        com.gaodynasty.gdynworld.internal.uikit.net.UiSessions.purge(stale);
         com.gaodynasty.gdynworld.internal.co.CoTask.afterReload(stale);
         com.gaodynasty.gdynworld.internal.co.CoTask.scriptsReady();
     }
@@ -532,6 +539,9 @@ public final class ScriptRuntime {
         }
         DIM_HOSTS.values().forEach(ScriptRuntime::detach);
         DIM_HOSTS.clear();
+        for (ScriptHost h : List.copyOf(BODY_HOSTS.values())) detach(h);
+        BODY_WAITING.addAll(BODY_HOSTS.keySet());   // 下一刻重新挂
+        BODY_HOSTS.clear();
         for (LivingEntity e : List.copyOf(LIVING_HOSTED)) {
             detachLiving(e);
         }
@@ -946,6 +956,8 @@ public final class ScriptRuntime {
         for (ScriptInherit.PartRef part : a.type().parts) {
             Components.onAttach(part.of(a.script()), host.owner);
         }
+        // 刚体脚本要用装好的轮子、转子
+        if (host.owner instanceof BodyBase body && a.script() instanceof com.gaodynasty.gdynworld.api.physics.BodyScript s) s.onAttach(body);
     }
 
     private static void detachParts(ScriptHost.Attached a, ScriptHost host) {
@@ -990,6 +1002,8 @@ public final class ScriptRuntime {
             s.onDetach(level);
         } else if (host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk && a.script() instanceof com.gaodynasty.gdynworld.api.script.ChunkScript s) {
             s.onUnload(chunk);
+        } else if (host.owner instanceof BodyBase body && a.script() instanceof com.gaodynasty.gdynworld.api.physics.BodyScript s) {
+            s.onDetach(body);
         }
         detachParts(a, host);
     }
@@ -1820,9 +1834,15 @@ public final class ScriptRuntime {
         if (host.owner instanceof GdynNpc npc && npc.obeying() && !entry.whileObeying) {
             return false;
         }
+        if (host.owner instanceof BuildingInstance && entry.inFlight > 0) {
+            return false;   // 上一次还没做完
+        }
         SkillTargetHolder none = SkillTargetHolder.none(host);
         if (blockReason(host, entry, none.target) != null) {
             return false;
+        }
+        if (host.owner instanceof BuildingInstance b) {
+            return castBuilding(host, entry, b, none.target, true, com.gaodynasty.gdynworld.api.script.Command.autonomy()) && !entry.broken;
         }
         var task = beginAny(host, entry, host.owner, none.target, true);
         if (task != null && host.owner instanceof LivingEntity e) {   // NPC、玩家、原版生物：按自主任务交给它自己的执行器
@@ -1833,18 +1853,33 @@ public final class ScriptRuntime {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void autonomous(LivingEntity e, com.gaodynasty.gdynworld.internal.exec.Behavior task, int priority) {
+        submit(com.gaodynasty.gdynworld.internal.exec.Execs.of(e), task, e instanceof GdynNpc ? Node.of(task) : task,
+                com.gaodynasty.gdynworld.api.script.Command.autonomy(), priority);
+    }
+
+    /** 把技能返回的树 {@code task}（{@code node} 是交给执行器的那一份）放进执行器；没被接受、怎么结束都释放「正在施放」。 */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean submit(@Nullable com.gaodynasty.gdynworld.internal.exec.Executor ex, com.gaodynasty.gdynworld.internal.exec.Behavior task,
+                                  com.gaodynasty.gdynworld.internal.exec.Behavior node, com.gaodynasty.gdynworld.api.script.Command from, int priority) {
         var pending = task instanceof Committing<?> c ? c : null;
         boolean submitted = false;
         try {
-            var ex = com.gaodynasty.gdynworld.internal.exec.Execs.of(e);
-            if (ex == null) return;
-            var branch = com.gaodynasty.gdynworld.internal.exec.Branch.of(e instanceof GdynNpc ? Node.of(task) : task)
-                    .origin(com.gaodynasty.gdynworld.api.script.Command.autonomy()).priority(priority);
+            if (ex == null) return false;
+            var branch = com.gaodynasty.gdynworld.internal.exec.Branch.of(node).origin(from).priority(priority);
             if (pending != null) branch.onEnd(pending::release);
             submitted = ex.submit(branch);
+            return submitted;
         } finally {
             if (!submitted && pending != null) pending.release();
         }
+    }
+
+    /** 建筑放技能：马上生效的当场做完；返回节点的交给建筑自己的执行器推进（自主的按普通优先级）。没被接受返回 false。 */
+    static boolean castBuilding(ScriptHost host, ScriptHost.SkillEntry entry, BuildingInstance b, com.gaodynasty.gdynworld.api.script.SkillTarget target,
+                                boolean charge, com.gaodynasty.gdynworld.api.script.Command from) {
+        var task = beginAny(host, entry, b, target, charge);
+        return task == null || submit(b.exec(), task, task, from, from.source() == com.gaodynasty.gdynworld.api.script.Command.Source.AUTONOMY
+                ? com.gaodynasty.gdynworld.api.script.Urgency.NORMAL.priority : com.gaodynasty.gdynworld.api.script.Autonomy.ORDER);
     }
 
     /** 无目标时的「目标」：所属者自己的位置。 */
@@ -1890,15 +1925,7 @@ public final class ScriptRuntime {
 
     /**
      * 放出来：技能返回任务的，返回包了一层的任务（成功结束时才扣冷却和法力）；否则马上执行并扣，返回 null。
-     * 调用前先用 {@link #blockReason} 检查。
-     */
-    @Nullable
-    static Node begin(ScriptHost host, ScriptHost.SkillEntry entry, com.gaodynasty.gdynworld.api.script.SkillTarget target) {
-        return begin(host, entry, host.owner, target, true);
-    }
-
-    /**
-     * 同上，{@code owner} 是实际放的人（根节点放进来、自己没有这个技能的人借用别人那份技能放，{@code charge = false} 不扣消耗、不进冷却）。
+     * 调用前先用 {@link #blockReason} 检查。{@code owner} 是实际放的人（根节点放进来、自己没有这个技能的人借用别人那份技能放，{@code charge = false} 不扣消耗、不进冷却）。
      */
     @Nullable
     static Node begin(ScriptHost host, ScriptHost.SkillEntry entry, Object owner, com.gaodynasty.gdynworld.api.script.SkillTarget target,
@@ -2068,7 +2095,7 @@ public final class ScriptRuntime {
         return new CastTask(host, e, ScriptNet.withMode(target, e, target.mode()), charge);
     }
 
-    /** 建筑的某个效果当场放。不行返回原因（语言键），放了返回 null。 */
+    /** 建筑的某个效果当场放，要做一会儿的排进它的命令区。不行返回原因（语言键），放了返回 null。 */
     @Nullable
     public static String effectCast(ServerLevel level, BuildingInstance b, String key, com.gaodynasty.gdynworld.api.script.SkillTarget target,
                                     boolean charge) {
@@ -2085,8 +2112,8 @@ public final class ScriptRuntime {
         } else if (e.broken || !host.alive) {
             return "gui.gdynworld.skill.broken";
         }
-        begin(host, e, b, ScriptNet.withMode(target, e, target.mode()), charge);
-        return null;
+        return castBuilding(host, e, b, ScriptNet.withMode(target, e, target.mode()), charge,
+                com.gaodynasty.gdynworld.api.script.Command.script(com.gaodynasty.gdynworld.api.script.Command.Enqueue.APPEND)) ? null : "fail.gdynworld.busy";
     }
 
     // ---- 每刻更新 ----
@@ -2106,6 +2133,7 @@ public final class ScriptRuntime {
                 });
             }
         }
+        if (!BODY_WAITING.isEmpty() && generation > 0) attachBodies();
         processWakes(level);   // 区块脚本：有动静的区块
         PriorityQueue<Due> queue = QUEUE.get(level);
         if (queue != null) {
@@ -2133,7 +2161,7 @@ public final class ScriptRuntime {
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         var prewarm = PREWARM;
-        if ((prewarm == null || prewarm.isDone()) && server.getTickCount() % WATCH_INTERVAL == 0 && WATCH.changed()) {   // 预编译完成后再监听目录变化，避免与 prewarm 竞态
+        if ((prewarm == null || prewarm.isDone()) && !com.gaodynasty.gdynworld.internal.testing.TestMode.ON && server.getTickCount() % WATCH_INTERVAL == 0 && WATCH.changed()) {   // 预编译完成后再监听目录变化，避免与 prewarm 竞态
             long stamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.SERVER_SCRIPTS, false);
             if (stamp != lastStamp) {
                 ScriptImports.prepare(server, List.of(), () -> reload(server));
@@ -2286,6 +2314,78 @@ public final class ScriptRuntime {
             ((ScriptCarrier) now).lordera$setList(copy);
             var mine = old.getPersistentData().getCompound("lordera_params");   // 每个玩家一份的参数（Param.perPlayer）
             if (!mine.isEmpty()) now.getPersistentData().put("lordera_params", mine.copy());
+        }
+    }
+
+    // ---- 刚体脚本 ----
+
+    private static final Map<BodyBase, ScriptHost> BODY_HOSTS = new java.util.IdentityHashMap<>();
+    /** 有脚本还没挂上的：读档时脚本还没编好，或者同伴（车门）还没读进来，等下一刻一起挂。 */
+    private static final Set<BodyBase> BODY_WAITING = new LinkedHashSet<>();
+
+    public static void bodyJoined(BodyBase body) {
+        BODY_WAITING.add(body);
+    }
+
+    /** 刚体没了，或者维度要卸了。 */
+    public static void bodyGone(BodyBase body) {
+        BODY_WAITING.remove(body);
+        ScriptHost host = BODY_HOSTS.remove(body);
+        if (host != null) detach(host);
+    }
+
+    private static void attachBodies() {
+        var waiting = List.copyOf(BODY_WAITING);
+        BODY_WAITING.clear();
+        for (BodyBase b : waiting) if (b.active() && !BODY_HOSTS.containsKey(b)) hostBody(b);
+    }
+
+    private static void hostBody(BodyBase b) {
+        BODY_HOSTS.put(b, build(b, b.level(), b.scripts(), ScriptType.Kind.BODY));
+    }
+
+    /** 给刚造好的刚体挂脚本，马上挂。 */
+    public static void bodyScripts(BodyBase body, List<String> ids) {
+        AttachmentList list = new AttachmentList();
+        for (String id : ids) list.add(body.level().getServer(), bodyType(id).id, false);
+        body.scripts(list);
+        BODY_WAITING.remove(body);
+        hostBody(body);
+    }
+
+    /** 刚体上挂着的脚本和组件里所有这种类型的，按声明顺序。 */
+    public static <T> List<T> bodyParts(BodyBase body, Class<T> want) {
+        ScriptHost host = BODY_HOSTS.get(body);
+        List<T> out = new ArrayList<>();
+        if (host != null) for (ScriptHost.Attached a : host.attached) {
+            if (want.isInstance(a.script())) out.add(want.cast(a.script()));
+            for (ScriptInherit.PartRef p : a.type().parts) {
+                Object part = p.of(a.script());
+                if (want.isInstance(part)) out.add(want.cast(part));
+            }
+        }
+        return out;
+    }
+
+    private static ScriptType bodyType(String id) {
+        ScriptType t = type(id);
+        if (t == null || t.kind != ScriptType.Kind.BODY) throw new IllegalArgumentException("No body script " + id);
+        return t;
+    }
+
+    /** 拿一份临时的脚本对象问形状：先脚本自己，再每个组件（按声明顺序）。 */
+    public static void planBody(String id, Consumer<Object> ask) {
+        ScriptType t = bodyType(id);
+        try {
+            ScriptBase script = t.instantiate();
+            try {
+                ask.accept(script);
+                for (ScriptInherit.PartRef part : t.parts) ask.accept(part.of(script));
+            } finally {
+                for (ScriptInherit.PartRef part : t.parts) Components.unbind(part.of(script));
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Body script " + id + " could not be created", e);
         }
     }
 
@@ -2463,6 +2563,8 @@ public final class ScriptRuntime {
         TICKERS.clear();
         QUEUE.clear();
         BUILDINGS.clear();
+        BODY_HOSTS.clear();
+        BODY_WAITING.clear();
         CHUNK_HOSTS.clear();
         LOADED_CHUNKS.clear();
         LIVING_HOSTED.clear();

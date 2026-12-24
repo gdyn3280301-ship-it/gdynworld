@@ -11,7 +11,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-/** LDLib2-风格的提升按钮带有文本标签。标签可以更改(e.g. a toggle的状态)。 */
+/** 带文字的凸起按钮，文字能改（比如开关的状态）。 */
 public class TextButton extends AbstractButton {
     private final Supplier<Component> label;
     private final Runnable onPress;

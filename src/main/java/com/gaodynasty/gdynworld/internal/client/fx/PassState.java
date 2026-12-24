@@ -3,7 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.fx;
 import static org.lwjgl.opengl.GL32C.*;
 
 /** Snapshot only the state touched by the private framebuffer passes. */
-final class PassState implements AutoCloseable {
+public final class PassState implements AutoCloseable {
     private final int target=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),
             array=glGetInteger(GL_ARRAY_BUFFER_BINDING), shader=glGetInteger(GL_CURRENT_PROGRAM), unit=glGetInteger(GL_ACTIVE_TEXTURE),
             unpack=glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING), func=glGetInteger(GL_DEPTH_FUNC),
@@ -20,7 +20,7 @@ final class PassState implements AutoCloseable {
 
     PassState() { this(2); }
 
-    PassState(int textureUnits) {
+    public PassState(int textureUnits) {
         bound = new int[textureUnits];
         glGetIntegerv(GL_VIEWPORT,viewport);
         for(int i=bound.length-1;i>=0;i--) {
@@ -71,30 +71,32 @@ final class PassState implements AutoCloseable {
 
     static void forgetSources() { working.clear(); }
 
-    static int program(String vertex,String fragment) {
+    public static int program(String vertex,String fragment) { return program(vertex,fragment,"Position","Color","UV0"); }
+
+    public static int program(String vertex,String fragment,String... attributes) {
         try {
             var stages=new Stages(resources.read(vertex+".vsh"),resources.read(fragment+".fsh"));
-            int program=link(stages);
+            int program=link(stages,attributes);
             working.put(fragment,stages);
             return program;
         } catch(java.io.IOException | RuntimeException ex) {
             var previous=working.get(fragment);
             if(previous==null) throw new IllegalStateException("Cannot load shader pass "+fragment,ex);
             com.mojang.logging.LogUtils.getLogger().warn("Shader pass {} failed, using previous sources",fragment,ex);
-            return link(previous);
+            return link(previous,attributes);
         }
     }
 
-    private static int link(Stages stages) {
+    private static int link(Stages stages,String... attributes) {
         int p=glCreateProgram();
         try {
             compile(p,GL_VERTEX_SHADER,stages.vertex);
             compile(p,GL_FRAGMENT_SHADER,stages.fragment);
-            glBindAttribLocation(p,0,"Position");
-            glBindAttribLocation(p,1,"Color");
-            glBindAttribLocation(p,2,"UV0");
+            for(int i=0;i<attributes.length;i++) glBindAttribLocation(p,i,attributes[i]);
             glBindFragDataLocation(p,0,"result");
             glBindFragDataLocation(p,1,"bloomColor");
+            glBindFragDataLocation(p,1,"surface");
+            glBindFragDataLocation(p,2,"lighting");
             glLinkProgram(p);
             if(glGetProgrami(p,GL_LINK_STATUS)==0) throw new IllegalStateException(glGetProgramInfoLog(p));
             return p;

@@ -1,11 +1,11 @@
 package com.gaodynasty.gdynworld.internal.client.ui;
 
 /**
- * 所有GdynWorldUI(ARGB)的共享颜色和度量衡。外观模仿了 LDLib2 编辑器：深紫灰色面板，一个带有切角的近黑1px轮廓，坚固的light/dark贝子，沉积的内容井和粗糙的抬高按钮。在此更改外观，
+ * 旧界面共用的颜色和尺寸（ARGB）：深紫灰面板、近黑 1 像素轮廓、凸起按钮、下陷内容区。要换外观改这里，
  * 而不是每个部件。
  */
 public final class UiTheme {
-    // ---- LDLib2样式的调色板 ----
+    // ---- 调色板 ----
     /** 最外端的1px线环绕面板和按钮(corner像素被忽略)。 */
     public static final int OUTLINE = 0xFF100E14;
     /** 窗户/酒吧机身。 */
@@ -17,7 +17,7 @@ public final class UiTheme {
     /** 标题条条。 */
     public static final int TITLE = 0xFF2E2B35;
     public static final int TITLE_HOT = 0xFF37333F;
-    /** 沉积内容良好(LDLib2窗口中的大较轻区域)。 */
+    /** 下陷的内容区。 */
     public static final int WELL = 0xFF575362;
     public static final int WELL_DARK = 0xFF2A2730;
     public static final int WELL_LIGHT = 0xFF7C778A;

@@ -32,8 +32,63 @@ public final class ClientInputs {
                 com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller()));
     }
 
+    /** 鼠标左键（打、挖）、右键（用）、中键（选取），按玩家自己改的键位。 */
+    public enum Click { ATTACK, USE, PICK }
+
+    record Clicker(java.util.function.Predicate<Click> handler, @Nullable Class<?> owner) {}
+
+    static final java.util.List<Clicker> clickHandlers = new java.util.ArrayList<>();
+
+    /**
+     * 游戏里点鼠标：在原版处理之前问，返回 true 就吃掉这一下，原版不打也不挖不放。按住不放时原版每刻会再问一次。
+     * 只该在拿着自己的物品时吃掉。顺序和撤销同 {@link #onScroll}。
+     */
+    public static void onClick(java.util.function.Predicate<Click> handler) {
+        clickHandlers.add(new Clicker(java.util.Objects.requireNonNull(handler), com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller()));
+    }
+
+    /** 鼠标带着视角转：横、竖各多少（原版 {@code turn} 的单位，乘 0.15 是度）。 */
+    @FunctionalInterface public interface Turn { boolean test(double dx, double dy); }
+
+    record Turner(Turn handler, @Nullable Class<?> owner) {}
+
+    static final java.util.List<Turner> turnHandlers = new java.util.ArrayList<>();
+
+    /** 鼠标转视角之前问，返回 true 视角就不动，这一下归脚本用（比如转手里抓着的东西）。顺序和撤销同 {@link #onScroll}。 */
+    public static void onTurn(Turn handler) {
+        turnHandlers.add(new Turner(java.util.Objects.requireNonNull(handler), com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.caller()));
+    }
+
+    /** 引擎调。 */
+    public static boolean engineTurn(double dx, double dy) {
+        for (int i = turnHandlers.size() - 1; i >= 0; i--) try {
+            if (turnHandlers.get(i).handler().test(dx, dy)) return true;
+        } catch (Throwable t) {
+            com.mojang.logging.LogUtils.getLogger().error("Script turn handler failed; removed", t);
+            turnHandlers.remove(i);
+        }
+        return false;
+    }
+
     @net.neoforged.fml.common.EventBusSubscriber(modid = com.gaodynasty.gdynworld.GdynWorld.MOD_ID, value = net.neoforged.api.distmarker.Dist.CLIENT)
     static final class ScrollEvents {
+        @net.neoforged.bus.api.SubscribeEvent
+        static void onClick(net.neoforged.neoforge.client.event.InputEvent.InteractionKeyMappingTriggered event) {
+            if (clickHandlers.isEmpty()) return;
+            Click click = event.isAttack() ? Click.ATTACK : event.isUseItem() ? Click.USE : Click.PICK;
+            for (int i = clickHandlers.size() - 1; i >= 0; i--) {
+                try {
+                    if (!clickHandlers.get(i).handler().test(click)) continue;
+                    event.setCanceled(true);
+                    event.setSwingHand(false);
+                    return;
+                } catch (Throwable t) {
+                    com.mojang.logging.LogUtils.getLogger().error("Script click handler failed; removed", t);
+                    clickHandlers.remove(i);
+                }
+            }
+        }
+
         @net.neoforged.bus.api.SubscribeEvent
         static void onScroll(net.neoforged.neoforge.client.event.InputEvent.MouseScrollingEvent event) {
             if (scrollHandlers.isEmpty() || net.minecraft.client.Minecraft.getInstance().screen != null) {
@@ -210,6 +265,8 @@ public final class ClientInputs {
         MARKER_OWNERS.clear();
         enqueueOwner = null;
         scrollHandlers.clear();
+        clickHandlers.clear();
+        turnHandlers.clear();
     }
 
     /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
@@ -223,6 +280,8 @@ public final class ClientInputs {
             enqueueOwner = null;
         }
         scrollHandlers.removeIf(h -> com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, h.owner()));
+        turnHandlers.removeIf(h -> com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, h.owner()));
+        clickHandlers.removeIf(h -> com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.stale(stale, h.owner()));
     }
 
     private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Gesture> BINDING_OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byKey();

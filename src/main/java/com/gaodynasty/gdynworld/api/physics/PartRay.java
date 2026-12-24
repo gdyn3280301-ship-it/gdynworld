@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.api.physics;
 
+import com.gaodynasty.gdynworld.internal.physics.SablePoints;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.player.Player;
@@ -146,17 +147,20 @@ public final class PartRay {
         var direction=player.getViewVector(partial);
         var block=player.pick(range,partial,false);
         if(block.getType()!=HitResult.Type.MISS)
-            range=Math.min(range,start.distanceTo(MovingSpaces.worldPosition(level,block.getLocation())));
+            range=Math.min(range,start.distanceTo(SablePoints.world(level,block.getLocation())));
         var end=start.add(direction.scale(range));
         var entity=ProjectileUtil.getEntityHitResult(player,start,end,new AABB(start,end).inflate(1),
                 e->!e.isSpectator() && e.isPickable(),range*range);
         if(entity!=null) {
-            double distance=start.distanceTo(MovingSpaces.worldPosition(level,entity.getLocation()));
+            double distance=start.distanceTo(SablePoints.world(level,entity.getLocation()));
             if(entity.getEntity().getBoundingBox().contains(start)) distance=0;
             end=start.add(direction.scale(Math.min(range,distance)));
         }
         return new PartRay(start,end);
     }
+
+    /** Current clipped world segment for a chunk/section broad phase. */
+    public AABB bounds() { return new AABB(start,end).inflate(1e-6); }
 
     public Hit hit() { return hit; }
 

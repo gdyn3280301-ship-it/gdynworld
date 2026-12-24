@@ -28,7 +28,13 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LevelRenderer.class)
-public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
+public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.Culling {
+    @Shadow private double prevCamRotX;
+    @Override public void gdynworld$recull() { prevCamRotX = Double.NaN; }
+    /** 第二份画面不画发光描边，留着主画面的。 */
+    @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "shouldShowEntityOutlines", at = @At("RETURN"))
+    private boolean gdynworld$zoomOutlines(boolean original) { return original && !com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active(); }
+
     @Unique private RenderHooks.Frame gdynworld$frame;
     @Shadow private ViewArea viewArea;
     @Override public ViewArea gdynworld$area() { return viewArea; }
@@ -36,6 +42,17 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
     @WrapMethod(method="renderLevel")
     private void gdynworld$world(DeltaTracker delta, boolean outline, Camera camera, GameRenderer game,
                                  LightTexture light, Matrix4f view, Matrix4f projection, Operation<Void> original) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) {
+            var main = gdynworld$frame;
+            try {
+                gdynworld$frame = RenderHooks.enabled() ? new RenderHooks.Frame(camera.getPosition(), delta.getGameTimeDeltaPartialTick(false)) : null;
+                original.call(delta, outline, camera, game, light, view, projection);
+            } finally {
+                gdynworld$frame = main;
+            }
+            return;
+        }
+        com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.remember(view, projection);
         boolean owner=WorldPass.begin(), completed=false;
         var previous = gdynworld$frame;
         if (owner) com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.frameBegin();
@@ -57,6 +74,28 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
             target = "Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch()V"))
     private void gdynworld$opaqueBoundary(CallbackInfo ci) {
         com.gaodynasty.gdynworld.internal.client.fx.ShaderFx.opaque();
+    }
+
+    /** 船上方块的黑框跟着船。 */
+    @WrapOperation(method = "renderLevel", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;renderHitOutline(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;DDDLnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)V"))
+    private void gdynworld$outlineAboard(LevelRenderer self, PoseStack stack, com.mojang.blaze3d.vertex.VertexConsumer to, Entity e, double x, double y, double z,
+                                         net.minecraft.core.BlockPos at, net.minecraft.world.level.block.state.BlockState state, Operation<Void> vanilla) {
+        // 两种都是原版画的，只是先把坐标系挪到物体上
+        Vec3 cam = new Vec3(x, y, z);
+        Runnable draw = () -> vanilla.call(self, stack, to, e, (double) at.getX(), (double) at.getY(), (double) at.getZ(), at, state);
+        if (com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.outline(stack, at, cam, draw)) return;
+        if (!com.gaodynasty.gdynworld.internal.client.physics.ClientPieces.enter(stack, at, cam)) {
+            vanilla.call(self, stack, to, e, x, y, z, at, state);
+            return;
+        }
+        draw.run();
+        stack.popPose();
+    }
+
+    @WrapMethod(method = "renderClouds")
+    private void gdynworld$cloudFog(PoseStack stack, Matrix4f view, Matrix4f projection, float partial, double x, double y, double z, Operation<Void> original) {
+        com.gaodynasty.gdynworld.internal.client.far.FarTerrain.clouds(() -> original.call(stack, view, projection, partial, x, y, z));
     }
 
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
@@ -108,6 +147,16 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
         return gdynworld$frame == null || !RenderHooks.ENTITY.active() || RenderHooks.ENTITY.apply(entity, true);
     }
 
+    /** 站在歪着的船上的 TNT、下落的方块、船、矿车：贴着甲板歪。 */
+    @WrapOperation(method = "renderEntity", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;render(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+    private void gdynworld$lean(net.minecraft.client.renderer.entity.EntityRenderDispatcher to, Entity entity, double x, double y, double z, float yaw, float partial,
+                                PoseStack pose, MultiBufferSource buffers, int light, Operation<Void> original) {
+        boolean pushed = com.gaodynasty.gdynworld.internal.client.physics.DropPose.tilt(entity, x, y, z, partial, pose);
+        original.call(to, entity, x, y, z, yaw, partial, pose, buffers, light);
+        if (pushed) pose.popPose();
+    }
+
     // Object layers: record the geometry of chosen entities / block entities as vanilla draws them (main world only).
     @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/LevelRenderer;renderEntity(Lnet/minecraft/world/entity/Entity;DDDFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
@@ -115,6 +164,7 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource {
                                         float partialTick, PoseStack pose, MultiBufferSource buffers, Operation<Void> original) {
         var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginEntity(entity, buffers);
         if (wrapped == buffers) {
+            buffers = com.gaodynasty.gdynworld.internal.client.fx.ItemBatch.route(entity, buffers);
             original.call(renderer, entity, x, y, z, partialTick, pose, buffers);
             return;
         }

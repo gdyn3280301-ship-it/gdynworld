@@ -1,4 +1,4 @@
-"""Validate the release tag and stage exactly the three supported downloads."""
+"""Validate the release tag and stage exactly the two supported downloads."""
 import hashlib
 import os
 from pathlib import Path
@@ -29,7 +29,6 @@ if sys.argv[1:] == ["--check"]:
 libs = Path("build/libs")
 jar = libs / f"gdynworld-{version}.jar"
 creation = Path("creation-expansion") / libs / f"lordera-creation-{version}.jar"
-demo = libs / f"gdynworld-scene-demo-{version}.zip"
 for path, mod in [(jar, "gdynworld"), (creation, "lordera_creation")]:
     with ZipFile(path) as z:
         require(z.testzip() is None, f"Damaged archive: {path}")
@@ -39,17 +38,9 @@ for path, mod in [(jar, "gdynworld"), (creation, "lordera_creation")]:
             manifest = z.read("META-INF/MANIFEST.MF").decode()
             actual = re.search(r"^Implementation-Version: (\S+)", manifest, re.M)[1]
         require((meta["modId"], actual) == (mod, version), f"Unexpected metadata: {path}")
-with ZipFile(demo) as z:
-    require(z.testzip() is None, "Damaged demo")
-    require(z.read("mods/" + jar.name) == jar.read_bytes(), "Demo core differs")
-    for part in ["pack.json", "server_scripts/demo/LockTool.java", "server_scripts/demo/AssemblyTool.java",
-                 "client_scripts/demo/SceneOutline.java", "client_scripts/demo/LockView.java",
-                 "assets/models/survey_orb.glb", "assets/models/lock_panel.glb"]:
-        z.getinfo("gdynworld/packs/scene_demo/" + part)
-
 out = Path("build/release")
 out.mkdir()
 with (out / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as sums:
-    for path in [jar, creation, demo]:
+    for path in [jar, creation]:
         shutil.copyfile(path, out / path.name)
         sums.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")

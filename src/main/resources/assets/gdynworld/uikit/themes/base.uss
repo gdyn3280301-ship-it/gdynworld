@@ -1,0 +1,26 @@
+/* 各主题共用的样子，颜色都用变量 */
+.quiet { background: #00000000; border-color: #00000000; color: var(--text-muted); }
+.quiet:hover { background: var(--surface-hover); color: var(--text); }
+
+.dock-pane { background: var(--bg); border-color: var(--line); border-width: 1px; radius: 6px; }
+.dock-header { background: #00000000; }
+.dock-tab { background: #00000000; border-color: #00000000; color: var(--text-muted); radius: 4px; }
+.dock-tab:hover { background: var(--surface-hover); color: var(--text); }
+.dock-tab.on { background: var(--surface-raised); color: var(--text); }
+.dock-divider { background: #00000000; }
+.dock-divider:hover { background: var(--accent); }
+.dock-divider:pressed { background: var(--accent); }
+.dock-hint { background: #6C9EF850; border-color: var(--accent); border-width: 1px; radius: 6px; }
+
+.tree-row { radius: 5px; }
+.tree-row:hover { background: var(--surface-hover); }
+.tree-row.selected { background: var(--accent); }
+.tree-row.selected text, .tree-row.selected icon { color: var(--on-accent); }
+
+.table-header-cell { background: #00000000; border-color: #00000000; color: var(--text-muted); }
+.tree-guide { background: var(--line); }
+.tree-fold { background: #00000000; border-color: #00000000; }
+.tree-row.selected .tree-fold { color: var(--on-accent); }
+
+.drawer { background: var(--surface); border-color: var(--line); border-width: 1px; }
+.chip { background: var(--surface-raised); border-color: var(--line); border-width: 1px; radius: 10px; padding: 1px 4px 1px 8px; }

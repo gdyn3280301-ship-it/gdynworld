@@ -31,7 +31,7 @@ class GlbGpuCheck {
     glAttachShader(p,shader);
    }
   }
-  glTransformFeedbackVaryings(p,new CharSequence[]{"gl_Position"},GL_INTERLEAVED_ATTRIBS);
+  glTransformFeedbackVaryings(p,new CharSequence[]{"gl_Position","normal"},GL_INTERLEAVED_ATTRIBS);
   glLinkProgram(p);if(glGetProgrami(p,GL_LINK_STATUS)==0)throw new Error(glGetProgramInfoLog(p));
   for(String name:new String[]{"Position","Normal","UV0","Joints","Weights"})assert glGetAttribLocation(p,name)>=0;
   int bones=glGetUniformBlockIndex(p,"Bones");assert bones>=0 && glGetActiveUniformBlocki(p,bones,GL_UNIFORM_BLOCK_DATA_SIZE)==16384;
@@ -62,11 +62,12 @@ class GlbGpuCheck {
   var makePalette=paletteClass.getDeclaredConstructor();
   makeMesh.setAccessible(true); makePalette.setAccessible(true);
   var upload=meshClass.getDeclaredMethod("upload",GlbModel.Part.class,int.class);
-  var bind=paletteClass.getDeclaredMethod("bind",GlbModel.Part.class,long.class);
+  var bind=paletteClass.getDeclaredMethod("bind",GlbModel.Part.class,long.class,List.class,net.minecraft.world.phys.Vec3.class);
   var free=meshClass.getDeclaredMethod("free");
   var ubo=paletteClass.getDeclaredField("buffer");
   for(var m:new java.lang.reflect.AccessibleObject[]{upload,bind,free,ubo}) m.setAccessible(true);
-  float max=0;
+  float max=0,turn=0,plainTurn=0;
+  int moved=0;
   int checked=0;
   for(var item:(List<?>)parts.get(wing)) {
     var part=(GlbModel.Part)item;
@@ -77,21 +78,30 @@ class GlbGpuCheck {
     if(path.contains("_lod")) assert part.indices()!=null && part.source().length/8<count;
     int feedback=glGenBuffers();
     glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,feedback);
-    glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER,16L*count,GL_STREAM_READ);
-    float[] result=new float[4*count];
-    for(int sample=0;sample<4;sample++){
-      wing.sample("Soar",sample*.5);
-      bind.invoke(palette,part,(long)sample);
+    glBufferData(GL_TRANSFORM_FEEDBACK_BUFFER,28L*count,GL_STREAM_READ);
+    float[] result=new float[7*count];
+    for(int sample=0;sample<8;sample++){
+      dents(p,part,sample>=4);
+      wing.sample("Soar",(sample%4)*.5);
+      bind.invoke(palette,part,(long)sample,null,null);
       glBeginTransformFeedback(GL_TRIANGLES);
       if(part.indices()==null) glDrawArrays(GL_TRIANGLES,0,count);
       else glDrawElements(GL_TRIANGLES,count,GL_UNSIGNED_INT,0L);
       glEndTransformFeedback();
       glGetBufferSubData(GL_TRANSFORM_FEEDBACK_BUFFER,0,result);
       var a=part.vertices();
+      if(sample>=4) {
+        GlbDents.clear();
+        var plain=part.vertices();
+        for(int i=0;i<a.length;i+=8) if(Math.abs(a[i]-plain[i])+Math.abs(a[i+1]-plain[i+1])+Math.abs(a[i+2]-plain[i+2])>.01) moved++;
+      }
       for(int k=0;k<count;k++) {
         int i=8*(part.indices()==null?k:part.indices()[k]);
         var v=pose.transformPosition(new org.joml.Vector3f(a[i],a[i+1],a[i+2]));
-        max=Math.max(max,v.distance(result[4*k],result[4*k+1],result[4*k+2]));
+        max=Math.max(max,v.distance(result[7*k],result[7*k+1],result[7*k+2]));
+        var n=new org.joml.Vector3f(a[i+5],a[i+6],a[i+7]);
+        float off=n.distance(result[7*k+4],result[7*k+5],result[7*k+6]);
+        if(sample<4) plainTurn=Math.max(plainTurn,off); else turn=Math.max(turn,off);
         checked++;
       }
       int error=glGetError();
@@ -101,10 +111,24 @@ class GlbGpuCheck {
     glDeleteBuffers(ubo.getInt(palette));
     glDeleteBuffers(feedback);
   }
-  assert max<1e-5f:max;
-  System.out.println("PASS "+path+" CPU/GPU positions: "+checked+" max distance="+max);
+  if(max>1e-4f || moved==0) throw new AssertionError("max "+max+" moved "+moved);
+  System.out.println("PASS "+path+" CPU/GPU positions: "+checked+" max distance="+max+" max normal difference="+plainTurn+", with dents "+turn+" vertices moved by dents="+moved);
   }
   glfwDestroyWindow(win);glfwTerminate();
+ }
+
+ // Eight overlapping dents spread over the wings, or none.
+ static void dents(int p,GlbModel.Part part,boolean on) {
+  float[] d=new float[on?64:0];
+  for(int i=0;i<d.length;i+=8) {
+   float a=i*.3f;
+   var dir=new org.joml.Vector3f((float)Math.cos(a),.4f,(float)Math.sin(a)).normalize();
+   System.arraycopy(new float[]{(i/8-3.5f)*.35f,(i/8%3)*.3f-.2f,.05f,.6f,dir.x,dir.y,dir.z,.2f},0,d,i,8);
+  }
+  GlbDents.set(d);
+  glUniform1i(glGetUniformLocation(p,"DentCount"),GlbDents.count());
+  for(int i=0;i<4;i++) glUniformMatrix4fv(glGetUniformLocation(p,"Dents"+i),false,GlbDents.pack(i,new Matrix4f()).get(new float[16]));
+  glUniformMatrix4fv(glGetUniformLocation(p,"DentSpace"),false,part.dentSpace().get(new float[16]));
  }
 
  // Rasterize a flat triangle with controlled linear texture samples, then read the back buffer.

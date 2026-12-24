@@ -103,7 +103,7 @@ final class AgentImages {
         var owner=ClientAgent.current();
         CompletableFuture.supplyAsync(()->{
             try { return task.call(); }
-            catch (Exception | LinkageError | java.awt.AWTError e) { return List.<AgentAttachment>of(); }
+            catch (Exception | LinkageError | java.awt.AWTError e) { return List.<AgentAttachment>of(); }   // 空的由 attach 提示
         },IO).thenAccept(files->Minecraft.getInstance().execute(()->ClientAgent.attach(owner,files)));
     }
 

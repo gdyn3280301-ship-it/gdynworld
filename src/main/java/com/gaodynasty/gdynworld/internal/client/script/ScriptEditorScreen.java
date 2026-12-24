@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 脚本法杖编辑器采用 LDLib2 风格。左栏是可用脚本并提供搜索，右栏是已启用脚本。点左栏添加，支持重复挂载。点右栏移除，拖拽右栏调整顺序。编译失败的脚本标红，悬停显示错误，无法添加。
+ * 脚本法杖编辑器。左栏是可用脚本并提供搜索，右栏是已启用脚本。点左栏添加，支持重复挂载。点右栏移除，拖拽右栏调整顺序。编译失败的脚本标红，悬停显示错误，无法添加。
  */
 public class ScriptEditorScreen extends Screen {
     private static final int W = 300;

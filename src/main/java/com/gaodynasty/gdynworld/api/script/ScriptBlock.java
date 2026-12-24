@@ -453,11 +453,11 @@ public final class ScriptBlock {
         boolean entity = look == ContentSpec.GEO || !shader.isEmpty() || keepsData || onTick != null;
         if (s == null) {
             return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, facing, light, hardness,
-                    tool, needsTool, sound, List.copyOf(shape), onUse != null, DataComponentPatch.EMPTY, entity, signal, all);
+                    tool, needsTool, sound, List.copyOf(shape), onUse != null, false, DataComponentPatch.EMPTY, entity, signal, all);
         }
         return new ContentSpec(id, s.look != null ? s.look : look, s.textures != null ? s.textures : List.copyOf(textures),
                 s.model != null ? s.model : model, s.emissive != null ? s.emissive : emissive, renderType, shader, shaderColor, facing,
                 s.light != null ? s.light : light, hardness, tool, needsTool, sound, s.shape != null ? List.copyOf(s.shape) : List.copyOf(shape),
-                onUse != null, DataComponentPatch.EMPTY, entity, s.signal != null ? s.signal : signal, all);
+                onUse != null, false, DataComponentPatch.EMPTY, entity, s.signal != null ? s.signal : signal, all);
     }
 }

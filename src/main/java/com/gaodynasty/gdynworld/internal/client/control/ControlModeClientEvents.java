@@ -83,6 +83,7 @@ public final class ControlModeClientEvents {
 
     @SubscribeEvent
     static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return;
         // 每次都采集这项轻量数据，控制模式和建筑法杖都需要投影世界坐标。
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             ViewProjector.capture(event.getProjectionMatrix(), event.getModelViewMatrix(), event.getCamera());

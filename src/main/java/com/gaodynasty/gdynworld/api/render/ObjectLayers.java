@@ -32,7 +32,7 @@ import java.util.function.Supplier;
  * <li>{@code layout(location = 6) in vec4 PrevPosition;}：同一顶点上一帧的位置（相对<b>上一帧</b>相机），{@code w} = 1 有效、0 无效。
  *     上一帧裁剪坐标 = {@code PrevViewProjMat * vec4(PrevPosition.xyz, 1.0)}。新出现、瞬移（一帧超过 8 格）、换模型或细节档（顶点数变了）、
  *     上一帧没记录、相机切镜时无效，此时 {@code PrevPosition.xyz} 等于当前位置。</li>
- * <li>{@code layout(location = 7) in uvec4 ObjectInfo;}：(对象号 1～, 材质号 0～255, 这个对象里第几种绘制类型（皮肤、盔甲、发光……）, 种类 1 实体 / 2 方块实体)。</li>
+ * <li>{@code layout(location = 7) in uvec4 ObjectInfo;}：(对象号 1～, 材质号 0～255, 这个对象里第几种绘制类型（皮肤、盔甲、发光……）, 种类 1 实体 / 2 方块实体 / 3 物理物体)。</li>
  * </ul>
  * {@code ModelViewMat}、{@code ProjMat}（已含抖动）、{@code Sampler0}（这一组的贴图）、{@code Sampler2}（光照纹理）、{@code ColorModulator}、
  * {@code ScreenSize} 照原版填；上一帧矩阵 {@code PrevViewProjMat}、{@code TemporalInfo}（x = 上一帧有效）、{@code FrameJitter}（像素，当前 xy、上一帧 zw）
@@ -83,6 +83,7 @@ public final class ObjectLayers {
         private Predicate<BlockEntity> blockEntities = b -> true;
         private double maxDistance = 64;
         private int budget = 256;
+        private boolean scene = true;
 
         private Builder() {}
 
@@ -130,6 +131,12 @@ public final class ObjectLayers {
             return this;
         }
 
+        /** 记不记录物理物体、布、碎块、船上的箱子这些（默认记，种类是 3；船身方块走地形通道）。 */
+        public Builder scene(boolean on) {
+            this.scene = on;
+            return this;
+        }
+
         public Builder uniform(String name, float... values) {
             float[] copy = values.clone();
             uniforms.put(name, () -> copy);
@@ -145,7 +152,7 @@ public final class ObjectLayers {
         public RenderHooks.Binding install() {
             if (shader == null) throw new IllegalStateException("shader(...) is required");
             if (outputs.isEmpty()) throw new IllegalStateException("At least one output is required");
-            return ObjectPasses.add(shader, outputs, uniforms, entities, blockEntities, maxDistance, budget);
+            return ObjectPasses.add(shader, outputs, uniforms, entities, blockEntities, maxDistance, budget, scene);
         }
     }
 }

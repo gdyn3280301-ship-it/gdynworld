@@ -1,0 +1,70 @@
+{
+  "layers": [
+    {
+      "emitter": {
+        "rate": 20,
+        "life": [
+          1.8,
+          3
+        ],
+        "max": 90,
+        "shape": {
+          "type": "box",
+          "size": [
+            "max(radius,1)*2",
+            0.3,
+            "max(radius,1)*2"
+          ]
+        },
+        "speed": [
+          0.1,
+          0.35
+        ],
+        "turbulence": 0.5,
+        "size": {
+          "curve": [
+            [
+              0,
+              0.4
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "scale": [
+            0.6,
+            1
+          ],
+          "smooth": true
+        },
+        "color": {
+          "gradient": [
+            [
+              0,
+              "#7DB83A",
+              0
+            ],
+            [
+              0.2,
+              "#7DB83A",
+              0.35
+            ],
+            [
+              1,
+              "#3E5E22",
+              0
+            ]
+          ]
+        },
+        "spin": [
+          -20,
+          20
+        ],
+        "soft": true
+      },
+      "y": 0.3,
+      "seconds": "max(seconds,2)"
+    }
+  ]
+}

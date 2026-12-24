@@ -11,9 +11,9 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.ArrayDeque;
 
 /**
  * 我们自己的受伤事件（{@link Damage}）：原版结算前最先跑（最高优先级），攻击者脚本 → 被打的脚本 → 规则 / 维度脚本的修改点；
@@ -21,8 +21,11 @@ import java.util.WeakHashMap;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 final class DamageEvents {
-    /** 这一下还在原版里算（受伤是同步的，扣血事件在同一次调用里）。 */
-    private static final Map<LivingEntity, Hit> PENDING = new WeakHashMap<>();
+    /** 还在原版里算的一下。{@code original} 是调 {@code hurt} 时的数，和来源一起认出它。 */
+    private record Pending(Hit hit, float original) {}
+
+    /** 正在算的（受伤是同步的，结算途中又打出的压在上面）。没走到扣血的（免伤帧、被别人取消）等这一刻结束清掉。 */
+    private static final ArrayDeque<Pending> PENDING = new ArrayDeque<>();
 
     private DamageEvents() {}
 
@@ -38,18 +41,40 @@ final class DamageEvents {
         hit = HookPoints.wrap(level, Damage.HOOK, hit);
         if (hit.cancelled) {
             event.setCanceled(true);
-            PENDING.remove(victim);
             return;
         }
         event.setAmount(Math.max(0, hit.amount));
-        PENDING.put(victim, hit);
+        PENDING.push(new Pending(hit, event.getOriginalAmount()));
     }
 
     @SubscribeEvent
     static void onDealt(LivingDamageEvent.Post event) {
-        Hit hit = PENDING.remove(event.getEntity());
-        if (hit != null && hit.source == event.getSource() && event.getNewDamage() > 0) {
-            Damage.fireDealt(hit, event.getNewDamage());
+        if (event.getEntity().level().isClientSide) {
+            return;
         }
+        for (var it = PENDING.iterator(); it.hasNext(); ) {
+            Pending p = it.next();
+            if (p.hit.victim == event.getEntity() && p.hit.source == event.getSource() && p.original == event.getOriginalDamage()) {
+                it.remove();
+                if (event.getNewDamage() > 0) {
+                    Damage.fireDealt(p.hit, event.getNewDamage());
+                }
+                return;
+            }
+        }
+    }
+
+    @SubscribeEvent
+    static void onTickEnd(ServerTickEvent.Post event) {
+        PENDING.clear();
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    static void onDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent event) {
+        LivingEntity victim = event.getEntity();
+        if (victim.level().isClientSide || !Damage.KILLED.listened()) return;
+        var from = event.getSource().getSourcePosition();
+        var way = from == null ? net.minecraft.world.phys.Vec3.ZERO : victim.getBoundingBox().getCenter().subtract(from).normalize();
+        Damage.KILLED.emit(new Damage.Killed(victim, event.getSource(), way));
     }
 }
