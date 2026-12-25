@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.script;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.NpcClock;
 import com.mojang.logging.LogUtils;
@@ -12,7 +13,6 @@ import org.slf4j.Logger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 内核的时间轮（每个维度一个，按游戏刻）：到某一刻做某件事。256 格的哈希时间轮，每刻只看当前这一格，
@@ -24,20 +24,41 @@ public final class TimeWheel {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int SLOTS = 256;
 
-    private record Item(long at, Runnable action) {}
+    /** 排在轮子里的一件事。不等了要 {@link #cancel}，不然它连着的脚本类要到原定那一刻才放得掉。 */
+    public static final class Item {
+        private final long at;
+        private final List<Item> slot;
+        private Runnable action;
+
+        private Item(long at, List<Item> slot, Runnable action) {
+            this.at = at;
+            this.slot = slot;
+            this.action = action;
+        }
+
+        /** 做过了、撤过了再调没有事。 */
+        public void cancel() {
+            if (action == null) return;
+            action = null;
+            slot.remove(this);
+        }
+    }
 
     private static final class Wheel {
         @SuppressWarnings("unchecked")
         final List<Item>[] slots = new List[SLOTS];
         long last = Long.MIN_VALUE;
 
-        void add(long now, long at, Runnable action) {
+        Wheel() {
+            for (int i = 0; i < SLOTS; i++) slots[i] = new ArrayList<>(0);
+        }
+
+        Item add(long now, long at, Runnable action) {
             long when = Math.max(at, now + 1);
             int slot = (int) Math.floorMod(when, (long) SLOTS);
-            if (slots[slot] == null) {
-                slots[slot] = new ArrayList<>();
-            }
-            slots[slot].add(new Item(when, action));
+            Item item = new Item(when, slots[slot], action);
+            slots[slot].add(item);
+            return item;
         }
 
         void advance(long now) {
@@ -48,13 +69,13 @@ public final class TimeWheel {
             last = now;
             for (long t = from; t <= now; t++) {
                 List<Item> list = slots[(int) Math.floorMod(t, (long) SLOTS)];
-                if (list == null || list.isEmpty()) {
+                if (list.isEmpty()) {
                     continue;
                 }
                 List<Item> due = null;
                 for (var it = list.iterator(); it.hasNext(); ) {
                     Item item = it.next();
-                    if (item.at() <= now) {
+                    if (item.at <= now) {
                         it.remove();
                         if (due == null) {
                             due = new ArrayList<>();
@@ -64,8 +85,11 @@ public final class TimeWheel {
                 }
                 if (due != null) {
                     for (Item item : due) {
+                        Runnable action = item.action;
+                        if (action == null) continue;   // 同一刻排在前面的把它撤了
+                        item.action = null;
                         try {
-                            item.action().run();
+                            action.run();
                         } catch (Throwable ex) {
                             LOGGER.error("Time wheel action failed", ex);
                         }
@@ -75,20 +99,20 @@ public final class TimeWheel {
         }
     }
 
-    private static final Map<ServerLevel, Wheel> WHEELS = new WeakHashMap<>();
+    private static final Map<ServerLevel, Wheel> WHEELS = PerLevel.map();
     /** 按 NPC 时钟的（OP 暂停 NPC 时间时不走）：NPC、建筑的协程和延时。 */
-    private static final Map<ServerLevel, Wheel> NPC_WHEELS = new WeakHashMap<>();
+    private static final Map<ServerLevel, Wheel> NPC_WHEELS = PerLevel.map();
 
     private TimeWheel() {}
 
     /** 在游戏刻 {@code at} 做 {@code action}（已经过了就下一刻做）。 */
-    public static void schedule(ServerLevel level, long at, Runnable action) {
-        WHEELS.computeIfAbsent(level, l -> new Wheel()).add(level.getGameTime(), at, action);
+    public static Item schedule(ServerLevel level, long at, Runnable action) {
+        return WHEELS.computeIfAbsent(level, l -> new Wheel()).add(level.getGameTime(), at, action);
     }
 
     /** 在 NPC 时钟 {@code at}（{@link NpcClock#now}）做 {@code action}。 */
-    public static void scheduleNpc(ServerLevel level, long at, Runnable action) {
-        NPC_WHEELS.computeIfAbsent(level, l -> new Wheel()).add(NpcClock.now(level), at, action);
+    public static Item scheduleNpc(ServerLevel level, long at, Runnable action) {
+        return NPC_WHEELS.computeIfAbsent(level, l -> new Wheel()).add(NpcClock.now(level), at, action);
     }
 
     @SubscribeEvent

@@ -6,6 +6,9 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.gaodynasty.gdynworld.internal.client.fx.Streamed;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 
 import static org.lwjgl.opengl.GL30C.*;
 
@@ -23,6 +26,13 @@ public abstract class VertexFormatMixin {
             glEnableVertexAttribArray(GDYNWORLD_MATERIAL);
             glVertexAttribIPointer(GDYNWORLD_MATERIAL, 1, GL_UNSIGNED_BYTE, ((VertexFormat) (Object) this).getVertexSize(), 31L);
         }
+    }
+
+    /** 每种格式一块、画完就扔的那种，标出来让它写进 {@link com.gaodynasty.gdynworld.internal.client.fx.StreamBuffer}。 */
+    @ModifyExpressionValue(method = "getImmediateDrawVertexBuffer", at = @At(value = "NEW", target = "(Lcom/mojang/blaze3d/vertex/VertexBuffer$Usage;)Lcom/mojang/blaze3d/vertex/VertexBuffer;"))
+    private VertexBuffer gdynworld$streams(VertexBuffer made) {
+        ((Streamed) made).gdynworld$stream();
+        return made;
     }
 
     @Inject(method = "_clearBufferState", at = @At("TAIL"))

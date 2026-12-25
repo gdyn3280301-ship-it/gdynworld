@@ -136,6 +136,11 @@ public final class Ui {
         return currentScreen != null && mc.screen == currentScreen;
     }
 
+    /** 开着的是不是这一种界面。 */
+    public static boolean isOpen(Class<? extends View> kind) {
+        return isOpen() && kind.isInstance(currentScreen.view());
+    }
+
     private static boolean themed;
 
     /** 第一次用界面时换成玩家在客户端设置里选的主题。 */
@@ -175,7 +180,7 @@ public final class Ui {
     }
 
     /** 在世界空间挂载一块可交互 3D 面板（支持贴在方块、物理船仪表盘或 NPC 头顶）。 */
-    public static WorldUiPanel world(Supplier<WorldUiPanel.Pose> poseSupplier,
+    public static WorldPanel world(Supplier<WorldPanel.Pose> poseSupplier,
                                      float widthBlocks, float heightBlocks, View view) {
         playerTheme();
         Class<?> owner = ScriptOwner.caller();
@@ -188,21 +193,21 @@ public final class Ui {
      * 装在刚体（船、车）上的面板，跟着它走。{@code syncId} 由服务端脚本用 {@code RigidBody.syncId()} 发过来；
      * {@code at} 和 {@code turn} 是物体自己的坐标，面板正面朝 +Z。物体没了或太远就不画。
      */
-    public static WorldUiPanel onBody(int syncId, net.minecraft.world.phys.Vec3 at, Quaternionf turn, float widthBlocks, float heightBlocks, View view) {
+    public static WorldPanel onBody(int syncId, net.minecraft.world.phys.Vec3 at, Quaternionf turn, float widthBlocks, float heightBlocks, View view) {
         var local = new com.gaodynasty.gdynworld.api.physics.Colliders.Pose(at, new org.joml.Quaterniond(turn));
         return world(() -> {
             var body = com.gaodynasty.gdynworld.api.script.client.ClientPhysics.pose(syncId, Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true));
             if (body == null) return null;
             var p = body.then(local);
-            return new WorldUiPanel.Pose(p.position().x, p.position().y, p.position().z, new Quaternionf(p.rotation()));
+            return new WorldPanel.Pose(p.position().x, p.position().y, p.position().z, new Quaternionf(p.rotation()));
         }, widthBlocks, heightBlocks, view);
     }
 
     /** 在固定世界坐标与朝向挂载一块可交互 3D 面板。 */
-    public static WorldUiPanel world(double x, double y, double z, Quaternionf rotation,
+    public static WorldPanel world(double x, double y, double z, Quaternionf rotation,
                                      float widthBlocks, float heightBlocks, View view) {
         playerTheme();
-        WorldUiPanel.Pose fixed = new WorldUiPanel.Pose(x, y, z, new Quaternionf(rotation));
+        WorldPanel.Pose fixed = new WorldPanel.Pose(x, y, z, new Quaternionf(rotation));
         return world(() -> fixed, widthBlocks, heightBlocks, view);
     }
 

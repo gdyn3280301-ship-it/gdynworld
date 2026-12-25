@@ -1,0 +1,15 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "gdynworld:celestial/taa",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [{ "name": "SceneSampler" }, { "name": "DepthSampler" }, { "name": "HistorySampler" }, { "name": "ObjectAlbedoSampler" }, { "name": "MotionSampler" }, { "name": "LightSampler" }],
+  "uniforms": [
+    { "name": "LightDir", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "SkyInfo", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "HistorySamplerValid", "type": "float", "count": 1, "values": [0] },
+    { "name": "ClipToPrevious", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "name": "TemporalInfo", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "FrameJitter", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "TargetSize", "type": "float", "count": 2, "values": [0, 0] }
+  ]
+}

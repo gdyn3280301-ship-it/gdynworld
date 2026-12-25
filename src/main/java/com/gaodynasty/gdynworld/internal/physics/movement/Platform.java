@@ -30,6 +30,8 @@ final class Platform implements Collider {
     final boolean body;
     /** 这个刚体发给客户端用的编号，不是刚体就是 -1。 */
     int net=-1;
+    /** 从传送门里露出来的那半（{@link Platforms#half}）。 */
+    boolean half;
     AABB bounds;
     long revision, changedAt;
     long projectileTick=Long.MIN_VALUE;

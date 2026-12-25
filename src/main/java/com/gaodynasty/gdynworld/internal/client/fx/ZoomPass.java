@@ -33,7 +33,7 @@ public final class ZoomPass {
     private static final long KEEP = 2_000_000_000L;
     private static final List<View> VIEWS = new ArrayList<>();
     private static final Matrix4f VIEW = new Matrix4f(), PROJECTION = new Matrix4f();
-    private static @Nullable RenderTarget target;
+    static @Nullable RenderTarget target;
     private static boolean remembered, failed;
     private static long frame;
     private static int serial;
@@ -200,19 +200,24 @@ public final class ZoomPass {
             net.minecraft.world.entity.Entity.setViewScale(viewScale);
             mc.levelRenderer.prepareCullFrustum(camera.getPosition(), VIEW, PROJECTION);
             ((Culling) mc.levelRenderer).gdynworld$recull();
-            RenderSystem.disableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthFunc(org.lwjgl.opengl.GL11.GL_LEQUAL);
-            RenderSystem.depthMask(true);
-            RenderSystem.enableCull();
-            RenderSystem.colorMask(true, true, true, true);
-            RenderSystem.setShaderColor(1, 1, 1, 1);
-            FogRenderer.setupNoFog();
-            if (mc.level.effects().constantAmbientLight()) Lighting.setupNetherLevel();
-            else Lighting.setupLevel();
-            mc.getMainRenderTarget().bindWrite(true);
+            defaults(mc);
         }
+    }
+
+    /** 另画了一份世界以后，把各种开关放回主画面要的样子。 */
+    static void defaults(Minecraft mc) {
+        RenderSystem.disableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(org.lwjgl.opengl.GL11.GL_LEQUAL);
+        RenderSystem.depthMask(true);
+        RenderSystem.enableCull();
+        RenderSystem.colorMask(true, true, true, true);
+        RenderSystem.setShaderColor(1, 1, 1, 1);
+        FogRenderer.setupNoFog();
+        if (mc.level.effects().constantAmbientLight()) Lighting.setupNetherLevel();
+        else Lighting.setupLevel();
+        mc.getMainRenderTarget().bindWrite(true);
     }
 
     /** 让原版下一次重新按视锥挑区块。 */

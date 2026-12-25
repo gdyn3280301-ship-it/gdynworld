@@ -1,0 +1,83 @@
+{
+  "bus": "physics",
+  "distance": [
+    3,
+    32
+  ],
+  "limit": 3,
+  "cooldown": 0.2,
+  "jitter": {
+    "volume": 0.15,
+    "pitch": 0.15
+  },
+  "params": {
+    "strain": {
+      "min": 0,
+      "max": 1,
+      "default": 0.5
+    }
+  },
+  "volume": {
+    "by": "strain",
+    "curve": [
+      [
+        0,
+        0.35
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "pitch": {
+    "by": "strain",
+    "curve": [
+      [
+        0,
+        0.9
+      ],
+      [
+        1,
+        1.15
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "synth": {
+        "wave": "saw",
+        "freq": 95,
+        "to": 70,
+        "seconds": 1.1,
+        "fm": 2.7,
+        "fmDepth": 0.5,
+        "cutoff": 1400,
+        "cutoffTo": 500,
+        "ring": 0.75,
+        "vibrato": 7,
+        "vibratoDepth": 0.05,
+        "attack": 0.15,
+        "hold": 0.3
+      }
+    },
+    {
+      "synth": {
+        "wave": "saw",
+        "freq": 62,
+        "to": 88,
+        "seconds": 0.9,
+        "fm": 3.3,
+        "fmDepth": 0.6,
+        "cutoff": 1100,
+        "cutoffTo": 600,
+        "ring": 0.8,
+        "vibrato": 5,
+        "vibratoDepth": 0.06,
+        "attack": 0.12,
+        "hold": 0.25,
+        "seed": 2
+      }
+    }
+  ]
+}

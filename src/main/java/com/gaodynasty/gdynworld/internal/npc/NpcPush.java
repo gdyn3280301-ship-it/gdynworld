@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.concurrent.Workers;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -13,7 +14,6 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * NPC 之间的推挤，每个维度每刻批量算一次（同步屏障：主线程拍快照 → 计算线程并行算每个 NPC 受的推力 → 主线程统一加上，全在这一刻里做完）。
@@ -31,7 +31,7 @@ import java.util.WeakHashMap;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class NpcPush {
-    private static final Map<ServerLevel, List<GdynNpc>> LEVELS = new WeakHashMap<>();
+    private static final Map<ServerLevel, List<GdynNpc>> LEVELS = PerLevel.map();
     private static final double PUSH = 0.05;
 
     private NpcPush() {}

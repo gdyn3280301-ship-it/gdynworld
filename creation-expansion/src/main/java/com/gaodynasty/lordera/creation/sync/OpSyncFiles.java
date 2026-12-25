@@ -32,7 +32,7 @@ final class OpSyncFiles {
     static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
-            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"),
+            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg", ".wav"),
             Root.LANG, Set.of(".json"), Root.VFX, Set.of(".json"));
 
     private OpSyncFiles() {}
@@ -91,8 +91,14 @@ final class OpSyncFiles {
         };
     }
 
+    /** 正在用的那份问核心（测试时脚本包在别处），历史版本里的就在它自己下面。 */
+    private static Path packs(Path base) {
+        Path game = net.neoforged.fml.loading.FMLPaths.GAMEDIR.get();   // 离线检查时没有
+        return game != null && base.normalize().equals(game.resolve("gdynworld").normalize()) ? Packs.globalRoot() : base.resolve("packs");
+    }
+
     static boolean isPacksLayout(Path base) {
-        return Files.isDirectory(base.resolve("packs"));
+        return Files.isDirectory(packs(base));
     }
 
     static Path directory(Path base, Root root) {
@@ -112,7 +118,7 @@ final class OpSyncFiles {
             int slash = p.indexOf('/');
             String packId = slash > 0 ? p.substring(0, slash) : Packs.LOCAL;
             String rel = slash > 0 ? p.substring(slash + 1) : p;
-            Path packsDir = base.resolve("packs").normalize();
+            Path packsDir = packs(base).normalize();
             Path dir = packsDir.resolve(packId).resolve(kindDir(key.root())).normalize();
             Path path = dir.resolve(rel).normalize();
             if (!dir.startsWith(packsDir) || !path.startsWith(dir)) {
@@ -200,7 +206,7 @@ final class OpSyncFiles {
 
         Map<Key, FileMeta> scanPack(Path base, String pack) throws IOException {
             if (!Packs.ID.matcher(pack).matches() || ignored(pack)) throw new IOException("Invalid pack");
-            var manifest = base.resolve("packs").resolve(pack).resolve("pack.json");
+            var manifest = packs(base).resolve(pack).resolve("pack.json");
             // A disappearing pack must never look like an empty upload with delete=true.
             if (!check(manifest, false)) throw new IOException("Pack missing");
             var next = new java.util.concurrent.ConcurrentHashMap<Path, CachedHash>();
@@ -248,7 +254,7 @@ final class OpSyncFiles {
         var result = new TreeMap<Key, FileMeta>();
         var destinations = new java.util.HashSet<Path>();
         if (onlyPack != null || isPacksLayout(base)) {
-            Path packsDir = base.resolve("packs");
+            Path packsDir = packs(base);
             try (var packStream = onlyPack == null ? Files.list(packsDir) : java.util.stream.Stream.of(packsDir.resolve(onlyPack))) {
                 var packDirs = packStream.filter(Files::isDirectory).sorted().toList();
                 for (Path packDir : packDirs) {

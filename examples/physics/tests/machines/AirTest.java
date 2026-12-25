@@ -216,10 +216,12 @@ public class AirTest extends ScriptTest {
         t.expect("nothing fell off", plane.prop.on() && plane.left.on() && plane.right.on() && plane.tail.on());
     }
 
-    /** 像玩家那样开：坐上去就一直按 W、看着斜上方。0 平的草地，1 坑坑洼洼的（土径、半格、一格的坎）。 */
-    @Test(sizeX = 48, sizeZ = 240, values = {0, 1}, timeout = 1200)
+    /** 像玩家那样开：坐上去就一直按 W、看着斜上方。0 平的草地，1 坑坑洼洼的（土径、半格、一格的坎），2 平的但是拟真全开，3 眼睛看平，4 眼睛往下看一点。 */
+    @Test(sizeX = 48, sizeZ = 240, values = {0, 1, 2, 3, 4}, timeout = 1200)
     @Coroutine
-    public void pilot(TestSite t, double rough) {
+    public void pilot(TestSite t, double kind) {
+        double rough = kind == 1 ? 1 : 0;
+        for (var r : com.gaodynasty.gdynworld.api.physics.PhysicsRule.values()) if (r != com.gaodynasty.gdynworld.api.physics.PhysicsRule.TERRAIN) own(r.force(this, kind == 2));
         var random = new java.util.Random(3);
         for (int z = -112; z <= 115; z++) for (int x = -12; x <= 12; x++) {
             BlockPos p = BlockPos.containing(t.at(x, 0, z)).below();
@@ -242,7 +244,7 @@ public class AirTest extends ScriptTest {
         String lost = "";
         for (int i = 0; i < 260 && t.local(b.position()).z < 105; i++) {
             Vec3 n = b.pose().rotate(new Vec3(0, 0, 1));
-            p.look(p.raw().getEyePosition().add(0, 3, 10));   // 抬头 17 度
+            p.look(p.raw().getEyePosition().add(0, kind == 4 ? -1.5 : kind == 3 ? 0 : 3, 10));   // 抬头 17 度
             sleep(1);
             double y = t.local(b.position()).y, z = t.local(b.position()).z + 105;
             if (off < 0 && y > 5) off = z;

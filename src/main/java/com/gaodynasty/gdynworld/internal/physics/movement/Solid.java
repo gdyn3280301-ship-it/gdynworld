@@ -48,8 +48,8 @@ final class Solid {
         projections=null;
         pose=new Pose(root.world(box.local().position()),root.rotation().mul(box.local().rotation()));
         half=box.size().scale(.5);
-        if(box.form()!=null) {
-            axes=axes(box.form());
+        if(com.gaodynasty.gdynworld.internal.physics.Forms.form(box)!=null) {
+            axes=axes(com.gaodynasty.gdynworld.internal.physics.Forms.form(box));
             bounds=new AABB(pose.position(),pose.position()).inflate(axes[0].radius,axes[1].radius,axes[2].radius);
             return;
         }

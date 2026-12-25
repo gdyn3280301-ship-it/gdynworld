@@ -3,7 +3,7 @@
   "vertex": "gdynworld:fx_quad",
   "fragment": "gdynworld:heat_haze",
   "attributes": ["Position", "UV0", "Color"],
-  "samplers": [{ "name": "SceneSampler" }],
+  "samplers": [{ "name": "SceneSampler" }, { "name": "DepthSampler" }],
   "uniforms": [
     { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
     { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },

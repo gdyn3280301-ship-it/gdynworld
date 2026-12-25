@@ -1,6 +1,7 @@
 #version 330
 #moj_import <gdynworld:celestial/sky.glsl>
 #moj_import <gdynworld:celestial/shadow.glsl>
+#moj_import <gdynworld:celestial/cloud.glsl>
 #moj_import <gdynworld:terrain_fluid.glsl>
 uniform sampler2D Sampler0;
 uniform sampler2D OpaqueDepthSampler;
@@ -46,6 +47,7 @@ void main() {
     if (ViewPass > 0.5) { fragColor = tex; return; }
     vec3 lit;
     float alpha = tex.a, shade = LightDir.w > 0.0 ? cel_shadow(rel, face, light.y, gl_FragCoord.xy) : 0.0, dist = length(rel);
+    if (shade > 0.0) shade *= cel_cloud_shade(rel, CameraPos.y);
     surface = vec4(0.0);
     if (water) {
         vec3 n = face;
@@ -67,6 +69,10 @@ void main() {
         vec3 mirror = reflect(dir, n);
         mirror.y = abs(mirror.y);
         vec3 sky = SkyInfo.w > 1.5 ? cel_end_sky(mirror) : SkyInfo.w > 0.5 ? cel_decode(FogColor.rgb) : cel_sky_base(mirror);
+        if (Cloud.w > 0.5 && mirror.y > 0.08) {   // 倒影里的云：只看一眼
+            float d = cel_cloud_density(vec3(rel.x + mirror.x / mirror.y * (Cloud.x - CameraPos.y), Cloud.x + Cloud.y * 0.25, rel.z + mirror.z / mirror.y * (Cloud.x - CameraPos.y)), false);
+            sky = mix(sky, cel_direct(SunWay.y) * 0.62 + cel_ambient(SunWay.y) * 0.5, d * smoothstep(0.08, 0.3, mirror.y) * 0.9);
+        }
         sky *= light.y * light.y;
         if (UnderWater > 0.5) {   // 从水里往上看：斜的地方全反射
             fresnel = smoothstep(0.75, 0.55, view);

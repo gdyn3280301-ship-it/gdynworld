@@ -32,6 +32,36 @@ public class LiftTest extends ScriptTest {
         return BlockPos.containing(t.at(x + 0.5, y + 0.5, z + 0.5));
     }
 
+    /** 闲着的十秒后收起来，看一眼、挖一格又都在。带画面时停稳的合起来画，前后拍一张应该一样。 */
+    @Test(sizeX = 24, sizeZ = 24)
+    @Coroutine
+    public void idleIsPutAway(TestSite t) {
+        var level = t.level();
+        List<BlockPos> all = new ArrayList<>();
+        for (int x = -4; x <= 4; x += 2) for (int z = -4; z <= 4; z += 2) {
+            t.fill(x, 0, z, x, 0, z, ((x + z) % 4 == 0 ? Blocks.STONE_BRICKS : Blocks.OAK_PLANKS).defaultBlockState());
+            all.add(pos(t, x, 0, z));
+        }
+        List<RigidBody> made = Bodies.lift(this, level, all, b -> b.keep("test:idle"));
+        t.expect("25 bodies", made.size()).is(25);
+        var hidden = com.gaodynasty.gdynworld.internal.physics.space.SpaceLevel.of(level);
+        int before = hidden.awake();
+        sleep(10);
+        t.shot("apart", t.at(0, 6, 11), t.at(0, 0, 0));
+        sleep(260);
+        t.shot("together", t.at(0, 6, 11), t.at(0, 0, 0));
+        t.expect("put away", before - hidden.awake()).above(24.5);
+        var piece = made.getFirst().pieces().getFirst();
+        var cell = new BlockPos(8, 8, 8);   // 拿起来的小东西排在区块正中间
+        t.expect("still there", !piece.get(cell).isAir() && !hidden.getBlockState(piece.at(cell)).isAir());
+        piece.set(cell.above(), Blocks.GLASS.defaultBlockState());
+        sleep(2);
+        t.expect("can build again", piece.size()).is(2);
+        made.get(12).velocity(new Vec3(0, 8, 0), Vec3.ZERO);
+        sleep(8);
+        t.shot("one_flies", t.at(0, 6, 11), t.at(0, 0, 0));
+    }
+
     @Test(sizeX = 24, sizeZ = 24)
     @Coroutine
     public void thereAndBack(TestSite t) {

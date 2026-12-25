@@ -1,0 +1,25 @@
+{
+  "bus": "ambient",
+  "distance": [
+    1.5,
+    14
+  ],
+  "limit": 5,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.2
+  },
+  "samples": [
+    {
+      "sound": "minecraft:block.pointed_dripstone.drip_water",
+      "volume": 0.5,
+      "pitch": 0.9
+    },
+    {
+      "sound": "minecraft:block.bubble_column.bubble_pop",
+      "volume": 0.12,
+      "pitch": 1.3
+    }
+  ]
+}

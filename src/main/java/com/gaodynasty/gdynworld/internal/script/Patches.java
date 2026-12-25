@@ -32,6 +32,9 @@ public final class Patches {
         return s;
     }
 
+    /** 这次运行里建过的行为树节点 ID、修改点 ID（只检查脚本时用来认 {@code tree:} 写没写对）。 */
+    static final java.util.Set<String> TREES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     @Nullable
     private static ScriptHost hostOf(@Nullable Object script) {
         return script instanceof ScriptBase b && b.engineHost() instanceof ScriptHost h ? h : null;

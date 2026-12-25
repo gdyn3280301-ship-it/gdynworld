@@ -96,4 +96,9 @@ public abstract class Shown {
         model = m;
         redress();
     }
+
+    /** 单独一个、没连着别的时有多重，连着的是 0。客户端推它的时候先自己算一步。 */
+    public float loose() {
+        return 0;
+    }
 }

@@ -132,4 +132,27 @@ public class ShapesTest extends ScriptTest {
         t.expect("lamp on", base.pieces().get(0).get(BlockPos.ZERO).getValue(RedstoneLampBlock.LIT));
         t.shot("panel-on", t.at(0, 3, 6), t.at(0, 0.8, 0));
     }
+
+    /** 小碎块走近了才发，大船老远就发。 */
+    @Test(sizeX = 24, sizeZ = 24)
+    @Coroutine
+    public void bigSeenFarther(TestSite t) {
+        RigidBody crumb = Bodies.create(this, t.level(), Colliders.box(0.25, 0.25, 0.25)).at(t.at(0, 6, 0)).gravityScale(0).look(Blocks.STONE.defaultBlockState()).spawn();
+        RigidBody block = Bodies.create(this, t.level(), Colliders.box(1, 1, 1)).at(t.at(3, 6, 0)).gravityScale(0).look(Blocks.STONE.defaultBlockState()).spawn();
+        RigidBody ship = Bodies.create(this, t.level(), Colliders.box(14, 1, 6)).at(t.at(0, 9, 0)).gravityScale(0).look(Blocks.STONE.defaultBlockState()).spawn();
+        var p = t.player(8, 1, 0);
+        p.mode(net.minecraft.world.level.GameType.SPECTATOR);
+        sleep(3);
+        t.expect("crumb near", p.sees(crumb));
+        t.expect("block near", p.sees(block));
+        t.expect("ship near", p.sees(ship));
+        p.teleport(t.at(72, 20, 0));
+        sleep(3);
+        t.expect("crumb at 72", !p.sees(crumb));
+        t.expect("block at 72", p.sees(block));
+        p.teleport(t.at(200, 20, 0));
+        sleep(3);
+        t.expect("block at 200", !p.sees(block));
+        t.expect("ship at 200", p.sees(ship));
+    }
 }

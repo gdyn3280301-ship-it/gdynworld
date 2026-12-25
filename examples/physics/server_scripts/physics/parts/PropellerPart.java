@@ -12,6 +12,7 @@ import com.gaodynasty.gdynworld.api.script.Update;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 
@@ -38,7 +39,7 @@ public class PropellerPart extends BodyPart {
     private boolean fresh = true;
     private Joints.Hinge joint;
     private RigidBody rotor;
-    private AutoCloseable air;
+    private AutoCloseable air, wash;
 
     public PropellerPart(Vec3 at, Vec3 way, double radius, int blades, double chord, BlockState look) {
         this.at = at;
@@ -79,7 +80,21 @@ public class PropellerPart extends BodyPart {
             out.force(rotor.center(), w.scale(f[0]));
             out.torque(w.scale(f[1]));
         }));
+        wash = Physics.wind(script(), body.level(), () -> {
+            Vec3 p = rotor.center();
+            return new AABB(p, p.subtract(this.body().pose().rotate(way).scale(Math.signum(thrust) * radius * 8))).inflate(radius);
+        }, this::wash);
         throttle(throttle);
+    }
+
+    /** 桨后面的风：推力越大吹得越快，越远越散。吹到尾翼上，停着也打得动舵。 */
+    private Vec3 wash(Vec3 at) {
+        if (Math.abs(thrust) < 0.01) return Vec3.ZERO;
+        Vec3 p = rotor.center(), w = body().pose().rotate(way).scale(-Math.signum(thrust)), d = at.subtract(p);
+        double along = d.dot(w), off = d.subtract(w.scale(along)).length() / radius;
+        if (along < 0.4 || along > radius * 8 || off > 1) return Vec3.ZERO;
+        double fast = Math.sqrt(2 * Math.abs(thrust) / Math.max(1e-6, Wing.air(rotor.level(), p.y) * Math.PI * radius * radius));
+        return w.scale(Math.min(60, fast) * (1 - along / (radius * 8)) * (1 - 0.5 * off * off));
     }
 
     /** 连不住了没有。别的脚本把连接拆了也算掉了。 */
@@ -150,6 +165,7 @@ public class PropellerPart extends BodyPart {
         joint = null;
         try {
             air.close();
+            wash.close();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

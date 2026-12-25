@@ -44,6 +44,8 @@ public final class Parts {
 
     /** 必中：预告带它时，躲闪这类反应默认不躲（各脚本自己决定认不认）。 */
     public static final String UNAVOIDABLE = "unavoidable";
+    /** 连击：每一下都算数，不看原版受伤后那半秒的无敌，也不让别的攻击因为它打不进去。机枪、火焰、多段斩用。 */
+    public static final String RAPID = "rapid";
     /** 伤害语义（{@link Damage}）：火焰、爆炸、吸血。 */
     public static final String FIRE = "fire";
     public static final String EXPLOSION = "explosion";
@@ -75,6 +77,7 @@ public final class Parts {
         register(PROJECTILE, "part.lordera.projectile");
         register(UTILITY, "part.lordera.utility");
         register(UNAVOIDABLE, "part.lordera.unavoidable");
+        register(RAPID, "part.lordera.rapid");
         register(FIRE, "part.lordera.fire");
         register(EXPLOSION, "part.lordera.explosion", AREA);
         register(LIFESTEAL, "part.lordera.lifesteal");

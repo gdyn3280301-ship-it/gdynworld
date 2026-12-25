@@ -8,6 +8,7 @@ import com.gaodynasty.gdynworld.api.test.ScriptTest;
 import com.gaodynasty.gdynworld.api.test.Test;
 import com.gaodynasty.gdynworld.api.test.TestSite;
 import com.gaodynasty.gdynworld.api.ui.Ui;
+import com.gaodynasty.gdynworld.internal.client.notice.NoticeBoard;
 import com.gaodynasty.gdynworld.internal.client.uikit.UiScreen;
 import com.gaodynasty.gdynworld.internal.client.uikit.tree.UiNode;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
@@ -53,6 +54,11 @@ public class CreationUiTest extends ScriptTest {
     }
 
     static boolean has(String text) { return screen() != null && find(screen().root(), n -> n.text.contains(text)) != null; }
+
+    static int notices() {
+        return Minecraft.getInstance().submit((java.util.function.Supplier<Integer>) () -> (int) NoticeBoard.lines().stream()
+                .filter(l -> l.source().equals("notice.lordera_creation.sync")).count()).join();
+    }
 
     static boolean click(TestSite t, String key) {
         String text = net.minecraft.network.chat.Component.translatable(key).getString();
@@ -294,6 +300,7 @@ public class CreationUiTest extends ScriptTest {
             for (int i = 0; i < 100 && !java.nio.file.Files.exists(server); i++) sleep(2);
             t.expect("pushed", java.nio.file.Files.exists(server));
             sleep(60);
+            t.expect("said in the panel", notices() > 0);   // 同步的消息在右上角小窗里
 
             java.nio.file.Files.writeString(mine, "package uitest;\n\npublic class SyncProbe {\n    static final int A = 2;\n}\n");
             clickText(t, words("files.refresh"));
@@ -326,6 +333,12 @@ public class CreationUiTest extends ScriptTest {
             for (int i = 0; i < 100 && java.nio.file.Files.exists(server); i++) sleep(2);
             t.expect("gone from server", !java.nio.file.Files.exists(server));
             sleep(40);
+            t.client(Ui::close);
+            t.client(() -> Minecraft.getInstance().player.connection.sendCommand("lordera_creation sync status"));
+            for (int i = 0; i < 60 && screen() == null; i++) sleep(2);
+            sleep(10);
+            t.expect("status opens the window", screen() != null);
+            t.screenShot("sync notices");
         } finally {
             java.nio.file.Files.deleteIfExists(mine);
             java.nio.file.Files.deleteIfExists(server);
@@ -347,6 +360,8 @@ public class CreationUiTest extends ScriptTest {
         t.screenShot("vfx new");
         t.expect("list arrived", has("fire"));
         t.expect("particles", com.gaodynasty.gdynworld.internal.client.fx.emitter.EmitterFx.particles() > 5);
+        t.client(() -> find(screen().root(), x -> x.placeholder != null && x.placeholder.equals(net.minecraft.client.resources.language.I18n.get("gui.lordera_creation.vfx.search"))).boundText.set("sparks"));
+        sleep(3);
         t.client(() -> {
             UiNode n = find(screen().root(), x -> x.text.equals("sparks"));
             press(n.box.x + n.box.w / 2, n.box.y + n.box.h / 2);

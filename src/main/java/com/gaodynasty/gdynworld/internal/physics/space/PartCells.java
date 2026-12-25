@@ -40,6 +40,7 @@ public final class PartCells {
             return l == null ? body.block() : l.block();
         }
         @Override public Level space() { return space; }
+        @Override public com.gaodynasty.gdynworld.internal.portal.Fold fold() { return body.fold(); }
         @Override public int owner() { return body.net; }
         @Override public boolean there() { return body.active() && body.simulated() && index < body.shape().boxes().size(); }
     }

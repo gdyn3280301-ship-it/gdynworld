@@ -45,6 +45,7 @@ public final class GdynWorld {
         }
         // 内置脚本在后台预编译，不卡启动：进世界时服务端只增量编改过的，客户端脚本编好了再在主线程 init
         modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent e) -> {
+            com.gaodynasty.gdynworld.internal.state.StateGrid.done();
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.prewarm();
             if (FMLEnvironment.dist.isClient()) {
                 com.gaodynasty.gdynworld.internal.client.script.ClientScripts.prewarm();

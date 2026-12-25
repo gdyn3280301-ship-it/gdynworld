@@ -76,6 +76,8 @@ public final class GpuResources {
         void set(int x, int y, int z, int w, int h, int d, int[] data);
         /** RGBA8 一格一个 int（低位是红），比浮点快得多。 */
         void pack(int x, int y, int z, int w, int h, int d, int[] rgba);
+        /** 超出 0～1 的坐标绕回来（无缝平铺的噪声用）；默认是停在边上。 */
+        Volume repeat();
     }
 
     /** 纹理数组：写某一层的一个矩形区域。 */

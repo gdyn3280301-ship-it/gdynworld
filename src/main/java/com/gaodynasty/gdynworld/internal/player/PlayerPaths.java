@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.player;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.registry.GdynEntities;
 import net.minecraft.core.BlockPos;
@@ -13,7 +14,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.WeakHashMap;
+import java.util.Map;
 
 /**
  * 给玩家找路：用 NPC 的寻路（{@code NpcNavigation} / {@code NpcNodeEvaluator}：门、建筑权限、非整方块踏面都一样）。
@@ -21,7 +22,7 @@ import java.util.WeakHashMap;
  * 替身不进世界、不存档、不推进，只借它的导航算路。
  */
 public final class PlayerPaths {
-    private static final WeakHashMap<ServerLevel, GdynNpc> PROXIES = new WeakHashMap<>();
+    private static final Map<ServerLevel, GdynNpc> PROXIES = PerLevel.map();
 
     private PlayerPaths() {}
 

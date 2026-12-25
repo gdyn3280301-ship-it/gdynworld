@@ -1,0 +1,149 @@
+{
+  "bus": "ambient",
+  "spatial": false,
+  "loop": true,
+  "limit": 1,
+  "priority": -10,
+  "params": {
+    "sea": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 1
+    },
+    "swell": {
+      "min": 0,
+      "max": 1,
+      "default": 0.3,
+      "smooth": 0.15
+    },
+    "open": {
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "smooth": 0.5
+    }
+  },
+  "high": {
+    "by": "open",
+    "curve": [
+      [
+        0,
+        0.12
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "layers": [
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "rumble",
+              "seconds": 8.9,
+              "cutoff": 320,
+              "volume": 0.8,
+              "loop": true,
+              "seed": 8,
+              "low": 70
+            }
+          ]
+        }
+      ],
+      "volume": [
+        {
+          "by": "sea",
+          "curve": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0.4
+            ]
+          ]
+        },
+        {
+          "by": "swell",
+          "curve": [
+            [
+              0,
+              0.35
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "noise",
+              "seconds": 6.1,
+              "cutoff": 3000,
+              "volume": 0.45,
+              "loop": true,
+              "low": 500,
+              "seed": 9
+            }
+          ]
+        }
+      ],
+      "volume": [
+        {
+          "by": "sea",
+          "curve": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0.4
+            ]
+          ]
+        },
+        {
+          "by": "swell",
+          "curve": [
+            [
+              0,
+              0.04
+            ],
+            [
+              0.4,
+              0.15
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        }
+      ],
+      "high": {
+        "by": "swell",
+        "curve": [
+          [
+            0,
+            0.35
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    }
+  ]
+}

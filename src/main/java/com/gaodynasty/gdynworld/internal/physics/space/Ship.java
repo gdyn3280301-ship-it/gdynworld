@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.physics.space;
 
+import com.gaodynasty.gdynworld.internal.portal.Fold;
 import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -29,6 +30,31 @@ public interface Ship {
         return null;
     }
 
+    /** 有一半在传送门那边是怎么过去的，没有是 null。{@link #pose} 是还没过门的样子。 */
+    default @org.jetbrains.annotations.Nullable Fold fold() {
+        return null;
+    }
+
+    /** 隐藏世界里的一点真正在哪：从传送门露出去的那截算在那边。往外送声音、掉落物都用它。 */
+    default Vec3 shown(Vec3 at) {
+        Fold f = fold();
+        Vec3 r = real(at);
+        return f == null ? r : f.shown(r);
+    }
+
+    /** {@code at} 处的方向真正朝哪。 */
+    default Vec3 turned(Vec3 at, Vec3 direction) {
+        Fold f = fold();
+        Vec3 d = turn(direction);
+        return f == null ? d : f.turned(real(at), d);
+    }
+
+    /** {@link #shown} 反过来，还没换到格子里。 */
+    default Vec3 seen(Vec3 real) {
+        Fold f = fold();
+        return f == null ? real : f.seen(real, middle());
+    }
+
     /** 现在碰得到、点得到。 */
     boolean there();
 
@@ -49,7 +75,7 @@ public interface Ship {
     /** 真世界的实体在隐藏世界里占的地方：中心换算过去，大小不变，不跟着船歪。正在船上动手的那个已经在这边了。 */
     default net.minecraft.world.phys.AABB box(net.minecraft.world.entity.Entity e) {
         var b = e.getBoundingBox();
-        return FarZone.far(b.minX, b.minZ) ? b : net.minecraft.world.phys.AABB.ofSize(inside(b.getCenter()), b.getXsize(), b.getYsize(), b.getZsize());
+        return FarZone.far(b.minX, b.minZ) ? b : net.minecraft.world.phys.AABB.ofSize(inside(seen(b.getCenter())), b.getXsize(), b.getYsize(), b.getZsize());
     }
 
     /** 量够不够得着：这一格离 {@code real} 最近的点（真世界坐标）。 */

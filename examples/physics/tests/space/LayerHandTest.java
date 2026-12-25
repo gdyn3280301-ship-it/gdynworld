@@ -97,7 +97,7 @@ public class LayerHandTest extends ScriptTest {
         sleep(3);
         int had = all(t).size();
         t.press(next.add(0, 0, 4), next.add(0, 0, 0.9), true, 1);
-        sleep(12);
+        for (int i = 0; i < 40 && all(t).size() == had; i++) sleep(1);   // 要等画面画过两帧才按下，慢的时候晚几刻
         t.expect("dug one", all(t).size()).is(had - 1);
         me.setInvulnerable(false);
         me.setGameMode(GameType.SPECTATOR);

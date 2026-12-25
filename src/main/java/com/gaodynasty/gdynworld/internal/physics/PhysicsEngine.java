@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.physics;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.physics.Body;
 import com.gaodynasty.gdynworld.api.physics.ForceSource;
@@ -48,8 +49,8 @@ public final class PhysicsEngine {
 
     private static final Map<ResourceKey<Level>, LevelState> LEVELS = new HashMap<>();
     private static final Map<Entity, Double> MASSES = new WeakHashMap<>();
-    private static final Map<ServerLevel, BodySync> SYNC = new WeakHashMap<>();
-    private static final Map<ServerLevel, com.gaodynasty.gdynworld.internal.physics.soft.SoftSync> SOFTS = new WeakHashMap<>();
+    private static final Map<ServerLevel, BodySync> SYNC = PerLevel.map();
+    private static final Map<ServerLevel, com.gaodynasty.gdynworld.internal.physics.soft.SoftSync> SOFTS = PerLevel.map();
     private static long seq;
     private static long rejected;
     private static String lastError = "";
@@ -175,6 +176,11 @@ public final class PhysicsEngine {
         var softs = backend.shownSofts(level);
         if (!softs.isEmpty() || SOFTS.containsKey(level)) SOFTS.computeIfAbsent(level, l -> new com.gaodynasty.gdynworld.internal.physics.soft.SoftSync()).tick(level, softs);
         if (!rigid.isEmpty() || SYNC.containsKey(level)) SYNC.computeIfAbsent(level, l -> new BodySync()).tick(level, backend.shown(level));
+        if (run) {
+            com.gaodynasty.gdynworld.internal.physics.field.GravityFields.tick(level, rigid);
+            com.gaodynasty.gdynworld.internal.physics.field.MagnetFields.tick(level, rigid);
+            s = LEVELS.get(level.dimension());   // 上面可能刚推了东西
+        }
         if (run && s != null && !s.empty()) s.step(level, rigid);
         if (run) backend.end(level);
         lastNanos += System.nanoTime() - start;
@@ -202,6 +208,8 @@ public final class PhysicsEngine {
             s.attached.values().forEach(l -> l.forEach(e -> e.alive = false));
             s.rigid.values().forEach(l -> l.forEach(e -> e.alive = false));
         }
+        com.gaodynasty.gdynworld.internal.physics.field.GravityFields.clear();
+        com.gaodynasty.gdynworld.internal.physics.field.MagnetFields.clear();
         SYNC.clear();
         LEVELS.clear();
         MASSES.clear();

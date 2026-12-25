@@ -1,0 +1,118 @@
+{
+  "bus": "ambient",
+  "spatial": false,
+  "loop": true,
+  "limit": 1,
+  "priority": -10,
+  "params": {
+    "wind": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.6
+    },
+    "open": {
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "smooth": 0.5
+    }
+  },
+  "high": {
+    "by": "open",
+    "curve": [
+      [
+        0,
+        0.12
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "layers": [
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "rumble",
+              "seconds": 9.5,
+              "cutoff": 240,
+              "volume": 0.75,
+              "loop": true,
+              "cutoffTo": 240,
+              "low": 70
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "wind",
+        "curve": [
+          [
+            0,
+            0
+          ],
+          [
+            0.25,
+            0.16
+          ],
+          [
+            1,
+            0.5
+          ]
+        ]
+      }
+    },
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "noise",
+              "seconds": 7.3,
+              "cutoff": 520,
+              "volume": 0.8,
+              "loop": true,
+              "low": 180,
+              "ring": 0.55,
+              "seed": 3
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "wind",
+        "curve": [
+          [
+            0.2,
+            0
+          ],
+          [
+            0.6,
+            0.12
+          ],
+          [
+            1,
+            0.36
+          ]
+        ]
+      },
+      "pitch": {
+        "by": "wind",
+        "curve": [
+          [
+            0,
+            0.7
+          ],
+          [
+            1,
+            1.3
+          ]
+        ]
+      }
+    }
+  ]
+}

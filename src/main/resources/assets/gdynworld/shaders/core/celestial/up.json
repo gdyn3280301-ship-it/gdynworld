@@ -1,0 +1,10 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "gdynworld:celestial/up",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [{ "name": "SmallSampler" }, { "name": "OwnSampler" }],
+  "uniforms": [
+    { "name": "TargetSize", "type": "float", "count": 2, "values": [0, 0] },
+    { "name": "Effect", "type": "float", "count": 4, "values": [0, 0, 0, 0] }
+  ]
+}

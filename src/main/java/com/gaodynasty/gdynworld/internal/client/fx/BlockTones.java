@@ -64,7 +64,8 @@ public final class BlockTones {
             int map = s.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
             rgb = map != 0 ? map : average(Minecraft.getInstance().getBlockRenderer().getBlockModelShaper().getParticleIcon(s).contents(), 0, false);
         }
-        int block = s.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) ? 15 : s.getBlock() instanceof LeavesBlock ? 9 : 0;
+        int block = s.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) ? 15 : s.getBlock() instanceof LeavesBlock ? 9
+                : s.getBlock() instanceof net.minecraft.world.level.block.BeaconBeamBlock ? 3 : 0;
         v = block == 0 && emit == 0 ? 0 : (block << 4 | emit) << 24 | (rgb & 255) << 16 | rgb & 0xFF00 | rgb >> 16 & 255;
         table[id] = v == 0 ? 1 : v;
         return v;

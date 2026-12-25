@@ -46,6 +46,8 @@ public final class ReloadCheck {
         hooks();
         failures();
         packagePrivate();
+        baseKept();
+        clientParts();
         System.out.println("PASS reload: comments and strings are not references, transitive edits, hook targets, failed groups, package-private access");
     }
 
@@ -164,6 +166,30 @@ public final class ReloadCheck {
     }
 
     /** 同包里不公开的成员：两边在不同的加载器里会被拒绝访问，得一起换。 */
+    /** 只改子类：没改的基类还在上一代，它的参数、定时回调照样要认，旧子类的参数列不留着。 */
+    private static void baseKept() throws Exception {
+        String head = "import com.gaodynasty.gdynworld.api.script.*; ";
+        var t = new ReloadCheck();
+        String s = head + "public class S extends B { static final Param<Integer> OWN = Param.integer(\"own\", 1); }";
+        t.put("B", head + "public abstract class B extends NpcScript { static final Param<Integer> BASE = Param.integer(\"base\", 1); }").put("S", s).load();
+        for (int i = 0; i < 3; i++) {
+            Class<?> c = t.loader.loadClass("S");
+            same(ScriptInherit.chain(c).stream().map(Class::getSimpleName).toList(), java.util.List.of("S", "B"));
+            var defs = ScriptParams.parse(c, com.gaodynasty.gdynworld.internal.npc.GdynNpc.class);
+            same(defs.stream().map(ScriptParams.Def::name).sorted().toList(), java.util.List.of("base", "own"));
+            same(defs.getFirst().param().slotTable().params().length, 2);
+            same(t.put("S", s + "// " + i + "\n").put("S", s.replace(", 1)", ", " + (i + 2) + ")")).load(), Set.of("p:S"));
+        }
+    }
+
+    /** 去掉客户端内部类：行号不动，字符串、文本块、注释里写的不碰。 */
+    private static void clientParts() {
+        String text = "\"\"\"\n class X extends ClientScript { }\n \"\"\"", keep = "String t = " + text + "; // class Y extends ClientScript { }\n";
+        String got = ClientParts.strip("import com.gaodynasty.gdynworld.api.script.client.*;\nclass A {\n" + keep
+                + "@Script\npublic static class C extends ClientScript {\n char q = '\"', b = '}'; String s = \"\\\"}\"; /* } */\n}\nint after;\n}\n");
+        same(got.replaceAll(" +\n", "\n"), "\nclass A {\n" + keep.replaceAll(" +\n", "\n") + "\n\n\n\nint after;\n}\n");
+    }
+
     private static void packagePrivate() throws Exception {
         var t = new ReloadCheck();
         String user = "package q; public class User { public static Object get() { return Lib.hidden() + Pub.n; } }";

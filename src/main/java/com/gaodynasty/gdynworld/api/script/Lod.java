@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.api.script;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.internal.config.GdynServerConfig;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -8,7 +9,6 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 服务端逻辑 LOD：离最近的玩家多远（区块 X/Z 曼哈顿距离，按维度）。
@@ -29,7 +29,7 @@ public enum Lod {
         final Map<Long, Lod> byChunk = new HashMap<>();
     }
 
-    private static final Map<ServerLevel, LevelCache> CACHE = new WeakHashMap<>();
+    private static final Map<ServerLevel, LevelCache> CACHE = PerLevel.map();
 
     /** 这个位置的档位。 */
     public static Lod at(ServerLevel level, Vec3 pos) {

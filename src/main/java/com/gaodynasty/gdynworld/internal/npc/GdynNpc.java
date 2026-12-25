@@ -214,6 +214,12 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     private static final int H_IS_PATH_FINDING = Hooks.register("isPathFinding", boolean.class);
     private static final int H_SHOULD_STAY_CLOSE_TO_LEASH_HOLDER = Hooks.register("shouldStayCloseToLeashHolder", boolean.class);
 
+    /** 换上脚本的回调表。 */
+    public void hooks(Object[] chains) {
+        hookChains = chains;
+        if (chains != null && (chains[H_CAN_BE_COLLIDED_WITH] != null || chains[H_CAN_COLLIDE_WITH] != null)) com.gaodynasty.gdynworld.internal.entity.Hard.rigidNpcs();
+    }
+
     @Override
     boolean hooked(int id) {
         // 脚本钩子只在主线程跑：后台线程（寻路等）上读 NPC 一律走原版

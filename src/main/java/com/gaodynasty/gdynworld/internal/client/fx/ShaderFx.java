@@ -323,8 +323,8 @@ public final class ShaderFx {
         } catch (Exception e) {
             LOGGER.error("Terrain shader {} failed to compile for Sodium; Sodium keeps drawing this layer: {}", id, reason(id, e), e);
             if (mc.player != null && mc.player.hasPermissions(2)) {
-                mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
-                        id + " (Sodium)", reason(id, e)).withColor(0xFF6A5F), false);
+                com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.SHADERS, net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
+                        id + " (Sodium)", reason(id, e)).withColor(0xFF6A5F));
             }
             if (!SODIUM_CACHE.containsKey(id)) SODIUM_FAILED.add(id);
         }
@@ -405,6 +405,7 @@ public final class ShaderFx {
                         descriptor.addProperty(stage,id.getNamespace()+":"+program);
                 }
                 json=descriptor.toString();
+                if (kind == QUAD) readBlend(id, descriptor);
             }
             net.minecraft.server.packs.resources.ResourceProvider provider = loc -> {
                 if (loc.getNamespace().equals(id.getNamespace())) {
@@ -448,8 +449,8 @@ public final class ShaderFx {
         } catch (Exception e) {
             LOGGER.error("Script shader {} failed to compile; keeping the previous version: {}", id, reason(id, e), e);
             if (mc.player != null && mc.player.hasPermissions(2)) {
-                mc.player.displayClientMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
-                        id.toString(), reason(id, e)).withColor(0xFF6A5F), false);
+                com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.SHADERS, net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",
+                        id.toString(), reason(id, e)).withColor(0xFF6A5F));
             }
             if (!cache.containsKey(id)) {
                 failed.add(id);   // 从来没编成过：先不画
@@ -659,6 +660,12 @@ public final class ShaderFx {
         if (stages.planned) stages.removeIf(i -> i.handle == handle);
     }
 
+    /** 正在放的一次性画面特效全停掉，挂着不停的留着。 */
+    public static void clearPassing() {
+        ACTIVE.removeIf(i -> i.ticks > 0);
+        if (stages.planned) stages.removeIf(i -> i.ticks > 0);
+    }
+
     /** 清掉所有客户端脚本创建的着色器（正句柄），保留服务端发来的（负句柄）。客户端脚本重载/卸载时调用。 */
     public static void clearClient() {
         CLIENT_OWNERS.clear();
@@ -686,6 +693,9 @@ public final class ShaderFx {
             mark(NEEDS_SCENE, id, jsonNeeds(id, RenderFrame.SCENE));
             mark(NEEDS_DEPTH, id, jsonNeeds(id, RenderFrame.DEPTH));
             mark(NEEDS_VIEW, id, jsonNeeds(id,"ViewSampler"));
+            try (var reader = Minecraft.getInstance().getResourceManager().openAsReader(ResourceLocation.fromNamespaceAndPath(id.getNamespace(), "shaders/core/" + id.getPath() + ".json"))) {
+                readBlend(id, com.google.gson.JsonParser.parseReader(reader).getAsJsonObject());
+            }
             mark(NEEDS_OPAQUE, id, jsonNeeds(id, OPAQUE_DEPTH));
             mark(NEEDS_WORLD_DEPTH, id, jsonNeeds(id, WORLD_DEPTH));
         } catch (Exception e) {
@@ -733,7 +743,27 @@ public final class ShaderFx {
 
     @SubscribeEvent
     static void onReloadListeners(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(() -> { ShaderFx.clearCache(); BlockTones.clear(); ComputePasses.onResourceReload(); com.gaodynasty.gdynworld.internal.client.far.FarTerrain.reload(); ItemBatch.reload(); }));
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> RenderSystem.recordRenderCall(ShaderFx::onResources));
+    }
+
+    /** 着色器一个字都没变，编好的程序、曝光和历史帧就留着；跟图集、模型有关的每次都重来，图集重拼后贴图的位置全变了。 */
+    private static void onResources() {
+        boolean shaders = com.gaodynasty.gdynworld.internal.client.reload.ShaderFiles.takeChanged();
+        if (shaders) {
+            clearCache();
+        } else {
+            FAILED.clear();   // 上次没编成的再试一次
+            MODEL_FAILED.clear();
+            BLOCK_FAILED.clear();
+            PARTICLE_FAILED.clear();
+            SODIUM_FAILED.clear();
+            RenderFrame.refresh();
+        }
+        BlockTones.clear();
+        ComputePasses.onResourceReload();
+        com.gaodynasty.gdynworld.internal.client.far.FarTerrain.reload(shaders);
+        ItemBatch.reload(shaders);
+        com.gaodynasty.gdynworld.internal.client.fx.emitter.EmitterFx.reload(shaders);
     }
 
     @SubscribeEvent
@@ -866,7 +896,40 @@ public final class ShaderFx {
             RenderFrame.bindHistory(s);
         }
         RenderSystem.setShader(() -> s);
+        if (!uniforms.containsKey("WorldPost")) blend(id);
         return true;
+    }
+
+    /** 着色器 json 里写的混合方式（源、目标），没写或就是默认的不在里面。原版读到这一段是不理的。 */
+    private static final Map<ResourceLocation, int[]> BLENDS = new HashMap<>();
+
+    private static void readBlend(ResourceLocation id, @Nullable com.google.gson.JsonObject json) {
+        BLENDS.remove(id);
+        if (json == null || !json.has("blend")) return;
+        var b = json.getAsJsonObject("blend");
+        int src = factor(b, "srcrgb", 770), dst = factor(b, "dstrgb", 771);
+        if (src != 770 || dst != 771) BLENDS.put(id, new int[]{src, dst});
+    }
+
+    private static int factor(com.google.gson.JsonObject blend, String key, int without) {
+        if (!blend.has(key)) return without;
+        return switch (blend.get(key).getAsString()) {
+            case "0" -> 0;
+            case "1" -> 1;
+            case "srccolor" -> 768;
+            case "1-srccolor" -> 769;
+            case "srcalpha" -> 770;
+            case "1-srcalpha" -> 771;
+            case "dstcolor" -> 774;
+            case "1-dstcolor" -> 775;
+            default -> without;
+        };
+    }
+
+    private static void blend(ResourceLocation id) {
+        int[] b = BLENDS.get(id);
+        if (b == null) RenderSystem.defaultBlendFunc();
+        else RenderSystem.blendFuncSeparate(b[0], b[1], 0, 1);
     }
 
     /**
@@ -892,7 +955,7 @@ public final class ShaderFx {
         mv.mul(pose);
         RenderSystem.applyModelViewMatrix();
         RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
+        blend(id);
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(false);
         RenderSystem.disableCull();

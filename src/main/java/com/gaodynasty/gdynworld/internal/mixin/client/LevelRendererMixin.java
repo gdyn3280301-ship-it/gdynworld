@@ -28,7 +28,31 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LevelRenderer.class)
-public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.Culling {
+public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.Culling, com.gaodynasty.gdynworld.internal.client.fx.WorldView.Host {
+    @Shadow private net.minecraft.client.renderer.culling.Frustum cullingFrustum;
+    @Shadow private double xTransparentOld;
+    @Shadow private double yTransparentOld;
+    @Shadow private double zTransparentOld;
+    @Override public java.util.List<net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection> gdynworld$visible() { return visibleSections; }
+    @Override public ViewArea gdynworld$sections() { return viewArea; }
+    @Override public net.minecraft.client.renderer.culling.Frustum gdynworld$frustum() { return cullingFrustum; }
+    @Override public void gdynworld$frustum(net.minecraft.client.renderer.culling.Frustum to) { cullingFrustum = to; }
+    @Override public double[] gdynworld$sorted() { return new double[]{xTransparentOld, yTransparentOld, zTransparentOld}; }
+    @Override public void gdynworld$sorted(double[] to) {
+        xTransparentOld = to[0];
+        yTransparentOld = to[1];
+        zTransparentOld = to[2];
+    }
+
+    /** 另一个机位的画面自己挑区段，不动主画面那份。 */
+    @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/LevelRenderer;setupRender(Lnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/culling/Frustum;ZZ)V"))
+    private void gdynworld$portalSections(LevelRenderer self, Camera camera, net.minecraft.client.renderer.culling.Frustum frustum, boolean captured, boolean spectator, Operation<Void> original) {
+        if (com.gaodynasty.gdynworld.internal.client.fx.WorldView.sections(this)) return;
+        original.call(self, camera, frustum, captured, spectator);
+        com.gaodynasty.gdynworld.internal.client.fx.WorldView.settled(this, camera);
+    }
+
     @Shadow private double prevCamRotX;
     @Override public void gdynworld$recull() { prevCamRotX = Double.NaN; }
     /** 第二份画面不画发光描边，留着主画面的。 */
@@ -52,6 +76,8 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
             }
             return;
         }
+        com.gaodynasty.gdynworld.internal.client.fx.WorldView.begin(new com.gaodynasty.gdynworld.internal.client.fx.WorldView.Main(this, camera, view, projection,
+                (eye, turned, cut) -> ((LevelRenderer) (Object) this).renderLevel(delta, false, eye, game, light, turned, cut)));
         com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.remember(view, projection);
         boolean owner=WorldPass.begin(), completed=false;
         var previous = gdynworld$frame;
@@ -81,6 +107,19 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
             target = "Lnet/minecraft/client/renderer/LevelRenderer;renderHitOutline(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;DDDLnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)V"))
     private void gdynworld$outlineAboard(LevelRenderer self, PoseStack stack, com.mojang.blaze3d.vertex.VertexConsumer to, Entity e, double x, double y, double z,
                                          net.minecraft.core.BlockPos at, net.minecraft.world.level.block.state.BlockState state, Operation<Void> vanilla) {
+        if (!com.gaodynasty.gdynworld.internal.physics.space.FarZone.far(at)) {
+            vanilla.call(self, stack, to, e, x, y, z, at, state);
+            return;
+        }
+        var lines = net.minecraft.client.renderer.RenderType.lines();
+        var buffers = net.minecraft.client.Minecraft.getInstance().renderBuffers().bufferSource();
+        com.gaodynasty.gdynworld.internal.client.physics.ClientPieces.each(at, new Vec3(x, y, z),
+                () -> gdynworld$outline(self, stack, buffers.getBuffer(lines), e, x, y, z, at, state, vanilla), () -> buffers.endBatch(lines));
+    }
+
+    @Unique
+    private static void gdynworld$outline(LevelRenderer self, PoseStack stack, com.mojang.blaze3d.vertex.VertexConsumer to, Entity e, double x, double y, double z,
+                                          net.minecraft.core.BlockPos at, net.minecraft.world.level.block.state.BlockState state, Operation<Void> vanilla) {
         // 两种都是原版画的，只是先把坐标系挪到物体上
         Vec3 cam = new Vec3(x, y, z);
         Runnable draw = () -> vanilla.call(self, stack, to, e, (double) at.getX(), (double) at.getY(), (double) at.getZ(), at, state);
@@ -100,7 +139,8 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
 
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
     private void gdynworld$hideCloudsInControlMode(CallbackInfo ci) {
-        if (ControlCamera.isActive()) {
+        // 另一个机位先不画云：两个机位的云网格会每帧互相顶掉重做
+        if (ControlCamera.isActive() || com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing()) {
             ci.cancel();
         }
     }
@@ -157,21 +197,33 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
         if (pushed) pose.popPose();
     }
 
+    @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;shouldRender(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDD)Z"))
+    private boolean gdynworld$behindWalls(net.minecraft.client.renderer.entity.EntityRenderDispatcher to, Entity entity, net.minecraft.client.renderer.culling.Frustum frustum,
+                                          double x, double y, double z, Operation<Boolean> original) {
+        return original.call(to, entity, frustum, x, y, z) && (com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing() ? !com.gaodynasty.gdynworld.internal.client.fx.WorldView.inside(entity) : !com.gaodynasty.gdynworld.internal.client.fx.terrain.Unseen.hides(entity, new Vec3(x, y, z)));
+    }
+
+    @Shadow @org.spongepowered.asm.mixin.Final private it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection> visibleSections;
+
+    // Resting chests, beds and the like are kept as one mesh per section.
+    @Inject(method = "renderLevel", require = 0, at = @At(value = "CONSTANT", args = "stringValue=blockentities"))
+    private void gdynworld$stillBlocks(DeltaTracker delta, boolean outline, Camera camera, GameRenderer game, LightTexture light, Matrix4f view, Matrix4f projection, CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.StillBlocks.prepare(visibleSections, camera.getPosition());
+    }
+
     // Object layers: record the geometry of chosen entities / block entities as vanilla draws them (main world only).
     @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/LevelRenderer;renderEntity(Lnet/minecraft/world/entity/Entity;DDDFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V"))
     private void gdynworld$recordEntity(LevelRenderer renderer, Entity entity, double x, double y, double z,
                                         float partialTick, PoseStack pose, MultiBufferSource buffers, Operation<Void> original) {
         var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginEntity(entity, buffers);
-        if (wrapped == buffers) {
-            buffers = com.gaodynasty.gdynworld.internal.client.fx.ItemBatch.route(entity, buffers);
-            original.call(renderer, entity, x, y, z, partialTick, pose, buffers);
-            return;
-        }
+        com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.begin();
         try {
             original.call(renderer, entity, x, y, z, partialTick, pose, wrapped);
         } finally {
-            com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
+            com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.end();
+            if (wrapped != buffers) com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
         }
     }
 
@@ -180,15 +232,14 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
     private void gdynworld$recordBlock(net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher dispatcher,
                                        net.minecraft.world.level.block.entity.BlockEntity block, float partialTick, PoseStack pose,
                                        MultiBufferSource buffers, Operation<Void> original) {
+        if (buffers instanceof MultiBufferSource.BufferSource && com.gaodynasty.gdynworld.internal.client.fx.terrain.StillBlocks.done(block)) return;   // 正在挖的那个照样画，裂纹在它上面
         var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginBlock(block, buffers);
-        if (wrapped == buffers) {
-            original.call(dispatcher, block, partialTick, pose, buffers);
-            return;
-        }
+        com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.begin();
         try {
             original.call(dispatcher, block, partialTick, pose, wrapped);
         } finally {
-            com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
+            com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.end();
+            if (wrapped != buffers) com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.end();
         }
     }
 

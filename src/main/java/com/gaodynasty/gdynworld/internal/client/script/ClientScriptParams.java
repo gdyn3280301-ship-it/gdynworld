@@ -90,6 +90,7 @@ public final class ClientScriptParams {
                 f.setAccessible(true);
                 if (f.get(null) instanceof Param<?> p && !handles.contains(p)) {
                     handles.add(p);
+                    p.declaredIn(f.getDeclaringClass());
                 }
             } catch (IllegalAccessException e) {
                 LOGGER.warn("Client script param {} could not be read", f.getName(), e);

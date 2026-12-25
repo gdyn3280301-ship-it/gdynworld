@@ -286,7 +286,7 @@ final class NpcDisplayView {
             ResourceLocation rl = ResourceLocation.tryParse(id);
             if (rl == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(rl)) continue;
             String name = BuiltInRegistries.ENTITY_TYPE.get(rl).getDescription().getString();
-            if (query.isEmpty() || id.contains(query) || name.toLowerCase(Locale.ROOT).contains(query)) {
+            if (query.isEmpty() || id.contains(query) || com.gaodynasty.gdynworld.api.script.client.PinyinSearch.matches(name, query)) {
                 out.add(new ModelEntry(id, name));
             }
         }
@@ -297,7 +297,7 @@ final class NpcDisplayView {
             String id = rl.toString();
             if (FEATURED_SET.contains(id)) continue;
             String name = et.getDescription().getString();
-            if (query.isEmpty() || id.contains(query) || name.toLowerCase(Locale.ROOT).contains(query)) {
+            if (query.isEmpty() || id.contains(query) || com.gaodynasty.gdynworld.api.script.client.PinyinSearch.matches(name, query)) {
                 others.add(new ModelEntry(id, name));
             }
         }

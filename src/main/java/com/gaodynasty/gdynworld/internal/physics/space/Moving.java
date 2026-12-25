@@ -109,16 +109,19 @@ public final class Moving {
                 z += p.getZ();
             }
             BlockPos o = BlockPos.containing(x / part.size(), y / part.size(), z / part.size());
+            // 船里的格子从区块正中间排起，小东西就只占一个区块，不会骑在四个的角上
+            BlockPos zero = o.offset(-8, -8, -8);
             Map<BlockPos, BlockState> states = new HashMap<>();
             for (BlockPos p : part) {
                 BlockState s = all.get(p).state;
-                states.put(p.subtract(o), s.hasProperty(BlockStateProperties.WATERLOGGED) ? s.setValue(BlockStateProperties.WATERLOGGED, false) : s);
+                states.put(p.subtract(zero), s.hasProperty(BlockStateProperties.WATERLOGGED) ? s.setValue(BlockStateProperties.WATERLOGGED, false) : s);
             }
-            var spec = Bodies.create(owner, level).at(Vec3.atLowerCornerOf(o)).blocks(new Pose(Vec3.ZERO), states);
+            var spec = Bodies.create(owner, level).at(Vec3.atLowerCornerOf(o)).blocks(new Pose(new Vec3(-8, -8, -8)), states);
             setup.accept(spec);
             var body = (BodyBase) spec.spawn();
             Piece piece = body.pieces().getFirst();
-            for (BlockPos p : part) fill(piece.level(), piece.at(p.subtract(o)), all.get(p));
+            piece.skin = zero;
+            for (BlockPos p : part) fill(piece.level(), piece.at(p.subtract(zero)), all.get(p));
             clear(level, part);
             tell(level, part);
             out.add(body);

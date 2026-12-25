@@ -14,30 +14,10 @@ public record UiCommand(String id, String title, String keywords, String shortcu
         this(id, title, "", shortcut, action);
     }
 
-    /** 每个声母在国标码一级汉字里从哪开始，一级汉字按拼音排。 */
-    private static final int[] FIRST = {45217, 45253, 45761, 46318, 46826, 47010, 47297, 47614, 48119, 49062, 49324, 49896, 50371, 50614, 50622, 50906, 51387, 51446, 52218, 52698, 52980, 53689, 54481, 55290};
-    private static final String LETTERS = "abcdefghjklmnopqrstwxyz";
-
-    /** 中文换成拼音首字母（只认常用字），别的字照旧。 */
-    public static String initials(String text) {
-        var out = new StringBuilder(text.length());
-        for (char c : text.toCharArray()) {
-            if (c < 0x4E00 || c > 0x9FFF) {
-                out.append(c);
-                continue;
-            }
-            byte[] b = String.valueOf(c).getBytes(java.nio.charset.Charset.forName("GB2312"));
-            int code = b.length < 2 ? 0 : (b[0] & 255) << 8 | b[1] & 255, i = 0;
-            while (i < LETTERS.length() && code >= FIRST[i + 1]) i++;
-            out.append(code < FIRST[0] || i >= LETTERS.length() ? c : LETTERS.charAt(i));
-        }
-        return out.toString();
-    }
-
-    /** 模糊匹配得分：<= 0 表示不匹配，越高越靠前。中文也可以打拼音首字母。 */
+    /** 模糊匹配得分：<= 0 表示不匹配，越高越靠前。中文也可以打全拼、首字母。 */
     public static int fuzzyScore(String query, String target) {
         int s = score(query, target);
-        return s > 0 || target == null ? s : score(query, initials(target)) / 2;
+        return s > 0 || !com.gaodynasty.gdynworld.internal.text.Pinyin.matches(target, query) ? s : 250;
     }
 
     private static int score(String query, String target) {

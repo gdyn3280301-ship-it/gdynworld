@@ -3,15 +3,16 @@ package com.gaodynasty.gdynworld.internal.client.sound;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.asset.AssetSync;
 import com.gaodynasty.gdynworld.internal.client.asset.ClientAssets;
+import com.gaodynasty.gdynworld.internal.sound.MusicDef;
+import com.gaodynasty.gdynworld.internal.sound.SoundDef;
 import com.gaodynasty.gdynworld.internal.sound.SoundNet;
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
-import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.AudioStream;
-import net.minecraft.client.sounds.JOrbisAudioStream;
-import net.minecraft.client.sounds.LoopingAudioStream;
 import net.minecraft.client.sounds.SoundBufferLibrary;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.client.sounds.WeighedSoundEvents;
@@ -20,7 +21,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.ConstantFloat;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -28,107 +29,215 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 客户端放音：内置的按声音事件 ID 交给原版音效引擎；外置的（{@code local:sounds/x}）从 {@link ClientAssets} 拿 OGG 字节，
- * 用原版的 Vorbis 解码器（{@link JOrbisAudioStream}）流式播放。还没下载好的先记着，下载好（最多等 5 秒）再放。
+ * 客户端放音的入口：服务端发来的、客户端脚本要放的都从这里进 {@link Mixer}。脚本包里的还没下载好就先记着，好了再放（一次性的最多等 5 秒）。
+ * 背景音乐也在这里，同一时间一首。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 public final class ClientSounds {
-    /** 循环中的：句柄 → 声音。 */
-    private static final Map<Long, Playing> LOOPS = new HashMap<>();
-    /** 刚体上循环的，记到服务端说停为止；离得近才真的在放。 */
-    private static final Map<Long, SoundNet.Play> ON_BODIES = new HashMap<>();
+    private record Waiting(Mixer.Start start, String bus, long deadline) {}
+
     /** 等下载的。 */
     private static final List<Waiting> WAITING = new ArrayList<>();
-
-    private record Waiting(SoundNet.Play play, long deadline, @Nullable String subtitle) {}
+    /** 客户端自己放的循环，句柄往负数走，不和服务端的撞。 */
+    private static long next = -1;
 
     private ClientSounds() {}
 
+    // ---- 声音 ----
+
     public static void play(SoundNet.Play p) {
-        if (p.body() >= 0 && p.handle() != 0) {
-            ON_BODIES.put(p.handle(), p);
-            return;
+        var mc = Minecraft.getInstance();
+        if (p.handle() != 0) {
+            var old = Mixer.find(p.handle());
+            if (old != null) {   // 走近了补发的：已经在响
+                old.tune(p.volume(), p.pitch(), p.params());
+                return;
+            }
+            WAITING.removeIf(w -> w.start.handle() == p.handle());
         }
-        play(p, null);
+        boolean mine = p.source() == SoundSource.MASTER && p.entity() < 0 && mc.player != null && mc.player.position().distanceToSqr(p.pos()) < 1.0E-4;
+        play(new Mixer.Start(p.id(), p.handle(), p.pos(), p.entity(), p.body(), mine, p.event() ? null : p.source(), p.volume(), p.pitch(), p.params()), busOf(p.source()));
     }
 
-    private static void play(SoundNet.Play p, @Nullable String subtitle) {
-        if (!start(p, subtitle)) {
-            WAITING.add(new Waiting(p, Util.getMillis() + 5000, subtitle));
-        }
+    private static String busOf(SoundSource s) {
+        return switch (s) {
+            case MASTER -> "ui";
+            case HOSTILE -> "combat";
+            case NEUTRAL, PLAYERS -> "creature";
+            case AMBIENT, WEATHER -> "ambient";
+            case MUSIC, RECORDS -> "music";
+            case VOICE -> "voice";
+            default -> "world";
+        };
     }
 
+    private static void play(Mixer.Start s, String bus) {
+        if (Minecraft.getInstance().level != null && !begin(s, bus)) WAITING.add(new Waiting(s, bus, s.handle() != 0 ? Long.MAX_VALUE : Util.getMillis() + 5000));
+    }
+
+    /** 还没下载好返回 false。 */
+    private static boolean begin(Mixer.Start s, String bus) {
+        SoundDef def = Samples.def(s.id(), s.volume(), bus);
+        return def != null && Mixer.start(s, def) != null;
+    }
+
+    /** 客户端脚本直接放（只有自己听得见）。{@code pos} 是 null 就不分方位。 */
+    public static long play(String id, @Nullable Vec3 pos, int entity, int body, boolean loop, float volume, float pitch, Map<String, Float> params) {
+        long handle = loop ? next-- : 0;
+        boolean flat = pos == null && entity < 0 && body < 0;
+        play(new Mixer.Start(id, handle, pos == null ? Vec3.ZERO : pos, entity, body, flat, null, volume, pitch, params), flat ? "ui" : "world");
+        return handle;
+    }
+
+    /** 编辑器试听：定义还没存盘。 */
+    public static long audition(String id, SoundDef def, Map<String, Float> params, double distance) {
+        long handle = def.loop ? next-- : 0;
+        Mixer.start(new Mixer.Start(id, handle, ahead(distance), -1, -1, distance <= 0, null, 1, 1, params), def);
+        return handle;
+    }
+
+    /** 试听的挪远挪近：在镜头前面这么远。 */
+    public static void move(long handle, double distance) {
+        var e = Mixer.find(handle);
+        if (e == null) return;
+        e.pos = ahead(distance);
+        e.flat = distance <= 0;
+    }
+
+    private static Vec3 ahead(double distance) {
+        var c = Minecraft.getInstance().gameRenderer.getMainCamera();
+        return c.getPosition().add(new Vec3(c.getLookVector()).scale(distance));
+    }
+
+    public static void tune(SoundNet.Tune t) {
+        tune(t.handle(), t.volume(), t.pitch(), t.params());
+    }
+
+    public static void tune(long handle, float volume, float pitch, Map<String, Float> params) {
+        var e = Mixer.find(handle);
+        if (e != null) e.tune(volume, pitch, params);
+        WAITING.replaceAll(w -> {
+            var s = w.start;
+            if (s.handle() != handle) return w;
+            Map<String, Float> all = new HashMap<>(s.params());
+            all.putAll(params);
+            return new Waiting(new Mixer.Start(s.id(), handle, s.pos(), s.entity(), s.body(), s.flat(), s.source(), volume, pitch, all, s.subtitle()), w.bus, w.deadline);
+        });
+    }
+
+    public static void stop(long handle) {
+        var e = Mixer.find(handle);
+        if (e != null) e.end();
+        WAITING.removeIf(w -> w.start.handle() == handle);
+    }
+
+    /** 脚本声明的声音空位：换成它绑定的那个。 */
     @SubscribeEvent
     static void onRegisteredSound(net.neoforged.neoforge.client.event.sound.PlaySoundEvent event) {
         var original = event.getSound();
-        if (original == null || !original.getLocation().getNamespace().equals(GdynWorld.MOD_ID)
-                || !original.getLocation().getPath().startsWith("sound_slot_")) {
-            return;
-        }
+        if (original == null || original instanceof Playing || !original.getLocation().getNamespace().equals(GdynWorld.MOD_ID)
+                || !original.getLocation().getPath().startsWith("sound_slot_")) return;
         var binding = com.gaodynasty.gdynworld.internal.slot.sound.SoundSlots.binding(original.getLocation());
         String id = binding.getString("sound");
         event.setSound(null);
-        if (id.isEmpty()) {
-            return;
-        }
-        // Resolve the vanilla instance first so it exposes the packet's volume and pitch.
-        original.resolve(Minecraft.getInstance().getSoundManager());
-        var pos = new net.minecraft.world.phys.Vec3(original.getX(), original.getY(), original.getZ());
-        play(new SoundNet.Play(0, id, pos, -1, original.getSource(), original.getVolume(), original.getPitch(),
-                original.isLooping(), -1), binding.getString("subtitle").isBlank() ? null
-                : "subtitles.gdynworld." + original.getLocation().getPath());
-    }
-
-    /** 客户端脚本直接放（只有自己听得见）。 */
-    public static void play(String id, double x, double y, double z, float volume, float pitch) {
-        play(new SoundNet.Play(0, id, new net.minecraft.world.phys.Vec3(x, y, z), -1, SoundSource.MASTER, volume, pitch, false, -1));
+        if (id.isEmpty()) return;
+        original.resolve(Minecraft.getInstance().getSoundManager());   // 解析过才知道音量和音调
+        play(new Mixer.Start(id, 0, new Vec3(original.getX(), original.getY(), original.getZ()), -1, -1, original.isRelative(), original.getSource(), original.getVolume(), original.getPitch(), Map.of(),
+                binding.getString("subtitle").isBlank() ? null : "subtitles.gdynworld." + original.getLocation().getPath()), busOf(original.getSource()));
     }
 
     // ---- 背景音乐（同一时间一首；放着时原版音乐让路） ----
 
-    @Nullable
-    private static Playing music;
-    @Nullable
-    private static String musicId;
-    @Nullable
-    private static SoundNet.Play musicWaiting;
+    private static final class Music extends AbstractTickableSoundInstance {
+        final MusicStream stream;
+        float target, step;
+        boolean leaving;
+        int age;
+
+        Music(MusicStream stream, float volume, int fade) {
+            super(SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "music")), SoundSource.MUSIC, RandomSource.create());
+            this.stream = stream;
+            relative = true;
+            attenuation = Attenuation.NONE;
+            this.volume = fade > 0 ? 0.001F : volume;
+            to(volume, fade);
+        }
+
+        void to(float target, int ticks) {
+            this.target = target;
+            step = Math.abs(target - volume) / Math.max(1, ticks);
+        }
+
+        @Override
+        public void tick() {
+            age++;
+            volume = volume < target ? Math.min(target, volume + step) : Math.max(target, volume - step);
+            if (leaving && volume <= 0.002F) stop();
+        }
+
+        @Override
+        public WeighedSoundEvents resolve(SoundManager manager) {
+            sound = new Sound(location, ConstantFloat.of(1), ConstantFloat.of(1), 1, Sound.Type.FILE, true, false, 16);
+            return new WeighedSoundEvents(location, null);
+        }
+
+        @Override
+        public CompletableFuture<AudioStream> getStream(SoundBufferLibrary library, Sound sound, boolean looping) {
+            return CompletableFuture.completedFuture(stream);
+        }
+
+        @Override
+        public boolean canStartSilent() {
+            return true;
+        }
+    }
+
+    private static @Nullable Music music;
+    private static @Nullable String musicId;
+    private static float musicVolume;
     private static int musicFade;
+    private static boolean opening, opened;
+    private static @Nullable String section;
+    private static final Map<String, Float> MUSIC_PARAMS = new HashMap<>();
 
     /** 换背景音乐：{@code fadeTicks} 刻淡入，旧的同样淡出。同一首正在放就只改音量。 */
     public static void music(String id, float volume, int fadeTicks) {
-        if (id.equals(musicId) && music != null && !music.isStopped()) {
-            music.fadeTo(volume, fadeTicks);
+        musicVolume = volume;
+        if (id.equals(musicId)) {
+            if (music != null) music.to(volume, fadeTicks);
             return;
         }
         stopMusic(fadeTicks);
-        Minecraft mc = Minecraft.getInstance();
-        mc.getMusicManager().stopPlaying();
+        Minecraft.getInstance().getMusicManager().stopPlaying();
         musicId = id;
         musicFade = fadeTicks;
-        musicWaiting = new SoundNet.Play(0, id, net.minecraft.world.phys.Vec3.ZERO, -1, SoundSource.MUSIC, volume, 1.0F, true, -1);
-        startMusic();
+        openMusic();
     }
 
     /** 停背景音乐（淡出），之后原版音乐照常。 */
     public static void stopMusic(int fadeTicks) {
         if (music != null) {
-            music.fadeTo(0, fadeTicks);
-            music.stopWhenSilent = true;
+            music.leaving = true;
+            music.to(0, fadeTicks);
         }
         music = null;
         musicId = null;
-        musicWaiting = null;
+        section = null;
+        opening = opened = false;
+        MUSIC_PARAMS.clear();
     }
 
     /** 有没有在放脚本的背景音乐（原版音乐让路用）。 */
@@ -136,248 +245,153 @@ public final class ClientSounds {
         return musicId != null;
     }
 
-    private static void startMusic() {
-        SoundNet.Play p = musicWaiting;
-        ResourceLocation rl = p == null ? null : ResourceLocation.tryParse(p.id());
-        if (rl == null) {
-            return;
-        }
-        byte[] data = null;
-        if (AssetSync.external(rl.getNamespace())) {
-            data = ClientAssets.bytes(AssetSync.key(rl) + ".ogg");
-            if (data == null) {
-                return;   // 等下载：每刻再看
+    /** 改背景音乐的参数，比如战况多激烈。换歌就忘。 */
+    public static void musicParam(String name, float value) {
+        MUSIC_PARAMS.put(name, value);
+        if (music != null) music.stream.param(name, value);
+    }
+
+    /** 换段落，这一小节放完才换。 */
+    public static void musicSection(String name) {
+        section = name;
+        if (music != null) music.stream.section(name);
+    }
+
+    /** 正在放哪一段，没在放是 null。 */
+    public static @Nullable String musicSection() {
+        return music == null ? null : music.stream.playing();
+    }
+
+    /** 文件都下载好了才开始。 */
+    private static void openMusic() {
+        String id = musicId;
+        if (id == null || opening || opened) return;
+        MusicDef def = musicDef(id);
+        if (def == null) return;
+        Set<String> need = new HashSet<>();
+        def.sections().values().forEach(s -> s.layers().forEach(l -> need.add(l.sound())));
+        Map<String, byte[]> outside = new HashMap<>();
+        Map<String, ResourceLocation> inside = new HashMap<>();
+        for (String f : need) {
+            ResourceLocation rl = ResourceLocation.tryParse(f);
+            if (rl == null) continue;
+            if (AssetSync.external(rl.getNamespace())) {
+                String path = AssetSync.key(rl) + ".ogg";
+                if (!ClientAssets.exists(path)) path = AssetSync.key(rl) + ".wav";
+                if (!ClientAssets.exists(path)) continue;
+                byte[] d = ClientAssets.bytes(path);
+                if (d == null) return;   // 等下载：每刻再看
+                outside.put(f, d);
+            } else {
+                var events = Minecraft.getInstance().getSoundManager().getSoundEvent(rl);
+                inside.put(f, events == null ? Sound.SOUND_LISTER.idToFile(rl) : events.getSound(RandomSource.create()).getPath());
             }
         }
-        musicWaiting = null;
-        Playing s = new Playing(rl, p, null, data, null);
-        s.asMusic(p.volume(), musicFade);
-        music = s;
-        Minecraft.getInstance().getSoundManager().play(s);
+        if (outside.isEmpty() && inside.isEmpty()) {
+            opened = true;
+            return;
+        }
+        opening = true;
+        String from = section != null && def.sections().containsKey(section) ? section : def.start();
+        Map<String, Float> params = Map.copyOf(MUSIC_PARAMS);
+        CompletableFuture.supplyAsync(() -> {
+            inside.forEach((k, v) -> {
+                try (InputStream in = Minecraft.getInstance().getResourceManager().open(v)) {
+                    outside.put(k, in.readAllBytes());
+                } catch (IOException e) {
+                    LogUtils.getLogger().warn("No music file {}", v);
+                }
+            });
+            return new MusicStream(def, outside, from, params);
+        }, Util.nonCriticalIoPool()).whenCompleteAsync((stream, error) -> {
+            opening = false;
+            if (error != null) {
+                LogUtils.getLogger().warn("Could not open music {}", id, error);
+                opened = true;
+                return;
+            }
+            if (!id.equals(musicId)) {   // 等的时候又换了
+                stream.close();
+                return;
+            }
+            opened = true;
+            MUSIC_PARAMS.forEach(stream::param);
+            if (section != null) stream.section(section);
+            music = new Music(stream, musicVolume, musicFade);
+            Minecraft.getInstance().getSoundManager().play(music);
+        }, Minecraft.getInstance());
+    }
+
+    /** 没写过 {@code music} 的就是整首循环；还在下载是 null。 */
+    private static @Nullable MusicDef musicDef(String id) {
+        ResourceLocation rl = ResourceLocation.tryParse(id);
+        if (rl == null) return MusicDef.plain(id);
+        String text;
+        if (AssetSync.external(rl.getNamespace())) {
+            String path = AssetSync.key(rl) + ".sound.json";
+            if (!ClientAssets.exists(path)) return MusicDef.plain(id);
+            byte[] b = ClientAssets.bytes(path);
+            if (b == null) return null;
+            text = new String(b, StandardCharsets.UTF_8);
+        } else {
+            var r = Minecraft.getInstance().getResourceManager().getResource(rl.withPath("lordera_sounds/" + rl.getPath() + ".json"));
+            if (r.isEmpty()) return MusicDef.plain(id);
+            try (InputStream in = r.get().open()) {
+                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return MusicDef.plain(id);
+            }
+        }
+        try {
+            MusicDef d = MusicDef.parse(JsonParser.parseString(text).getAsJsonObject());
+            return d == null ? MusicDef.plain(id) : d;
+        } catch (RuntimeException e) {
+            LogUtils.getLogger().warn("Bad music {}: {}", id, e.getMessage());
+            return MusicDef.plain(id);
+        }
     }
 
     @SubscribeEvent
     static void onSelectMusic(net.neoforged.neoforge.client.event.SelectMusicEvent event) {
-        if (musicId != null) {
-            event.setMusic(null);   // 脚本的背景音乐在放：原版不插进来
-        }
+        if (musicId != null) event.setMusic(null);   // 脚本的背景音乐在放：原版不插进来
     }
 
-    public static void tune(SoundNet.Tune t) {
-        SoundNet.Play p = ON_BODIES.get(t.handle());
-        if (p != null) ON_BODIES.put(t.handle(), new SoundNet.Play(p.handle(), p.id(), p.pos(), -1, p.source(), t.volume(), t.pitch(), true, p.body()));
-        Playing s = LOOPS.get(t.handle());
-        if (s != null) s.tune(t.volume(), t.pitch());
-    }
-
-    /** 刚体看得见、听得到的开始放，走远的停。 */
-    private static void bodies() {
-        var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        for (var p : ON_BODIES.values()) {
-            var pose = com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.shown(p.body(), 1);
-            Playing s = LOOPS.get(p.handle());
-            boolean on = s != null && !s.isStopped();
-            double reach = 16 * Math.max(1, p.volume()) + (on ? 12 : 4);
-            boolean near = pose != null && p.volume() > 0.001F && pose.position().distanceToSqr(cam) < reach * reach;
-            if (on && !near) {
-                LOOPS.remove(p.handle());
-                s.end();
-            } else if (near && !on) start(p, null);
-        }
-    }
-
-    public static void stop(long handle) {
-        ON_BODIES.remove(handle);
-        Playing s = LOOPS.remove(handle);
-        if (s != null) {
-            s.end();
-        }
-        WAITING.removeIf(w -> w.play.handle() == handle);
-    }
-
-    /** 放出来了返回 true；外置的还没下载好返回 false。 */
-    private static boolean start(SoundNet.Play p, @Nullable String subtitle) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
-            return true;
-        }
-        Entity follow = p.entity() >= 0 ? mc.level.getEntity(p.entity()) : null;
-        if (p.entity() >= 0 && follow == null) {
-            return true;   // 实体不在客户端：不放
-        }
-        byte[] data = null;
-        ResourceLocation rl = ResourceLocation.tryParse(p.id());
-        if (rl == null) {
-            return true;
-        }
-        if (AssetSync.external(rl.getNamespace())) {
-            data = ClientAssets.bytes(AssetSync.key(rl) + ".ogg");
-            if (data == null) {
-                return !ClientAssets.exists(AssetSync.key(rl) + ".ogg");   // 没这个文件就算了，有就等下载
-            }
-        }
-        Playing s = new Playing(rl, p, follow, data, subtitle);
-        if (p.handle() != 0) {
-            Playing old = LOOPS.put(p.handle(), s);
-            if (old != null) {
-                old.end();
-            }
-        }
-        mc.getSoundManager().play(s);
-        return true;
-    }
+    // ---- 每刻 ----
 
     @SubscribeEvent
     static void onTick(ClientTickEvent.Post event) {
-        if (musicWaiting != null) {
-            startMusic();
-        }
-        if (!ON_BODIES.isEmpty() && Minecraft.getInstance().level != null) bodies();
-        if (WAITING.isEmpty()) {
-            return;
-        }
-        long now = Util.getMillis();
-        for (Iterator<Waiting> it = WAITING.iterator(); it.hasNext(); ) {
-            Waiting w = it.next();
-            if (now > w.deadline || start(w.play, w.subtitle)) {
-                it.remove();
+        openMusic();
+        // 游戏卡住太久，声音放断了：从断的地方接上（那一段自己放到头的除外）
+        if (music != null && music.age > 20 && !Minecraft.getInstance().isPaused() && !Minecraft.getInstance().getSoundManager().isActive(music)) {
+            if (music.stream.over()) stopMusic(0);
+            else {
+                music = null;
+                opened = false;
             }
+        }
+        if (WAITING.isEmpty()) return;
+        long now = Util.getMillis();
+        List<Waiting> all = new ArrayList<>(WAITING);
+        WAITING.clear();
+        for (Iterator<Waiting> it = all.iterator(); it.hasNext(); ) {
+            Waiting w = it.next();
+            if (now <= w.deadline && !begin(w.start, w.bus)) WAITING.add(w);
         }
     }
 
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
-        LOOPS.values().forEach(Playing::end);
-        LOOPS.clear();
-        ON_BODIES.clear();
+        Mixer.clear();
         stopMusic(0);
         WAITING.clear();
     }
 
-    /** 一个声音：可以跟着实体、可以循环；外置的自己给音频流。 */
-    private static final class Playing extends AbstractTickableSoundInstance {
-        @Nullable private final Entity follow;
-        @Nullable private final byte[] data;
-        @Nullable private final String subtitle;
-        private final ResourceLocation id;
-        private final int body;
-        private float wantVolume = -1, wantPitch;
-        private float fadeFrom, fadeTarget = -1;
-        private int fadeTicks, fadeAge;
-        boolean stopWhenSilent;
-
-        /** 当背景音乐：不分方位，从静音淡入。 */
-        void asMusic(float target, int fade) {
-            relative = true;
-            x = y = z = 0;
-            attenuation = Attenuation.NONE;
-            volume = fade > 0 ? 0.001F : target;
-            fadeTo(target, fade);
-        }
-
-        void tune(float volume, float pitch) {
-            wantVolume = volume;
-            wantPitch = pitch;
-        }
-
-        /** 音量在 {@code ticks} 刻里渐变到 {@code target}。 */
-        void fadeTo(float target, int ticks) {
-            fadeFrom = volume;
-            fadeTarget = target;
-            fadeTicks = Math.max(1, ticks);
-            fadeAge = 0;
-        }
-
-        Playing(ResourceLocation id, SoundNet.Play p, @Nullable Entity follow, @Nullable byte[] data, @Nullable String subtitle) {
-            super(SoundEvent.createVariableRangeEvent(id), p.source(), RandomSource.create());
-            this.id = id;
-            this.body = p.body();
-            this.follow = follow;
-            this.data = data;
-            this.subtitle = subtitle;
-            this.volume = p.volume();
-            this.pitch = p.pitch();
-            this.looping = p.loop();
-            this.delay = 0;
-            this.relative = p.source() == SoundSource.MASTER && p.entity() < 0 && Minecraft.getInstance().player != null
-                    && Minecraft.getInstance().player.position().distanceToSqr(p.pos()) < 1.0E-4;
-            this.x = follow != null ? follow.getX() : p.pos().x;
-            this.y = follow != null ? follow.getY() : p.pos().y;
-            this.z = follow != null ? follow.getZ() : p.pos().z;
-            if (relative) {
-                x = y = z = 0;
-                attenuation = Attenuation.NONE;
-            }
-        }
-
-        @Override
-        public WeighedSoundEvents resolve(SoundManager manager) {
-            if (data == null) {
-                return super.resolve(manager);
-            }
-            this.sound = new Sound(id, ConstantFloat.of(1.0F), ConstantFloat.of(1.0F), 1, Sound.Type.FILE, true, false, 16);
-            return new WeighedSoundEvents(id, subtitle == null || subtitle.isBlank() ? null : subtitle);
-        }
-
-        @Override
-        public CompletableFuture<AudioStream> getStream(SoundBufferLibrary library, Sound sound, boolean looping) {
-            if (data == null) {
-                return super.getStream(library, sound, looping);
-            }
-            return CompletableFuture.supplyAsync(() -> {
-                try {
-                    return looping ? new LoopingAudioStream(JOrbisAudioStream::new, new ByteArrayInputStream(data))
-                            : new JOrbisAudioStream(new ByteArrayInputStream(data));
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }, Util.nonCriticalIoPool());
-        }
-
-        @Override
-        public void tick() {
-            if (fadeTarget >= 0) {
-                fadeAge++;
-                float t = Math.min(1, fadeAge / (float) fadeTicks);
-                volume = Math.max(0.001F, fadeFrom + (fadeTarget - fadeFrom) * t);
-                if (t >= 1) {
-                    fadeTarget = -1;
-                    if (stopWhenSilent && volume <= 0.002F) {
-                        stop();
-                        return;
-                    }
-                }
-            } else if (stopWhenSilent) {
-                stop();
-                return;
-            }
-            if (wantVolume >= 0) {
-                volume += (wantVolume - volume) * 0.4F;
-                pitch += (wantPitch - pitch) * 0.4F;
-            }
-            if (body >= 0) {
-                var pose = com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.shown(body, 1);
-                if (pose == null) {
-                    stop();
-                    return;
-                }
-                x = pose.position().x;
-                y = pose.position().y;
-                z = pose.position().z;
-            }
-            if (follow != null) {
-                if (follow.isRemoved()) {
-                    stop();
-                    return;
-                }
-                x = follow.getX();
-                y = follow.getY();
-                z = follow.getZ();
-            }
-        }
-
-        void end() {
-            stop();
+    @SubscribeEvent
+    static void onClone(ClientPlayerNetworkEvent.Clone event) {
+        // 换了维度：那边的都没了，这边的服务端会重新说
+        if (event.getOldPlayer().level() != event.getNewPlayer().level()) {
+            Mixer.clear();
+            WAITING.clear();
         }
     }
 }

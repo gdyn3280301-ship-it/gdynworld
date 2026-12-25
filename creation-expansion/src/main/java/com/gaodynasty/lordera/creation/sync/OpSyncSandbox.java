@@ -129,7 +129,7 @@ public final class OpSyncSandbox {
     }
 
     private String disk(String file) throws IOException {
-        if (file.endsWith(".png") || file.endsWith(".glb") || file.endsWith(".ogg")) throw new IOException();
+        if (file.endsWith(".png") || file.endsWith(".glb") || file.endsWith(".ogg") || file.endsWith(".wav")) throw new IOException();
         byte[] bytes = OpSyncFiles.read(path(file,false),524288);
         if (bytes == null) return null;
         String s = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();

@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.api.script;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.exec.Authority;
 import com.gaodynasty.gdynworld.internal.exec.Behavior;
@@ -30,7 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 上层调度者（抽象的执行者）：战斗、攻城、主调度器这类不对应实体的行动。和 NPC 一样有自己的执行器和树
@@ -49,8 +49,8 @@ import java.util.WeakHashMap;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public abstract class Coordinator {
-    private static final Map<ServerLevel, Map<UUID, Coordinator>> ALL = new WeakHashMap<>();
-    private static final Map<ServerLevel, Map<Long, Set<UUID>>> BY_CHUNK = new WeakHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, Coordinator>> ALL = PerLevel.map();
+    private static final Map<ServerLevel, Map<Long, Set<UUID>>> BY_CHUNK = PerLevel.map();
 
     public final UUID id;
     public final String kind;

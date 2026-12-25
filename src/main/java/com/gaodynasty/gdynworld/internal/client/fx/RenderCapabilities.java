@@ -109,7 +109,9 @@ public final class RenderCapabilities {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     static void onFrame(RenderFrameEvent.Pre event) {
         frame++;
-        if (!RenderMode.frame()) return;
+        boolean changed = RenderMode.frame();
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.refresh();
+        if (!changed) return;
         RenderFrame.ownershipChanged();
         ShaderPackManager.reevaluate();
         for (var l : List.copyOf(listeners)) {

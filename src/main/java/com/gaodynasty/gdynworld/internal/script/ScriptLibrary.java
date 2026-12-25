@@ -96,6 +96,12 @@ final class ScriptLibrary {
     private long generation;
     /** 按本机的包清单查依赖和导出。用服务器发来的源码时不查：本机装的包和它的不是一回事。 */
     boolean checkPacks;
+    /** 改写点的键 → 编号。只检查时换成假的，不占运行时的号。 */
+    java.util.function.ToIntFunction<String> slots = Patches::slot;
+    /** 编的时候不往日志写（只检查时）。 */
+    boolean quiet;
+    /** 测试脚本也扫（{@code tests/}）。测试进程里本来就扫。 */
+    boolean withTests;
     private record Prepared(long generation, Map<String,Found> sources, ScriptLibrary compiled, Set<String> dirty,
                             @org.jetbrains.annotations.Nullable ScriptClassLoader loader) {}
     private Prepared prepared;
@@ -144,6 +150,9 @@ final class ScriptLibrary {
         var copy = new ScriptLibrary(server);
         copy.epoch = epoch;
         copy.checkPacks = checkPacks;
+        copy.slots = slots;
+        copy.quiet = quiet;
+        copy.withTests = withTests;
         copy.classOwner = new HashMap<>(classOwner);
         copy.loadedClasses = new HashMap<>(loadedClasses);
         copy.rewrites.putAll(rewrites);
@@ -206,10 +215,42 @@ final class ScriptLibrary {
         return dirty;
     }
 
-    private Set<String> compileSources(Map<String,Found> found, ClassLoader parent) {
-        Set<String> dirty = new HashSet<>();
+    /** 换上这批源码，只编受影响的，返回编了哪些。 */
+    Set<String> compileSources(Map<String,Found> found, ClassLoader parent) {
         // 内容真的变了的（新的、改的、删掉的）：代码里用到它们的脚本也要重编
         List<ScriptSource> changed = new ArrayList<>();
+        Set<String> dirty = apply(found, changed);
+        if (dirty.isEmpty() && changed.isEmpty()) return dirty;
+        for (Entry e : entries.values()) {
+            if (e.retry && dirty.add(e.id)) changed.add(e.source);
+        }
+        ScriptRewriter.Result rw = patch(dirty);
+        spread(changed, dirty);
+        if (dirty.isEmpty()) {
+            return dirty;
+        }
+        ScriptCompiler.Result r = compile(dirty, rw.rewritten(), parent);
+        Map<String, List<ScriptCompiler.Problem>> problems = problems(r);
+        Map<String, Entry> before = new HashMap<>();
+        for (String id : dirty) {
+            Entry e = entries.get(id);
+            before.put(id, e.copy());
+            e.retry = false;
+            e.errors = problems.getOrDefault(id, List.of()).stream().map(ScriptCompiler.Problem::text).toList();
+            if (e.errors.isEmpty()) {
+                e.classes = Map.copyOf(r.classes().getOrDefault(id, Map.of()));
+                e.anchors = rw.anchorsByTarget().getOrDefault(id, Set.of());   // 这次编进去的点
+            } else if (!e.classes.isEmpty() && !quiet) {
+                LOGGER.warn("Script {} failed to compile; keeping the previous version", id);
+            }
+        }
+        rollBack(before, parent);
+        return dirty;
+    }
+
+    /** 换上这批源码，返回自己要重编的；代码真变了的（连同旧的）记进 {@code changed}。 */
+    Set<String> apply(Map<String, Found> found, List<ScriptSource> changed) {
+        Set<String> dirty = new HashSet<>();
         for (var it = entries.values().iterator(); it.hasNext(); ) {
             Entry e = it.next();
             if (!found.containsKey(e.id)) {
@@ -245,15 +286,16 @@ final class ScriptLibrary {
                 e.rules = now;
             }
         }
-        if (dirty.isEmpty() && changed.isEmpty()) return dirty;
-        for (Entry e : entries.values()) {
-            if (e.retry && dirty.add(e.id)) changed.add(e.source);
-        }
+        return dirty;
+    }
+
+    /** 按现在的源码把改写点写进目标，要重编的目标加进 {@code dirty}。 */
+    ScriptRewriter.Result patch(Set<String> dirty) {
         // 编译期改写：目标只在需要新的点时重编：已经生成过的点（函数池里有编号）直接复用，
         // 改写方加、删、改方法体都只改运行时绑定；没人改了的点留在字节码里，空链直接走原逻辑，也不重编。
         Map<String, ScriptSource> sources = new LinkedHashMap<>();
         entries.values().forEach(e -> sources.put(e.id, e.source));
-        ScriptRewriter.Result rw = ScriptRewriter.run(sources, rewrites);
+        ScriptRewriter.Result rw = ScriptRewriter.run(sources, rewrites, slots);
         for (Entry e : entries.values()) {
             Set<String> now = rw.anchorsByTarget().getOrDefault(e.id, Set.of());
             if (!e.anchors.containsAll(now)) {
@@ -261,6 +303,11 @@ final class ScriptLibrary {
             }
             e.notes = rw.problems().getOrDefault(e.id, List.of());
         }
+        return rw;
+    }
+
+    /** 用到这些源码的脚本加进 {@code dirty}。 */
+    void spread(List<ScriptSource> changed, Set<String> dirty) {
         // 一直传下去（A 用 B、B 用 C，C 改了 A、B 都重编）
         java.util.ArrayDeque<ScriptSource> work = new java.util.ArrayDeque<>(changed);
         Set<ScriptSource> spread = new HashSet<>(changed);
@@ -278,52 +325,52 @@ final class ScriptLibrary {
                 }
             }
         }
-        if (dirty.isEmpty()) {
-            return dirty;
-        }
+    }
+
+    /** 编这几个，别的用编好的字节码。 */
+    ScriptCompiler.Result compile(Set<String> ids, Map<String, String> rewritten, ClassLoader parent) {
         List<ScriptCompiler.Unit> units = new ArrayList<>();
         Map<String, byte[]> cached = new HashMap<>();
         for (Entry e : entries.values()) {
-            if (dirty.contains(e.id)) {
-                units.add(new ScriptCompiler.Unit(e.id, e.fileName, rw.rewritten().getOrDefault(e.id, e.text)));
+            if (ids.contains(e.id)) {
+                units.add(new ScriptCompiler.Unit(e.id, e.fileName, rewritten.getOrDefault(e.id, e.text)));
             } else {
                 cached.putAll(e.classes);
             }
         }
-        ScriptCompiler.Result r = ScriptCompiler.compile(units, cached, parent);
-        Map<String, List<String>> leaks = dependencyLeaks(r);
+        return ScriptCompiler.compile(units, cached, parent);
+    }
+
+    /** 这次编的每个脚本的错误：类重名、编译错误、用了不该用的包。 */
+    Map<String, List<ScriptCompiler.Problem>> problems(ScriptCompiler.Result r) {
+        Map<String, List<ScriptCompiler.Problem>> out = new HashMap<>(), leaks = dependencyLeaks(r);
         Map<String, List<Entry>> byMainClass = new HashMap<>();
         for (Entry entry : entries.values()) {
             byMainClass.computeIfAbsent(entry.mainClass(), k -> new ArrayList<>()).add(entry);
         }
-        Map<String, Entry> before = new HashMap<>();
-        for (String id : dirty) {
+        Set<String> compiled = new HashSet<>(r.classes().keySet());
+        compiled.addAll(r.problems().keySet());
+        for (List<Entry> same : byMainClass.values()) {
+            if (same.size() > 1) same.forEach(e -> compiled.add(e.id));
+        }
+        for (String id : compiled) {
             Entry e = entries.get(id);
-            before.put(id, e.copy());
-            e.retry = false;
-            List<String> errs = new ArrayList<>();
+            List<ScriptCompiler.Problem> errs = new ArrayList<>();
             String mc = e.mainClass();
             List<Entry> same = byMainClass.getOrDefault(mc, List.of());
             if (same.size() > 1) {
                 List<String> others = same.stream().filter(o -> !o.id.equals(e.id)).map(o -> o.fileName).toList();
-                errs.add("重复类 " + mc + "：与已有文件 " + String.join(", ", others)
-                        + " 冲突（同一类名不能放在两个路径下）。请删掉旧路径文件，或放到同一路径覆盖。");
+                errs.add(ScriptCompiler.Problem.at(0, "重复类 " + mc + "：与已有文件 " + String.join(", ", others)
+                        + " 冲突（同一类名不能放在两个路径下）。请删掉旧路径文件，或放到同一路径覆盖。"));
             }
-            for (String err : r.errors().getOrDefault(id, List.of())) {
-                if (same.size() > 1 && err.contains("is already defined")) continue;
+            for (ScriptCompiler.Problem err : r.problems().getOrDefault(id, List.of())) {
+                if (same.size() > 1 && err.message().contains("is already defined")) continue;
                 errs.add(err);
             }
             errs.addAll(leaks.getOrDefault(id, List.of()));
-            e.errors = List.copyOf(errs);
-            if (errs.isEmpty()) {
-                e.classes = Map.copyOf(r.classes().getOrDefault(id, Map.of()));
-                e.anchors = rw.anchorsByTarget().getOrDefault(id, Set.of());   // 这次编进去的点
-            } else if (!e.classes.isEmpty()) {
-                LOGGER.warn("Script {} failed to compile; keeping the previous version", id);
-            }
+            if (!errs.isEmpty()) out.put(id, errs);
         }
-        rollBack(before, parent);
-        return dirty;
+        return out;
     }
 
     /**
@@ -364,7 +411,7 @@ final class ScriptLibrary {
             back.anchors = old.anchors;
             back.retry = true;
             back.errors = List.of("not replaced: " + why);
-            LOGGER.warn("Script {} not replaced: {}", back.id, why);
+            if (!quiet) LOGGER.warn("Script {} not replaced: {}", back.id, why);
         }
     }
 
@@ -389,43 +436,45 @@ final class ScriptLibrary {
      * 引用了别的包的类就报错（这个脚本这次不换）。内置脚本不查。
      * 没导出的类只在代码里写了它的名字才算：接口方法返回的内部类型，调用的人躲不开。
      */
-    private Map<String, List<String>> dependencyLeaks(ScriptCompiler.Result r) {
+    private Map<String, List<ScriptCompiler.Problem>> dependencyLeaks(ScriptCompiler.Result r) {
         if (!checkPacks) return Map.of();
         Map<String, String> classOrigin = new HashMap<>();
         for (Entry e : entries.values()) {
             Map<String, byte[]> cls = r.classes().containsKey(e.id) ? r.classes().get(e.id) : e.classes;
             for (String n : cls.keySet()) classOrigin.put(n, e.origin);
         }
-        Map<String, List<String>> out = new HashMap<>();
+        Map<String, List<ScriptCompiler.Problem>> out = new HashMap<>();
         for (var x : r.classes().entrySet()) {
             Entry e = entries.get(x.getKey());
             if (e == null) continue;
             Set<String> allowed = null;   // 只有真引用了别的包才去问包的依赖
-            Set<String> bad = new java.util.TreeSet<>(), hidden = new java.util.TreeSet<>();
-            for (String ref : refs(x.getValue())) {
+            Map<String, Integer> bad = new java.util.TreeMap<>();   // 包 → 第一次写它的类的行
+            List<ScriptCompiler.Problem> hidden = new ArrayList<>();
+            for (String ref : new java.util.TreeSet<>(refs(x.getValue()))) {
                 String o = classOrigin.get(ref);
                 if (o == null || o.equals(e.origin) || !external(e.origin) || !external(o)) continue;
                 if (allowed == null) allowed = com.gaodynasty.gdynworld.internal.pack.Packs.visibleFrom(e.origin);
+                int line = lineOf(e.source, ref);
                 if (!allowed.contains(o)) {
-                    bad.add(o);
+                    bad.merge(o, line, (p, q) -> p == 0 ? q : q == 0 ? p : Math.min(p, q));
                     continue;
                 }
                 var pack = com.gaodynasty.gdynworld.internal.pack.Packs.get(o);
-                if (pack != null && !pack.exported(ref) && names(e.source, ref)) hidden.add("uses " + ref.replace('$', '.') + ", which script pack '" + o + "' does not export");
+                if (pack != null && !pack.exported(ref) && line > 0) {
+                    hidden.add(ScriptCompiler.Problem.at(line, "uses " + ref.replace('$', '.') + ", which script pack '" + o + "' does not export"));
+                }
             }
             if (!hidden.isEmpty()) out.computeIfAbsent(e.id, k -> new ArrayList<>()).addAll(hidden);
-            for (String o : bad) {
-                out.computeIfAbsent(e.id, k -> new ArrayList<>()).add(
-                        "uses classes from script pack '" + o + "', which is not in this pack's \"depends\" or \"optionalDepends\"");
-            }
+            bad.forEach((o, line) -> out.computeIfAbsent(e.id, k -> new ArrayList<>()).add(ScriptCompiler.Problem.at(line,
+                    "uses classes from script pack '" + o + "', which is not in this pack's \"depends\" or \"optionalDepends\"")));
         }
         return out;
     }
 
-    /** 代码里写了这个类（或它外层的类）的名字。 */
-    private static boolean names(ScriptSource source, String cls) {
-        for (String s : cls.substring(cls.lastIndexOf('.') + 1).split("\\$")) if (source.names.contains(s)) return true;
-        return false;
+    /** 代码里第一次写这个类（或它外层的类）的名字的行，没写返回 0。 */
+    private static int lineOf(ScriptSource source, String cls) {
+        for (String s : cls.substring(cls.lastIndexOf('.') + 1).split("\\$")) if (source.names.contains(s)) return Math.max(1, source.lineOf(s));
+        return 0;
     }
 
     /** 这次 {@link #reload} 用的是后台编好的结果（主线程没编译）。 */
@@ -648,10 +697,10 @@ final class ScriptLibrary {
 
     // ---- 扫描 ----
 
-    private record Found(String id, String origin, String fileName, String text) {}
+    record Found(String id, String origin, String fileName, String text) {}
 
     /** 远端或改动列表里的一个文件：{@code 包ID/相对路径.java}。 */
-    private static Found packFile(String file, String text) {
+    static Found packFile(String file, String text) {
         int slash = file.indexOf('/');
         if (slash <= 0) throw new IllegalArgumentException("script path must start with the pack id: " + file);
         String pack = file.substring(0, slash);
@@ -660,7 +709,7 @@ final class ScriptLibrary {
         return new Found(id, pack, pack + "/" + rel, text);
     }
 
-    private Map<String, Found> scan(@Nullable String kind) {
+    Map<String, Found> scan(@Nullable String kind) {
         Map<String, Found> out = new LinkedHashMap<>();
         langDirs.clear();
         // 模组内置：每个模组 JAR 的 lordera_scripts/
@@ -692,7 +741,7 @@ final class ScriptLibrary {
                 Path lang = pack.dir(com.gaodynasty.gdynworld.internal.pack.Packs.LANG);
                 if (Files.isDirectory(dir)) collect(dir, pack.id(), "", out, lang);
                 else if (Files.isDirectory(lang)) langDirs.add(lang);
-                if (server && com.gaodynasty.gdynworld.internal.testing.TestMode.ON) {
+                if (server && (withTests || com.gaodynasty.gdynworld.internal.testing.TestMode.ON)) {
                     Path tests = pack.dir(com.gaodynasty.gdynworld.internal.pack.Packs.TESTS);
                     if (Files.isDirectory(tests)) collect(tests, pack.id(), "tests/", out, tests.resolve("lang"));
                 }

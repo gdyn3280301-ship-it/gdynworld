@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.exec;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.Command;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
@@ -27,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -43,7 +43,7 @@ import java.util.function.Predicate;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class Groups {
-    private static final Map<ServerLevel, Groups> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, Groups> BY_LEVEL = PerLevel.map();
 
     private final ServerLevel level;
     private final Map<UUID, Group> byId = new LinkedHashMap<>();

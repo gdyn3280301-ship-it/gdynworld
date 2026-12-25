@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.building;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -33,7 +34,7 @@ public final class BuildingManager extends SavedData {
     private final Map<UUID, BuildingInstance> buildings = new LinkedHashMap<>();
     /** 区块 → 范围碰到这个区块的建筑（范围建好后不变）。 */
     private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<BuildingInstance>> byChunk = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
-    private static final Map<ServerLevel, BuildingManager> LIVE = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, BuildingManager> LIVE = PerLevel.map();
 
     /** NPC → 它拥有的建筑 / 它寄放了东西的建筑（反向索引；正向记在建筑上、跟着存档）。 */
     private final Map<UUID, java.util.Set<UUID>> ownedBy = new java.util.HashMap<>();

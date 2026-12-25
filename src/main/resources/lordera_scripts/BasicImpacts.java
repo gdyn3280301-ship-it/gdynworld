@@ -2,12 +2,14 @@ package core;
 
 import com.gaodynasty.gdynworld.api.physics.BlockPiece;
 import com.gaodynasty.gdynworld.api.physics.Bodies;
+import com.gaodynasty.gdynworld.api.physics.Damages;
 import com.gaodynasty.gdynworld.api.physics.Decor;
 import com.gaodynasty.gdynworld.api.physics.RigidBody;
 import com.gaodynasty.gdynworld.api.physics.Seats;
 import com.gaodynasty.gdynworld.api.script.Param;
 import com.gaodynasty.gdynworld.api.script.RuleScript;
 import com.gaodynasty.gdynworld.api.script.Script;
+import com.gaodynasty.gdynworld.api.script.Sounds;
 import com.gaodynasty.gdynworld.api.script.Update;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -17,10 +19,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -57,8 +61,27 @@ public class BasicImpacts extends RuleScript {
         own(Bodies.IMPACT.on(this::bang));
         own(Bodies.IMPACT.on(this::dent));
         own(Bodies.BLOW.on(this::blow));
+        own(Bodies.RUB.on(this::rub));
         own(Bodies.SPLIT.on(this::split));
+        own(Damages.WORN.on(this::shatter));
     }
+
+    private int shattered, shatterTick;
+
+    /** 方块被打碎：溅出几块碎片。一刻里碎很多就少溅点。 */
+    private void shatter(Damages.Worn w) {
+        if (w.after() < 1 || CRACKS.get(this) <= 0) return;
+        int now = w.level().getServer().getTickCount();
+        if (now != shatterTick) shattered = 0;
+        shatterTick = now;
+        Vec3 at = BlockPiece.real(w.level(), w.pos());
+        if (at == null || ++shattered > 24) return;
+        ServerLevel real = (ServerLevel) BlockPiece.realLevel(w.level());
+        for (int i = 0; i < (shattered < 8 ? 3 : 1); i++) chunk(real, w.state(), at.add(real.random.nextDouble() - 0.5, real.random.nextDouble() - 0.5, real.random.nextDouble() - 0.5), Vec3.ZERO);
+    }
+
+    /** 上次被撞飞是哪一刻。 */
+    private final Map<LivingEntity, Integer> flung = new WeakHashMap<>();
 
     private void bang(RigidBody.Hit h) {
         RigidBody b = h.body();
@@ -71,14 +94,96 @@ public class BasicImpacts extends RuleScript {
         double speed = h.impulse() / b.mass();
         BlockState own = made(b, h.point().add(h.normal().scale(0.2)));
         BlockState hit = h.other() != null ? made(h.other(), h.point().subtract(h.normal().scale(0.2))) : level.getBlockState(BlockPos.containing(h.point().subtract(h.normal().scale(0.2))));
-        float loud = (float) (Math.min(1.5, 0.15 + speed * 0.08) * VOLUME.get(this)), low = (float) Math.clamp(1.1 - Math.log10(1 + b.mass()) * 0.25, 0.5, 1.1);
         Vec3 p = h.point();
         var a = own.getSoundType();
-        level.playSound(null, p.x, p.y, p.z, speed > 6 ? a.getBreakSound() : a.getHitSound(), SoundSource.BLOCKS, loud, a.getPitch() * low);
+        Sounds.emit(level, p, "gdynworld:impact/" + family(own)).param("speed", speed).param("mass", b.mass()).volume(VOLUME.get(this));
+        if (speed > 6 && (a == SoundType.METAL || hit.getSoundType() == SoundType.METAL)) com.gaodynasty.gdynworld.api.script.Vfx.play("gdynworld:sparks", com.gaodynasty.gdynworld.api.script.Vfx.args(level).at(p));
         if (hit.isAir()) return;
-        var g = hit.getSoundType();
-        level.playSound(null, p.x, p.y, p.z, g.getFallSound(), SoundSource.BLOCKS, loud, g.getPitch() * low);
+        if (!family(hit).equals(family(own))) Sounds.emit(level, p, "gdynworld:impact/" + family(hit)).param("speed", speed).param("mass", b.mass()).volume(VOLUME.get(this) * 0.7);
         if (speed > 3) level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, hit), p.x, p.y, p.z, (int) Math.min(40, speed * 3), 0.3, 0.1, 0.3, 0.05);
+    }
+
+    /** 这种方块响起来算哪一类，声音事件按类分：{@code gdynworld:impact/metal}、{@code scrape/wood}……换资源包就能换声音。 */
+    static String family(BlockState s) {
+        var t = s.getSoundType();
+        if (t == SoundType.METAL || t == SoundType.ANVIL || t == SoundType.CHAIN || t == SoundType.LANTERN || t == SoundType.NETHERITE_BLOCK || t == SoundType.COPPER || t == SoundType.COPPER_BULB || t == SoundType.COPPER_GRATE) return "metal";
+        if (t == SoundType.GLASS || t == SoundType.AMETHYST || t == SoundType.AMETHYST_CLUSTER) return "glass";
+        if (t == SoundType.WOOL || t == SoundType.SLIME_BLOCK || t == SoundType.HONEY_BLOCK || t == SoundType.SNOW || t == SoundType.POWDER_SNOW || t == SoundType.MOSS || t == SoundType.WET_GRASS || t == SoundType.CROP) return "soft";
+        if (t == SoundType.WOOD || t == SoundType.LADDER || s.is(BlockTags.MINEABLE_WITH_AXE)) return "wood";
+        if (t == SoundType.SAND || t == SoundType.GRAVEL || t == SoundType.GRASS || s.is(BlockTags.MINEABLE_WITH_SHOVEL)) return "dirt";
+        if (s.is(BlockTags.MINEABLE_WITH_HOE)) return "soft";
+        return "stone";
+    }
+
+    /** 一个物体正蹭着的声音。 */
+    private static final class Scrape {
+        Sounds.Playing sound;
+        String family;
+        double power, speed;
+        int seen;
+        Vec3 at;
+        ServerLevel level;
+        BlockState on;
+    }
+
+    private final Map<RigidBody, Scrape> scrapes = new HashMap<>();
+
+    private void rub(Bodies.Rub r) {
+        RigidBody b = r.a() != null ? r.a() : r.b();
+        if (VOLUME.get(this) <= 0 || !b.active()) return;
+        Vec3 out = r.a() != null ? r.normal().scale(-1) : r.normal();
+        Scrape s = scrapes.computeIfAbsent(b, k -> new Scrape());
+        int now = r.level().getServer().getTickCount();
+        if (s.seen != now) s.power = 0;
+        s.seen = now;
+        if (r.power() > s.power || s.family == null) {
+            s.on = made(b, r.at().add(out.scale(-0.2)));
+            s.at = r.at();
+            s.level = r.level();
+            s.speed = b.velocity().length();
+        }
+        s.power += r.power();
+    }
+
+    /** 蹭着的声音跟着使多大劲、滑多快变；停下几刻就收。金属蹭得狠冒火星。 */
+    @Update(interval = 1)
+    public void scraping(MinecraftServer server) {
+        if (scrapes.isEmpty()) return;
+        int now = server.getTickCount();
+        scrapes.entrySet().removeIf(e -> {
+            Scrape s = e.getValue();
+            boolean gone = !e.getKey().active() || now - s.seen > 8;
+            if (gone) {
+                if (s.sound != null) s.sound.stop();
+                return true;
+            }
+            String f = family(s.on);
+            if (!f.equals(s.family)) {
+                if (s.sound != null) s.sound.stop();
+                s.family = f;
+                s.sound = null;
+            }
+            double p = now - s.seen > 2 ? 0 : Math.min(1, Math.log10(1 + s.power / 6) / 2.5) * VOLUME.get(this);
+            if (s.sound == null) {
+                if (p < 0.04) return false;
+                s.sound = Sounds.attach(e.getKey(), "gdynworld:scrape/" + f);
+            }
+            s.sound.param("power", p).param("speed", s.speed);
+            boolean metal = f.equals("metal"), stone = f.equals("stone") && s.speed > 9;
+            if (p > 0.35 && (metal && now % 3 == 0 || stone && now % 6 == 0)) com.gaodynasty.gdynworld.api.script.Vfx.play("gdynworld:sparks", com.gaodynasty.gdynworld.api.script.Vfx.args(s.level).at(s.at));
+            // 蹭着的那一点自己亮一下，跟着接触点走
+            if (p > 0.3 && (metal || stone) && now % 2 == 0) com.gaodynasty.gdynworld.api.script.Shaders.at(s.level, s.at, "gdynworld:contact_glow",
+                    com.gaodynasty.gdynworld.api.script.Shaders.billboard((float) (0.5 + p * (metal ? 1 : 0.6))).ticks(5).color(p > 0.7 ? 0xFF7A26 : 0xB04A14));
+            return false;
+        });
+    }
+
+    @Override
+    public void onDetach(MinecraftServer server) {
+        scrapes.values().forEach(s -> {
+            if (s.sound != null) s.sound.stop();
+        });
+        scrapes.clear();
     }
 
     /** 比这慢的磕碰只掉漆，格/秒。 */
@@ -143,8 +248,7 @@ public class BasicImpacts extends RuleScript {
         BlockState what = piece.get(cells.get(random.nextInt(cells.size())));
         level.sendParticles(new BlockParticleOption(ParticleTypes.FALLING_DUST, what), at.x, at.y - 0.3, at.z, (int) Math.ceil((1 + bad * 5) * CRACKS.get(this)), 0.6, 0.3, 0.6, 0);
         if (random.nextDouble() > 0.15 + bad * 0.35) return;
-        var sound = what.getSoundType();
-        level.playSound(null, at.x, at.y, at.z, sound.getHitSound(), SoundSource.BLOCKS, (float) ((0.4 + bad * 0.8) * VOLUME.get(this)), sound.getPitch() * (0.45F + random.nextFloat() * 0.25F));
+        Sounds.emit(level, at, "gdynworld:creak/" + family(what)).param("strain", bad).volume(VOLUME.get(this));
     }
 
     private static void clear(Crack c) {
@@ -162,12 +266,8 @@ public class BasicImpacts extends RuleScript {
         BlockState what = made(s.to(), p);
         if (what.isAir()) what = made(s.from(), p);
         if (what.isAir()) return;
-        var sound = what.getSoundType();
         double loud = VOLUME.get(this), size = Math.min(3, 0.6 + Math.cbrt(s.to().mass()) * 0.25);
-        if (loud > 0) {
-            level.playSound(null, p.x, p.y, p.z, sound.getBreakSound(), SoundSource.BLOCKS, (float) ((s.overloaded() ? 1.6 : 0.8) * loud), sound.getPitch() * 0.7F);
-            if (s.overloaded()) level.playSound(null, p.x, p.y, p.z, sound.getBreakSound(), SoundSource.BLOCKS, (float) (size * loud), sound.getPitch() * 0.4F);
-        }
+        if (loud > 0) Sounds.emit(level, p, "gdynworld:break/" + family(what)).param("size", s.overloaded() ? size : size * 0.4).volume(loud);
         double much = CRACKS.get(this);
         if (much <= 0) return;
         record Face(Vec3 at, Vec3 out, BlockState what) {}
@@ -229,8 +329,14 @@ public class BasicImpacts extends RuleScript {
         var source = new DamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(type), by == null ? null : driver(by));
         if (damage > 0.5F && !who.hurt(source, damage)) return;   // 刚撞过，还在无敌时间里
         if (over <= 0) return;
-        Vec3 fly = r.push().scale(r.speed() * 0.05 * heavy * KNOCKBACK.get(this) * (by == null ? 0.2 : 1));
-        who.push(fly.x, Math.max(fly.y, 0) + (by == null ? 0 : Math.min(0.4, over * 0.03 * heavy)), fly.z);
+        // 贴着的那几刻都会来，只补到该有的速度，不一刻一刻叠上去
+        Vec3 way = new Vec3(r.push().x, Math.max(r.push().y, 0), r.push().z), now = who.getDeltaMovement();
+        double want = Math.min(1.5, r.speed() * 0.05) * heavy * KNOCKBACK.get(this) * (by == null ? 0.2 : 1), lift = by == null ? 0 : Math.min(0.4, over * 0.03 * heavy);
+        int tick = level.getServer().getTickCount();
+        if (tick - flung.getOrDefault(who, -100) < 10) return;
+        flung.put(who, tick);
+        Vec3 fly = way.scale(Math.max(0, want - now.dot(way)));
+        who.push(fly.x, Math.max(fly.y, Math.max(0, lift - now.y)), fly.z);
         who.hurtMarked = true;
         if (who instanceof net.minecraft.server.level.ServerPlayer p && damage > 2) com.gaodynasty.gdynworld.api.script.Hud.shake(level, p.position(), 2, Math.min(8, damage), 0.35);
         level.playSound(null, r.point().x, r.point().y, r.point().z, net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_KNOCKBACK, SoundSource.NEUTRAL, (float) (0.8 * VOLUME.get(this)), 0.7F);

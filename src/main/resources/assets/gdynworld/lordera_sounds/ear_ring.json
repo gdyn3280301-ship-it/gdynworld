@@ -1,0 +1,48 @@
+{
+  "bus": "ui",
+  "spatial": false,
+  "limit": 1,
+  "cooldown": 2,
+  "params": {
+    "near": {
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  },
+  "volume": {
+    "by": "near",
+    "curve": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0.22
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "sine",
+          "freq": 4150,
+          "seconds": 3.2,
+          "attack": 0.05,
+          "hold": 0.3,
+          "curve": 3
+        },
+        {
+          "wave": "sine",
+          "freq": 5230,
+          "seconds": 2.4,
+          "attack": 0.1,
+          "curve": 3,
+          "volume": 0.4
+        }
+      ]
+    }
+  ]
+}

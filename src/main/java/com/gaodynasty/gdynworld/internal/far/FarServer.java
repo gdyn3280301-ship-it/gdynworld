@@ -1,6 +1,8 @@
 package com.gaodynasty.gdynworld.internal.far;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.internal.chunk.ChunkConfig;
+import com.gaodynasty.gdynworld.internal.chunk.ChunkSteps;
 import com.gaodynasty.gdynworld.internal.config.GdynServerConfig;
 import com.gaodynasty.gdynworld.internal.physics.space.FarZone;
 import com.mojang.logging.LogUtils;
@@ -18,7 +20,6 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -44,8 +45,8 @@ public final class FarServer {
     }
 
     private static final Map<UUID, Viewer> VIEWERS = new HashMap<>();
-    private static final Map<ServerLevel, FarGenerator> GENERATORS = new IdentityHashMap<>();
-    private static final Map<ServerLevel, LongLinkedOpenHashSet> DIRTY = new IdentityHashMap<>();
+    private static final Map<ServerLevel, FarGenerator> GENERATORS = com.gaodynasty.gdynworld.api.script.PerLevel.map();
+    private static final Map<ServerLevel, LongLinkedOpenHashSet> DIRTY = com.gaodynasty.gdynworld.api.script.PerLevel.map();
     private static ThreadPoolExecutor pool;
     private static int ticks;
     private static final AtomicLong nanos = new AtomicLong(), made = new AtomicLong(), readBack = new AtomicLong();
@@ -95,6 +96,8 @@ public final class FarServer {
             byte[] data = null;
             long start = System.nanoTime();
             try {
+                // 近处的还没好就先让一让，读盘和处理器都是同一份
+                for (int i = 0; i < 60 && ChunkConfig.farWaits() && ChunkSteps.nearBusy(level); i++) java.util.concurrent.locks.LockSupport.parkNanos(50_000_000);
                 if (player.hasDisconnected() || player.serverLevel() != level) return;
                 var out = new FarData();
                 if (fine) fine(level, g, p, out);

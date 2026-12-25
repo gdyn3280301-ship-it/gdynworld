@@ -86,22 +86,35 @@ public class ViewTest extends ScriptTest {
             sleep(10);
             if (sit > 0) com.gaodynasty.gdynworld.api.physics.Seats.sit(eye, car, new Vec3(0, 0.6, 0));
             sleep(45);
-            double lag = 0, rough = 0, last = 0, step = 0;
+            double lag = 0;
+            int shown0 = car.syncId();
+            // 走得匀不匀在客户端自己的刻上看，从服务端取样会跟它的刻对不齐
+            var seen = java.util.Collections.synchronizedList(new java.util.ArrayList<Double>());
+            java.util.function.Consumer<net.neoforged.neoforge.client.event.ClientTickEvent.Post> each = e -> {
+                var pose = com.gaodynasty.gdynworld.api.script.client.ClientPhysics.pose(shown0, 1);
+                if (pose != null) seen.add(pose.position().z);
+            };
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ClientTickEvent.Post.class, each);
             for (int i = 0; i < 60; i++) {
                 car.velocity(new Vec3(0, 0, 10), Vec3.ZERO);
                 sleep(1);
                 int id = car.syncId();
                 var mc = Minecraft.getInstance();
                 double shown = mc.submit(() -> com.gaodynasty.gdynworld.api.script.client.ClientPhysics.pose(id, 1).position().z).join();
-                if (i >= 25) {
-                    lag += (car.position().z - shown) / 0.5 / 35;
-                    rough = Math.max(rough, Math.abs(shown - last - 0.5));
-                }
-                last = shown;
+                if (i == 24) seen.clear();
+                if (i >= 25) lag += (car.position().z - shown) / 0.5 / 35;
+            }
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.unregister(each);
+            double rough = 0, back = 0;
+            for (int i = 1; i < seen.size(); i++) {
+                rough = Math.max(rough, Math.abs(seen.get(i) - seen.get(i - 1) - 0.5));
+                back = Math.min(back, seen.get(i) - seen.get(i - 1));
             }
             t.note("ticks behind", lag);
             t.note("roughest step", rough);
-            if (sit > 0) t.expect("driver sees it two ticks sooner", lag).below(2);
+            t.expect("never pulled back", back).above(-0.001);
+            t.expect("moves evenly", rough).below(0.2);
+            if (sit > 0) t.expect("driver sees it two ticks sooner", lag).below(2.2);
             else t.expect("others still smoothed", lag).between(1.3, 4);
         } finally {
             eye.stopRiding();

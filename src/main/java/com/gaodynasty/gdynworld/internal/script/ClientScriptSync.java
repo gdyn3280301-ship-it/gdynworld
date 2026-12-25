@@ -29,8 +29,6 @@ public final class ClientScriptSync {
     private static final int MAX_TOTAL = ClientManifest.MAX_TOTAL;
     private static final int MAX_FILES = ClientManifest.MAX_FILES;
     private static final int WATCH_INTERVAL = 20;
-    @org.jetbrains.annotations.Nullable
-    private static long lastStamp;
     /** {@link #current} 是按哪个目录时间戳读的。 */
     private static long releaseStamp;
     private static int sequence;
@@ -47,7 +45,6 @@ public final class ClientScriptSync {
     }
     private static final Map<java.util.UUID, Pending> waiting = new java.util.HashMap<>();
     private static final Map<java.util.UUID, ClientManifest> confirmed = new java.util.HashMap<>();
-    private static Release current;
     private static final Map<java.util.UUID, net.minecraft.network.chat.Component> reports = new java.util.HashMap<>();
 
     static int delivery(net.minecraft.commands.CommandSourceStack source) {
@@ -74,7 +71,11 @@ public final class ClientScriptSync {
 
     static int resend(net.minecraft.commands.CommandSourceStack source, ServerPlayer player) {
         try {
-            var release = readRelease();
+            var release = current;
+            if (release == null) {
+                scan(source.getServer());
+                throw new IllegalStateException("Client scripts have not been read yet");
+            }
             confirmed.remove(player.getUUID());
             send(player, release, 0);
             source.sendSystemMessage(net.minecraft.network.chat.Component.translatable("message.gdynworld.sync.resent",
@@ -87,18 +88,79 @@ public final class ClientScriptSync {
         }
     }
 
-    /** 进服、重发用：目录变了由 {@link #onServerTick} 的文件监听发现并重新发布，这里不读目录。 */
-    private static Release readRelease() {
-        return current != null ? current : readRelease(ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true));
+    /** 进服、重发用：目录变了由 {@link #onServerTick} 的文件监听发现并重新发布，这里不读目录。开服后第一次还没读完是 null。 */
+    @org.jetbrains.annotations.Nullable
+    private static Release current;
+
+    // 读目录、算哈希都在后台，同时只有一个；下面这些只在服务端主线程用。
+    /** 第几次开服：上一个存档读到一半的结果不能发出去。 */
+    private static int session;
+    private static boolean scanning;
+    /** 读的时候又有人要：读到的可能是改了一半的，扔掉重读。 */
+    private static boolean again;
+    /** 这次读完不管变没变都给所有人发一遍。 */
+    private static boolean everyone;
+    /** 第一份还没读完就进来的人，读完马上发。 */
+    private static final java.util.Set<java.util.UUID> owed = new java.util.HashSet<>();
+
+    private record Scan(long stamp, Release release, Map<java.nio.file.Path, Cached> texts) {}
+
+    private static void scan(MinecraftServer server) {
+        if (scanning) {
+            again = true;
+            return;
+        }
+        scanning = true;
+        again = false;
+        int turn = session;
+        Release before = current;
+        long beforeStamp = releaseStamp;
+        var known = texts;
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.io(() -> read(before, beforeStamp, known)).whenComplete((scan, error) ->
+                com.gaodynasty.gdynworld.internal.concurrent.Workers.onServer(() -> {
+                    if (turn == session) publish(server, scan, error);
+                }));
     }
 
-    /** 按修改时间戳判断：没变就复用上次的清单，不读文件、不算哈希。 */
-    private static Release readRelease(long stamp) {
-        if (current != null && stamp == releaseStamp) return current;
-        var files = Map.copyOf(snapshot());
-        if (current == null || !current.files.equals(files)) current = new Release(files, ClientManifest.of(files));
-        releaseStamp = stamp;
-        return current;
+    /** 后台：按修改时间戳判断，没变就复用上次的清单，不读文件、不算哈希。 */
+    private static Scan read(@org.jetbrains.annotations.Nullable Release before, long beforeStamp, Map<java.nio.file.Path, Cached> known) {
+        long stamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
+        if (before != null && stamp == beforeStamp) return new Scan(stamp, before, known);
+        var texts = new java.util.HashMap<java.nio.file.Path, Cached>();
+        var files = Map.copyOf(snapshot(known, texts));
+        return new Scan(stamp, before != null && before.files.equals(files) ? before : new Release(files, ClientManifest.of(files)), texts);
+    }
+
+    private static void publish(MinecraftServer server, @org.jetbrains.annotations.Nullable Scan scan,
+                                @org.jetbrains.annotations.Nullable Throwable error) {
+        scanning = false;
+        if (again) {
+            scan(server);
+            return;
+        }
+        boolean all = everyone;
+        everyone = false;
+        var late = java.util.Set.copyOf(owed);
+        owed.clear();
+        if (error != null) {
+            LogUtils.getLogger().warn("Could not synchronize client scripts", error);
+            for (var player : server.getPlayerList().getPlayers()) {
+                if (late.contains(player.getUUID())) notifyOps(player, "timeout", "-", "-", 0, 1);
+            }
+            return;
+        }
+        if (current == null || scan.stamp != releaseStamp) all = true;
+        current = scan.release;
+        releaseStamp = scan.stamp;
+        texts = scan.texts;
+        for (var player : server.getPlayerList().getPlayers()) {
+            if (all || late.contains(player.getUUID())) send(player, current, 0);
+        }
+    }
+
+    /** 导入前后用：只看个数和大小，超了抛 {@link UncheckedIOException}，让整批退回。 */
+    static void checkLimits() {
+        snapshot(null, null);
     }
 
     private ClientScriptSync() {}
@@ -115,22 +177,28 @@ public final class ClientScriptSync {
         waiting.clear();
         confirmed.clear();
         current = null;
-        TEXTS.clear();
-        lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
+        texts = Map.of();
+        forgetScan();
         watch().changed();
+        scan(event.getServer());
+    }
+
+    @SubscribeEvent
+    static void onServerStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        forgetScan();
+    }
+
+    private static void forgetScan() {
+        session++;
+        scanning = again = everyone = false;
+        owed.clear();
     }
 
     @SubscribeEvent
     static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
         if (server.getTickCount() % WATCH_INTERVAL != 0) return;
-        if (watch().changed() && ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true) != lastStamp) {
-            try {
-                broadcast(server);
-            } catch (UncheckedIOException e) {
-                LogUtils.getLogger().warn("Could not synchronize client scripts", e);
-            }
-        }
+        if (watch().changed()) scan(server);
         for (var player : server.getPlayerList().getPlayers()) {
             Pending pending = waiting.get(player.getUUID());
             if (pending != null && pending.expired(server.getTickCount()))
@@ -138,21 +206,21 @@ public final class ClientScriptSync {
         }
     }
 
+    /** 后台重读一遍，读完发给所有人。 */
     public static void broadcast(MinecraftServer server) {
-        lastStamp = ScriptFiles.stamp(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true);
-        Release release = readRelease(lastStamp);
-        for (var player : server.getPlayerList().getPlayers()) send(player, release, 0);
+        everyone = true;
+        scan(server);
     }
 
     @SubscribeEvent
     static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             confirmed.remove(player.getUUID());
-            try {
-                send(player, readRelease(), 0);
-            } catch (UncheckedIOException e) {
-                LogUtils.getLogger().warn("Could not synchronize client scripts", e);
-                notifyOps(player, "timeout", "-", "-", 0, 1);
+            if (current != null) {
+                send(player, current, 0);
+            } else {
+                owed.add(player.getUUID());
+                if (!scanning) scan(player.server);
             }
         }
     }
@@ -161,6 +229,7 @@ public final class ClientScriptSync {
     static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             reports.remove(player.getUUID());
+            owed.remove(player.getUUID());
             waiting.remove(player.getUUID());
             confirmed.remove(player.getUUID());
         }
@@ -202,7 +271,7 @@ public final class ClientScriptSync {
         reports.put(player.getUUID(), message);
         if (errors == 0) return;   // 成功只记进 /lordera scripts delivery，失败和超时才提醒
         for (var op : player.server.getPlayerList().getPlayers()) {
-            if (op == player || op.hasPermissions(2)) op.sendSystemMessage(message);
+            if (op == player || op.hasPermissions(2)) com.gaodynasty.gdynworld.api.script.Notices.send(op, com.gaodynasty.gdynworld.api.script.Notices.CLIENT_SCRIPTS, message);
         }
     }
 
@@ -270,14 +339,14 @@ public final class ClientScriptSync {
         }
     }
 
-    /** 读过的源码：文件 → 修改时间、大小和内容。时间和大小没变就不再读。只在主线程用。 */
+    /** 读过的源码：文件 → 修改时间、大小和内容。时间和大小没变就不再读。每次后台读完整份换掉，不原地改。 */
     private record Cached(long mtime, long size, String text) {}
-    private static final Map<java.nio.file.Path, Cached> TEXTS = new java.util.HashMap<>();
+    private static Map<java.nio.file.Path, Cached> texts = Map.of();
 
-    /** 所有要发给客户端的包的客户端脚本，路径是「包ID/相对路径」。没改的文件（时间和大小相同）用上次读到的内容。 */
-    private static Map<String, String> snapshot() {
+    /** 所有要发给客户端的包的客户端脚本，路径是「包ID/相对路径」。没改的文件（时间和大小相同）用 {@code known} 里的内容，这次用到的记进 {@code used}；{@code used} 是 null 就只查大小，不读内容。 */
+    private static Map<String, String> snapshot(@org.jetbrains.annotations.Nullable Map<java.nio.file.Path, Cached> known,
+                                                @org.jetbrains.annotations.Nullable Map<java.nio.file.Path, Cached> used) {
         var files = new TreeMap<String, String>();
-        var seen = new java.util.HashSet<java.nio.file.Path>();
         long bytes = 0;
         for (var r : com.gaodynasty.gdynworld.internal.pack.Packs.roots(com.gaodynasty.gdynworld.internal.pack.Packs.CLIENT_SCRIPTS, true)) {
         var root = r.dir();
@@ -293,20 +362,22 @@ public final class ClientScriptSync {
                 if (path.length() > 240 || length > ScriptImports.TEXT_LIMIT || bytes > MAX_TOTAL || files.size() >= MAX_FILES) {
                     throw new IOException("Client script snapshot limit exceeded at " + path);
                 }
+                if (used == null) {
+                    files.put(path, "");
+                    continue;
+                }
                 long mtime = Files.getLastModifiedTime(file).toMillis();
-                Cached last = TEXTS.get(file);
+                Cached last = known.get(file);
                 if (last == null || last.mtime() != mtime || last.size() != length) {
                     last = new Cached(mtime, length, Files.readString(file));
-                    TEXTS.put(file, last);
                 }
-                seen.add(file);
+                used.put(file, last);
                 files.put(path, last.text());
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
         }
-        TEXTS.keySet().retainAll(seen);
         return files;
     }
 

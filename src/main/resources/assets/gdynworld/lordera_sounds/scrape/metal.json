@@ -1,0 +1,85 @@
+{
+  "bus": "physics",
+  "distance": [
+    3,
+    32
+  ],
+  "limit": 4,
+  "loop": true,
+  "params": {
+    "power": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.08
+    },
+    "speed": {
+      "min": 0,
+      "max": 30,
+      "default": 3,
+      "smooth": 0.12
+    }
+  },
+  "volume": {
+    "by": "power",
+    "curve": [
+      [
+        0,
+        0
+      ],
+      [
+        0.1,
+        0.35
+      ],
+      [
+        1,
+        0.9
+      ]
+    ]
+  },
+  "pitch": {
+    "by": "speed",
+    "curve": [
+      [
+        0,
+        0.6
+      ],
+      [
+        8,
+        1
+      ],
+      [
+        30,
+        1.5
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 1.6,
+          "cutoff": 3200,
+          "ring": 0.6,
+          "low": 700,
+          "volume": 0.5,
+          "loop": true
+        },
+        {
+          "wave": "saw",
+          "freq": 620,
+          "seconds": 1.6,
+          "fm": 1.7,
+          "fmDepth": 0.8,
+          "vibrato": 11,
+          "vibratoDepth": 0.12,
+          "cutoff": 2600,
+          "ring": 0.5,
+          "volume": 0.16,
+          "loop": true
+        }
+      ]
+    }
+  ]
+}

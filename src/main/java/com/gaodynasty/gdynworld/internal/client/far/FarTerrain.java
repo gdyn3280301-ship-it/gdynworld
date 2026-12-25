@@ -179,13 +179,13 @@ public final class FarTerrain {
 
     @SubscribeEvent
     static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS || world == null || world.level != Minecraft.getInstance().level) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS || com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing() || world == null || world.level != Minecraft.getInstance().level) return;
         renderer.draw(world, event, clear);
     }
 
-    /** 资源包重载：着色器重编，方块颜色重算（已经存下的地方等再去一次才更新）。 */
-    public static void reload() {
-        renderer.forgetShader();
+    /** 资源包重载：方块颜色重算（已经存下的地方等再去一次才更新），着色器变了（或者上次没编成）才重编。 */
+    public static void reload(boolean shaders) {
+        if (shaders || renderer.failed) renderer.forgetShader();
         if (world != null) world.blocks.forget();
     }
 

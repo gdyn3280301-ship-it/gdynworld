@@ -14,7 +14,13 @@ public abstract class MinecraftMixin {
     /** 镜片里的第二份画面往自己的图上画。 */
     @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getMainRenderTarget", at = @At("RETURN"))
     private com.mojang.blaze3d.pipeline.RenderTarget gdynworld$zoomTarget(com.mojang.blaze3d.pipeline.RenderTarget original) {
-        return com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.target(original);
+        return com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.target(com.gaodynasty.gdynworld.internal.client.fx.Resolution.target(original));
+    }
+
+    /** 窗口在后台时少画几帧。 */
+    @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getFramerateLimit", at = @At("RETURN"))
+    private int gdynworld$idle(int original) {
+        return Math.min(original, com.gaodynasty.gdynworld.internal.client.RenderMode.idleLimit());
     }
 
     @Inject(method = "shouldEntityAppearGlowing", at = @At("HEAD"), cancellable = true)

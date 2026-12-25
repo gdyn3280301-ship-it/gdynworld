@@ -15,6 +15,6 @@ import org.spongepowered.asm.mixin.injection.At;
 public abstract class AboardMenuMixin {
     @WrapOperation(method = "*", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/inventory/AbstractContainerMenu;stillValid(Lnet/minecraft/world/entity/player/Player;)Z"))
     private boolean gdynworld$stillValid(AbstractContainerMenu menu, Player player, Operation<Boolean> vanilla) {
-        return Aboard.valid(menu, player, () -> vanilla.call(menu, player));
+        return com.gaodynasty.gdynworld.internal.portal.Reach.valid(menu, player, () -> Aboard.valid(menu, player, () -> vanilla.call(menu, player)));
     }
 }

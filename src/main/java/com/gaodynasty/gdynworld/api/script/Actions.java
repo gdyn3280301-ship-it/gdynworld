@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.exec.Behavior;
+import com.gaodynasty.gdynworld.internal.exec.Edit;
 import com.gaodynasty.gdynworld.internal.network.PosePayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -54,6 +55,107 @@ public final class Actions {
      */
     public static <A extends LivingEntity> Behavior<A> act(@Nullable Pose pose, @Nullable ResourceLocation animation, int ticks, long body) {
         return new Act<>(pose, animation, ticks, body);
+    }
+
+    // ---- 击倒 ----
+
+    public enum DownPhase { FALL, RISE, UP }
+
+    /** 倒了、开始爬起来、站好了。{@code way} 是倒下时被往哪推，格/秒。 */
+    public record Downed(LivingEntity who, DownPhase phase, net.minecraft.world.phys.Vec3 way) {}
+
+    /** 画面和音效挂这里，核心只管占手脚和什么时候起来。 */
+    public static final Signal<Downed> DOWNED = new Signal<>("lordera:downed");
+
+    /** 爬起来要几刻。 */
+    public static final int RISE = 12;
+
+    /**
+     * 打倒：玩家、NPC、原版生物都一样，占着全身，停稳以后再躺 {@code lie} 刻，自己爬起来，接着做原来的事。
+     * 已经倒着的重新算躺多久。不推它，速度由调用方给。飞着的、坐着的、没有执行器的倒不了，返回 false。
+     *
+     * @param way 从哪边来的力，格/秒，只给画面用
+     */
+    public static <A extends LivingEntity> boolean knockdown(A e, int lie, net.minecraft.world.phys.Vec3 way) {
+        if (!(e.level() instanceof net.minecraft.server.level.ServerLevel) || !e.isAlive() || e.isPassenger() || e.isNoGravity() || e.isSpectator()
+                || e instanceof Player p && (p.getAbilities().flying || p.isCreative())) return false;
+        var ex = com.gaodynasty.gdynworld.internal.exec.Execs.of(e);
+        if (ex == null) return false;
+        var was = ex.byKey(Down.KEY);
+        if (was != null && was.node() instanceof Down<?> d && d.again(lie)) return true;
+        return ex.submit(com.gaodynasty.gdynworld.internal.exec.Branch.<A>of(new Down<>(Math.clamp(lie, 1, 600), way)).key(Down.KEY)
+                .priority(Urgency.CRITICAL.priority).origin(Command.script(Command.Enqueue.FRONT)), Edit.Op.RUN);
+    }
+
+    /** 正倒着，还没站好。 */
+    public static boolean down(LivingEntity e) {
+        var ex = com.gaodynasty.gdynworld.internal.exec.Execs.ifAny(e);
+        return ex != null && ex.byKey(Down.KEY) != null;
+    }
+
+    private static final class Down<A extends LivingEntity> implements Behavior<A> {
+        static final String KEY = "lordera:down";
+        /** 卡在斜坡上、水里漂着，最多这么久也要起来。 */
+        private static final int MOST = 200;
+        private final net.minecraft.world.phys.Vec3 way;
+        private int lie, still, age, rise;
+        private net.minecraft.world.phys.Vec3 was;
+
+        Down(int lie, net.minecraft.world.phys.Vec3 way) {
+            this.lie = lie;
+            this.way = way;
+        }
+
+        boolean again(int more) {
+            if (rise > 0) return false;
+            lie = Math.max(lie, more);
+            still = 0;
+            return true;
+        }
+
+        @Override
+        public void start(A actor) {
+            was = actor.position();
+            lay(actor, Pose.SWIMMING);
+            DOWNED.emit(new Downed(actor, DownPhase.FALL, way));
+        }
+
+        /** 只有人形的躺下会变矮，别的生物没有这个姿势。 */
+        private static void lay(LivingEntity e, @Nullable Pose pose) {
+            if (e instanceof Player || e instanceof com.gaodynasty.gdynworld.internal.npc.GdynNpc) pose(e, pose);
+        }
+
+        @Override
+        public Status tick(A actor) {
+            if (!actor.isAlive()) return Status.FAILURE;
+            if (rise > 0) return --rise == 0 ? Status.SUCCESS : Status.RUNNING;
+            // 玩家的速度服务端不知道，看走了多远
+            var now = actor.position();
+            still = now.distanceToSqr(was) < 0.0036 ? still + 1 : 0;
+            was = now;
+            if (still >= lie || ++age >= MOST + lie) {
+                rise = RISE;
+                lay(actor, null);
+                DOWNED.emit(new Downed(actor, DownPhase.RISE, way));
+            }
+            return Status.RUNNING;
+        }
+
+        @Override
+        public void stop(A actor) {
+            if (rise == 0) lay(actor, null);
+            DOWNED.emit(new Downed(actor, DownPhase.UP, way));
+        }
+
+        @Override
+        public long body() {
+            return BodyParts.whole();
+        }
+
+        @Override
+        public String phase() {
+            return "phase.gdynworld.down";
+        }
     }
 
     private static final class Act<A extends LivingEntity> implements Behavior<A> {

@@ -70,7 +70,7 @@ final class Followers {
                 g.speed = now + y;
                 g.tracked = 5;
             }
-            double l = Math.sqrt(x * x + y * y + z * z), k = l > 1.5 ? 1.5 / l : 1;
+            double l = Math.sqrt(x * x + y * y + z * z), k = l > 1 ? 1 / l : 1;
             if (held) who.resetFallDistance();
             com.gaodynasty.gdynworld.internal.physics.PhysicsPayload.soft(who, x * k, y * k, z * k, held, now);
         }
@@ -84,6 +84,12 @@ final class Followers {
             double r = b.radius + 1;
             x0 = Math.min(x0, c.x - r); y0 = Math.min(y0, c.y - r); z0 = Math.min(z0, c.z - r);
             x1 = Math.max(x1, c.x + r); y1 = Math.max(y1, c.y + r); z1 = Math.max(z1, c.z + r);
+        }
+        var beyond = new ArrayList<AABB>(0);
+        world.halves.each((b, h) -> beyond.add(Halves.around(b, h)));
+        for (AABB a : beyond) {
+            x0 = Math.min(x0, a.minX); y0 = Math.min(y0, a.minY); z0 = Math.min(z0, a.minZ);
+            x1 = Math.max(x1, a.maxX); y1 = Math.max(y1, a.maxY); z1 = Math.max(z1, a.maxZ);
         }
         for (BuiltinSoft s : world.softs) {
             if (s.solver.held) continue;
@@ -137,6 +143,7 @@ final class Followers {
         List<BuiltinBody> near = null;
         for (int i = 0; i < n; i++) {
             BuiltinBody b = world.at(found[0][i]);
+            if (b == null) b = world.halves.owner(found[0][i]);
             if (b != null) (near == null ? near = new ArrayList<>() : near).add(b);
         }
         boolean bed = false;   // 碰着软的
@@ -199,12 +206,30 @@ final class Followers {
         boolean player = e instanceof net.minecraft.world.entity.player.Player p && !p.getAbilities().flying && !p.isFallFlying();
         if (g.standing == 0 && !player) return;
         Bodies.RayHit under = under(near, box);
-        if (under == null) return;
+        if (under == null) {
+            beyond(near, box, m, e);
+            return;
+        }
         BuiltinBody b = (BuiltinBody) under.body();
         if (player && !e.onGround() && rise - b.velocityAt(under.point()).y > 3) return;
         double weight = -m * (e instanceof net.minecraft.world.entity.LivingEntity ? e.getGravity() * 400 * 0.6 : 19.6);   // 原版重力 32 格/秒² 折成刚体这边的 19.6
         Vec3 arm = under.point().subtract(b.center());
         b.force(0, weight, 0, -arm.z * weight, 0, arm.x * weight);
         b.press(under.point(), new Vec3(0, weight, 0));
+    }
+
+    /** 站在从传送门里露出来的那半上：体重换算回本体。 */
+    private static void beyond(List<BuiltinBody> near, AABB box, double m, Entity e) {
+        for (BuiltinBody b : near) {
+            if (b.half == null) continue;
+            Vec3 foot = new Vec3((box.minX + box.maxX) / 2, box.minY, (box.minZ + box.maxZ) / 2);
+            if (b.half.out.front(foot) < 0) continue;
+            var hit = BodyRay.nearest(List.of(b), Halves.back(b.half, foot.add(0, 0.2, 0)), Halves.back(b.half, foot.add(0, -0.25, 0)));
+            if (hit == null) continue;
+            double weight = -m * (e instanceof net.minecraft.world.entity.LivingEntity ? e.getGravity() * 400 * 0.6 : 19.6);
+            Vec3 f = Halves.back(b.half, foot.add(0, weight, 0)).subtract(Halves.back(b.half, foot)), t = hit.point().subtract(b.center()).cross(f);
+            b.force(f.x, f.y, f.z, t.x, t.y, t.z);
+            return;
+        }
     }
 }

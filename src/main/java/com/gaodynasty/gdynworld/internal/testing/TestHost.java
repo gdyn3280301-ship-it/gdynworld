@@ -6,6 +6,9 @@ import com.gaodynasty.gdynworld.api.test.Test;
 import com.gaodynasty.gdynworld.api.test.TestSite;
 import com.gaodynasty.gdynworld.internal.co.CoTask;
 import com.gaodynasty.gdynworld.internal.pack.Packs;
+import com.gaodynasty.gdynworld.internal.profile.Report;
+import com.gaodynasty.gdynworld.internal.profile.Sampler;
+import com.gaodynasty.gdynworld.internal.profile.Traffic;
 import com.gaodynasty.gdynworld.internal.script.ScriptImports;
 import com.gaodynasty.gdynworld.internal.script.ScriptRuntime;
 import com.gaodynasty.gdynworld.internal.script.TestScripts;
@@ -61,7 +64,7 @@ public final class TestHost {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final long IDLE_EXIT_MS = 20 * 60_000, LOAD_LIMIT_MS = 60_000;
 
-    private record Request(String id, String filter, boolean changed, int times, boolean view, boolean list, boolean guest) {}
+    private record Request(String id, String filter, boolean changed, int times, boolean view, boolean list, boolean guest, boolean bench, boolean profile) {}
 
     private record Case(TestScripts.Entry entry, Method method, Test spec, @Nullable Double value, int round, String name) {
         int timeout() {
@@ -139,13 +142,32 @@ public final class TestHost {
         MinecraftServer server = event.getServer();
         Guests.pace(server);
         try {
-            if (run != null) advance(server);
+            if ((run != null || request != null) && server.getTickCount() % 40 == 0 && stopAsked()) {
+                stop(server);
+                return;
+            }
+            if (run != null) {
+                advance(server);
+                // 测试服不限速，一刻不到一毫秒：不等的话，后台寻路这些要几毫秒的活会晚回来几十刻，机器越忙越晚
+                if (Shots.camera == null && !request.guest && !request.bench) com.gaodynasty.gdynworld.internal.concurrent.Workers.settle(100);
+            }
             else if (request != null) next(server);
             else idle(server);
         } catch (IOException e) {
             LOGGER.error("Test host failed", e);
             stop(server);
         }
+    }
+
+    /** 跑到一半有人让停。 */
+    private static boolean stopAsked() throws IOException {
+        try (var list = Files.newDirectoryStream(Files.createDirectories(TestMode.DIR.resolve("requests")), "*.json")) {
+            for (Path p : list) if (JsonParser.parseString(Files.readString(p)).getAsJsonObject().has("stop")) {
+                Files.delete(p);
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void idle(MinecraftServer server) throws IOException {
@@ -175,8 +197,12 @@ public final class TestHost {
             stop(server);
             return;
         }
+        if (o.has("check")) {
+            check(file.getFileName().toString().replace(".json", ""), JSON.fromJson(o.get("check"), String[].class));
+            return;
+        }
         String id = file.getFileName().toString().replace(".json", "");
-        request = new Request(id, text(o, "filter"), flag(o, "changed"), o.has("times") ? o.get("times").getAsInt() : 0, flag(o, "view"), flag(o, "list"), flag(o, "guest"));
+        request = new Request(id, text(o, "filter"), flag(o, "changed"), o.has("times") ? o.get("times").getAsInt() : 0, flag(o, "view"), flag(o, "list"), flag(o, "guest"), flag(o, "bench"), flag(o, "profile"));
         Guests.want(server, request.guest);
         requestBegan = System.nanoTime();
         results = new JsonArray();
@@ -192,6 +218,26 @@ public final class TestHost {
 
     private static boolean reloading;
 
+    /** 只查这几个文件能不能加载，不重载。 */
+    private static void check(String id, String[] files) {
+        lastWork = System.currentTimeMillis();
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.background().execute(() -> {
+            JsonObject o;
+            try {
+                o = com.gaodynasty.gdynworld.internal.script.ScriptCheck.run(List.of(files));
+            } catch (RuntimeException e) {
+                o = new JsonObject();
+                o.addProperty("ok", false);
+                o.addProperty("error", e.toString());
+            }
+            try {
+                write(Files.createDirectories(TestMode.DIR.resolve("results").resolve(id)).resolve("result.json"), JSON.toJson(o));
+            } catch (IOException e) {
+                LOGGER.error("Could not write the check result", e);
+            }
+        });
+    }
+
     private static void collect() {
         var errors = new JsonArray();
         ScriptRuntime.errors().forEach((path, list) -> list.forEach(e -> errors.add(path.toString().replace('\\', '/') + ": " + e)));
@@ -200,7 +246,15 @@ public final class TestHost {
         var names = new JsonArray();
         List<Case> cases = new ArrayList<>();
         for (TestScripts.Entry e : TestScripts.all()) {
-            Method[] methods = e.type().getMethods();
+            Method[] methods;
+            try {
+                methods = e.type().getMethods();
+            } catch (RuntimeException | LinkageError x) {
+                // 方法签名里有客户端的类，专服上连列方法都不行：这一份只能带 --view 跑，别拖垮别的
+                LOGGER.warn("Skipped tests in {}: {}", e.id(), x.toString());
+                if (request.view) errors.add(e.id() + ": " + x);
+                continue;
+            }
             Arrays.sort(methods, Comparator.comparing(Method::getName));
             for (Method m : methods) {
                 Test t = m.getAnnotation(Test.class);
@@ -239,6 +293,7 @@ public final class TestHost {
             return;
         }
         Shots.wanted = request.view;
+        Shots.benching = request.bench;
         Path dir = TestMode.DIR.resolve("results").resolve(request.id).resolve(c.name.replaceAll("[^\\p{L}\\p{N}._\\[\\]#-]", "_"));
         Files.createDirectories(dir);
         run = new Run(c, dir, server);
@@ -258,6 +313,10 @@ public final class TestHost {
             if (Shots.camera == null && !request.guest && server.overworld().getGameTime() % 200 != 0) return;
             r.started = true;
             LogTap.begin();
+            if (request.profile) {
+                Sampler.start(60);
+                Traffic.start();
+            }
             try {
                 r.site.prepare();
                 r.instance = r.test.entry.type().getDeclaredConstructor().newInstance();
@@ -314,6 +373,9 @@ public final class TestHost {
 
     private static void end(Run r) throws IOException {
         run = null;
+        TickBench.close();
+        Report profile = Report.stop();
+        if (profile != null) profile.write(r.dir);
         try {
             if (r.task != null) r.task.cancel();
             if (r.instance != null) r.instance.engineCloseOwned();
@@ -334,6 +396,8 @@ public final class TestHost {
         o.add("notes", JSON.toJsonTree(r.site.notes()));
         if (r.failure != null) o.add("peaks", JSON.toJsonTree(r.site.trace().peakLines()));
         o.add("errors", JSON.toJsonTree(errors));
+        if (r.site.benches().size() > 0) o.add("bench", r.site.benches());
+        if (profile != null) o.add("profile", profile.summary());
         o.add("shots", JSON.toJsonTree(r.site.shots()));
         o.addProperty("dir", r.dir.toString().replace('\\', '/'));
         Files.writeString(r.dir.resolve("result.json"), JSON.toJson(o));

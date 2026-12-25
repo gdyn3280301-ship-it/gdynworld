@@ -11,13 +11,18 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -33,6 +38,10 @@ public abstract class LivingEntityMixin implements ScriptCarrier {
     @Unique private AttachmentList lordera$list;
     @Unique private Object lordera$host;
     @Unique private Object[] lordera$hooks;
+    @Unique private boolean lordera$rapid;
+    @Unique private double[] lordera$trail;
+    @Unique private float lordera$lastHurt;
+    @Shadow protected float lastHurt;
 
     @Override public AttachmentList lordera$list() { return lordera$list; }
     @Override public void lordera$setList(AttachmentList list) { lordera$list = list; }
@@ -40,6 +49,10 @@ public abstract class LivingEntityMixin implements ScriptCarrier {
     @Override public void lordera$setHost(Object host) { lordera$host = host; }
     @Override public Object[] lordera$hooks() { return lordera$hooks; }
     @Override public void lordera$setHooks(Object[] hooks) { lordera$hooks = hooks; }
+
+    @Override public void lordera$setRapid(boolean rapid) { lordera$rapid = rapid; }
+    @Override public double[] lordera$trail() { return lordera$trail; }
+    @Override public void lordera$setTrail(double[] trail) { lordera$trail = trail; }
 
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
     private void lordera$save(CompoundTag tag, CallbackInfo ci) {
@@ -124,6 +137,25 @@ public abstract class LivingEntityMixin implements ScriptCarrier {
         if (h == null) return original.call(source, amount);
         return Hooks.<Boolean>callOn(lordera$self(), h, VanillaHooks.HURT, new Object[]{source, amount},
                 a -> original.call((DamageSource) a[0], (Float) a[1]));
+    }
+
+    // ---- 连击：走原版「不在无敌时间里」那一支，再把无敌时间和上一下的伤害还成原样 ----
+
+    @WrapOperation(method = "hurt", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/damagesource/DamageSource;is(Lnet/minecraft/tags/TagKey;)Z"))
+    private boolean lordera$rapidHit(DamageSource source, TagKey<DamageType> tag, Operation<Boolean> original) {
+        return original.call(source, tag) || lordera$rapid && tag == DamageTypeTags.BYPASSES_COOLDOWN;
+    }
+
+    @Inject(method = "hurt", at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/LivingEntity;lastHurt:F", opcode = org.objectweb.asm.Opcodes.PUTFIELD))
+    private void lordera$keepLastHurt(DamageSource source, float amount, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        lordera$lastHurt = lastHurt;
+    }
+
+    @WrapOperation(method = "hurt", at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/common/damagesource/DamageContainer;getPostAttackInvulnerabilityTicks()I"))
+    private int lordera$keepInvulnerable(DamageContainer container, Operation<Integer> original) {
+        if (!lordera$rapid) return original.call(container);
+        lastHurt = lordera$lastHurt;
+        return ((Entity) (Object) this).invulnerableTime;
     }
 
     @WrapMethod(method = "actuallyHurt")

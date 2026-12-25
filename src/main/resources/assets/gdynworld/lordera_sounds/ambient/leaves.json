@@ -1,0 +1,109 @@
+{
+  "bus": "ambient",
+  "spatial": false,
+  "loop": true,
+  "limit": 1,
+  "priority": -10,
+  "params": {
+    "wind": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.4
+    },
+    "trees": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.8
+    },
+    "open": {
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "smooth": 0.5
+    }
+  },
+  "high": {
+    "by": "open",
+    "curve": [
+      [
+        0,
+        0.1
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 6.7,
+          "cutoff": 4200,
+          "volume": 0.35,
+          "loop": true,
+          "low": 1500,
+          "seed": 5
+        },
+        {
+          "wave": "noise",
+          "seconds": 6.7,
+          "cutoff": 2600,
+          "volume": 0.25,
+          "loop": true,
+          "low": 900,
+          "seed": 6
+        }
+      ]
+    }
+  ],
+  "volume": [
+    {
+      "by": "wind",
+      "curve": [
+        [
+          0,
+          0.05
+        ],
+        [
+          0.4,
+          0.2
+        ],
+        [
+          1,
+          0.75
+        ]
+      ]
+    },
+    {
+      "by": "trees",
+      "curve": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  ],
+  "pitch": {
+    "by": "wind",
+    "curve": [
+      [
+        0,
+        0.85
+      ],
+      [
+        1,
+        1.1
+      ]
+    ]
+  }
+}

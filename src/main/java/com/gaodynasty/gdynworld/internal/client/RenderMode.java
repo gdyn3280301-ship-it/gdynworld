@@ -153,4 +153,12 @@ public final class RenderMode {
         ensure();
         return version;
     }
+
+    /** 窗口不在前面时最多画几帧：看得见的 30，收起来的 5。单独拖出去的面板在用时照常。 */
+    public static int idleLimit() {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.isWindowActive() || com.gaodynasty.gdynworld.internal.testing.TestMode.DIR != null || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.idleFps()) return Integer.MAX_VALUE;
+        if (org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(mc.getWindow().getWindow(), org.lwjgl.glfw.GLFW.GLFW_ICONIFIED) != 0) return 5;
+        return com.gaodynasty.gdynworld.internal.client.uikit.window.UiWindow.all().isEmpty() ? 30 : Integer.MAX_VALUE;
+    }
 }

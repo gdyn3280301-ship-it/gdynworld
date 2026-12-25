@@ -223,17 +223,18 @@ public final class BodyPlan {
     }
 
     Bodies.Builder builder(Bodies.Builder b) {
+        var spec = com.gaodynasty.gdynworld.internal.physics.backend.BodySpec.of(b);
         b.mass = mass();
         b.masses = masses.stream().mapToDouble(d -> d).toArray();
         if (material) b.material(friction, bounce).gravityScale(gravity);
         b.parts = parts.toArray(String[]::new);
-        b.looks.putAll(looks);
-        b.digs.putAll(digs);
-        b.holds.addAll(holds);
-        b.tacks.putAll(tacks);
+        spec.looks.putAll(looks);
+        spec.digs.putAll(digs);
+        spec.holds.addAll(holds);
+        spec.tacks.putAll(tacks);
         b.closed.addAll(closed);
         b.group(groups).ignore(ignores);
-        b.areas.addAll(areas);
+        spec.areas.addAll(areas);
         for (var p : blocks) b.blocks.add(new Bodies.Builder.Blocks(p.on, p.local, p.cells));
         b.block = block;
         b.model = model;

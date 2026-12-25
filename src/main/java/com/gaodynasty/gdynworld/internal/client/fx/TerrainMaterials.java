@@ -72,7 +72,7 @@ public final class TerrainMaterials {
             if (faces != 0 && (face == null || (faces & (1 << face.get3DDataValue())) == 0)) return false;
             if (sprites.isEmpty()) return true;
             if (sprite == null) return false;
-            String name = sprite.contents().name().toString();
+            String name = com.gaodynasty.gdynworld.internal.client.joined.JoinedSprites.base(sprite.contents().name()).toString();
             for (String p : sprites) {
                 if (p.endsWith("*") ? name.startsWith(p.substring(0, p.length() - 1)) : name.equals(p)) return true;
             }

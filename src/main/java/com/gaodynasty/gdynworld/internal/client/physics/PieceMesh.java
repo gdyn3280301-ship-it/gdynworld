@@ -37,6 +37,8 @@ import java.util.Map;
  * 走到世界里亮一点或暗一点的地方时只把光那几个字节换掉重传。
  */
 final class PieceMesh {
+    private static final int COLOR = DefaultVertexFormat.BLOCK.getOffset(com.mojang.blaze3d.vertex.VertexFormatElement.COLOR);
+    private static final int NORMAL = DefaultVertexFormat.BLOCK.getOffset(com.mojang.blaze3d.vertex.VertexFormatElement.NORMAL);
     private static final int UV2 = DefaultVertexFormat.BLOCK.getOffset(com.mojang.blaze3d.vertex.VertexFormatElement.UV2);
 
     private static final class Layer {
@@ -47,6 +49,8 @@ final class PieceMesh {
         final int stride;
         /** 叠好世界的光的顶点，位置还是直的；光变了是 null。 */
         byte @Nullable [] lit;
+        /** 刚离开原地：从这样的明暗慢慢变过来，变完是 null。 */
+        byte @Nullable [] was;
         /** 每个顶点原来的位置，和两头各挪多少；不弯是 null。查表只在目标变了时做一次，每帧只是两份之间插一下。 */
         float @Nullable [] place, a, b;
 
@@ -117,8 +121,80 @@ final class PieceMesh {
         return out;
     }
 
+    /** 离开原地后多久明暗变完（纳秒）。 */
+    private static final float FADE = 300_000_000F;
+    private long left, shown;
+    private float fade = 1;
+    /** 下次重画是因为离开了原地，明暗要慢慢变。 */
+    boolean leaving;
+
+    boolean fading() {
+        return fade < 1;
+    }
+
+    void fade(long now) {
+        if (now - shown < 16_000_000) return;
+        shown = now;
+        fade = Math.min(1, (now - left) / FADE);
+        for (Layer l : layers.values()) {
+            if (fade >= 1) l.was = null;
+            upload(l);
+        }
+        VertexBuffer.unbind();
+    }
+
     boolean has(RenderType type) {
         return layers.containsKey(type);
+    }
+
+    /** 要看透的那几层，得按远近排，不合起来画。 */
+    static boolean clear(RenderType type) {
+        return type == RenderType.translucent() || type == RenderType.tripwire();
+    }
+
+    /** 停稳以后在合起来的那份里（{@link RestMeshes}）。 */
+    RestMeshes.@Nullable Bit rest;
+
+    /** 样子定下来了，可以合。 */
+    boolean settled() {
+        return !dirty && fade >= 1 && (lit || still || layers.isEmpty());
+    }
+
+    boolean solid() {
+        for (RenderType t : layers.keySet()) if (!clear(t)) return true;
+        return false;
+    }
+
+    /** 按现在的姿态写进合起来的那份。{@code at} 是这一段的角。 */
+    void put(Vec3 at, org.joml.Quaterniondc turn, RestMeshes.Sink to) {
+        var m = new org.joml.Matrix3f().rotation(new org.joml.Quaternionf(turn));
+        var v = new org.joml.Vector3f();
+        float ox = (float) at.x, oy = (float) at.y, oz = (float) at.z;
+        for (var e : layers.entrySet()) {
+            Layer l = e.getValue();
+            if (clear(e.getKey()) || l.lit == null) continue;
+            long p = to.reserve(e.getKey(), l.draw.format(), l.lit.length);
+            MemoryUtil.memByteBuffer(p, l.lit.length).put(l.lit);
+            for (int i = 0, n = l.lit.length / l.stride; i < n; i++, p += l.stride) {
+                if (l.place != null) v.set(l.place[i * 3] + l.b[i * 3], l.place[i * 3 + 1] + l.b[i * 3 + 1], l.place[i * 3 + 2] + l.b[i * 3 + 2]);
+                else v.set(MemoryUtil.memGetFloat(p), MemoryUtil.memGetFloat(p + 4), MemoryUtil.memGetFloat(p + 8));
+                m.transform(v);
+                MemoryUtil.memPutFloat(p, v.x + ox);
+                MemoryUtil.memPutFloat(p + 4, v.y + oy);
+                MemoryUtil.memPutFloat(p + 8, v.z + oz);
+                v.set(MemoryUtil.memGetByte(p + NORMAL), MemoryUtil.memGetByte(p + NORMAL + 1), MemoryUtil.memGetByte(p + NORMAL + 2));
+                m.transform(v);
+                for (int d = 0; d < 3; d++) MemoryUtil.memPutByte(p + NORMAL + d, (byte) Math.clamp(Math.round(v.get(d)), -127, 127));
+            }
+        }
+    }
+
+    /** 马上重新看世界的光，变了返回 true。 */
+    boolean relook(ClientLevel level, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 origin) {
+        age = -1;
+        int[] was = lamps.clone();
+        light(level, pose, origin);
+        return !java.util.Arrays.equals(was, lamps);
     }
 
     void close() {
@@ -136,17 +212,36 @@ final class PieceMesh {
         int at(double x, double y, double z);
     }
 
-    void build(ClientSpace space, Vec3 eye) {
+    /** {@code skin} 是空的就按隐藏世界里的坐标画。 */
+    void build(ClientSpace space, Vec3 eye, @Nullable Skin skin) {
+        Map<RenderType, byte[]> old = null;
+        if (leaving) {
+            old = new IdentityHashMap<>();
+            for (var l : layers.entrySet()) if (l.getValue().lit != null) old.put(l.getKey(), l.getValue().lit);
+        }
+        leaving = false;
+        fade = 1;
+        still = skin != null && skin.home();
         build(space, eye, put -> {
             for (int i = 0; i < 4096; i++) {
                 BlockPos at = origin.offset(i & 15, i >> 8, i >> 4 & 15);
                 if (put.block(at, i & 15, i >> 8, i >> 4 & 15)) entities.add(at);
             }
-        }, null);
+        }, still ? (x, y, z) -> -1 : null, skin);
+        if (old == null || old.isEmpty()) return;
+        for (var l : layers.entrySet()) {
+            byte[] was = old.get(l.getKey());
+            if (was != null && was.length == l.getValue().vertices.length) l.getValue().was = was;
+        }
+        left = System.nanoTime();
+        fade = 0;
     }
 
+    /** 明暗已经按原地的算死了，不用再看世界的光。 */
+    private boolean still;
+
     /** {@code glow} 不是空的就当场把世界的光算死在顶点里，以后不再看。 */
-    void build(ClientSpace space, Vec3 eye, java.util.function.Consumer<Put> all, @Nullable Glow glow) {
+    void build(ClientSpace space, Vec3 eye, java.util.function.Consumer<Put> all, @Nullable Glow glow, @Nullable Skin skin) {
         dirty = false;
         close();
         entities.clear();
@@ -180,14 +275,16 @@ final class PieceMesh {
                 }
                 if (s.getRenderShape() != RenderShape.MODEL) return s.hasBlockEntity();
                 var model = blocks.getBlockModel(s);
-                var data = model.getModelData(space, at, s, space.getModelData(at));
-                random.setSeed(s.getSeed(at));
+                net.minecraft.world.level.BlockAndTintGetter in = skin == null ? space : skin;
+                BlockPos where = skin == null ? at : skin.at(at);
+                var data = model.getModelData(in, where, s, space.getModelData(at));
+                random.setSeed(s.getSeed(where));
                 for (RenderType t : model.getRenderTypes(s, random, data)) {
                     pose.pushPose();
                     pose.translate(x, y, z);
                     var out = to.apply(t);
                     ((MaterialSink) out).gdynworld$material(TerrainMaterials.of(s));
-                    blocks.renderBatched(s, at, space, pose, out, true, random, data, t);
+                    blocks.renderBatched(s, where, in, pose, out, true, random, data, t);
                     ((MaterialSink) out).gdynworld$material(-1);
                     pose.popPose();
                 }
@@ -275,6 +372,10 @@ final class PieceMesh {
                 for (int p = 0; p < l.lit.length; p += l.stride) b.putInt(p + UV2, mix(b.getInt(p + UV2), world(b.getFloat(p), b.getFloat(p + 4), b.getFloat(p + 8))));
             }
             MemoryUtil.memByteBuffer(at, l.lit.length).put(l.lit);
+            if (l.was != null) for (int p = 0; p < l.lit.length; p += l.stride) {
+                for (int i = 0; i < 4; i++) MemoryUtil.memPutByte(at + p + COLOR + i, (byte) Math.round((l.was[p + COLOR + i] & 255) * (1 - fade) + (l.lit[p + COLOR + i] & 255) * fade));
+                for (int i = 0; i < 4; i += 2) MemoryUtil.memPutByte(at + p + UV2 + i, (byte) Math.round((l.was[p + UV2 + i] & 255) * (1 - fade) + (l.lit[p + UV2 + i] & 255) * fade));
+            }
             if (l.place != null) {
                 float t = along, s = 1 - t;
                 for (int i = 0; i < l.place.length; i += 3, at += l.stride) {
@@ -315,7 +416,7 @@ final class PieceMesh {
 
     /** 隔几帧看一次世界里的光。只看有方块的地方：一段有 16 格高，薄薄一层甲板的段中间可能在地底下。 */
     void light(ClientLevel level, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 origin) {
-        if (layers.isEmpty() && entities.isEmpty() || lit && (++age & 7) != 0) return;
+        if (still || layers.isEmpty() && entities.isEmpty() || lit && (++age & 7) != 0) return;
         int[] next = new int[8];
         int any = -1;
         boolean gap = false;

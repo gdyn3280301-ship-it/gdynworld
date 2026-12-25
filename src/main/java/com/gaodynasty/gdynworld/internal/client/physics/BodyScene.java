@@ -29,6 +29,8 @@ public final class BodyScene {
         final Vec3 cam;
         final float partial;
         final boolean shadow;
+        /** 停稳的那些另外合起来画了，不用再收。 */
+        boolean merged;
         private final @Nullable Frustum frustum;
         private final double reach;
         private @Nullable WorldDraw models;
@@ -65,6 +67,13 @@ public final class BodyScene {
         var main = Minecraft.getInstance().renderBuffers().bufferSource();
         var buffers = ObjectPasses.beginScene("bodies", main);
         var f = new Frame(event.getPoseStack(), buffers, event.getCamera().getPosition(), event.getPartialTick().getGameTimeDeltaPartialTick(true), event.getFrustum(), 0);
+        // 光影要逐个登记物体时还得一个个画
+        f.merged = buffers == main && RestMeshes.on();
+        if (f.merged) {
+            ClientHalves.all(f.partial).keySet().forEach(ClientBodies.Entry::stir);
+            RestMeshes.refresh(System.nanoTime() + 2_000_000);
+            RestMeshes.bodies(RestMeshes.seen(event.getFrustum(), f.cam, 190), new org.joml.Matrix4f(event.getModelViewMatrix()), event.getProjectionMatrix(), f.cam);
+        }
         try {
             draw(f);
         } finally {
@@ -72,6 +81,19 @@ public final class BodyScene {
         }
         if (f.models != null) f.models.flush();
         main.endBatch();
+        ClientHalves.all(f.partial).forEach((e, views) -> {
+            for (var v : views) {
+                v.clip(f.cam, event.getModelViewMatrix(), event.getProjectionMatrix());
+                try {
+                    var half = new Frame(f.stack, main, f.cam, f.partial, f.frustum, 0);
+                    ClientBodies.as(e, v, () -> ClientBodies.paint(half, java.util.List.of(e)));
+                    if (half.models != null) half.models.flush();
+                    main.endBatch();
+                } finally {
+                    com.gaodynasty.gdynworld.internal.client.fx.Clip.off();
+                }
+            }
+        });
     }
 
     public static boolean any() {

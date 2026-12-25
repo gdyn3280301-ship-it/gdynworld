@@ -13,7 +13,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import java.util.ArrayList;
 
 /** Reliable ordered play channel. Shape is sent only on entering tracking range. */
-public record PlatformPayload(ResourceLocation dimension,long id,long revision,Pose pose,Shape shape,Motion motion)
+public record PlatformPayload(ResourceLocation dimension,long id,long revision,Pose pose,Shape shape,Motion motion,boolean half)
         implements CustomPacketPayload {
     public static final Type<PlatformPayload> TYPE=new Type<>(ResourceLocation.parse("gdynworld:movement"));
     public static final StreamCodec<RegistryFriendlyByteBuf,PlatformPayload> CODEC=StreamCodec.of(
@@ -36,6 +36,7 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
         put(b,pose);
         if(shape==null) return;
         b.writeEnum(motion);
+        b.writeBoolean(half);
         b.writeVarInt(shape.boxes().size());
         for(Box box:shape.boxes()){put(b,box.local()); com.gaodynasty.gdynworld.internal.physics.Forms.write(b,box);}
         b.writeVarInt(shape.meshes().size());
@@ -53,8 +54,9 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
         long id=b.readVarLong(), rev=b.readVarLong();
         int op=b.readUnsignedByte();
         Pose pose=op==0?null:get(b);
-        if(op<2) return new PlatformPayload(dim,id,rev,pose,null,null);
+        if(op<2) return new PlatformPayload(dim,id,rev,pose,null,null,false);
         var motion=b.readEnum(Motion.class);
+        boolean half=b.readBoolean();
         int count=b.readVarInt();
         if(op!=2 || count<0 || count>64) throw new IllegalArgumentException("Invalid movement geometry");
         var boxes=new ArrayList<Box>(count);
@@ -83,15 +85,15 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
                 meshes.add(com.gaodynasty.gdynworld.api.physics.Colliders.mesh(points,faces).meshes().getFirst());
             }
         }
-        return new PlatformPayload(dim,id,rev,pose,new Shape(boxes,meshes),motion);
+        return new PlatformPayload(dim,id,rev,pose,new Shape(boxes,meshes),motion,half);
     }
     static void send(ServerPlayer player,Platform p,boolean full) {
         PacketDistributor.sendToPlayer(player,new PlatformPayload(player.level().dimension().location(),
-                p.id,p.revision,p.pose,full?p.shape:null,p.motion));
+                p.id,p.revision,p.pose,full?p.shape:null,p.motion,p.half));
     }
     static void remove(ServerPlayer player,Platform p) {
         PacketDistributor.sendToPlayer(player,new PlatformPayload(player.level().dimension().location(),
-                p.id,p.revision,null,null,null));
+                p.id,p.revision,null,null,null,false));
     }
     public static void handle(PlatformPayload packet,IPayloadContext ctx) {
         ctx.enqueueWork(()->packet.apply(ctx.player().level()));
@@ -108,6 +110,7 @@ public record PlatformPayload(ResourceLocation dimension,long id,long revision,P
             world=Platforms.WORLDS.computeIfAbsent(level,Platforms::new);
             p=new Platform(world,null,id,shape,pose,motion);
             p.revision=revision;
+            p.half=half;
             world.all.put(id,p);
         } else if(p!=null && revision>p.revision) {
             if(p.incoming==null) p.incoming=new java.util.ArrayDeque<>(3);

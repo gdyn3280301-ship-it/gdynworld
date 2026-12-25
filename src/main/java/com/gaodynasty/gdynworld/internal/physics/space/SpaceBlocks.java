@@ -53,6 +53,14 @@ public final class SpaceBlocks {
         return slot != null;
     }
 
+    /** 闲着收起来了，有人来问这块地就自己挂回去。 */
+    boolean dozing;
+
+    /** 问得到：正挂着，或者一问就挂上。 */
+    boolean here() {
+        return slot != null || dozing;
+    }
+
     public int sectionCount() {
         return sections.size();
     }

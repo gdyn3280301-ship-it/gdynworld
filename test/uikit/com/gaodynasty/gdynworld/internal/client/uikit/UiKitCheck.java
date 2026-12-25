@@ -1545,7 +1545,7 @@ public final class UiKitCheck {
         in.charTyped('y', 0);
         in.keyDown(root, GLFW.GLFW_KEY_ENTER, 0);
         check("dropdown-pinyin", "平原".equals(pick.peek()) && !drop.dropdownOpen, pick.peek());
-        check("pinyin-initials", com.gaodynasty.gdynworld.api.ui.UiCommand.initials("撤销上一步").equals("cxsyb"), com.gaodynasty.gdynworld.api.ui.UiCommand.initials("撤销上一步"));
+        check("pinyin", UiCommand.fuzzyScore("cxsyb", "撤销上一步") > 0 && UiCommand.fuzzyScore("chexiao", "撤销上一步") > 0 && UiCommand.fuzzyScore("sybb", "撤销上一步") == 0, "撤销上一步");
         var smooth = com.gaodynasty.gdynworld.api.ui.Curve.presets().get("bell");
         check("curve-smooth", Math.abs(smooth.evaluate(0.5f) - 1) < 1e-4 && smooth.evaluate(0.45f) > 0.93f && smooth.evaluate(0.45f) <= 1f, "v=" + smooth.evaluate(0.45f));
         var rows = new UiState<>(List.of("a", "b", "c"));

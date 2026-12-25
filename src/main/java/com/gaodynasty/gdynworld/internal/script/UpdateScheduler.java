@@ -29,7 +29,7 @@ import java.util.Set;
 final class UpdateScheduler {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final Map<ServerLevel, Set<ScriptHost>> HOSTS = new HashMap<>();
+    private static final Map<ServerLevel, Set<ScriptHost>> HOSTS = com.gaodynasty.gdynworld.api.script.PerLevel.map();
     /** 住户用的脚本对象：住户 UUID / 脚本名 → 对象（字段在住户住着期间保留）。 */
     private static final Map<String, ScriptBase> RESIDENT_SCRIPTS = new HashMap<>();
     /** 出过错的（挂载 + 方法），不再调用。 */
@@ -251,7 +251,7 @@ final class UpdateScheduler {
         }
         int mult = lod == com.gaodynasty.gdynworld.api.script.Lod.MEDIUM ? com.gaodynasty.gdynworld.internal.config.GdynServerConfig.lodMediumMultiplier()
                 : com.gaodynasty.gdynworld.internal.config.GdynServerConfig.lodHighMultiplier();
-        long interval = (long) Math.max(1, def.interval()) * Math.max(1, mult);
+        long interval = (long) Math.max(1, def.interval()) * com.gaodynasty.gdynworld.api.script.ServerLoad.stretch(Math.max(1, mult));   // 服务器超载时远处的再让一让
         return Math.floorMod(now + phase, interval) == 0;
     }
 

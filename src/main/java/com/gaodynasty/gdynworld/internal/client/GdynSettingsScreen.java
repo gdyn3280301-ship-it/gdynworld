@@ -46,10 +46,6 @@ import java.util.Map;
 public class GdynSettingsScreen extends Screen {
     public enum Scope { CLIENT, SERVER }
 
-    public static final String CORE_PAGE = "gdynworld:core";
-    public static final String SHADERS_PAGE = "gdynworld:shaders";
-    public static final String EXTERNAL_SCRIPTS_PAGE = "gdynworld:external_scripts";
-
     private static final int W = 448;
     private static final int H = 278;
     private static final int TOP_BAR_H = 24;
@@ -106,10 +102,12 @@ public class GdynSettingsScreen extends Screen {
     private boolean submitting;
 
     private Scope scope = Scope.CLIENT;
-    private String selectedPageId = CORE_PAGE;
-    private String selectedClientPageId = CORE_PAGE;
-    private String selectedServerPageId = CORE_PAGE;
+    private String selectedPageId = "";
+    private String selectedClientPageId = "";
+    private String selectedServerPageId = "";
     private int scrollY;
+    /** 左边分类栏从第几个开始画。 */
+    private int sideTop;
     private int contentTotalH;
     private UiWindow window;
     private TextButton doneButton;
@@ -187,12 +185,13 @@ public class GdynSettingsScreen extends Screen {
         clientPages.clear();
         serverPages.clear();
 
-        clientPages.put(CORE_PAGE, new ClientSettings.PageDef(CORE_PAGE,
-                Component.translatable(P + "page.core"), 0, this::buildCoreClientPage));
-        clientPages.put(SHADERS_PAGE, new ClientSettings.PageDef(SHADERS_PAGE,
-                Component.translatable(P + "page.shaders"), 2, this::buildShadersClientPage));
-        clientPages.put(EXTERNAL_SCRIPTS_PAGE, new ClientSettings.PageDef(EXTERNAL_SCRIPTS_PAGE,
-                Component.translatable(P + "page.external_scripts"), 5, this::buildExternalClientPage));
+        page("general", 0, this::buildGeneralPage);
+        page("visuals", 1, this::buildVisualsPage);
+        page("far", 2, this::buildFarPage);
+        page("speed", 3, this::buildSpeedPage);
+        page("sound", 4, this::buildSoundPage);
+        page("shaders", 5, this::buildShadersPage);
+        page("external_scripts", 6, this::buildExternalClientPage);
         for (var p : ClientSettings.pages()) {
             clientPages.put(p.id(), p);
         }
@@ -229,8 +228,13 @@ public class GdynSettingsScreen extends Screen {
         }
     }
 
-    private void buildCoreClientPage(ClientSettings.Page page) {
-        page.section(Component.translatable(P + "section.general"));
+    private void page(String name, int order, java.util.function.Consumer<ClientSettings.Page> builder) {
+        String id = GdynWorld.MOD_ID + ":" + name;
+        clientPages.put(id, new ClientSettings.PageDef(id, Component.translatable(P + "page." + name), order, builder));
+    }
+
+    private void buildGeneralPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.control"));
         page.cycle("basic_buttons",
                 Component.translatable(P + "basic_buttons"),
                 Component.translatable(P + "basic_buttons.desc"),
@@ -246,35 +250,7 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "select_mobs.desc"),
                 GdynClientConfig::selectMobs,
                 GdynClientConfig::setSelectMobs);
-        page.toggle("show_pause_button",
-                Component.translatable(P + "show_pause_button"),
-                Component.translatable(P + "show_pause_button.desc"),
-                GdynClientConfig::showPauseButton,
-                GdynClientConfig::setShowPauseButton);
-        page.toggle("asset_notices",
-                Component.translatable(P + "asset_notices"),
-                Component.translatable(P + "asset_notices.desc"),
-                GdynClientConfig::assetNotices,
-                GdynClientConfig::setAssetNotices);
-    }
-
-    /** 广义光影与视觉页：上方仅保留引擎级基础开关（自定义渲染/模型泛光/预算/性能面板），具体光影特性由下方光影包脚本接管。 */
-    private void buildShadersClientPage(ClientSettings.Page page) {
-        page.section(Component.translatable(P + "section.shaders_engine"));
-        page.toggle("custom_rendering",
-                Component.translatable(P + "custom_rendering"),
-                Component.translatable(P + "custom_rendering.desc"),
-                GdynClientConfig::customRendering,
-                GdynClientConfig::setCustomRendering);
-        page.toggle("item_physics", Component.translatable(P + "item_physics"),
-                Component.translatable(P + "item_physics.desc"),
-                GdynClientConfig::itemPhysics, GdynClientConfig::setItemPhysics);
-        page.toggle("item_batching", Component.translatable(P + "item_batching"),
-                Component.translatable(P + "item_batching.desc"),
-                GdynClientConfig::itemBatching, GdynClientConfig::setItemBatching);
-        page.toggle("bending", Component.translatable(P + "bending"),
-                Component.translatable(P + "bending.desc"),
-                GdynClientConfig::bending, GdynClientConfig::setBending);
+        page.section(Component.translatable(P + "section.interface"));
         page.cycle("ui_theme", Component.translatable(P + "ui_theme"),
                 Component.translatable(P + "ui_theme.desc"),
                 () -> Component.translatable(P + "ui_theme." + lower(GdynClientConfig.uiTheme().name())),
@@ -286,27 +262,39 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "ui_frost.desc"), 0, 100, 10,
                 () -> (double) GdynClientConfig.uiFrost(),
                 v -> GdynClientConfig.setUiFrost((int) Math.round(v)));
-        page.cycle("airflow", Component.translatable(P + "airflow"),
-                Component.translatable(P + "airflow.desc"),
-                () -> Component.translatable(P + "airflow." + lower(GdynClientConfig.airflow().name())),
-                () -> GdynClientConfig.setAirflow(GdynClientConfig.airflow().next()));
-        page.number("ship_view", Component.translatable(P + "ship_view"),
-                Component.translatable(P + "ship_view.desc"), 0, 100, 10,
-                () -> (double) GdynClientConfig.shipView(),
-                v -> GdynClientConfig.setShipView((int) Math.round(v)));
-        page.toggle("sound_echo", Component.translatable(P + "sound_echo"),
-                Component.translatable(P + "sound_echo.desc"),
-                GdynClientConfig::soundEcho, GdynClientConfig::setSoundEcho);
-        page.toggle("sound_muffle", Component.translatable(P + "sound_muffle"),
-                Component.translatable(P + "sound_muffle.desc"),
-                GdynClientConfig::soundMuffle, GdynClientConfig::setSoundMuffle);
-        page.toggle("sound_doppler", Component.translatable(P + "sound_doppler"),
-                Component.translatable(P + "sound_doppler.desc"),
-                GdynClientConfig::soundDoppler, GdynClientConfig::setSoundDoppler);
-        page.number("decor", Component.translatable(P + "decor"),
-                Component.translatable(P + "decor.desc"), 0, 2000, 50,
-                () -> (double) GdynClientConfig.decor(),
-                v -> GdynClientConfig.setDecor((int) Math.round(v)));
+        page.toggle("show_pause_button",
+                Component.translatable(P + "show_pause_button"),
+                Component.translatable(P + "show_pause_button.desc"),
+                GdynClientConfig::showPauseButton,
+                GdynClientConfig::setShowPauseButton);
+        page.toggle("asset_notices",
+                Component.translatable(P + "asset_notices"),
+                Component.translatable(P + "asset_notices.desc"),
+                GdynClientConfig::assetNotices,
+                GdynClientConfig::setAssetNotices);
+        page.section(Component.translatable(P + "section.typing"));
+        page.toggle("ime_control", Component.translatable(P + "ime_control"), Component.translatable(P + "ime_control.desc"),
+                GdynClientConfig::imeControl, GdynClientConfig::setImeControl);
+        page.toggle("pinyin_search", Component.translatable(P + "pinyin_search"), Component.translatable(P + "pinyin_search.desc"),
+                GdynClientConfig::pinyinSearch, GdynClientConfig::setPinyinSearch);
+        page.toggle("pinyin_fuzzy", Component.translatable(P + "pinyin_fuzzy"), Component.translatable(P + "pinyin_fuzzy.desc"),
+                GdynClientConfig::pinyinFuzzy, GdynClientConfig::setPinyinFuzzy);
+    }
+
+    private void buildVisualsPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.visuals_main"));
+        page.toggle("custom_rendering",
+                Component.translatable(P + "custom_rendering"),
+                Component.translatable(P + "custom_rendering.desc"),
+                GdynClientConfig::customRendering,
+                GdynClientConfig::setCustomRendering);
+        page.section(Component.translatable(P + "section.light"));
+        page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
+                Component.translatable(P + "world_hdr.desc"),
+                GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
+        page.toggle("auto_exposure", Component.translatable(P + "auto_exposure"),
+                Component.translatable(P + "auto_exposure.desc"),
+                GdynClientConfig::autoExposure, GdynClientConfig::setAutoExposure);
         page.toggle("model_bloom", Component.translatable(P + "model_bloom"),
                 Component.translatable(P + "model_bloom.desc"),
                 GdynClientConfig::modelBloom, GdynClientConfig::setModelBloom);
@@ -318,6 +306,44 @@ public class GdynSettingsScreen extends Screen {
                     GdynClientConfig.setGlbTextureFiltering(GdynClientConfig.glbTextureFiltering().next());
                     com.gaodynasty.gdynworld.internal.client.asset.ClientAssets.refreshGlbTextureFiltering();
                 });
+        page.section(Component.translatable(P + "section.blocks"));
+        page.toggle("joined_textures", Component.translatable(P + "joined_textures"),
+                Component.translatable(P + "joined_textures.desc"),
+                GdynClientConfig::joinedTextures, GdynClientConfig::setJoinedTextures);
+        page.section(Component.translatable(P + "section.objects"));
+        page.toggle("item_physics", Component.translatable(P + "item_physics"),
+                Component.translatable(P + "item_physics.desc"),
+                GdynClientConfig::itemPhysics, GdynClientConfig::setItemPhysics);
+        page.number("decor", Component.translatable(P + "decor"),
+                Component.translatable(P + "decor.desc"), 0, 2000, 50,
+                () -> (double) GdynClientConfig.decor(),
+                v -> GdynClientConfig.setDecor((int) Math.round(v)));
+        page.toggle("bending", Component.translatable(P + "bending"),
+                Component.translatable(P + "bending.desc"),
+                GdynClientConfig::bending, GdynClientConfig::setBending);
+        page.cycle("airflow", Component.translatable(P + "airflow"),
+                Component.translatable(P + "airflow.desc"),
+                () -> Component.translatable(P + "airflow." + lower(GdynClientConfig.airflow().name())),
+                () -> GdynClientConfig.setAirflow(GdynClientConfig.airflow().next()));
+        page.number("ship_view", Component.translatable(P + "ship_view"),
+                Component.translatable(P + "ship_view.desc"), 0, 100, 10,
+                () -> (double) GdynClientConfig.shipView(),
+                v -> GdynClientConfig.setShipView((int) Math.round(v)));
+        page.toggle("vehicle_camera", Component.translatable(P + "vehicle_camera"),
+                Component.translatable(P + "vehicle_camera.desc"),
+                GdynClientConfig::vehicleCamera, GdynClientConfig::setVehicleCamera);
+        page.number("vehicle_distance", Component.translatable(P + "vehicle_distance"),
+                Component.translatable(P + "vehicle_distance.desc"), 40, 250, 10,
+                () -> (double) GdynClientConfig.vehicleDistance(),
+                v -> GdynClientConfig.setVehicleDistance((int) Math.round(v)));
+        page.number("vehicle_lean", Component.translatable(P + "vehicle_lean"),
+                Component.translatable(P + "vehicle_lean.desc"), 0, 100, 10,
+                () -> (double) GdynClientConfig.vehicleLean(),
+                v -> GdynClientConfig.setVehicleLean((int) Math.round(v)));
+    }
+
+    private void buildFarPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.far"));
         page.toggle("far_terrain", Component.translatable(P + "far_terrain"),
                 Component.translatable(P + "far_terrain.desc"),
                 GdynClientConfig::farTerrain, GdynClientConfig::setFarTerrain);
@@ -336,21 +362,106 @@ public class GdynSettingsScreen extends Screen {
                 Component.translatable(P + "far_disk.desc"), 64, 4096, 64,
                 () -> (double) GdynClientConfig.farDisk(),
                 v -> GdynClientConfig.setFarDisk((int) Math.round(v)));
-        page.toggle("world_hdr", Component.translatable(P + "world_hdr"),
-                Component.translatable(P + "world_hdr.desc"),
-                GdynClientConfig::worldHdr, GdynClientConfig::setWorldHdr);
-        page.toggle("auto_exposure", Component.translatable(P + "auto_exposure"),
-                Component.translatable(P + "auto_exposure.desc"),
-                GdynClientConfig::autoExposure, GdynClientConfig::setAutoExposure);
+    }
+
+    private void buildSpeedPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.framerate"));
+        page.number("render_scale", Component.translatable(P + "render_scale"),
+                Component.translatable(P + "render_scale.desc"), 50, 100, 5,
+                () -> (double) GdynClientConfig.renderScale(),
+                v -> GdynClientConfig.setRenderScale((int) Math.round(v)));
         page.toggle("auto_budget", Component.translatable(P + "auto_budget"),
                 Component.translatable(P + "auto_budget.desc"), GdynClientConfig::autoBudget, GdynClientConfig::setAutoBudget);
         page.number("target_fps", Component.translatable(P + "target_fps"),
                 Component.translatable(P + "target_fps.desc"), 30, 240, 5,
                 () -> (double) GdynClientConfig.targetFps(),
                 v -> GdynClientConfig.setTargetFps((int) Math.round(v)));
+        page.toggle("auto_scale", Component.translatable(P + "auto_scale"),
+                Component.translatable(P + "auto_scale.desc"),
+                GdynClientConfig::autoScale, GdynClientConfig::setAutoScale);
+        page.toggle("idle_fps", Component.translatable(P + "idle_fps"),
+                Component.translatable(P + "idle_fps.desc"),
+                GdynClientConfig::idleFps, GdynClientConfig::setIdleFps);
+        page.section(Component.translatable(P + "section.batches"));
+        page.toggle("terrain_batches", Component.translatable(P + "terrain_batches"),
+                Component.translatable(P + "terrain_batches.desc"),
+                GdynClientConfig::terrainBatches, GdynClientConfig::setTerrainBatches);
+        page.toggle("still_blocks", Component.translatable(P + "still_blocks"),
+                Component.translatable(P + "still_blocks.desc"),
+                GdynClientConfig::stillBlocks, GdynClientConfig::setStillBlocks);
+        page.toggle("shader_cache", Component.translatable(P + "shader_cache"),
+                Component.translatable(P + "shader_cache.desc"),
+                GdynClientConfig::shaderCache, GdynClientConfig::setShaderCache);
+        page.toggle("entity_batching", Component.translatable(P + "entity_batching"),
+                Component.translatable(P + "entity_batching.desc"),
+                GdynClientConfig::entityBatching, GdynClientConfig::setEntityBatching);
+        page.toggle("stream_uploads", Component.translatable(P + "stream_uploads"),
+                Component.translatable(P + "stream_uploads.desc"),
+                GdynClientConfig::streamUploads, GdynClientConfig::setStreamUploads);
+        page.toggle("rest_batching", Component.translatable(P + "rest_batching"),
+                Component.translatable(P + "rest_batching.desc"),
+                GdynClientConfig::restBatching, GdynClientConfig::setRestBatching);
+        page.toggle("item_batching", Component.translatable(P + "item_batching"),
+                Component.translatable(P + "item_batching.desc"),
+                GdynClientConfig::itemBatching, GdynClientConfig::setItemBatching);
+        page.section(Component.translatable(P + "section.culling"));
+        page.toggle("cull_hidden", Component.translatable(P + "cull_hidden"),
+                Component.translatable(P + "cull_hidden.desc"),
+                GdynClientConfig::cullHidden, GdynClientConfig::setCullHidden);
+        page.toggle("cull_leaves", Component.translatable(P + "cull_leaves"),
+                Component.translatable(P + "cull_leaves.desc"),
+                GdynClientConfig::cullLeaves, GdynClientConfig::setCullLeaves);
+        page.section(Component.translatable(P + "section.reload"));
+        page.toggle("hot_content", Component.translatable(P + "hot_content"),
+                Component.translatable(P + "hot_content.desc"),
+                GdynClientConfig::hotContent, GdynClientConfig::setHotContent);
+        page.toggle("quiet_reload", Component.translatable(P + "quiet_reload"),
+                Component.translatable(P + "quiet_reload.desc"),
+                GdynClientConfig::quietReload, GdynClientConfig::setQuietReload);
+        page.section(Component.translatable(P + "section.portals"));
+        page.number("portal_views", Component.translatable(P + "portal_views"),
+                Component.translatable(P + "portal_views.desc"), 0, 4, 1,
+                () -> (double) GdynClientConfig.portalViews(),
+                v -> GdynClientConfig.setPortalViews((int) Math.round(v)));
+        page.number("portal_depth", Component.translatable(P + "portal_depth"),
+                Component.translatable(P + "portal_depth.desc"), 0, 8, 1,
+                () -> (double) GdynClientConfig.portalDepth(),
+                v -> GdynClientConfig.setPortalDepth((int) Math.round(v)));
+        page.section(Component.translatable(P + "section.diagnosis"));
         page.toggle("render_profile", Component.translatable(P + "render_profile"),
                 Component.translatable(P + "render_profile.desc"), GdynClientConfig::renderProfile, GdynClientConfig::setRenderProfile);
+        page.toggle("hitch_log", Component.translatable(P + "hitch_log"),
+                Component.translatable(P + "hitch_log.desc"), GdynClientConfig::hitchLog, GdynClientConfig::setHitchLog);
+    }
 
+    private void buildSoundPage(ClientSettings.Page page) {
+        page.section(Component.translatable(P + "section.space"));
+        page.toggle("sound_echo", Component.translatable(P + "sound_echo"),
+                Component.translatable(P + "sound_echo.desc"),
+                GdynClientConfig::soundEcho, GdynClientConfig::setSoundEcho);
+        page.toggle("sound_muffle", Component.translatable(P + "sound_muffle"),
+                Component.translatable(P + "sound_muffle.desc"),
+                GdynClientConfig::soundMuffle, GdynClientConfig::setSoundMuffle);
+        page.toggle("sound_doppler", Component.translatable(P + "sound_doppler"),
+                Component.translatable(P + "sound_doppler.desc"),
+                GdynClientConfig::soundDoppler, GdynClientConfig::setSoundDoppler);
+        page.toggle("sound_travel", Component.translatable(P + "sound_travel"), Component.translatable(P + "sound_travel.desc"),
+                GdynClientConfig::soundTravel, GdynClientConfig::setSoundTravel);
+        page.toggle("sound_headphones", Component.translatable(P + "sound_headphones"), Component.translatable(P + "sound_headphones.desc"),
+                () -> net.minecraft.client.Minecraft.getInstance().options.directionalAudio().get(),
+                v -> {
+                    net.minecraft.client.Minecraft.getInstance().options.directionalAudio().set(v);
+                    net.minecraft.client.Minecraft.getInstance().options.save();
+                });
+        page.section(Component.translatable(P + "section.mixing"));
+        page.toggle("sound_dynamics", Component.translatable(P + "sound_dynamics"), Component.translatable(P + "sound_dynamics.desc"),
+                GdynClientConfig::soundDynamics, GdynClientConfig::setSoundDynamics);
+        page.number("sound_voices", Component.translatable(P + "sound_voices"), Component.translatable(P + "sound_voices.desc"), 8, 200, 8,
+                () -> (double) GdynClientConfig.soundVoices(), v -> GdynClientConfig.setSoundVoices((int) Math.round(v)));
+    }
+
+    /** 光影脚本的参数都在这一页，引擎自己的画面开关在「画面」和「性能」。 */
+    private void buildShadersPage(ClientSettings.Page page) {
         appendScriptParams(page, true);
     }
 
@@ -373,16 +484,24 @@ public class GdynSettingsScreen extends Screen {
                 || lower.contains("shader");
     }
 
+    /** 「包:文件夹/脚本/内部类」里取有名字的那一段，内部类没起名就用外面那层的。 */
+    private static Component sectionName(String scriptId) {
+        String[] parts = scriptId.substring(scriptId.indexOf(':') + 1).split("[/$]");
+        String name = parts[parts.length - 1];
+        for (int i = parts.length - 1; i >= 0; i--) if (ScriptText.lookup("script." + parts[i]) != null) {
+            name = parts[i];
+            break;
+        }
+        return ScriptText.scriptName(name);
+    }
+
     private void appendScriptParams(ClientSettings.Page page, boolean onlyShaders) {
         String lastScript = null;
         for (var d : ClientScriptParams.all()) {
             if (isShaderScript(d.scriptId()) != onlyShaders) continue;
             if (!d.scriptId().equals(lastScript)) {
                 lastScript = d.scriptId();
-                String simple = d.scriptId().substring(d.scriptId().lastIndexOf('/') + 1);
-                String script = d.scriptId().contains(":") && d.scriptId().indexOf('/') > d.scriptId().indexOf(':')
-                        ? d.scriptId().substring(d.scriptId().indexOf(':') + 1, d.scriptId().indexOf('/')) : simple;
-                page.section(Component.translatable(P + "section.client_scripts", ScriptText.scriptName(simple.contains("$") ? simple : script)));
+                page.section(sectionName(d.scriptId()));
             }
             String labelKey = d.param().label().isEmpty()
                     ? "param." + d.scriptId().replace('/', '.').replace(':', '.') + "." + d.id()
@@ -428,7 +547,7 @@ public class GdynSettingsScreen extends Screen {
             if (sp != null) {
                 totalH += buildServerRows(sp.fields());
             }
-            refreshButton = addRenderableWidget(new TextButton(0, 0, 42, 14,
+            refreshButton = addRenderableWidget(new TextButton(0, 0, Math.max(42, font.width(Component.translatable(P + "server.refresh")) + 10), 14,
                     Component.translatable(P + "server.refresh"),
                     () -> {
                         serverStatusMsg = null;
@@ -729,6 +848,14 @@ public class GdynSettingsScreen extends Screen {
         return showServerFooter() ? SERVER_BAR_H : 0;
     }
 
+    private int sideRows() {
+        return Math.max(1, (window.contentHeight() - TOP_BAR_H - 14) / SIDEBAR_ROW);
+    }
+
+    private int maxSideTop() {
+        return Math.max(0, sidebarTabs.size() - sideRows());
+    }
+
     private int viewBottom() {
         return window.contentY() + window.contentHeight() - footerHeight();
     }
@@ -788,8 +915,10 @@ public class GdynSettingsScreen extends Screen {
         g.fill(contentLeft - 1, bodyY, contentLeft, cy + ch, UiTheme.BEVEL_DARK);
 
         int sy = bodyY + 6;
-        for (SidebarTab tab : sidebarTabs) {
-            if (sy + SIDEBAR_ROW > cy + ch - 4) break;
+        sideTop = Math.clamp(sideTop, 0, maxSideTop());
+        if (sideTop > 0) g.drawCenteredString(font, "▴", cx + sideW / 2, bodyY - 1, UiTheme.TEXT_SUBTLE);
+        if (sideTop < maxSideTop()) g.drawCenteredString(font, "▾", cx + sideW / 2, cy + ch - 9, UiTheme.TEXT_SUBTLE);
+        for (SidebarTab tab : sidebarTabs.subList(sideTop, Math.min(sidebarTabs.size(), sideTop + sideRows()))) {
             boolean active = tab.id().equals(selectedPageId);
             boolean hover = mouseX >= cx && mouseX < contentLeft - 1 && mouseY >= sy && mouseY < sy + SIDEBAR_ROW;
             int accentBar = scope == Scope.SERVER ? SERVER_ACCENT_LIGHT : UiTheme.ACCENT_HOVER;
@@ -851,12 +980,16 @@ public class GdynSettingsScreen extends Screen {
                         g.drawString(font, "●", padX - 8, y + 4, SERVER_ACCENT_LIGHT, false);
                     }
 
+                    boolean cut = false;
                     if (r.label() != null) {
                         Component displayLabel = r.requiresRestart()
                                 ? r.label().copy().append(Component.literal(" *").withStyle(s -> s.withColor(SERVER_ACCENT_LIGHT)))
                                 : r.label();
                         int labelColor = conflict != null ? CONFLICT_TEXT : UiTheme.TEXT;
-                        g.drawString(font, displayLabel, padX, y + 4, labelColor, false);
+                        int room = rightEdge - (w == null ? 0 : w instanceof EditBox ? 116 : w.getWidth()) - padX - 4;
+                        cut = font.width(displayLabel) > room;
+                        if (cut) g.drawString(font, font.plainSubstrByWidth(displayLabel.getString(), room - font.width("…")) + "…", padX, y + 4, labelColor, false);
+                        else g.drawString(font, displayLabel, padX, y + 4, labelColor, false);
                     }
                     if (w instanceof EditBox box) {
                         int boxW = 116;
@@ -883,9 +1016,10 @@ public class GdynSettingsScreen extends Screen {
                                     conflict.yourValue(), conflict.serverValue(), who);
                         } else {
                             Component tip = r.help() != null && !r.help().getString().isBlank() ? r.help() : r.hint();
-                            if (tip != null && !tip.getString().isBlank()) {
-                                hoverTooltip = tip;
-                            }
+                            boolean empty = tip == null || tip.getString().isBlank();
+                            // 名字写不下的，悬停时给全名
+                            if (cut) hoverTooltip = empty ? r.label() : r.label().copy().append("\n").append(tip);
+                            else if (!empty) hoverTooltip = tip;
                         }
                     }
                 }
@@ -945,7 +1079,9 @@ public class GdynSettingsScreen extends Screen {
             g.drawString(font, text, px + 8, py + 4, accent, false);
         }
         if (hoverTooltip != null) {
-            g.renderTooltip(font, font.split(hoverTooltip, 220), mouseX, mouseY);
+            var lines = font.split(hoverTooltip, 220);
+            if (lines.size() > 1 && font.width(lines.getLast()) <= 10) lines = font.split(hoverTooltip, 230);   // 别让句号独占一行
+            g.renderTooltip(font, lines, mouseX, mouseY);
         }
     }
 
@@ -1091,6 +1227,7 @@ public class GdynSettingsScreen extends Screen {
         }
         scope = next;
         scrollY = 0;
+        sideTop = 0;
         if (next == Scope.SERVER) {
             serverStatusMsg = null;
             if (ServerSettingsBridge.inWorld() && ServerSettingsBridge.hasBackend()) {
@@ -1113,6 +1250,7 @@ public class GdynSettingsScreen extends Screen {
             }
         }
         int next = (cur + delta + size) % size;
+        sideTop = Math.clamp(sideTop, next - sideRows() + 1, next);
         selectedPageId = sidebarTabs.get(next).id();
         if (scope == Scope.CLIENT) {
             selectedClientPageId = selectedPageId;
@@ -1161,7 +1299,7 @@ public class GdynSettingsScreen extends Screen {
             int bodyY = cy + TOP_BAR_H;
             int sideW = Math.min(SIDEBAR_W, window.contentWidth() / 3);
             if (mx >= cx && mx < cx + sideW - 1 && my >= bodyY + 6 && my < cy + window.contentHeight() - 4) {
-                int idx = (int) ((my - (bodyY + 6)) / SIDEBAR_ROW);
+                int row = (int) ((my - (bodyY + 6)) / SIDEBAR_ROW), idx = row < sideRows() ? sideTop + row : -1;
                 if (idx >= 0 && idx < sidebarTabs.size()) {
                     String nextId = sidebarTabs.get(idx).id();
                     if (!nextId.equals(selectedPageId)) {
@@ -1184,6 +1322,12 @@ public class GdynSettingsScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double scrollX, double scrollYDelta) {
+        if (window != null && window.isVisible() && maxSideTop() > 0 && mx >= window.contentX()
+                && mx < window.contentX() + Math.min(SIDEBAR_W, window.contentWidth() / 3)
+                && my >= bodyTop() && my < window.contentY() + window.contentHeight()) {
+            sideTop = Math.clamp(sideTop - (int) Math.signum(scrollYDelta), 0, maxSideTop());
+            return true;
+        }
         if (window != null && window.isVisible() && maxScroll() > 0) {
             int contentLeft = window.contentX() + Math.min(SIDEBAR_W, window.contentWidth() / 3);
             if (mx >= contentLeft && mx < window.contentX() + window.contentWidth()

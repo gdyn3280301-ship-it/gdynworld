@@ -23,13 +23,26 @@ import java.util.Map;
  * 在控制模式下，摄像机漂浮在地面上，远远远离其上的所有东西的听力范围。就像游戏RTS一样，把听者放在正在看的位置 (导向仍然是摄像机的，因此left/right仍然与屏幕匹配).
  */
 @Mixin(SoundEngine.class)
-public abstract class SoundEngineMixin {
+public abstract class SoundEngineMixin implements com.gaodynasty.gdynworld.internal.client.sound.Mixer.SoundManagerView {
     @Shadow @Final private Map<SoundInstance, ChannelAccess.ChannelHandle> instanceToChannel;
     @Shadow @Final private SoundEngineExecutor executor;
 
     @Inject(method = "play", at = @At(value = "INVOKE", target = "Lcom/google/common/collect/Multimap;put(Ljava/lang/Object;Ljava/lang/Object;)Z", shift = At.Shift.AFTER))
     private void gdynworld$started(CallbackInfo ci, @Local(argsOnly = true) SoundInstance sound) {
         Acoustics.started(sound, instanceToChannel.get(sound));
+    }
+
+    @Shadow public abstract boolean isActive(SoundInstance sound);
+
+    @Override
+    public boolean active(SoundInstance s) {
+        return isActive(s);
+    }
+
+    /** 脚本的声音先算好这一刻多响、谁占声道，原版再推进。 */
+    @Inject(method = "tickNonPaused", at = @At("HEAD"))
+    private void gdynworld$mix(CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.sound.Mixer.tick(this);
     }
 
     @Inject(method = "tickNonPaused", at = @At("TAIL"))

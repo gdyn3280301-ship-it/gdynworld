@@ -28,8 +28,14 @@ public final class Shots {
         /** 拍现在开着的界面。 */
         CompletableFuture<Void> screen(Path file);
 
+        /** 钉在 from 看着 to 跑分。{@code toggle} 不是 null 就来回切着比。 */
+        CompletableFuture<com.google.gson.JsonObject> bench(Vec3 from, Vec3 to, double seconds, @Nullable java.util.function.Consumer<Boolean> toggle);
+
         CompletableFuture<Void> take(Path file, ServerLevel level, Vec3 from, Vec3 to, boolean overlay);
     }
+
+    /** 这次请求要不要跑分（{@code run.py --bench}）。 */
+    public static boolean benching;
 
     /** 测试客户端登记的；没有画面时是 null。 */
     public static volatile @Nullable Camera camera;

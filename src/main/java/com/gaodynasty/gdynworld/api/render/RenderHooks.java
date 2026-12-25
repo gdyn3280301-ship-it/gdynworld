@@ -51,6 +51,13 @@ public final class RenderHooks {
     public static final Channel<Frame,PixelShift> PROJECTION_OFFSET=new Channel<>("projectionOffset",
             v -> Math.abs(v.x)<=1 && Math.abs(v.y)<=1);
 
+    /**
+     * 世界画在半精度浮点颜色上（RGBA16F），亮过 1 的值不丢。登记了就开，返回值不用管。登记的人要自己在
+     * {@code PostStage} 8（最后一步之前）把亮度压回 0～1，引擎之后原样抄回屏幕。极佳画质、画面超过 900 万像素时开不了，
+     * 着色器看 {@code FrameInfo.w}（1 = 这一帧真的是浮点）。
+     */
+    public static final Channel<Frame, Boolean> FLOAT_SCENE = new Channel<>("floatScene", Objects::nonNull);
+
     public static final Channel<Frame, Boolean> SKY = new Channel<>("sky", Objects::nonNull);
     public static final Channel<Frame, Vec3> SKY_COLOR = new Channel<>("skyColor", RenderHooks::color);
     public static final Channel<Frame, Boolean> CLOUDS = new Channel<>("clouds", Objects::nonNull);

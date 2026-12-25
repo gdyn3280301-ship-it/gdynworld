@@ -77,7 +77,7 @@ public final class PieceSync {
         return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, id));
     }
 
-    public record Full(int body, int piece, int land, Pose local, String on, List<Section> sections, List<Data> data) implements CustomPacketPayload {
+    public record Full(int body, int piece, int land, Pose local, String on, @org.jetbrains.annotations.Nullable BlockPos skin, List<Section> sections, List<Data> data) implements CustomPacketPayload {
         public static final Type<Full> TYPE = PieceSync.type("piece_full");
         public static final StreamCodec<RegistryFriendlyByteBuf, Full> CODEC = StreamCodec.of((b, p) -> {
             b.writeVarInt(p.body);
@@ -86,6 +86,7 @@ public final class PieceSync {
             b.writeVec3(p.local.position());
             b.writeDouble(p.local.x()).writeDouble(p.local.y()).writeDouble(p.local.z()).writeDouble(p.local.w());
             b.writeUtf(p.on);
+            b.writeNullable(p.skin, (x, v) -> x.writeBlockPos(v));
             b.writeVarInt(p.sections.size());
             for (Section s : p.sections) {
                 b.writeLong(s.at);
@@ -96,6 +97,7 @@ public final class PieceSync {
             int body = b.readVarInt(), piece = b.readVarInt(), land = b.readVarInt();
             var local = new Pose(b.readVec3(), b.readDouble(), b.readDouble(), b.readDouble(), b.readDouble());
             String on = b.readUtf();
+            BlockPos skin = b.readNullable(x -> x.readBlockPos());
             List<Section> list = new ArrayList<>();
             for (int n = b.readVarInt(); n > 0; n--) {
                 long at = b.readLong();
@@ -103,7 +105,7 @@ public final class PieceSync {
                 states.read(b);
                 list.add(new Section(at, states));
             }
-            return new Full(body, piece, land, local, on, list, PieceSync.data(b));
+            return new Full(body, piece, land, local, on, skin, list, PieceSync.data(b));
         });
 
         @Override public Type<Full> type() {

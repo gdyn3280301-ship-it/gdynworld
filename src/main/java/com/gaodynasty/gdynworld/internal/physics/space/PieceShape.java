@@ -37,6 +37,9 @@ public final class PieceShape {
     /** 木头做的，浮得起来。 */
     public final it.unimi.dsi.fastutil.longs.LongOpenHashSet light = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
+    /** 石头、砖、玻璃这样抗压不抗拉的。 */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet rock = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
     /** 形状变一次加一。 */
     public int version;
 
@@ -71,6 +74,8 @@ public final class PieceShape {
             else strong.remove(c);
             if (strong.containsKey(c) && s.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE)) light.add(c);
             else light.remove(c);
+            if (strong.containsKey(c) && Materials.give(s) == 0 && Materials.bend(s) <= 1 && !s.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE)) rock.add(c);
+            else rock.remove(c);
             float was = bend.get(c), now = strong.containsKey(c) ? (float) Materials.bend(s) : 1;
             if (now == 1) bend.remove(c);
             else bend.put(c, now);
@@ -118,7 +123,7 @@ public final class PieceShape {
     public com.gaodynasty.gdynworld.internal.physics.solver.Stress frame(int[] at, java.util.function.Predicate<BlockPos> held) {
         int n = at.length / 3;
         float[] mass = new float[n], hard = new float[n], soft = new float[n], set = new float[n];
-        boolean[] fixed = new boolean[n];
+        boolean[] fixed = new boolean[n], stone = new boolean[n];
         for (int i = 0; i < n; i++) {
             BlockPos c = new BlockPos(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
             mass[i] = (float) mass(c);
@@ -126,8 +131,11 @@ public final class PieceShape {
             soft[i] = bend.get(c.asLong());
             set[i] = give.get(c.asLong());
             fixed[i] = held.test(c);
+            stone[i] = rock.contains(c.asLong());
         }
-        return new com.gaodynasty.gdynworld.internal.physics.solver.Stress(at, mass, hard, fixed, soft, set);
+        var out = new com.gaodynasty.gdynworld.internal.physics.solver.Stress(at, mass, hard, fixed, soft, set);
+        out.stone = stone;
+        return out;
     }
 
     /** 有没有撑得起物体的格子。 */

@@ -248,8 +248,16 @@ public final class UiHost {
     public int draws() { return draws; }
     public Theme theme() { return theme; }
     public Cursor cursor() { return cursor; }
-    /** 打字的光标在哪，输入法的候选框跟着它。 */
-    public float @Nullable [] caret() { return palette ? null : painter.caret(); }
+    /** 正在打字时光标的左、上、高，输入法跟着它。只收数字的不算，那里不要输入法。 */
+    public float @Nullable [] caret() {
+        if (palette) return new float[]{(width - paletteW()) / 2 + 30 + Labels.width(query, 13), paletteY() + 8, 16};
+        UiNode drop = input.openDropdown();
+        if (drop != null) {   // 列表开着时打的字用来筛选
+            var p = UiInput.popup(drop, 0, height);
+            return new float[]{p.x(), p.y() - 18, 18};
+        }
+        return input.editable() == null || input.editable().type.equals("numberfield") ? null : painter.caret();
+    }
 
     public void toast(String message, Ui.ToastKind kind) { toast(message, kind, "", null); }
 

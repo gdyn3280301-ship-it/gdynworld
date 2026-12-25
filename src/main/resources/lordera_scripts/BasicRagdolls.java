@@ -1,13 +1,18 @@
 package core;
 
+import com.gaodynasty.gdynworld.api.physics.Bodies;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Decor;
+import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
 import com.gaodynasty.gdynworld.api.render.RenderHooks;
+import com.gaodynasty.gdynworld.api.script.Actions;
 import com.gaodynasty.gdynworld.api.script.Damage;
+import com.gaodynasty.gdynworld.api.script.Explosions;
 import com.gaodynasty.gdynworld.api.script.Param;
 import com.gaodynasty.gdynworld.api.script.RuleScript;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.ScriptEvents;
+import com.gaodynasty.gdynworld.api.script.client.ClientCamera;
 import com.gaodynasty.gdynworld.api.script.client.ClientDecor;
 import com.gaodynasty.gdynworld.api.script.client.ClientEvents;
 import com.gaodynasty.gdynworld.api.script.client.ClientScript;
@@ -17,6 +22,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
@@ -33,11 +41,33 @@ import java.util.Map;
 @Script(defaultOn = true)
 public class BasicRagdolls extends RuleScript {
     static final Param.Dbl FORCE = Param.decimal("force", 1).range(0, 5).step(0.25);
-    private static final String DIED = "lordera:ragdoll";
+    static final Param.Dbl DOWN_SPEED = Param.decimal("down_speed", 9).range(2, 60).step(1);
+    static final Param<Boolean> DOWN_PLAYERS = Param.bool("down_players", true), DOWN_NPCS = Param.bool("down_npcs", true), DOWN_MOBS = Param.bool("down_mobs", true);
+    private static final String DIED = "lordera:ragdoll", DOWN = "lordera:down";
 
     @Override
     public void onAttach(MinecraftServer server) {
         own(Damage.KILLED.on(this::died));
+        own(Bodies.BLOW.on(b -> {
+            if (b.body() != null && b.speed() * Math.min(1, b.body().mass() / 2) >= DOWN_SPEED.get(this)) fell(b.victim(), b.push().scale(b.speed()), (int) Math.min(60, 10 + b.speed()));
+        }));
+        own(Explosions.BLAST.on(b -> {
+            if (!PhysicsRule.KNOCKDOWN.on()) return;
+            double reach = b.radius() * 1.3;
+            for (LivingEntity e : b.level().getEntitiesOfClass(LivingEntity.class, AABB.ofSize(b.center(), reach * 2, reach * 2, reach * 2))) {
+                Vec3 way = e.getBoundingBox().getCenter().subtract(b.center());
+                double d = way.length();
+                if (d < reach && Explosion.getSeenPercent(b.center(), e) > 0.4) fell(e, way.normalize().scale(8 * (1 - d / reach) + 3), 25);
+            }
+        }));
+        own(Actions.DOWNED.on(d -> ScriptEvents.of(DOWN).entity("entity", d.who()).integer("phase", d.phase().ordinal())
+                .vec("speed", d.who().getDeltaMovement().scale(20)).vec("push", d.way().scale(0.5)).tracking(d.who())));
+    }
+
+    /** 撞飞、炸飞了还活着：翻滚倒地，自己爬起来。站得越稳的越不容易倒。 */
+    private void fell(LivingEntity who, Vec3 way, int lie) {
+        if (!PhysicsRule.KNOCKDOWN.on() || !(who instanceof GdynNpc ? DOWN_NPCS : who instanceof Player ? DOWN_PLAYERS : DOWN_MOBS).get(this)) return;
+        if (who.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) < 0.8) Actions.knockdown(who, lie, way);
     }
 
     private void died(Damage.Killed k) {
@@ -67,18 +97,95 @@ public class BasicRagdolls extends RuleScript {
         @Override
         public void init() {
             ClientEvents.on(DIED, this::fall);
+            ClientEvents.on(DOWN, this::down);
             RenderHooks.ENTITY.on((e, draw) -> hidden.get(e.getId()) == e ? false : draw);
         }
 
         @Override
         public void tick() {
             // 尸体没了，或者又活过来了
-            if (!hidden.isEmpty()) hidden.values().removeIf(e -> e.isRemoved() || e.isAlive() && e.tickCount - born.getOrDefault(e.getId(), 0) > 10);
+            if (!hidden.isEmpty()) hidden.values().removeIf(e -> e.isRemoved() || !downs.containsKey(e.getId()) && e.isAlive() && e.tickCount - born.getOrDefault(e.getId(), 0) > 10);
             if (hidden.isEmpty()) born.clear();
+            downs.entrySet().removeIf(d -> !hold(d.getValue()));
+            lean(Minecraft.getInstance());
             dolls.removeIf(d -> d.stream().noneMatch(ClientDecor.Piece::active));
         }
 
         private final Map<Integer, Integer> born = new HashMap<>();
+
+        /** 活着倒下的：布娃娃拴在实体身上，起来时一节一节挪回站着的样子。 */
+        private static final class Fallen {
+            LivingEntity who;
+            List<ClientDecor.Piece> doll;
+            List<Colliders.Pose> from, to;
+            int rise = -1;
+        }
+
+        private final Map<Integer, Fallen> downs = new HashMap<>();
+        /** 自己倒着时镜头歪多少。 */
+        private double tilt, lean;
+
+        private void down(ScriptEvents.Data data) {
+            var mc = Minecraft.getInstance();
+            if (mc.level == null || !(data.entity("entity", mc.level) instanceof LivingEntity who)) return;
+            int phase = data.integer("phase");
+            if (who == mc.player) lean = phase == 0 ? data.vec("push").dot(new Vec3(-Math.cos(Math.toRadians(who.getYRot())), 0, -Math.sin(Math.toRadians(who.getYRot())))) < 0 ? -55 : 55 : 0;
+            Fallen f = downs.get(who.getId());
+            if (phase == 0 && f == null) {
+                fall(data);
+                if (hidden.get(who.getId()) != who || !who.isAlive()) return;
+                f = new Fallen();
+                f.who = who;
+                f.doll = dolls.peekLast();
+                downs.put(who.getId(), f);
+            } else if (phase == 1 && f != null && f.rise < 0) {
+                f.rise = 0;
+                var limbs = ClientDecor.limbs(who);
+                f.from = new ArrayList<>();
+                f.to = new ArrayList<>();
+                if (limbs.size() == f.doll.size()) for (int i = 0; i < limbs.size(); i++) {
+                    f.from.add(about(f.doll.get(i).pose(1), who.position(), -1));
+                    f.to.add(about(limbs.get(i).at(), who.position(), -1));
+                }
+            } else if (phase == 2 && f != null) f.rise = Actions.RISE;
+        }
+
+        private static Colliders.Pose about(Colliders.Pose p, Vec3 at, int sign) {
+            return new Colliders.Pose(p.position().add(at.scale(sign)), p.x(), p.y(), p.z(), p.w());
+        }
+
+        /** 返回 false：完了，换回原来的模型。 */
+        private boolean hold(Fallen f) {
+            LivingEntity who = f.who;
+            if (!who.isAlive()) return false;   // 躺着死了，就这样留着
+            if (who.isRemoved() || f.rise >= Actions.RISE || f.doll.stream().noneMatch(ClientDecor.Piece::active)) {
+                f.doll.forEach(ClientDecor.Piece::remove);
+                hidden.remove(who.getId(), who);
+                return false;
+            }
+            if (f.rise >= 0) {
+                double t = Math.min(1, ++f.rise / (double) (Actions.RISE - 1));
+                t = t * t * (3 - 2 * t);
+                for (int i = 0; i < f.from.size(); i++) f.doll.get(i).place(about(f.from.get(i).interpolate(f.to.get(i), t), who.position(), 1));
+                return true;
+            }
+            // 真身在哪是服务端说了算，身子偏了就拉回来
+            ClientDecor.Piece body = f.doll.get(0);
+            Vec3 off = who.position().add(0, 0.35, 0).subtract(body.pose(1).position());
+            if (off.length() > 0.25) for (var p : f.doll) {
+                Vec3 pull = off.scale(5).subtract(p.velocity());
+                p.push(new Vec3(pull.x, off.y > 0.6 ? pull.y : 0, pull.z).scale(0.012), p.pose(1).position());
+            }
+            return true;
+        }
+
+        private void lean(Minecraft mc) {
+            if (mc.player == null || !mc.player.isAlive()) lean = 0;
+            if (tilt == 0 && lean == 0) return;
+            tilt += (lean - tilt) * 0.25;
+            if (Math.abs(tilt - lean) < 0.5) tilt = lean;
+            ClientCamera.roll(mc.options.getCameraType().isFirstPerson() ? tilt : 0);
+        }
 
         private void fall(ScriptEvents.Data data) {
             var mc = Minecraft.getInstance();

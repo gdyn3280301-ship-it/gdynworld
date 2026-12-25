@@ -26,10 +26,16 @@ public final class GdynNetwork {
 
     @SubscribeEvent
     static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("28");
+        var registrar = event.registrar("35");
+        com.gaodynasty.gdynworld.internal.portal.DoorNet.register(registrar);
         com.gaodynasty.gdynworld.internal.uikit.net.SessionPackets.register(registrar);
         com.gaodynasty.gdynworld.internal.fx.EmitterNet.register(registrar);
         registrar
+                .playToClient(com.gaodynasty.gdynworld.api.script.Notices.Payload.TYPE, com.gaodynasty.gdynworld.api.script.Notices.Payload.CODEC, com.gaodynasty.gdynworld.api.script.Notices.Payload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.backend.WalkPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.backend.WalkPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.backend.WalkPayload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.RulesPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.RulesPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.RulesPayload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.air.WindPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.air.WindPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.air.WindPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload.TYPE,
                         com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload.CODEC,
@@ -92,6 +98,7 @@ public final class GdynNetwork {
                 .playToServer(com.gaodynasty.gdynworld.internal.asset.AssetSync.Request.TYPE, com.gaodynasty.gdynworld.internal.asset.AssetSync.Request.STREAM_CODEC, com.gaodynasty.gdynworld.internal.asset.AssetSync.Request::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.asset.AssetSync.Data.TYPE, com.gaodynasty.gdynworld.internal.asset.AssetSync.Data.STREAM_CODEC, com.gaodynasty.gdynworld.internal.asset.AssetSync.Data::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.sound.SoundNet.Play.TYPE, com.gaodynasty.gdynworld.internal.sound.SoundNet.Play.STREAM_CODEC, com.gaodynasty.gdynworld.internal.sound.SoundNet.Play::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.sound.SoundNet.Bus.TYPE, com.gaodynasty.gdynworld.internal.sound.SoundNet.Bus.STREAM_CODEC, com.gaodynasty.gdynworld.internal.sound.SoundNet.Bus::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.sound.SoundNet.Tune.TYPE, com.gaodynasty.gdynworld.internal.sound.SoundNet.Tune.STREAM_CODEC, com.gaodynasty.gdynworld.internal.sound.SoundNet.Tune::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.sound.SoundNet.Stop.TYPE, com.gaodynasty.gdynworld.internal.sound.SoundNet.Stop.STREAM_CODEC, com.gaodynasty.gdynworld.internal.sound.SoundNet.Stop::handle)
                 .playToServer(com.gaodynasty.gdynworld.internal.script.ScriptNet.InteractionsRequest.TYPE, com.gaodynasty.gdynworld.internal.script.ScriptNet.InteractionsRequest.STREAM_CODEC, com.gaodynasty.gdynworld.internal.script.ScriptNet.InteractionsRequest::handle)

@@ -928,6 +928,9 @@ final class GlbModel implements AutoCloseable {
 
     void collectTextures(Set<ResourceLocation> used) { used.addAll(textures.values()); }
 
+    /** 换了资源：显存里的网格还能用（着色器重编了 {@link GlbGpu} 自己会重传），只让上次没画成的再试一次。 */
+    void retry() { gpuFailed=false; }
+
     @Override public void close() {
         if(gpu!=null) gpu.close();
         gpu=null;

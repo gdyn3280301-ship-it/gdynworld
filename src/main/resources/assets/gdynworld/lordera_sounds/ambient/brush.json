@@ -1,0 +1,46 @@
+{
+  "bus": "ambient",
+  "distance": [
+    2,
+    12
+  ],
+  "limit": 4,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.2
+  },
+  "cooldown": 0.1,
+  "params": {
+    "speed": {
+      "min": 0,
+      "max": 1,
+      "default": 0.5
+    }
+  },
+  "volume": {
+    "by": "speed",
+    "curve": [
+      [
+        0,
+        0.25
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "sound": "minecraft:block.azalea_leaves.step",
+      "volume": 0.3,
+      "pitch": 1
+    },
+    {
+      "sound": "minecraft:block.azalea_leaves.step",
+      "volume": 0.25,
+      "pitch": 1.15
+    }
+  ]
+}

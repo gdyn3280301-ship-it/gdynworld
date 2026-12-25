@@ -112,6 +112,33 @@ public class SoundTest extends ScriptTest {
         volume(t, 0);
     }
 
+    /** 水花在水面上听是清楚的，一头扎进去就闷，出水马上又清楚。 */
+    @Test(sizeX = 24, sizeZ = 24, timeout = 2000)
+    @Coroutine
+    public void surface(TestSite t) {
+        if (t.eye() == null) return;
+        volume(t, 0.004);
+        options(true, true, true);
+        t.fill(-5, 0, -5, 5, 4, 5, Blocks.STONE.defaultBlockState());
+        t.fill(-4, 1, -4, 4, 4, 4, Blocks.WATER.defaultBlockState());
+        float[] heard = new float[3];
+        for (int i = 0; i < 3; i++) {
+            double feet = i == 1 ? 1.5 : 4;
+            t.eye().teleportTo(t.at(0.5, 0, 0.5).x, t.at(0, feet, 0).y, t.at(0.5, 0, 0.5).z);
+            sleep(20);
+            Vec3 at = t.at(1.5, 4.5, 0.5);
+            t.client(() -> Minecraft.getInstance().level.playLocalSound(at.x, at.y, at.z, net.minecraft.sounds.SoundEvents.GENERIC_SPLASH, SoundSource.PLAYERS, 1, 1, false));
+            waitUntil(() -> Acoustics.heard("generic.splash") != null);
+            heard[i] = Acoustics.heard("generic.splash")[1];
+            sleep(60);
+        }
+        t.expect("above", heard[0]).above(0.95);
+        t.expect("under", heard[1]).below(0.5);
+        t.expect("above again", heard[2]).above(0.95);
+        t.fill(-5, 0, -5, 5, 4, 5, Blocks.AIR.defaultBlockState());
+        volume(t, 0);
+    }
+
     /** 从旁边开过去：先迎面来，再远去。 */
     @Test(sizeX = 16, sizeZ = 128, timeout = 3000)
     @Coroutine
@@ -152,7 +179,8 @@ public class SoundTest extends ScriptTest {
         p.click(car);
         waitUntil(() -> Acoustics.heard("sounds/engine") != null);
         p.press(TestPlayer.Key.FORWARD);
-        sleep(70);
+        for (int i = 0; i < 160 && (i < 70 || Acoustics.heard("sounds/engine") != null); i++) sleep(1);   // 客户端的钟比测试的慢
+        t.note("drove", car.position().distanceTo(t.eye().position()));
         t.expect("too far to hear", Acoustics.heard("sounds/engine") == null);
         Vec3 by = car.position();
         t.eye().teleportTo(by.x + 4, by.y + 2, by.z + 14);

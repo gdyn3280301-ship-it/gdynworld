@@ -81,9 +81,9 @@ final class ViewBodies {
             int at = glGetUniformLocation(program, "transform");
             float[] m = new float[16];
             var all = new Matrix4f();
-            ClientPieces.shadow(origin, REACH, pose -> {
+            ClientPieces.shadow(origin, REACH, (pose, box) -> {
                 view.mul(pose, all);
-                if (!new FrustumIntersection(all).testAab(0, 0, 0, 16, 16, 16)) return false;
+                if (!new FrustumIntersection(all).testAab((float) box.minX, (float) box.minY, (float) box.minZ, (float) box.maxX, (float) box.maxY, (float) box.maxZ)) return false;
                 glUniformMatrix4fv(at, false, all.get(m));
                 return true;
             });

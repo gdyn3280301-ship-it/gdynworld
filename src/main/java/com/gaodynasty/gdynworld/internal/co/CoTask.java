@@ -70,6 +70,9 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     final boolean client;
     /** {@code sleep} / 超时的到点时刻（拥有者的时钟）。 */
     long wakeAt;
+    /** 撤掉正等着的计时。 */
+    @Nullable
+    private Runnable stopTimer;
     @Nullable
     private Signal<Job> completion;
 
@@ -243,19 +246,33 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
             f.result = null;
             resumeNow();
         };
-        if (client) CLIENT_TIMERS.add(new Timer(wakeAt, r));
-        else if (npcClock) TimeWheel.scheduleNpc(level, wakeAt, r);
-        else TimeWheel.schedule(level, wakeAt, r);
+        stopTimer();
+        if (client) {
+            Timer t = new Timer(wakeAt, r);
+            CLIENT_TIMERS.add(t);
+            stopTimer = () -> CLIENT_TIMERS.remove(t);
+        } else {
+            stopTimer = (npcClock ? TimeWheel.scheduleNpc(level, wakeAt, r) : TimeWheel.schedule(level, wakeAt, r))::cancel;
+        }
+    }
+
+    /** 不等了（先等到了别的，或者整个取消）：计时留着会一直拽住这个协程和它的脚本类。 */
+    private void stopTimer() {
+        Runnable stop = stopTimer;
+        stopTimer = null;
+        if (stop != null) stop.run();
     }
 
     @Override
     void onWake() {
+        stopTimer();
         if (client) clientTicks.add(new Due(this, waitId));
         else Signals.endOfTick(this::resumeNow);
     }
 
     @Override
     void onEnd() {
+        stopTimer();
         unregister();
         Signal<Job> s = completion;
         if (s != null) s.emit(this);
@@ -281,6 +298,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
 
     /** 不跑 finally、直接扔掉（关服；或者已经搬到新类上）。 */
     void drop() {
+        stopTimer();
         closeSub();
         waitId++;
         finished = true;

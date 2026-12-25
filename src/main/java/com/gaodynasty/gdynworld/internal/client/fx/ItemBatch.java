@@ -2,7 +2,6 @@ package com.gaodynasty.gdynworld.internal.client.fx;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.RenderMode;
-import com.gaodynasty.gdynworld.internal.client.npc.NpcBatch;
 import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -64,7 +63,6 @@ public final class ItemBatch {
     private static final int HOT = 8, COOL = 4, KEEP = 600, VERTEX = 32, COPY = 13;
     private static final int[] UNTINTED = {};
     static final RenderType SHADOW = RenderType.entityShadow(ResourceLocation.withDefaultNamespace("textures/misc/shadow.png"));
-    private static final RenderType ORB = RenderType.itemEntityTranslucentCull(ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png"));
 
     /** 一个模型（姿势变换之前的）画了多少份。 */
     private static final class Use {
@@ -135,7 +133,7 @@ public final class ItemBatch {
         Use use = USES.computeIfAbsent(model, m -> new Use());
         use.seen++;
         if (!use.hot || stack.hasFoil() || stack.is(Items.TRIDENT) || stack.is(Items.SPYGLASS)) return false;
-        if (!(buffers instanceof Small) && !NpcBatch.world(buffers)) return false;
+        if (!EntityBatch.world(buffers)) return false;
         pose.pushPose();
         try {
             BakedModel posed = ClientHooks.handleCameraTransforms(pose, model, context, left);
@@ -438,22 +436,6 @@ public final class ItemBatch {
         }
     }
 
-    // ---- 影子和经验球 ----
-
-    /** 掉落物的影子、经验球在原版里交替占用同一块共享缓冲，每换一次就提交一次；给它们各自的缓冲，最后一起提交。 */
-    private record Small(MultiBufferSource vanilla) implements MultiBufferSource {
-        @Override public VertexConsumer getBuffer(RenderType type) {
-            return (type == SHADOW || type == ORB ? NpcBatch.shared() : vanilla).getBuffer(type);
-        }
-    }
-
-    private static Small small;
-
-    public static MultiBufferSource route(Entity entity, MultiBufferSource buffers) {
-        if (!active || !(entity instanceof ItemEntity || entity instanceof ExperienceOrb) || !NpcBatch.world(buffers)) return buffers;
-        return small != null && small.vanilla == buffers ? small : (small = new Small(buffers));
-    }
-
     // ---- 收拾 ----
 
     public static void clear() {
@@ -463,9 +445,10 @@ public final class ItemBatch {
         WAITING.clear();
     }
 
-    /** 资源重载：模型和图集都换了，着色器重编。 */
-    static void reload() {
+    /** 资源重载：模型和图集都换了，做好的网格全扔；着色器变了（或者上次没编成）才重编。 */
+    static void reload(boolean shaders) {
         clear();
+        if (!shaders && !failed) return;
         if (program != 0) glDeleteProgram(program);
         program = 0;
         failed = false;

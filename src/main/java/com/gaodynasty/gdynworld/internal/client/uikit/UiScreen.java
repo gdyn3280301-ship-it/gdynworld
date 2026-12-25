@@ -4,12 +4,12 @@ import com.gaodynasty.gdynworld.api.ui.Cursor;
 import com.gaodynasty.gdynworld.api.ui.Ui;
 import com.gaodynasty.gdynworld.api.ui.UiCommand;
 import com.gaodynasty.gdynworld.api.ui.View;
+import com.gaodynasty.gdynworld.internal.client.ime.InputMethod;
 import com.gaodynasty.gdynworld.internal.client.uikit.render.UiBackdrop;
 import com.gaodynasty.gdynworld.internal.client.uikit.render.UiCanvas;
 import com.gaodynasty.gdynworld.internal.client.uikit.render.UiSurface;
 import com.gaodynasty.gdynworld.internal.client.uikit.tree.UiNode;
 import com.gaodynasty.gdynworld.internal.client.uikit.window.UiCursor;
-import com.gaodynasty.gdynworld.internal.client.uikit.window.UiIme;
 import com.gaodynasty.gdynworld.internal.client.uikit.window.UiWindow;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -92,7 +92,7 @@ public final class UiScreen extends Screen {
         double mx = minecraft.mouseHandler.xpos() * window.getWidth() / scale / Math.max(1, window.getScreenWidth()), my = minecraft.mouseHandler.ypos() * window.getHeight() / scale / Math.max(1, window.getScreenHeight());
         UiSurface.onScreen(scale, own -> host.frame(own, (float) mx, (float) my));
         UiCursor.set(window.getWindow(), host.cursor());
-        UiIme.follow(window.getWindow(), host.caret(), scale);
+        InputMethod.screen(host.caret(), scale);
         UiWindow.drawAll();
     }
 

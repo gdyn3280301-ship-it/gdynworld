@@ -10,7 +10,7 @@ final class RenderTimers implements AutoCloseable {
     static final Stage[] STAGES=Stage.values();
     static final int N=STAGES.length;
     private static final int RING=4;
-    private static final int PASSES = 12;
+    private static final int PASSES = 48;
     private final int[] queries;
     private int[] passQueries;
     private final String[] names = new String[RING * PASSES];
@@ -44,6 +44,7 @@ final class RenderTimers implements AutoCloseable {
                 values[0] += ns;
                 values[1] = Math.max(values[1], ns);
                 values[2]++;
+                if (tap != null) tap.time(names[i], ns/1e6);
             }
             names[i] = null;
         }
@@ -52,6 +53,8 @@ final class RenderTimers implements AutoCloseable {
     private final int[] pending=new int[RING],last=new int[RING];
     private final long[] start=new long[N];
     final long[] sum=new long[N],peak=new long[N];
+    /** 要每一帧的数，不只是平均。 */
+    RenderProfile.Tap tap;
     int samples,skipped;
     long lastWorld;
     private int slot,mask;
@@ -82,6 +85,7 @@ final class RenderTimers implements AutoCloseable {
                 collectPasses(i);
                 pending[i]=0;
                 samples++;
+                if(tap!=null) tap.frame();
             }
             slot=(slot+1)%RING;
             for(int i=0;i<RING && pending[slot]!=0;i++) slot=(slot+1)%RING;
@@ -114,7 +118,10 @@ final class RenderTimers implements AutoCloseable {
         if(!recording) return;
         end(Stage.WORLD);
         if(gpu()) pending[slot]=mask;
-        else samples++;
+        else {
+            samples++;
+            if(tap!=null) tap.frame();
+        }
         recording=false;
     }
 
@@ -123,6 +130,7 @@ final class RenderTimers implements AutoCloseable {
         if(i==Stage.WORLD.ordinal()) lastWorld=ns;
         sum[i]+=ns;
         peak[i]=Math.max(peak[i],ns);
+        if(tap!=null) tap.time("stage:"+STAGES[i].name().toLowerCase(java.util.Locale.ROOT),ns/1e6);
     }
 
     void reset() {

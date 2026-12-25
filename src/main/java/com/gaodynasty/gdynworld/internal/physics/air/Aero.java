@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.physics.air;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Handle;
 import com.gaodynasty.gdynworld.api.physics.WindField;
@@ -16,7 +17,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 空气的力。船壳：迎风的面挨压，背风的面被吸，力都沿着那一片的朝向，所以尖头的阻力小、斜面会被推偏。
@@ -39,11 +39,11 @@ public final class Aero {
 
     // ---- 风 ----
 
-    private record Wind(AABB area, WindField field) {}
+    private record Wind(java.util.function.Supplier<AABB> area, WindField field) {}
 
-    private static final Map<Level, List<Wind>> WINDS = new WeakHashMap<>();
+    private static final Map<Level, List<Wind>> WINDS = PerLevel.map();
 
-    public static Handle wind(ScriptBase owner, Level level, AABB area, WindField field) {
+    public static Handle wind(ScriptBase owner, Level level, java.util.function.Supplier<AABB> area, WindField field) {
         var w = new Wind(area, field);
         WINDS.computeIfAbsent(level, l -> new ArrayList<>()).add(w);
         return owner.own(new Handle() {
@@ -71,11 +71,66 @@ public final class Aero {
     public static Vec3 wind(Level level, Vec3 at) {
         var list = WINDS.isEmpty() ? null : WINDS.get(level);
         Vec3 out = Vec3.ZERO;
-        if (list != null) for (Wind w : List.copyOf(list)) if (w.area.contains(at)) {
+        if (list != null) for (Wind w : List.copyOf(list)) if (w.area.get().contains(at)) {
             Vec3 v = w.field.at(at);
             if (Double.isFinite(v.lengthSqr())) out = out.add(v);
         }
         return out;
+    }
+
+    // ---- 尾流 ----
+
+    /** 跑得快的物体身后拖着一段跟着走的空气，后面的车、飞机钻进去就省力。 */
+    private record Wake(BodyBase body, Vec3 at, Vec3 way, double speed, double radius) {}
+
+    private static final class Wakes {
+        long tick = -1;
+        List<Wake> now = new ArrayList<>(), last = List.of();
+
+        void turn(long t) {
+            if (t == tick) return;
+            last = t == tick + 1 ? now : List.of();
+            now = new ArrayList<>();
+            tick = t;
+        }
+    }
+
+    private static final Map<Level, Wakes> WAKES = PerLevel.map();
+    private static final int TRAILS = 64;
+
+    private static Vec3 draft(BodyBase me, Vec3 at) {
+        Wakes w = WAKES.get(me.level());
+        Vec3 out = Vec3.ZERO;
+        if (w == null) return out;
+        w.turn(me.level().getGameTime());
+        for (Wake k : w.last) {
+            if (k.body == me) continue;
+            Vec3 d = k.at.subtract(at);
+            double behind = d.dot(k.way), reach = k.radius * 10;
+            if (behind <= k.radius * 0.5 || behind > reach) continue;
+            double off = Math.sqrt(Math.max(0, d.lengthSqr() - behind * behind)) / k.radius;
+            if (off < 1.2) out = out.add(k.way.scale(k.speed * 0.55 * (1 - behind / reach) * (1 - off * off / 1.44)));
+        }
+        return out;
+    }
+
+    // ---- 贴地 ----
+
+    private double ground = Double.POSITIVE_INFINITY;
+    private int looked;
+
+    /** 离下面的地面多高，隔几刻看一次。 */
+    private double ground(Vec3 c) {
+        if (looked-- > 0) return ground;
+        looked = 4;
+        double far = Math.min(48, body.radius() * 2.5);
+        ground = Double.POSITIVE_INFINITY;
+        if (!body.level().isLoaded(net.minecraft.core.BlockPos.containing(c))) return ground;
+        for (var p = net.minecraft.core.BlockPos.containing(c).mutable(); c.y - p.getY() < far; p.move(0, -1, 0)) {
+            var s = body.level().getBlockState(p);
+            if (!s.isAir() && (s.liquid() || !s.getCollisionShape(body.level(), p).isEmpty())) return ground = Math.max(0.5, c.y - p.getY() - 1);
+        }
+        return ground;
     }
 
     // ---- 舵面 ----
@@ -137,6 +192,9 @@ public final class Aero {
     private List<AirMap.Face> model = List.of();
     // 一片翼面算出来的
     private double alpha;
+    /** 每一片各看各的风（螺旋桨只吹到尾翼上），和贴着地面时诱导阻力剩几成。 */
+    private boolean local;
+    private double low = 1;
     private boolean stall;
     private Vec3 out = Vec3.ZERO;
     /** 有人要看才记。 */
@@ -196,15 +254,31 @@ public final class Aero {
         double rho = GdynServerConfig.airWeight() * body.drag();
         if (!(rho > 0)) return;
         Vec3 c = body.center(), v = body.velocity(), w = body.spin(), wind = wind(body.level(), c);
+        boolean more = com.gaodynasty.gdynworld.api.physics.PhysicsRule.AERO.on();
+        local = more && windy(body.level());
+        if (local) wind = Vec3.ZERO;
+        if (more) wind = wind.add(draft(body, c));
         cx = c.x; cy = c.y; cz = c.z;
         vx = v.x - wind.x; vy = v.y - wind.y; vz = v.z - wind.z;
         wx = w.x; wy = w.y; wz = w.z;
         double fast = Math.sqrt(vx * vx + vy * vy + vz * vz), tip = w.length() * body.radius();
-        if (fast + tip < 0.5) return;
+        if (fast + tip < 0.5 && !local) return;
         waters = water;
         q = 0.5 * rho * thin(body.level(), c.y);
         model();
         press = null;
+        low = 1;
+        if (more && fast > 4) {
+            double h = ground(c);
+            if (h < 48) {   // 离地不到半个翼展，翼尖的涡转不起来
+                double k = 8 * h / Math.max(1, body.radius());
+                low = Math.clamp(k * k / (1 + k * k), 0.15, 1);
+            }
+            var w0 = WAKES.computeIfAbsent(body.level(), l -> new Wakes());
+            w0.turn(body.level().getGameTime());
+            double real = v.length();
+            if (real > 8 && w0.now.size() < TRAILS) w0.now.add(new Wake(body, c, v.scale(1 / real), real, Math.max(0.5, body.radius() * 0.7)));
+        }
         double ox = 0, oy = 0, oz = 0;
         boolean spins = tip > 0.3;
         if (spins) {   // 先看不转的时候，差出来的就是转动带来的
@@ -225,6 +299,7 @@ public final class Aero {
         // 又轻又大的翼面，一刻里被空气拉回来的比原来的速度还多，直接加上去会来回猛抖。照隐式算：拉得越狠打的折越多
         double m = body.mass(), k = 1 / (1 + Math.max(0, 2 * q * fast * 4 * area * PieceAir.DT / m - 0.8));
         fx *= k; fy *= k; fz *= k;
+        if (more && spins && fast > 1) magnus(w, fast);
         if (!spins) return;
         var back = body.pose();
         Vec3 calm = new Vec3(ox, oy, oz), d = turn(back, new Vec3(tx - ox, ty - oy, tz - oz)), r = turn(back, w);
@@ -234,6 +309,21 @@ public final class Aero {
         tx = t.x * k;
         ty = t.y * k;
         tz = t.z * k;
+    }
+
+    /** 转着飞的球、桶会拐弯。方方长长的不算。 */
+    private void magnus(Vec3 w, double fast) {
+        double[] in = body.inertia();
+        double least = Math.min(in[0], Math.min(in[1], in[2])), most = Math.max(in[0], Math.max(in[1], in[2]));
+        if (!body.fins.isEmpty() || !(least > most * 0.45)) return;
+        double r = body.radius(), much = q * Math.PI * r * r * r;   // 0.5 ρ·πr²·r
+        Vec3 f = w.cross(new Vec3(vx, vy, vz)).scale(much);
+        double cap = q * Math.PI * r * r * fast * fast * 0.6, l = f.length();
+        cap = Math.min(cap, body.mass() * 40);
+        if (l > cap) f = f.scale(cap / l);
+        fx += f.x;
+        fy += f.y;
+        fz += f.z;
     }
 
     private static Vec3 turn(Colliders.Pose p, Vec3 v) {
@@ -278,6 +368,10 @@ public final class Aero {
             double x = o.x + ex.x * f.x() + ey.x * f.y() + ez.x * f.z(), y = o.y + ex.y * f.x() + ey.y * f.y() + ez.y * f.z(), z = o.z + ex.z * f.x() + ey.z * f.y() + ez.z * f.z();
             double nx = ex.x * f.nx() + ey.x * f.ny() + ez.x * f.nz(), ny = ex.y * f.nx() + ey.y * f.ny() + ez.y * f.nz(), nz = ex.z * f.nx() + ey.z * f.ny() + ez.z * f.nz();
             double ax = vx + wy * (z - cz) - wz * (y - cy), ay = vy + wz * (x - cx) - wx * (z - cz), az = vz + wx * (y - cy) - wy * (x - cx);
+            if (local) {
+                Vec3 g = wind(body.level(), new Vec3(x, y, z));
+                ax -= g.x; ay -= g.y; az -= g.z;
+            }
             double into = ax * nx + ay * ny + az * nz, p = -q * f.area() * into * into * (into > 0 ? FRONT : BACK), s = q * f.area() * SKIN * Math.sqrt(ax * ax + ay * ay + az * az);
             if (p == 0 && s == 0 || under(x, y, z)) continue;
             if (into < 0) p = -p;   // 背风的往外吸
@@ -320,6 +414,10 @@ public final class Aero {
     private void surface(Vec3 at, Vec3 n, Vec3 u, Vec3 v, double lu, double lv, double area, @Nullable Vec3 anchor) {
         if (under(at.x, at.y, at.z)) return;
         double ax = vx + wy * (at.z - cz) - wz * (at.y - cy), ay = vy + wz * (at.x - cx) - wx * (at.z - cz), az = vz + wx * (at.y - cy) - wy * (at.x - cx);
+        if (local) {
+            Vec3 g = wind(body.level(), at);
+            ax -= g.x; ay -= g.y; az -= g.z;
+        }
         double vn = ax * n.x + ay * n.y + az * n.z, vu = ax * u.x + ay * u.y + az * u.z, vv = ax * v.x + ay * v.y + az * v.z, flat = Math.sqrt(vu * vu + vv * vv), all = vn * vn + flat * flat;
         if (all < 0.01) return;
         this.area += area;
@@ -334,7 +432,7 @@ public final class Aero {
             stall = b > 0.5;
             cn *= b;
             cl = c[0];
-            cd = c[1];
+            cd = c[1] * low;
             shift = (1 - b) * whole / span * 0.25;
             at = at.add(u.scale(du * shift)).add(v.scale(dv * shift));
         }

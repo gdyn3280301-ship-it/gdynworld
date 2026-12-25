@@ -15,6 +15,18 @@ public final class BodyRay {
         length += 1e-3;   // 常见写法是射线打到哪就查到哪，正好在面上也要算
         Vec3 dir = to.subtract(from).normalize();
         for (BodyBase b : bodies) {
+            var f = b.fold();
+            if (f != null) {   // 骑在传送门上：两边露着的各看一次
+                for (int half = 0; half < 2; half++) {
+                    Vec3 a = half == 0 ? from : f.back().rigid(from), d = half == 0 ? dir : f.back().rotate(dir);
+                    double[] span = f.span(a, d, best == null ? length : best.distance(), half == 0);
+                    var h = span == null ? null : one(b, a.add(d.scale(span[0])), d, span[1] - span[0]);
+                    if (h == null) continue;
+                    double far = span[0] + h.distance();
+                    best = new Bodies.RayHit(b, from.add(dir.scale(far)), half == 0 ? h.normal() : f.way().rotate(h.normal()), far, h.part(), h.piece(), h.cell());
+                }
+                continue;
+            }
             // 先用包围球挡掉大多数
             Vec3 to0 = b.position().subtract(from);
             double along = Math.max(0, Math.min(length, to0.dot(dir)));
@@ -25,6 +37,17 @@ public final class BodyRay {
                 var h = p.clip(from, from.add(dir.scale(best == null ? length : best.distance())));
                 if (h != null) best = new Bodies.RayHit(b, h.point(), h.normal(), h.point().distanceTo(from), "", p, h.cell());
             }
+        }
+        return best;
+    }
+
+    private static Bodies.RayHit one(BodyBase b, Vec3 from, Vec3 dir, double length) {
+        Bodies.RayHit best = null;
+        var hit = hit(b.shape().boxes(), b.pose(), from, dir, length);
+        if (hit != null) best = new Bodies.RayHit(b, hit.point(), hit.normal(), hit.distance(), b.partName(hit.box()), null, null);
+        for (var p : b.pieces()) {
+            var h = p.clip(from, from.add(dir.scale(best == null ? length : best.distance())));
+            if (h != null) best = new Bodies.RayHit(b, h.point(), h.normal(), h.point().distanceTo(from), "", p, h.cell());
         }
         return best;
     }
@@ -41,9 +64,9 @@ public final class BodyRay {
             index++;
             var l = box.local();
             Vec3 p = l.local(o), v = l.local(l.position().add(d)), h = box.size().scale(0.5);
-            if (box.form() != null) {
+            if (com.gaodynasty.gdynworld.internal.physics.Forms.form(box) != null) {
                 double[] out = new double[3];
-                double t = box.form().ray(p.x, p.y, p.z, v.x, v.y, v.z, max, out);
+                double t = com.gaodynasty.gdynworld.internal.physics.Forms.form(box).ray(p.x, p.y, p.z, v.x, v.y, v.z, max, out);
                 if (t < 0) continue;
                 max = t;
                 found = index;

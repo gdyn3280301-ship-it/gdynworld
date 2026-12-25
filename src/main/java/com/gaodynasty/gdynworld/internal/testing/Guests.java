@@ -62,6 +62,7 @@ public final class Guests {
     }
 
     static void close() {
+        if (!wanted) return;   // 这张条子各个测试槽共用，别的测试服退出时不能删
         try {
             Files.deleteIfExists(note());
         } catch (IOException ignored) {   // 客户端看见测试服没了也会自己退出

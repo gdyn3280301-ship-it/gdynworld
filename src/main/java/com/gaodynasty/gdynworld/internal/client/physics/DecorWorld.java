@@ -92,6 +92,15 @@ public final class DecorWorld {
         @Override public Vec3 velocity() { return velocity; }
         @Override public boolean asleep() { return asleep; }
         @Override public void remove() { left = 0; }
+        Colliders.Pose held;
+
+        @Override public void place(Colliders.Pose pose) {
+            if (held == null) LATER.add(() -> {
+                if (index != 0) solver.remove(index);
+                index = 0;
+            });
+            held = pose;
+        }
 
         @Override public void push(Vec3 j, Vec3 at) {
             LATER.add(() -> {
@@ -257,7 +266,7 @@ public final class DecorWorld {
         level = next;
     }
 
-    private static void clear() {
+    public static void clear() {
         settle();
         for (Piece p : PIECES) p.left = p.index = 0;
         PIECES.clear();
@@ -334,7 +343,8 @@ public final class DecorWorld {
         for (Iterator<Piece> it = PIECES.iterator(); it.hasNext(); ) {
             Piece p = it.next();
             p.last = p.now;
-            if (p.index != 0) {
+            if (p.held != null) p.now = p.held;
+            else if (p.index != 0) {
                 boolean was = p.asleep;
                 p.asleep = solver.asleep(p.index);
                 if (!was || !p.asleep) {
@@ -469,7 +479,7 @@ public final class DecorWorld {
                 stack.pushPose();
                 stack.translate(l.position().x, l.position().y, l.position().z);
                 stack.mulPose(new Quaternionf(l.rotation()));
-                if (b.form() != null) FormMesh.of(b.form()).draw(stack, buffers.getBuffer(Sheets.cutoutBlockSheet()), d.block, light);
+                if (Forms.form(b) != null) FormMesh.of(Forms.form(b)).draw(stack, buffers.getBuffer(Sheets.cutoutBlockSheet()), d.block, light);
                 else {
                     stack.scale((float) b.size().x, (float) b.size().y, (float) b.size().z);
                     stack.translate(-0.5, -0.5, -0.5);

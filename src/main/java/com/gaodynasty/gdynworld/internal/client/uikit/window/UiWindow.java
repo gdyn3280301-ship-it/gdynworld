@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.client.uikit.window;
 
 import com.gaodynasty.gdynworld.api.ui.Build;
 import com.gaodynasty.gdynworld.api.ui.DroppedFile;
+import com.gaodynasty.gdynworld.internal.client.ime.InputMethod;
 import com.gaodynasty.gdynworld.internal.client.uikit.UiHost;
 import com.gaodynasty.gdynworld.internal.client.uikit.UiScreen;
 import com.gaodynasty.gdynworld.internal.client.uikit.render.UiSurface;
@@ -144,7 +145,7 @@ public final class UiWindow {
         host.size(Math.round(w[0] / s), Math.round(h[0] / s));
         surface.draw(w[0], h[0], s, host.theme().color("--surface", 0xFF17181C), g -> host.frame(g, (float) mx, (float) my));
         UiCursor.set(handle, host.cursor());
-        if (GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) == GLFW.GLFW_TRUE) UiIme.follow(handle, host.caret(), s);
+        InputMethod.window(handle, host.caret(), s);
 
         GL30C.glFlush();
         long main = GLFW.glfwGetCurrentContext();
@@ -169,6 +170,7 @@ public final class UiWindow {
         host.close();
         surface.close();
         UiCursor.forget(handle);
+        InputMethod.forget(handle);
         Callbacks.glfwFreeCallbacks(handle);
         GLFW.glfwDestroyWindow(handle);
     }

@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.economy;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.script.Process;
 import com.gaodynasty.gdynworld.api.script.Res;
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
@@ -26,7 +27,7 @@ final class Jobs {
     private Jobs() {}
 
     /** 每个维度：供给方 → 资源 → 已经分出去的量（plan / unplan 增量维护，撮合时不用遍历全部分组）。 */
-    private static final Map<ServerLevel, Map<UUID, Map<Res, Long>>> COMMITTED = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, Map<UUID, Map<Res, Long>>> COMMITTED = PerLevel.map();
 
     private static void account(ServerLevel level, UUID supplier, Res res, long delta) {
         Logistics.bump(level);

@@ -74,7 +74,7 @@ public final class ClientScripts {
             if (!pending.isDone()) {
                 if (!announced) {
                     announced = true;
-                    say(net.minecraft.network.chat.Component.translatable("message.gdynworld.client_scripts_compiling"));
+                    com.gaodynasty.gdynworld.api.script.client.ClientNotices.busy(com.gaodynasty.gdynworld.api.script.Notices.CLIENT_SCRIPTS, net.minecraft.network.chat.Component.translatable("message.gdynworld.client_scripts_compiling"), -1);
                 }
                 return List.of();   // 还在后台编：这一帧先不跑脚本
             }
@@ -89,7 +89,7 @@ public final class ClientScripts {
             }
             scripts = list;
             if (announced) {
-                say(net.minecraft.network.chat.Component.translatable("message.gdynworld.client_scripts_loaded", list.size()));
+                com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.CLIENT_SCRIPTS, com.gaodynasty.gdynworld.api.script.Notices.Level.GOOD, net.minecraft.network.chat.Component.translatable("message.gdynworld.client_scripts_loaded", list.size()));
             }
         }
         return scripts;
@@ -100,13 +100,10 @@ public final class ClientScripts {
     /** 客户端脚本装好了没有。 */
     public static boolean ready() { return scripts != null; }
 
-    /** 左下角聊天栏一行灰字（只给自己看）。 */
-    private static void say(net.minecraft.network.chat.Component text) {
-        var mc = net.minecraft.client.Minecraft.getInstance();
-        if (mc.player != null) {
-            mc.gui.getChat().addMessage(text.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
-        }
-    }
+    /** 服务器这一份处理完了没有，装好、失败、不信任都算。 */
+    private static boolean settled;
+
+    public static boolean settled() { return settled; }
 
     // ---- 启停（本机记住） ----
 
@@ -255,6 +252,7 @@ public final class ClientScripts {
     public static void receiveOffer(ClientScriptSync.Offer next) {
         RELOAD_GEN.incrementAndGet();
         offer = next;
+        settled = false;
         incoming = null;
         if (!trusted()) {
             if (usedRemote) {
@@ -392,6 +390,7 @@ public final class ClientScripts {
     }
 
     private static void report(ClientScriptSync.State state, int errors) {
+        settled = true;
         if (Minecraft.getInstance().getConnection() == null || offer == null) return;
         int count = scripts == null ? 0 : scripts.size();
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(
@@ -403,6 +402,7 @@ public final class ClientScripts {
         if (scripts == null && !usedRemote && offer == null) return;   // 从主菜单进世界也会来一次：启动时编好的留着用
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearPlayers();
         offer = null;
+        settled = false;
         incoming = null;
         activeFiles = java.util.Map.of();
         activeVersion = "-";

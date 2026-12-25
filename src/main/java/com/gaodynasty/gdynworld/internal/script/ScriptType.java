@@ -33,6 +33,11 @@ final class ScriptType {
 
         boolean content() { return this == BLOCK || this == ITEM || this == CONTENT; }
 
+        /** 能挂原版回调。 */
+        boolean hooks() {
+            return !content() && this != BUILDING && this != CHUNK && this != BODY;
+        }
+
         /** 实体脚本（照原版继承分层的四种）。 */
         boolean entity() {
             return this == NPC || this == PLAYER || this == MOB || this == LIVING;
@@ -187,7 +192,7 @@ final class ScriptType {
         if (!content) {
             patches.addAll(Hooks.parsePatches(type));
             for (ScriptInherit.PartRef part : parts) Hooks.parsePatches(part.type()).forEach(d -> patches.add(d.in(part)));
-            if (kind != Kind.BUILDING && kind != Kind.CHUNK && kind != Kind.BODY) {
+            if (kind.hooks()) {
                 hookList.addAll(Hooks.parse(type, kind));
                 for (ScriptInherit.PartRef part : parts) Hooks.parse(part.type(), kind).forEach(d -> hookList.add(d.in(part)));
             }
@@ -266,16 +271,11 @@ final class ScriptType {
         if (Modifier.isAbstract(cls.getModifiers()) || cls.getEnclosingClass() != null) {
             return null;
         }
-        Kind kind;
-        Class<?> effectTarget = com.gaodynasty.gdynworld.api.script.EffectScript.class.isAssignableFrom(cls)
-                ? com.google.common.reflect.TypeToken.of(cls)
-                    .resolveType(com.gaodynasty.gdynworld.api.script.EffectScript.class.getTypeParameters()[0]).getRawType()
-                : null;
+        Kind kind = kindOf(cls);
+        if (kind == null) return null;
+        Class<?> effectTarget = effectTarget(cls);
         int hooks = 0;
-        if (com.gaodynasty.gdynworld.api.script.LivingScript.class.isAssignableFrom(cls)) {
-            kind = NpcScript.class.isAssignableFrom(cls) || (effectTarget != null && GdynNpc.class.isAssignableFrom(effectTarget)) ? Kind.NPC
-                    : com.gaodynasty.gdynworld.api.script.PlayerScript.class.isAssignableFrom(cls) ? Kind.PLAYER
-                    : com.gaodynasty.gdynworld.api.script.MobScript.class.isAssignableFrom(cls) ? Kind.MOB : Kind.LIVING;
+        if (kind.entity()) {
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, BODY_MODEL, "models");
             if (kind == Kind.PLAYER) hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.PlayerScript.class, BODY_MODEL, "bodyModel");
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, ATTACH, "onAttach", net.minecraft.world.entity.LivingEntity.class);
@@ -289,8 +289,7 @@ final class ScriptType {
             if ((hooks & THREAT) != 0) {
                 anyThreat = true;
             }
-        } else if (BuildingScript.class.isAssignableFrom(cls)) {
-            kind = Kind.BUILDING;
+        } else if (kind == Kind.BUILDING) {
             hooks |= bit(cls, BuildingScript.class, ATTACH, "onAttach", ServerLevel.class, BuildingInstance.class);
             hooks |= bit(cls, BuildingScript.class, DETACH, "onDetach", ServerLevel.class, BuildingInstance.class);
             hooks |= bit(cls, BuildingScript.class, TICK, "onTick", ServerLevel.class, BuildingInstance.class);
@@ -298,34 +297,22 @@ final class ScriptType {
             hooks |= bit(cls, BuildingScript.class, BROKEN, "onBroken", ServerLevel.class, BuildingInstance.class);
             hooks |= bit(cls, BuildingScript.class, RESIDENT_ENTER, "onResidentEnter", ServerLevel.class, BuildingInstance.class, CompoundTag.class);
             hooks |= bit(cls, BuildingScript.class, RESIDENT_LEAVE, "onResidentLeave", ServerLevel.class, BuildingInstance.class, Entity.class);
-        } else if (com.gaodynasty.gdynworld.api.script.RuleScript.class.isAssignableFrom(cls)) {
-            kind = Kind.RULE;
+        } else if (kind == Kind.RULE) {
             // 规则 / 维度脚本的 onAttach / onDetach 也要登记，不然引擎不会调用（core:BasicCombat 靠它登记寻敌反应）
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.RuleScript.class, ATTACH, "onAttach", net.minecraft.server.MinecraftServer.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.RuleScript.class, DETACH, "onDetach", net.minecraft.server.MinecraftServer.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.RuleScript.class, RECIPES, "recipes", com.gaodynasty.gdynworld.api.script.RecipeEdits.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.RuleScript.class, TAGS, "tags", com.gaodynasty.gdynworld.api.script.TagEdits.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.RuleScript.class, LOOT, "loot", com.gaodynasty.gdynworld.api.script.LootEdit.class);
-        } else if (com.gaodynasty.gdynworld.api.script.DimensionScript.class.isAssignableFrom(cls)) {
-            kind = Kind.DIMENSION;
+        } else if (kind == Kind.DIMENSION) {
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.DimensionScript.class, ATTACH, "onAttach", ServerLevel.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.DimensionScript.class, DETACH, "onDetach", ServerLevel.class);
-        } else if (com.gaodynasty.gdynworld.api.script.ChunkScript.class.isAssignableFrom(cls)) {
-            kind = Kind.CHUNK;
+        } else if (kind == Kind.CHUNK) {
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, ATTACH, "onLoad", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, DETACH, "onUnload", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.ChunkScript.class, WAKE, "onWake", com.gaodynasty.gdynworld.api.script.ChunkArea.class);
-        } else if (com.gaodynasty.gdynworld.api.physics.BodyScript.class.isAssignableFrom(cls)) {
-            kind = Kind.BODY;
+        } else if (kind == Kind.BODY) {
             hooks |= ATTACH | DETACH;
-        } else if (com.gaodynasty.gdynworld.api.script.BlockScript.class.isAssignableFrom(cls)) {
-            kind = Kind.BLOCK;
-        } else if (com.gaodynasty.gdynworld.api.script.ItemScript.class.isAssignableFrom(cls)) {
-            kind = Kind.ITEM;
-        } else if (com.gaodynasty.gdynworld.internal.slot.content.StandaloneContent.supports(cls)) {
-            kind = Kind.CONTENT;
-        } else {
-            return null;
         }
         if (kind.content()) {
             cls.getDeclaredConstructor();
@@ -343,22 +330,9 @@ final class ScriptType {
             cancels.addAll(List.of(d.cancels()));
         }
         boolean defaultOn = decl != null && decl.defaultOn() && kind != Kind.BODY, multi = decl != null && decl.multi();
-        Class<?> owner = switch (kind) {
-            case NPC -> GdynNpc.class;
-            case BUILDING -> BuildingInstance.class;
-            case DIMENSION -> ServerLevel.class;
-            case RULE -> net.minecraft.server.MinecraftServer.class;
-            case CHUNK -> com.gaodynasty.gdynworld.api.script.ChunkArea.class;
-            case BODY -> com.gaodynasty.gdynworld.api.physics.RigidBody.class;
-            case PLAYER -> net.minecraft.server.level.ServerPlayer.class;
-            case MOB -> net.minecraft.world.entity.Mob.class;
-            case LIVING -> net.minecraft.world.entity.LivingEntity.class;
-            case BLOCK, ITEM, CONTENT -> throw new AssertionError(kind);
-        };
+        Class<?> owner = owner(kind);
         List<EffectDef> effects = new ArrayList<>();
-        for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Effect.class))) {
-            throw new IllegalArgumentException("@Effect on method " + m.getName() + ": skills are classes now (an inner class extending Skill)");
-        }
+        for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Effect.class))) throw effectMethod(m);
         // 脚本自己和它的每个组件：技能、@Update 都按同样的规则读，回调发给各自的对象
         List<ScriptInherit.PartRef> parts = ScriptInherit.parts(cls);
         List<ScriptInherit.PartRef> sources = new ArrayList<>();
@@ -372,14 +346,8 @@ final class ScriptType {
             if (effect == null) {
                 continue;
             }
-            if (effect.interact() && kind != Kind.BUILDING && kind != Kind.NPC) {
-                throw new IllegalArgumentException("@Effect(interact = true) class " + inner.getSimpleName() + " must be in a BuildingScript or NpcScript");
-            }
-            if (!Skill.class.isAssignableFrom(inner) || Modifier.isAbstract(inner.getModifiers())) {
-                throw new IllegalArgumentException("@Effect class " + inner.getSimpleName() + " must extend Skill");
-            }
             boolean needsOuter = !Modifier.isStatic(inner.getModifiers());
-            Constructor<?> ctor = needsOuter ? inner.getDeclaredConstructor(inner.getEnclosingClass()) : inner.getDeclaredConstructor();
+            Constructor<?> ctor = skillConstructor(inner, effect, kind);
             ctor.setAccessible(true);
             if (skillIds.add(inner.getSimpleName())) {   // 脚本自己的同名技能优先，其次先写的组件
                 effects.add(new EffectDef(inner.getSimpleName(), effect, writtenMembers(inner, effect), ctor, needsOuter, src.path(), null));
@@ -391,9 +359,7 @@ final class ScriptType {
             if (!Skill.class.isAssignableFrom(part.type())) continue;
             Class<?> declared = ScriptInherit.annotated(part.type(), Effect.class);   // 匿名子类、没写注解的子类用基类的 @Effect
             Effect effect = declared != null ? declared.getAnnotation(Effect.class) : null;
-            if (effect != null && effect.interact() && kind != Kind.BUILDING && kind != Kind.NPC) {
-                throw new IllegalArgumentException("@Effect(interact = true) skill " + part.name() + " must be in a BuildingScript or NpcScript");
-            }
+            checkInteract(effect, kind, "skill " + part.name());
             if (!skillIds.add(part.name())) {
                 throw new IllegalArgumentException("skill id " + part.name() + " is used twice (an inner skill class has the same name)");
             }
@@ -411,38 +377,7 @@ final class ScriptType {
             if (up == null) {
                 continue;
             }
-            UpdateDef.Elem elem;
-            Class<?> single;
-            if (kind == Kind.BUILDING) {
-                elem = UpdateDef.Elem.BUILDING;
-                single = BuildingInstance.class;
-            } else if (kind == Kind.CHUNK) {
-                elem = UpdateDef.Elem.CHUNK;
-                single = com.gaodynasty.gdynworld.api.script.ChunkArea.class;
-            } else if (kind == Kind.PLAYER || kind == Kind.MOB || kind == Kind.LIVING || kind == Kind.BODY) {
-                elem = UpdateDef.Elem.SELF;   // 参数就是实体本身
-                single = owner;
-            } else if ((kind == Kind.RULE || kind == Kind.DIMENSION) && (m.getParameterCount() == 1 || m.getParameterCount() == 2 && m.getParameterTypes()[1] == int.class)
-                    && (m.getParameterTypes()[0] == net.minecraft.server.MinecraftServer.class || m.getParameterTypes()[0] == ServerLevel.class)) {
-                elem = UpdateDef.Elem.GLOBAL;
-                single = m.getParameterTypes()[0];
-            } else {
-                elem = switch (up.state()) {
-                    case ENTITY -> UpdateDef.Elem.ENTITY;
-                    case DATA -> UpdateDef.Elem.DATA_ONLY;
-                    case BOTH -> UpdateDef.Elem.DATA_OR_ENTITY;
-                };
-                single = elem == UpdateDef.Elem.ENTITY ? GdynNpc.class : com.gaodynasty.gdynworld.api.script.NpcData.class;
-            }
-            Class<?> want = up.region() > 0 ? List.class : single;
-            boolean withDelta = m.getParameterCount() == 2 && m.getParameterTypes()[1] == int.class;
-            if ((m.getParameterCount() != 1 && !withDelta) || m.getParameterTypes()[0] != want) {
-                throw new IllegalArgumentException("@Update method " + m.getName() + " must take ("
-                        + (up.region() > 0 ? "List<" + single.getSimpleName() + ">" : single.getSimpleName()) + "[, int deltaTime])");
-            }
-            if (up.interval() <= 0) {
-                throw new IllegalArgumentException("@Update method " + m.getName() + ": interval must be > 0");
-            }
+            UpdateDef.Elem elem = updateElem(m, up, kind, owner);
             m.setAccessible(true);
             updates.add(new UpdateDef(cls.getSimpleName() + "." + (src.name().isEmpty() ? "" : src.name() + ".") + m.getName(), up, m, elem,
                     up.interval(), src.path()));
@@ -473,6 +408,183 @@ final class ScriptType {
             }
         }
         return t;
+    }
+
+    // ---- 只看类就能查的，加载（of）和只检查（inspect）共用 ----
+
+    /** 能挂的脚本（或物品、方块这类内容）是哪一种；抽象类、内部类、别的类返回 null。 */
+    @Nullable
+    static Kind kindOf(Class<?> cls) {
+        if (Modifier.isAbstract(cls.getModifiers()) || cls.getEnclosingClass() != null) return null;
+        if (com.gaodynasty.gdynworld.api.script.LivingScript.class.isAssignableFrom(cls)) {
+            Class<?> target = effectTarget(cls);
+            return NpcScript.class.isAssignableFrom(cls) || (target != null && GdynNpc.class.isAssignableFrom(target)) ? Kind.NPC
+                    : com.gaodynasty.gdynworld.api.script.PlayerScript.class.isAssignableFrom(cls) ? Kind.PLAYER
+                    : com.gaodynasty.gdynworld.api.script.MobScript.class.isAssignableFrom(cls) ? Kind.MOB : Kind.LIVING;
+        }
+        return BuildingScript.class.isAssignableFrom(cls) ? Kind.BUILDING
+                : com.gaodynasty.gdynworld.api.script.RuleScript.class.isAssignableFrom(cls) ? Kind.RULE
+                : com.gaodynasty.gdynworld.api.script.DimensionScript.class.isAssignableFrom(cls) ? Kind.DIMENSION
+                : com.gaodynasty.gdynworld.api.script.ChunkScript.class.isAssignableFrom(cls) ? Kind.CHUNK
+                : com.gaodynasty.gdynworld.api.physics.BodyScript.class.isAssignableFrom(cls) ? Kind.BODY
+                : com.gaodynasty.gdynworld.api.script.BlockScript.class.isAssignableFrom(cls) ? Kind.BLOCK
+                : com.gaodynasty.gdynworld.api.script.ItemScript.class.isAssignableFrom(cls) ? Kind.ITEM
+                : com.gaodynasty.gdynworld.internal.slot.content.StandaloneContent.supports(cls) ? Kind.CONTENT : null;
+    }
+
+    @Nullable
+    private static Class<?> effectTarget(Class<?> cls) {
+        return com.gaodynasty.gdynworld.api.script.EffectScript.class.isAssignableFrom(cls)
+                ? com.google.common.reflect.TypeToken.of(cls)
+                    .resolveType(com.gaodynasty.gdynworld.api.script.EffectScript.class.getTypeParameters()[0]).getRawType()
+                : null;
+    }
+
+    private static Class<?> owner(Kind kind) {
+        return switch (kind) {
+            case NPC -> GdynNpc.class;
+            case BUILDING -> BuildingInstance.class;
+            case DIMENSION -> ServerLevel.class;
+            case RULE -> net.minecraft.server.MinecraftServer.class;
+            case CHUNK -> com.gaodynasty.gdynworld.api.script.ChunkArea.class;
+            case BODY -> com.gaodynasty.gdynworld.api.physics.RigidBody.class;
+            case PLAYER -> net.minecraft.server.level.ServerPlayer.class;
+            case MOB -> net.minecraft.world.entity.Mob.class;
+            case LIVING -> net.minecraft.world.entity.LivingEntity.class;
+            case BLOCK, ITEM, CONTENT -> throw new AssertionError(kind);
+        };
+    }
+
+    private static IllegalArgumentException effectMethod(Method m) {
+        return new IllegalArgumentException("@Effect on method " + m.getName() + ": skills are classes now (an inner class extending Skill)");
+    }
+
+    private static void checkInteract(@Nullable Effect effect, Kind kind, String what) {
+        if (effect != null && effect.interact() && kind != Kind.BUILDING && kind != Kind.NPC) {
+            throw new IllegalArgumentException("@Effect(interact = true) " + what + " must be in a BuildingScript or NpcScript");
+        }
+    }
+
+    private static Constructor<?> skillConstructor(Class<?> inner, Effect effect, Kind kind) throws NoSuchMethodException {
+        checkInteract(effect, kind, "class " + inner.getSimpleName());
+        if (!Skill.class.isAssignableFrom(inner) || Modifier.isAbstract(inner.getModifiers())) {
+            throw new IllegalArgumentException("@Effect class " + inner.getSimpleName() + " must extend Skill");
+        }
+        return Modifier.isStatic(inner.getModifiers()) ? inner.getDeclaredConstructor() : inner.getDeclaredConstructor(inner.getEnclosingClass());
+    }
+
+    /** {@code @Update} 方法拿到的东西的种类；签名、间隔不对就报错。 */
+    private static UpdateDef.Elem updateElem(Method m, com.gaodynasty.gdynworld.api.script.Update up, Kind kind, Class<?> owner) {
+        UpdateDef.Elem elem;
+        Class<?> single;
+        if (kind == Kind.BUILDING) {
+            elem = UpdateDef.Elem.BUILDING;
+            single = BuildingInstance.class;
+        } else if (kind == Kind.CHUNK) {
+            elem = UpdateDef.Elem.CHUNK;
+            single = com.gaodynasty.gdynworld.api.script.ChunkArea.class;
+        } else if (kind == Kind.PLAYER || kind == Kind.MOB || kind == Kind.LIVING || kind == Kind.BODY) {
+            elem = UpdateDef.Elem.SELF;   // 参数就是实体本身
+            single = owner;
+        } else if ((kind == Kind.RULE || kind == Kind.DIMENSION) && (m.getParameterCount() == 1 || m.getParameterCount() == 2 && m.getParameterTypes()[1] == int.class)
+                && (m.getParameterTypes()[0] == net.minecraft.server.MinecraftServer.class || m.getParameterTypes()[0] == ServerLevel.class)) {
+            elem = UpdateDef.Elem.GLOBAL;
+            single = m.getParameterTypes()[0];
+        } else {
+            elem = switch (up.state()) {
+                case ENTITY -> UpdateDef.Elem.ENTITY;
+                case DATA -> UpdateDef.Elem.DATA_ONLY;
+                case BOTH -> UpdateDef.Elem.DATA_OR_ENTITY;
+            };
+            single = elem == UpdateDef.Elem.ENTITY ? GdynNpc.class : com.gaodynasty.gdynworld.api.script.NpcData.class;
+        }
+        Class<?> want = up.region() > 0 ? List.class : single;
+        boolean withDelta = m.getParameterCount() == 2 && m.getParameterTypes()[1] == int.class;
+        if ((m.getParameterCount() != 1 && !withDelta) || m.getParameterTypes()[0] != want) {
+            throw new IllegalArgumentException("@Update method " + m.getName() + " must take ("
+                    + (up.region() > 0 ? "List<" + single.getSimpleName() + ">" : single.getSimpleName()) + "[, int deltaTime])");
+        }
+        if (up.interval() <= 0) {
+            throw new IllegalArgumentException("@Update method " + m.getName() + ": interval must be > 0");
+        }
+        return elem;
+    }
+
+    /** 查出来的一处：写错的成员（方法、字段、内部类，或脚本类本身）、它所在的组件（没有是 null）、说明。 */
+    record Fault(java.lang.reflect.AnnotatedElement where, @Nullable ScriptInherit.PartRef part, String message) {}
+
+    private interface Step {
+        void run() throws ReflectiveOperationException;
+    }
+
+    /**
+     * 只检查：不建对象、不初始化类、不登记任何东西。要建了对象才知道的（参数 ID 重复、字段里实际放的组件类型、
+     * 静态句柄登记的物品和方块）查不出来。
+     */
+    static List<Fault> inspect(Class<?> cls) {
+        List<Fault> out = new ArrayList<>();
+        Kind kind = kindOf(cls);
+        if (kind == null) return out;
+        attempt(out, cls, null, cls::getDeclaredConstructor);
+        if (kind.content()) return out;
+        Class<?> owner = owner(kind);
+        for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Effect.class))) out.add(new Fault(m, null, effectMethod(m).getMessage()));
+        List<ScriptInherit.PartRef> sources = new ArrayList<>();
+        sources.add(null);
+        attempt(out, cls, null, () -> sources.addAll(ScriptInherit.declaredParts(cls)));
+        List<Hooks.Def> hooks = new ArrayList<>(), patches = new ArrayList<>();
+        for (ScriptInherit.PartRef part : sources) {
+            Class<?> type = part == null ? cls : part.type();
+            java.lang.reflect.Field @Nullable [] path = part == null ? null : part.path();
+            for (Class<?> inner : ScriptInherit.innerClasses(type)) {
+                Effect effect = inner.getAnnotation(Effect.class);
+                if (effect != null) attempt(out, inner, part, () -> skillConstructor(inner, effect, kind));
+            }
+            if (part != null && Skill.class.isAssignableFrom(type)) attempt(out, path[path.length - 1], null, () -> {
+                Class<?> declared = ScriptInherit.annotated(type, Effect.class);
+                checkInteract(declared == null ? null : declared.getAnnotation(Effect.class), kind, "skill " + part.name());
+            });
+            for (java.lang.reflect.Field f : ScriptInherit.fieldsBaseFirst(type)) attempt(out, f, part, () -> ScriptParams.isHandle(f));
+            for (Method m : ScriptInherit.methods(type, mm -> mm.isAnnotationPresent(com.gaodynasty.gdynworld.api.script.Button.class))) {
+                attempt(out, m, part, () -> ScriptParams.checkButton(m, owner));
+            }
+            for (Method m : ScriptInherit.methods(type, mm -> mm.isAnnotationPresent(com.gaodynasty.gdynworld.api.script.Update.class))) {
+                attempt(out, m, part, () -> updateElem(m, m.getAnnotation(com.gaodynasty.gdynworld.api.script.Update.class), kind, owner));
+            }
+            for (Method m : ScriptInherit.methods(type, Hooks::annotated)) attempt(out, m, part, () -> {
+                Hooks.Def patch = Hooks.parsePatch(m), hook = kind.hooks() ? Hooks.parse(m, kind) : null;
+                if (patch != null) patches.add(new Hooks.Def(patch.op(), null, patch.key(), m, patch.priority(), null, path));
+                else if (hook != null) hooks.add(new Hooks.Def(hook.op(), hook.target(), "", m, hook.priority(), null, path));
+                else throw new IllegalArgumentException("this hook on " + m.getName() + " does nothing: " + (kind.hooks() ? "" : kind + " scripts have no vanilla callbacks; ")
+                            + "the target must be " + (kind.hooks() ? "a callback name, " : "") + "\"script ID#method\" or \"tree:ID\"");
+            });
+        }
+        attempt(out, cls, null, () -> checkReplaces(cls, patches));
+        attempt(out, cls, null, () -> checkReplaces(cls, hooks));
+        return out;
+    }
+
+    /** 客户端脚本类：没有无参构造、参数句柄写错的。 */
+    static List<Fault> inspectClient(Class<?> cls) {
+        List<Fault> out = new ArrayList<>();
+        attempt(out, cls, null, cls::getDeclaredConstructor);
+        List<ScriptInherit.PartRef> sources = new ArrayList<>();
+        sources.add(null);
+        attempt(out, cls, null, () -> sources.addAll(ScriptInherit.declaredParts(cls)));
+        for (ScriptInherit.PartRef part : sources) {
+            for (java.lang.reflect.Field f : ScriptInherit.fieldsBaseFirst(part == null ? cls : part.type())) attempt(out, f, part, () -> ScriptParams.isHandle(f));
+        }
+        return out;
+    }
+
+    private static void attempt(List<Fault> out, java.lang.reflect.AnnotatedElement where, @Nullable ScriptInherit.PartRef part, Step step) {
+        try {
+            step.run();
+        } catch (NoSuchMethodException e) {
+            out.add(new Fault(where, part, "no constructor without parameters: " + e.getMessage().replaceAll("\\.?<init>.*", "")));
+        } catch (ReflectiveOperationException | IllegalArgumentException e) {
+            out.add(new Fault(where, part, e.getMessage()));
+        }
     }
 
     private static int bit(Class<?> cls, Class<?> base, int bit, String name, Class<?>... params) {

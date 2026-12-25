@@ -1,0 +1,431 @@
+{
+  "bus": "ambient",
+  "distance": [
+    4,
+    26
+  ],
+  "limit": 4,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.08
+  },
+  "volume": 0.35,
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "sine",
+          "freq": 4300,
+          "seconds": 0.034,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.21
+        },
+        {
+          "wave": "sine",
+          "freq": 4300,
+          "seconds": 0.034,
+          "start": 0.055,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.255
+        },
+        {
+          "wave": "sine",
+          "freq": 4300,
+          "seconds": 0.034,
+          "start": 0.11,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 8642.999999999998,
+          "seconds": 0.03,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 8642.999999999998,
+          "seconds": 0.03,
+          "start": 0.055,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 8642.999999999998,
+          "seconds": 0.03,
+          "start": 0.11,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        }
+      ]
+    },
+    {
+      "synth": [
+        {
+          "wave": "sine",
+          "freq": 4050,
+          "seconds": 0.034,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.21
+        },
+        {
+          "wave": "sine",
+          "freq": 4050,
+          "seconds": 0.034,
+          "start": 0.05,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.255
+        },
+        {
+          "wave": "sine",
+          "freq": 4050,
+          "seconds": 0.034,
+          "start": 0.1,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 4050,
+          "seconds": 0.034,
+          "start": 0.15,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 8140.499999999999,
+          "seconds": 0.03,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 8140.499999999999,
+          "seconds": 0.03,
+          "start": 0.05,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 8140.499999999999,
+          "seconds": 0.03,
+          "start": 0.1,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 8140.499999999999,
+          "seconds": 0.03,
+          "start": 0.15,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        }
+      ]
+    },
+    {
+      "synth": [
+        {
+          "wave": "sine",
+          "freq": 4600,
+          "seconds": 0.034,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.21
+        },
+        {
+          "wave": "sine",
+          "freq": 4600,
+          "seconds": 0.034,
+          "start": 0.06,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.255
+        },
+        {
+          "wave": "sine",
+          "freq": 4600,
+          "seconds": 0.034,
+          "start": 0.12,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 9245.999999999998,
+          "seconds": 0.03,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 9245.999999999998,
+          "seconds": 0.03,
+          "start": 0.06,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 9245.999999999998,
+          "seconds": 0.03,
+          "start": 0.12,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        }
+      ]
+    },
+    {
+      "synth": [
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.21
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.038,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.255
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.076,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.114,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.152,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.19,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.228,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.266,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 3700,
+          "seconds": 0.034,
+          "start": 0.304,
+          "attack": 0.008,
+          "hold": 0.01,
+          "curve": 3,
+          "vibrato": 0,
+          "volume": 0.3
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.0,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.038,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.076,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.114,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.152,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.19,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.228,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.266,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        },
+        {
+          "wave": "sine",
+          "freq": 7436.999999999999,
+          "seconds": 0.03,
+          "start": 0.304,
+          "attack": 0.008,
+          "hold": 0.006,
+          "curve": 4,
+          "volume": 0.03
+        }
+      ]
+    }
+  ]
+}

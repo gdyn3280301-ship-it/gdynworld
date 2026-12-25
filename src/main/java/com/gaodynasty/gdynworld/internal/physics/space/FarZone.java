@@ -4,6 +4,8 @@ import com.gaodynasty.gdynworld.internal.physics.SablePoints;
 import com.gaodynasty.gdynworld.internal.physics.backend.Backends;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyRay;
+import com.gaodynasty.gdynworld.internal.portal.DoorHit;
+import com.gaodynasty.gdynworld.internal.portal.Fold;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -51,6 +53,8 @@ public final class FarZone {
     public static final class Reach {
         public double length;
         public Vec3 normal;
+        /** 碰到的是从传送门里露出来的那截，{@link #normal} 是物体自己那边的方向。 */
+        public @Nullable Fold fold;
     }
 
     public static volatile @Nullable Client client;
@@ -100,7 +104,7 @@ public final class FarZone {
     /** 这个方块真正在哪；不是船上的方块返回 null。 */
     public static @Nullable Vec3 real(Level level, BlockPos at) {
         Ship s = ship(level, at);
-        return s == null ? null : s.real(Vec3.atCenterOf(at));
+        return s == null ? null : s.shown(Vec3.atCenterOf(at));
     }
 
     /** 隐藏世界里的一点，{@code cell} 说明是哪一片。 */
@@ -113,7 +117,7 @@ public final class FarZone {
     public static @Nullable Vec3 real(Level level, double x, double y, double z) {
         if (!far(x, z)) return null;
         Ship s = ship(level, BlockPos.containing(x, y, z));
-        return s == null ? null : s.real(new Vec3(x, y, z));
+        return s == null ? null : s.shown(new Vec3(x, y, z));
     }
 
     /** 这个坐标真正属于的世界；那里没有船是 null。 */
@@ -126,20 +130,22 @@ public final class FarZone {
     public static Direction heading(Level level, BlockPos cell, Direction d) {
         Ship s = ship(level, cell);
         if (s == null) return d;
-        Vec3 v = s.turn(Vec3.atLowerCornerOf(d.getNormal()));
+        Vec3 v = s.turned(Vec3.atCenterOf(cell), Vec3.atLowerCornerOf(d.getNormal()));
         return Direction.getNearest(v.x, 0, v.z);
     }
 
     /** 点在船上方块的命中，落点换成船的坐标：原版放方块要量「点在这一格的哪里」。 */
     public static BlockHitResult inside(Ship s, BlockHitResult hit) {
-        Vec3 at = hit.getLocation();
+        Vec3 at = hit instanceof DoorHit d ? d.own : hit.getLocation();
         return far(at.x, at.z) ? hit : new BlockHitResult(s.inside(at), hit.getDirection(), hit.getBlockPos(), hit.isInside());
     }
 
     /** 原版射线算完以后再看船：更近就换成船上的那一格。 */
     public static BlockHitResult clip(Level level, ClipContext ray, BlockHitResult vanilla) {
         BlockHitResult hit = search(level, ray, vanilla);
-        if (!(level instanceof SpaceLevel)) Landing.hit(level, hit);
+        if (level instanceof SpaceLevel) return hit;
+        hit = com.gaodynasty.gdynworld.internal.portal.Reach.clip(level, ray, hit);
+        Landing.hit(level, hit);
         return hit;
     }
 
@@ -159,33 +165,58 @@ public final class FarZone {
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
             if (!s.there() || camera && s.owner() == own) continue;
-            if (!passes(s.middle(), s.radius(), from, way, best)) continue;
-            var found = s.trace(from, way, best, (a, b) -> s.space().clip(new ClipContext(a, b, ray.block, ray.fluid, ray.collisionContext)));
-            if (found == null || found.distance() > best) continue;
-            best = found.distance();
-            var h = found.hit();
-            vanilla = new BlockHitResult(from.add(way.scale(best)), h.getDirection(), h.getBlockPos(), h.isInside());
+            Fold f = s.fold();
+            for (int half = 0; half < (f == null ? 1 : 2); half++) {   // 骑在传送门上的：门这边露着的一截、门那边露着的一截各看一次
+                Vec3 a = half == 0 ? from : f.back().rigid(from), d = half == 0 ? way : f.back().rotate(way);
+                double[] span = f == null ? null : f.span(a, d, best, half == 0);
+                if (f != null && span == null || !passes(s.middle(), s.radius(), a, d, best)) continue;
+                double start = span == null ? 0 : span[0], end = span == null ? best : span[1];
+                var found = s.trace(start == 0 ? a : a.add(d.scale(start)), d, end - start, (x, y) -> s.space().clip(new ClipContext(x, y, ray.block, ray.fluid, ray.collisionContext)));
+                if (found == null || start + found.distance() > best) continue;
+                best = start + found.distance();
+                var h = found.hit();
+                Vec3 at = from.add(way.scale(best));
+                vanilla = half == 0 ? new BlockHitResult(at, h.getDirection(), h.getBlockPos(), h.isInside()) : DoorHit.folded(from, at, h.getDirection(), h.getBlockPos(), h.isInside(), f);
+            }
         }
         if (ray.block == ClipContext.Block.FALLDAMAGE_RESETTING) return vanilla;
         var reach = new Reach();
         reach.length = best;
         PartCell part = level.isClientSide ? client.part(from, way, reach, own) : part((ServerLevel) level, from, way, reach, own);
-        return part == null ? vanilla : new BlockHitResult(from.add(way.scale(reach.length)), part.face(reach.normal), part.base(), false);
+        if (part == null) return vanilla;
+        Vec3 at = from.add(way.scale(reach.length));
+        return reach.fold == null ? new BlockHitResult(at, part.face(reach.normal), part.base(), false) : DoorHit.folded(from, at, part.face(reach.normal), part.base(), false, reach.fold);
     }
 
     private static @Nullable PartCell part(ServerLevel level, Vec3 from, Vec3 way, Reach reach, int except) {
         BodyBase found = null;
         int box = 0;
         for (BodyBase b : Backends.of(level).all(level)) {
-            if (b.net == except || !b.active() || !b.simulated() || b.shape().boxes().isEmpty() || !passes(b.position(), b.radius, from, way, reach.length)) continue;
-            var h = BodyRay.hit(b.shape().boxes(), b.pose(), from, way, reach.length);
-            if (h == null) continue;
+            if (b.net == except || !b.active() || !b.simulated() || b.shape().boxes().isEmpty()) continue;
+            int hit = hit(b.shape().boxes(), b.pose(), b.radius, b.fold(), from, way, reach);
+            if (hit < 0) continue;
             found = b;
-            box = h.box();
-            reach.length = h.distance();
-            reach.normal = h.normal();
+            box = hit;
         }
         return found == null ? null : found.cell(box);
+    }
+
+    /** 射线碰到这个物体的第几个盒子，比 {@code reach} 近才算，并把它改近；没碰到是 -1。两端都用。 */
+    public static int hit(List<com.gaodynasty.gdynworld.api.physics.Colliders.Box> boxes, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, double radius, @Nullable Fold f, Vec3 from, Vec3 way, Reach reach) {
+        int box = -1;
+        for (int half = 0; half < (f == null ? 1 : 2); half++) {
+            Vec3 a = half == 0 ? from : f.back().rigid(from), d = half == 0 ? way : f.back().rotate(way);
+            double[] span = f == null ? null : f.span(a, d, reach.length, half == 0);
+            if (f != null && span == null || !passes(pose.position(), radius, a, d, reach.length)) continue;
+            double start = span == null ? 0 : span[0];
+            var h = BodyRay.hit(boxes, pose, start == 0 ? a : a.add(d.scale(start)), d, span == null ? reach.length : span[1] - start);
+            if (h == null) continue;
+            box = h.box();
+            reach.length = start + h.distance();
+            reach.normal = h.normal();
+            reach.fold = half == 0 ? null : f;
+        }
+        return box;
     }
 
     /** 射线碰不碰得到这个球。 */
@@ -205,10 +236,10 @@ public final class FarZone {
         var ships = ships(e.level());
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
-            if (!near(s, e.position(), 1)) continue;
+            if (!near(s, s.seen(e.position()), 1)) continue;
             // 船歪着时脚中心离甲板有一点缝；栅栏比一格高
             for (double more = 0.02; more < 0.7; more += 0.29) {
-                BlockPos at = BlockPos.containing(s.inside(e.position().subtract(0, down + more, 0)));
+                BlockPos at = BlockPos.containing(s.inside(s.seen(e.position().subtract(0, down + more, 0))));
                 BlockState b = s.space().getBlockState(at);
                 if (!b.isAir() && !HullBlock.is(b)) return at;
             }
@@ -226,8 +257,8 @@ public final class FarZone {
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
             AABB b = e.getBoundingBox();
-            if (!near(s, b.getCenter(), b.getSize() + 1)) continue;
-            b = AABB.ofSize(s.inside(b.getCenter()), b.getXsize(), b.getYsize(), b.getZsize()).deflate(1e-5);
+            if (!near(s, s.seen(b.getCenter()), b.getSize() + 1)) continue;
+            b = AABB.ofSize(s.inside(s.seen(b.getCenter())), b.getXsize(), b.getYsize(), b.getZsize()).deflate(1e-5);
             for (BlockPos at : BlockPos.betweenClosed(BlockPos.containing(b.minX, b.minY, b.minZ), BlockPos.containing(b.maxX, b.maxY, b.maxZ))) {
                 if (e.isRemoved()) return;
                 BlockState state = s.space().getBlockState(at);

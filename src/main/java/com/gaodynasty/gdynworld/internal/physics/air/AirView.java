@@ -27,7 +27,7 @@ public interface AirView {
     /** 这一间里面的水面多高（世界高度），没水是负无穷。 */
     double surface(int room);
 
-    Map<Level, List<AirView>> WET = java.util.Collections.synchronizedMap(new WeakHashMap<>());
+    Map<Level, List<AirView>> WET = java.util.Collections.synchronizedMap(com.gaodynasty.gdynworld.api.script.PerLevel.map());
 
     static void wet(Level level, AirView v, boolean on) {
         var list = WET.computeIfAbsent(level, l -> new java.util.concurrent.CopyOnWriteArrayList<>());

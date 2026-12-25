@@ -47,10 +47,16 @@ public final class Damage {
 
     /** 打一下并带上语义标签。返回原版 {@code hurt} 的结果。 */
     public static boolean hurt(LivingEntity victim, DamageSource source, float amount, PartSet tags) {
-        if (!tags.isEmpty()) {
-            EXTRA.merge(source, tags, PartSet::with);
+        if (tags.isEmpty()) return victim.hurt(source, amount);
+        // 原版的 generic()、magic() 这些全世界共用一个对象，打完要还原，不然以后每一下都带着
+        PartSet before = EXTRA.get(source);
+        EXTRA.put(source, before == null ? tags : before.with(tags));
+        try {
+            return victim.hurt(source, amount);
+        } finally {
+            if (before == null) EXTRA.remove(source);
+            else EXTRA.put(source, before);
         }
-        return victim.hurt(source, amount);
     }
 
     /** 这个来源上脚本带的标签（引擎用）。 */

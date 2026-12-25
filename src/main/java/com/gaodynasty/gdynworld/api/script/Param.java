@@ -680,6 +680,14 @@ public abstract class Param<T> {
     // ---- 槽位表：一个脚本类一张，这个类的所有参数共用 ----
 
     /** 引擎用：一个脚本类的槽位表。 */
+    @Nullable
+    private Class<?> declaredIn;
+
+    /** 引擎用：这个句柄写在哪个类里。 */
+    public final void declaredIn(Class<?> type) {
+        declaredIn = type;
+    }
+
     public static final class Slots {
         private Param<?>[] params;
         Object[] owners = new Object[0];
@@ -712,6 +720,9 @@ public abstract class Param<T> {
             for (Param<?> q : params) {
                 if (q == p) return;
             }
+            // 子类重载过：基类没换、表还是这张，旧的那一代留下的列拿掉
+            if (p.declaredIn != null) params = Arrays.stream(params)
+                    .filter(q -> q.declaredIn == null || q.declaredIn == p.declaredIn || !q.declaredIn.getName().equals(p.declaredIn.getName())).toArray(Param<?>[]::new);
             p.slots = this;
             p.grow(owners.length);
             for (int i = 0; i < owners.length; i++) {

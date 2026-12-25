@@ -1,0 +1,60 @@
+{
+  "bus": "physics",
+  "distance": [
+    3,
+    32
+  ],
+  "limit": 3,
+  "cooldown": 0.2,
+  "jitter": {
+    "volume": 0.15,
+    "pitch": 0.15
+  },
+  "params": {
+    "strain": {
+      "min": 0,
+      "max": 1,
+      "default": 0.5
+    }
+  },
+  "volume": {
+    "by": "strain",
+    "curve": [
+      [
+        0,
+        0.35
+      ],
+      [
+        1,
+        1
+      ]
+    ]
+  },
+  "pitch": {
+    "by": "strain",
+    "curve": [
+      [
+        0,
+        0.9
+      ],
+      [
+        1,
+        1.15
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "sound": "minecraft:block.wooden_door.open",
+      "pitch": 0.55
+    },
+    {
+      "sound": "minecraft:block.wooden_trapdoor.close",
+      "pitch": 0.5
+    },
+    {
+      "sound": "minecraft:block.wood.hit",
+      "pitch": 0.5
+    }
+  ]
+}

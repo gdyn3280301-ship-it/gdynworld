@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.client.testing;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.physics.ClientBodies;
+import com.gaodynasty.gdynworld.internal.client.script.ClientScripts;
 import com.gaodynasty.gdynworld.internal.testing.GuestNet;
 import com.gaodynasty.gdynworld.internal.testing.TestMode;
 import com.google.gson.JsonParser;
@@ -67,7 +68,8 @@ public final class GuestClient {
         idle = 0;
         if (mc.player == null) return;
         if (mc.player.isDeadOrDying()) mc.player.respawn();
-        if (mc.screen != null) mc.setScreen(null);
+        // 暂停界面这类挡着操作的关掉，服务端脚本打开的留着
+        if (mc.screen != null && com.gaodynasty.gdynworld.internal.client.uikit.ClientSessions.count() == 0) mc.setScreen(null);
         var o = mc.options;
         for (var k : Map.of("FORWARD", o.keyUp, "BACK", o.keyDown, "LEFT", o.keyLeft, "RIGHT", o.keyRight, "JUMP", o.keyJump, "SNEAK", o.keyShift, "SPRINT", o.keySprint).entrySet())
             k.getValue().setDown(keys.contains(k.getKey()));
@@ -151,7 +153,7 @@ public final class GuestClient {
         }
         boolean ready = true;
         for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) ready &= mc.level.getChunkSource().hasChunk(p.chunkPosition().x + x, p.chunkPosition().z + z);
-        var seen = new GuestNet.Seen(clock, of(p.position()), of(p.getDeltaMovement()), p.onGround(), ready && mc.getOverlay() == null, CORRECTED.get(),
+        var seen = new GuestNet.Seen(clock, of(p.position()), of(p.getDeltaMovement()), p.onGround(), ready && mc.getOverlay() == null && ClientScripts.settled(), CORRECTED.get(),
                 p.getVehicle() == null ? "" : p.getVehicle().getType().toShortString(), bodies, players, strides, clicked, mc.getFps(), shots, mc.screen == null ? null : mc.screen.getClass().getSimpleName());
         PacketDistributor.sendToServer(new GuestNet.Tell(GuestNet.JSON.toJson(seen)));
     }
@@ -187,6 +189,8 @@ public final class GuestClient {
     /** 每个包晚一点再放行，先后不变，像网速慢。 */
     private static final class Lag extends ChannelDuplexHandler {
         private long in, out;
+        // 到点只放队头那个：几个包同一时刻到点时，定时器不保证先后
+        private final java.util.ArrayDeque<Runnable> coming = new java.util.ArrayDeque<>(), going = new java.util.ArrayDeque<>();
 
         private static long due(long last) {
             long now = System.nanoTime(), wait = lag + (jitter > 0 ? ThreadLocalRandom.current().nextInt(jitter + 1) : 0);
@@ -197,19 +201,21 @@ public final class GuestClient {
             if (m instanceof ClientboundPlayerPositionPacket) CORRECTED.incrementAndGet();
             in = due(in);
             long wait = in - System.nanoTime();
-            if (wait <= 0 && lag == 0) c.fireChannelRead(m);
-            else c.executor().schedule(() -> {
-                c.fireChannelRead(m);
-            }, wait, TimeUnit.NANOSECONDS);
+            if (wait <= 0 && lag == 0 && coming.isEmpty()) c.fireChannelRead(m);
+            else {
+                coming.add(() -> c.fireChannelRead(m));
+                c.executor().schedule(() -> coming.remove().run(), wait, TimeUnit.NANOSECONDS);
+            }
         }
 
         @Override public void write(ChannelHandlerContext c, Object m, ChannelPromise done) {
             out = due(out);
             long wait = out - System.nanoTime();
-            if (wait <= 0 && lag == 0) c.write(m, done);
-            else c.executor().schedule(() -> {
-                c.writeAndFlush(m, done);
-            }, wait, TimeUnit.NANOSECONDS);
+            if (wait <= 0 && lag == 0 && going.isEmpty()) c.write(m, done);
+            else {
+                going.add(() -> c.writeAndFlush(m, done));
+                c.executor().schedule(() -> going.remove().run(), wait, TimeUnit.NANOSECONDS);
+            }
         }
     }
 }

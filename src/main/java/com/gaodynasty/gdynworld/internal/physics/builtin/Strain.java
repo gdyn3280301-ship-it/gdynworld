@@ -19,15 +19,13 @@ import java.util.Map;
 
 /**
  * 一个物体身上的方块受力有多吃紧。力在求解时记下来，骨架和结果在后台算，主线程下一刻来看断没断。
- * 过载不会马上断：超得越多断得越快，超一成大约半秒，两倍当场断。
+ * 过载不会马上断：超出的那部分每刻记成最吃紧那几格的损伤（{@link com.gaodynasty.gdynworld.api.physics.Damages}），坏透了才断，两倍当场断。
+ * 坏了的不会自己好，所以反复压也会断。
  */
 final class Strain {
-    /** 攒到这么多就断：每刻加上超出的那部分。 */
-    private static final double LIMIT = 1;
-
     final Loads loads = new Loads();
     private Map<Piece, Frame> frames = new IdentityHashMap<>();
-    private double spent;
+    private boolean over;
     /** 画面还没跟到位。 */
     private boolean moving;
     private int round;
@@ -47,6 +45,11 @@ final class Strain {
 
     record Bent(Stress.Bend bend, @Nullable Bender shape, float[] dents) {}
 
+    /** 过载压坏的格子，主线程取走。 */
+    @Nullable Wound wound;
+
+    record Wound(Piece piece, int version, long[] cells, double much) {}
+
     record Break(Piece piece, int version, List<BlockPos> cells, Vec3 at) {}
 
     /** 替脚本记的：位置和力，物体自己的坐标。 */
@@ -55,7 +58,11 @@ final class Strain {
     /** 只是替脚本记，不算断不断。 */
     boolean only;
 
-    private record Frame(int version, Object model, Stress stress, int[] at) {}
+    private record Frame(int version, Object model, Stress stress, int[] at, Object[] worn) {}
+    /** 主线程抄的：烧软了几成、胀了多少，没热着是 null。 */
+    private final Map<Piece, float[][]> heat = new IdentityHashMap<>();
+    private boolean brittle;
+    private final Map<Piece, it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap> worn = new IdentityHashMap<>();
 
     // 这一刻开头从主线程抄的
     private List<Piece> pieces;
@@ -71,6 +78,14 @@ final class Strain {
         probing = b.probing > 0;
         seen = null;
         pieces = List.copyOf(b.pieces());
+        worn.clear();
+        heat.clear();
+        for (Piece p : pieces) {
+            worn.put(p, p.wear.copy());
+            Frame f = frames.get(p);
+            if (f != null && f.version == p.shape.version && com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.any(p.level())) heat.put(p, heat(p, f.at));
+        }
+        brittle = com.gaodynasty.gdynworld.api.physics.PhysicsRule.TENSION.on();
         model = b.shape().boxes();
         center = new Vec3(b.cx, b.cy, b.cz);
         mass = b.mass();
@@ -79,17 +94,45 @@ final class Strain {
         loads.share = 1F / steps;
     }
 
+    private static float @Nullable [][] heat(Piece p, int[] at) {
+        float[][] out = null;
+        int n = at.length / 3;
+        for (int i = 0; i < n; i++) {
+            BlockPos c = new BlockPos(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]), pos = p.at(c);
+            var s = p.get(c);
+            float swell = com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.swell(p.level(), pos, s), left = com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.strength(p.level(), pos, s);
+            if (swell == 0 && left == 1) continue;
+            if (out == null) java.util.Arrays.fill((out = new float[2][n])[0], 1);
+            out[0][i] = left;
+            out[1][i] = swell;
+        }
+        return out;
+    }
+
     /** 快断了，别让它睡着。 */
     boolean straining() {
-        return spent > 0 || moving;
+        return over || moving;
     }
 
     private Frame frame(Piece p) {
         Frame f = frames.get(p);
-        if (f != null && f.version == p.shape.version && f.model == model) return f;
-        f = build(p, model);
-        f.stress.dent(p.dents);
-        frames.put(p, f);
+        if (f == null || f.version != p.shape.version || f.model != model) {
+            f = build(p, model);
+            f.stress.dent(p.dents);
+            frames.put(p, f);
+        }
+        var now = worn.get(p);
+        float[][] hot = heat.get(p);
+        f.stress.brittle(brittle);
+        if (hot != null && hot[0].length != f.at.length / 3) hot = null;
+        if (now != f.worn[0] && (f.worn[0] != null || !now.isEmpty()) || hot != null || f.worn[1] != null) {
+            f.worn[1] = hot;
+            float[] each = new float[f.at.length / 3];
+            for (int i = 0; i < each.length; i++) each[i] = now.get(BlockPos.asLong(f.at[i * 3], f.at[i * 3 + 1], f.at[i * 3 + 2]));
+            f.stress.wear(each, hot == null ? null : hot[0]);
+            f.stress.swell(hot == null ? null : hot[1]);
+        }
+        f.worn[0] = now;
         return f;
     }
 
@@ -104,7 +147,7 @@ final class Strain {
 
     private static Frame build(Piece p, List<Colliders.Box> model) {
         int[] at = p.shape.strongCells();
-        return new Frame(p.shape.version, model, p.shape.frame(at, c -> !model.isEmpty() && p.onModel(c, model)), at);
+        return new Frame(p.shape.version, model, p.shape.frame(at, c -> !model.isEmpty() && p.onModel(c, model)), at, new Object[2]);
     }
 
     /** 后台：这一刻的步都走完以后。 */
@@ -167,9 +210,14 @@ final class Strain {
             where = p;
         }
         double blocks = at == null ? 0 : use;
-        spent = blocks > 1 ? spent + blocks - 1 : spent < 0.05 ? 0 : spent * 0.8;
-        if (at == null || spent < LIMIT * (1 + 2 * at.stress.give())) return;   // 金属先瘪再断
-        spent = 0;
+        over = blocks > 1;
+        if (!over) return;
+        double more = (blocks - 1) / (1 + 2 * at.stress.give());   // 金属先瘪再断
+        int[] near = at.stress.section();
+        long[] hurt = new long[near.length];
+        for (int i = 0; i < near.length; i++) hurt[i] = BlockPos.asLong(at.at[near[i] * 3], at.at[near[i] * 3 + 1], at.at[near[i] * 3 + 2]);
+        wound = new Wound(where, at.version, java.util.Arrays.stream(hurt).distinct().toArray(), more);
+        if (at.stress.worn() + more < 0.97) return;
         List<BlockPos> cells = new ArrayList<>();
         for (int i : at.stress.broken()) cells.add(new BlockPos(at.at[i * 3], at.at[i * 3 + 1], at.at[i * 3 + 2]));
         broken = new Break(where, at.version, cells, worst);

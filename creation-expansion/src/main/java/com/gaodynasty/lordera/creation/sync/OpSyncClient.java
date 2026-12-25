@@ -1,5 +1,6 @@
 package com.gaodynasty.lordera.creation.sync;
 
+import com.gaodynasty.gdynworld.api.script.client.ClientNotices;
 import com.gaodynasty.gdynworld.api.script.ScriptImport.Root;
 import com.gaodynasty.lordera.creation.CreationExpansion;
 import com.gaodynasty.lordera.creation.sync.OpSyncFiles.FileMeta;
@@ -33,6 +34,8 @@ import java.util.TreeSet;
 @EventBusSubscriber(modid = CreationExpansion.MOD_ID, value = Dist.CLIENT)
 public final class OpSyncClient {
     private static final String LANG = "message.lordera_creation.sync.";
+    /** 右上角小窗里的那一行。 */
+    private static final String SOURCE = "notice.lordera_creation.sync";
     private static final int PULL_PAGE = 12;
     // 在途上传分片数（约 1.8 MB）。收到服务端回执才发下一片，发送缓冲不会堵住原版 KeepAlive
     private static final int PUSH_WINDOW = 2;
@@ -509,9 +512,17 @@ public final class OpSyncClient {
         return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
     }
 
+    private static boolean working;
+
     @SubscribeEvent
     static void timeout(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
-        if (pending == null) return;
+        if (pending == null) {
+            if (working) ClientNotices.done(SOURCE);
+            working = false;
+            return;
+        }
+        working = true;
+        ClientNotices.busy(SOURCE, Component.translatable(LANG + "working." + pending.action.name().toLowerCase(java.util.Locale.ROOT)), progress());
         if (System.nanoTime() - pending.lastPacket >= OpSyncConfig.transferTimeoutNanos()) {
             var op = pending;
             pending = null;
@@ -548,12 +559,14 @@ public final class OpSyncClient {
                 }
                 case LogResp response -> {
                     pending = null;
-                    say(ChatFormatting.AQUA, "log", response.rev());
-                    response.history().forEach(version -> say(ChatFormatting.GRAY, "log_entry", version.rev(),
+                    // 窗口里最新的在上面，所以倒着说
+                    response.history().reversed().forEach(version -> say(ChatFormatting.GRAY, "log_entry", version.rev(),
                             DATE.format(Instant.ofEpochMilli(version.timestampMs()).atZone(ZoneId.systemDefault())),
                             version.authorName(), version.summaryCount(),
                             Component.translatable(LANG + ("rollback".equals(version.action()) ? "action_rollback" : "action_push")),
                             version.shortVersion()));
+                    say(ChatFormatting.AQUA, "log", response.rev());
+                    ClientNotices.open();
                 }
                 default -> throw new IOException("Unexpected sync message");
             }
@@ -662,6 +675,7 @@ public final class OpSyncClient {
             count++;
         }
         say(ChatFormatting.GRAY, "status_total", count);
+        ClientNotices.open();
     }
 
     private static void requestPage(Operation op, int start) {
@@ -1017,14 +1031,7 @@ public final class OpSyncClient {
 
     private static void sayCopyable(ChatFormatting color, String key, String raw) {
         OpSyncDesk.log(Component.translatable(LANG + key, raw).withStyle(color));
-        var player = Minecraft.getInstance().player;
-        if (player == null) return;
-        player.displayClientMessage(Component.translatable(LANG + key, raw)
-                .withStyle(style -> style.withColor(color)
-                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, raw))
-                        .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
-                                net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
-                                Component.translatable(LANG + "click_copy")))), false);
+        ClientNotices.say(SOURCE, Component.translatable(LANG + key, raw).withStyle(color));
     }
 
     static boolean containsLocalTranslations(byte[] merged, byte[] original) {
@@ -1061,7 +1068,6 @@ public final class OpSyncClient {
     private static void say(ChatFormatting color, String key, Object... args) {
         var line = Component.translatable(LANG + key, args).withStyle(color);
         OpSyncDesk.log(line);
-        var player = Minecraft.getInstance().player;
-        if (player != null) player.displayClientMessage(line, false);
+        ClientNotices.say(SOURCE, line);
     }
 }

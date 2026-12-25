@@ -1,0 +1,133 @@
+{
+  "bus": "combat",
+  "distance": [
+    8,
+    260
+  ],
+  "limit": 4,
+  "priority": 100,
+  "loud": 118,
+  "travel": true,
+  "jitter": {
+    "pitch": 0.08
+  },
+  "params": {
+    "radius": {
+      "min": 0,
+      "max": 40,
+      "default": 4
+    }
+  },
+  "volume": {
+    "by": "radius",
+    "curve": [
+      [
+        0,
+        0
+      ],
+      [
+        2,
+        0.5
+      ],
+      [
+        6,
+        1
+      ]
+    ]
+  },
+  "pitch": {
+    "by": "radius",
+    "curve": [
+      [
+        2,
+        1.1
+      ],
+      [
+        20,
+        0.7
+      ]
+    ]
+  },
+  "layers": [
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "sine",
+              "freq": 70,
+              "to": 28,
+              "seconds": 1.1,
+              "curve": 4
+            },
+            {
+              "wave": "rumble",
+              "seconds": 1.4,
+              "cutoff": 400,
+              "cutoffTo": 60,
+              "curve": 4,
+              "volume": 0.8
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "distance",
+        "curve": [
+          [
+            0,
+            0.9
+          ],
+          [
+            60,
+            0.4
+          ],
+          [
+            120,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "rumble",
+              "seconds": 3.2,
+              "cutoff": 300,
+              "cutoffTo": 50,
+              "attack": 0.05,
+              "curve": 3.5
+            },
+            {
+              "wave": "rumble",
+              "seconds": 2.4,
+              "start": 0.5,
+              "cutoff": 160,
+              "cutoffTo": 40,
+              "attack": 0.3,
+              "curve": 3,
+              "volume": 0.5,
+              "seed": 4
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "distance",
+        "curve": [
+          [
+            35,
+            0
+          ],
+          [
+            80,
+            1
+          ]
+        ]
+      }
+    }
+  ]
+}

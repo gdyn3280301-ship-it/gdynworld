@@ -236,4 +236,22 @@ public class MultiTest extends ScriptTest {
         t.expect("same place after coming back", g.pose(layer).position().distanceTo(layer.position())).below(0.001);
         t.expect("still standing", g.self().y).near(top.y, 0.03);
     }
+
+    /** 服务端界面会话走真的网络：开得出来、来回有回音，断线就关。 */
+    @Test(guests = 1, timeout = 1200)
+    @Coroutine
+    public void session(TestSite t) {
+        TestGuest g = t.guest();
+        waitUntil(g::here);
+        g.lag(80, 20);
+        var shop = new demo.ShopSession(9);
+        t.expect("opened", shop.open(g.raw()));
+        sleep(40);
+        t.expect("still open", shop.isOpen() && shop.closed == null);
+        t.expect("round trip ticks", shop.delay.get()).between(2, 30);
+        g.rejoin();
+        sleep(20);
+        t.expect("closed when he left", shop.closed == com.gaodynasty.gdynworld.api.ui.UiSession.Reason.GONE);
+        waitUntil(g::here);
+    }
 }

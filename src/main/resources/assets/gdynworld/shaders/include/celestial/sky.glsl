@@ -1,8 +1,9 @@
-// 天空：瑞利 / 米氏散射的近似渐变、日月、星星、一层平面云。天空底色同时是雾的颜色，所以远处和天边接得上。
+// 天空：大气散射表（脚本里算好的 CelSky）、日月、星星、一层平面云（低档用）。天空底色同时是雾的颜色，所以远处和天边接得上。
 #ifndef CELESTIAL_SKY
 #define CELESTIAL_SKY
 #moj_import <gdynworld:celestial/common.glsl>
 
+uniform sampler3D CelSky;   // 横着是离太阳的方位（开方），竖着是仰角（地平线附近细）
 uniform vec3 SunWay;
 uniform float Clock;
 
@@ -25,16 +26,12 @@ float cel_fbm(vec2 p, int octaves) {
 
 // 没有日月和云的天空；也用作远处的雾
 vec3 cel_sky_base(vec3 dir) {
-    float up = clamp(dir.y, 0.0, 1.0), low = pow(1.0 - up, 4.0), day = cel_day(SunWay.y), dusk = cel_dusk(SunWay.y);
-    vec3 zenith = mix(vec3(0.0035, 0.006, 0.017), vec3(0.085, 0.235, 0.66), day);
-    vec3 horizon = mix(vec3(0.016, 0.026, 0.055), vec3(0.50, 0.74, 1.12), day);
-    zenith = mix(zenith, vec3(0.055, 0.075, 0.22), dusk * 0.7);
-    float toward = 0.5 + 0.5 * dot(normalize(dir.xz + 1e-5), normalize(SunWay.xz + 1e-5));
-    horizon = mix(horizon, mix(vec3(0.36, 0.25, 0.42), vec3(1.55, 0.62, 0.20), toward * toward), dusk * 0.85);
-    vec3 sky = mix(zenith, horizon, low * 0.85 + 0.15 * (1.0 - up));
-    float cosine = max(dot(dir, SunWay), 0.0);
-    vec3 halo = mix(vec3(1.0, 0.85, 0.62), vec3(1.5, 0.55, 0.16), dusk);
-    sky += halo * (pow(cosine, 9.0) * 0.20 + pow(cosine, 60.0) * 0.30) * day * smoothstep(-0.12, 0.05, SunWay.y);
+    float up = clamp(dir.y, 0.0, 1.0), low = pow(1.0 - up, 4.0), day = cel_day(SunWay.y);
+    float side = acos(clamp(dot(normalize(dir.xz + 1e-5), normalize(SunWay.xz + 1e-5)), -1.0, 1.0)), rise = asin(clamp(dir.y, -0.02, 1.0));
+    vec2 uv = vec2(sqrt(side / 3.14159265), sign(rise) * sqrt(abs(rise) / 1.5707963) * 0.5 + 0.5);
+    vec3 sky = textureLod(CelSky, vec3((uv * 47.0 + 0.5) / 48.0, 0.5), 0.0).rgb;
+    sky += mix(vec3(0.0035, 0.006, 0.017), vec3(0.016, 0.026, 0.055), low * 0.85 + 0.15 * (1.0 - up)) * (1.0 - day);
+    sky *= 1.0 - 0.45 * smoothstep(0.0, -0.5, dir.y);     // 地平线往下没有东西的地方
     vec3 storm = mix(vec3(0.020, 0.024, 0.032), vec3(0.36, 0.41, 0.48), day) * (0.75 + 0.25 * low) * (1.0 - SkyInfo.y * 0.45);
     return mix(sky, storm, SkyInfo.x * 0.92);
 }

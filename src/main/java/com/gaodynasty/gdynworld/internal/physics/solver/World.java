@@ -166,6 +166,8 @@ public final class World {
             else if (w.ground == i) w.ground = -1;
         }
         if (loads(i) != null) watch(i, null);
+        cut(i, null);
+        if (i < only.length) only[i] = 0;
         if (where[i] >= 0) drop(i);
         broad.remove(i);
         alive[i] = false;
@@ -297,8 +299,69 @@ public final class World {
         wakeTouching(box[o], box[o + 1], box[o + 2], box[o + 3], box[o + 4], box[o + 5]);
     }
 
+    // ---- 隔着门的两半 ----
+
+    private Cut[] cuts = new Cut[0];
+    private int[] twins = new int[0];
+    private final List<Mirror> mirrors = new ArrayList<>(0);
+
+    /** 只碰得到这一个物体的，0 是谁都碰。 */
+    private int[] only = new int[0];
+
+    /** 照 {@link Cut} 放一圈门框，只挡 {@code body}。用 {@link #remove(int)} 收掉。 */
+    public int frame(int body, Cut c) {
+        Shape s = c.frame();
+        int i = addStatic(s, c.x + s.com[0], c.y + s.com[1], c.z + s.com[2]);
+        if (only.length <= i) only = Arrays.copyOf(only, shape.length);
+        only[i] = body;
+        return i;
+    }
+
+    private boolean aside(int a, int b) {
+        return a < only.length && only[a] != 0 && only[a] != b || b < only.length && only[b] != 0 && only[b] != a;
+    }
+
+    private Cut cut(int i) {
+        return i < cuts.length ? cuts[i] : null;
+    }
+
+    /** 这个物体只有门面前的那一截碰得到东西，null 是整个都在。 */
+    public void cut(int i, Cut c) {
+        if (c == null && cut(i) == null) return;
+        if (cuts.length <= i) cuts = Arrays.copyOf(cuts, shape.length);
+        cuts[i] = c;
+    }
+
+    /** 两个一模一样的物体当成一个：B 的运动是 A 的转过一个角度。互相不碰。 */
+    public Mirror mirror(int a, int b) {
+        Mirror m = new Mirror(a, b);
+        if (twins.length <= Math.max(a, b)) twins = Arrays.copyOf(twins, shape.length);
+        twins[a] = b;
+        twins[b] = a;
+        mirrors.add(m);
+        return link(m);
+    }
+
+    private void join() {
+        for (int k = 0; k < mirrors.size(); k++) if (live(mirrors.get(k))) mirrors.get(k).join(this);
+    }
+
+    /** 重力倍数，不叫醒。 */
+    public void gravity(int i, float scale) {
+        gravityScale[i] = scale;
+    }
+
+    /** 挪正一点点，不叫醒。 */
+    public void shift(int i, double x, double y, double z, float qx, float qy, float qz, float qw) {
+        pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+        q[i * 4] = qx; q[i * 4 + 1] = qy; q[i * 4 + 2] = qz; q[i * 4 + 3] = qw;
+        pose(i);
+        bounds(i, 0);
+        broad.update(i, box);
+    }
+
     private boolean skips(int a, int b) {
-        return (group[a] & ignore[b] | group[b] & ignore[a]) != 0 || !apart.isEmpty() && apart.contains(key(Math.min(a, b), Math.max(a, b)));
+        return aside(a, b) || a != 0 && a < twins.length && twins[a] == b || (group[a] & ignore[b] | group[b] & ignore[a]) != 0 || !apart.isEmpty() && apart.contains(key(Math.min(a, b), Math.max(a, b)));
     }
 
     /** 生物的替身：不转、不受重力、不碰地形和别的替身，只推开刚体、也被刚体挡。 */
@@ -344,6 +407,38 @@ public final class World {
             out[3 + d] = s * mf[w + NORMAL + d];
         }
         return a == i ? mb[best] : a;
+    }
+
+    public interface Rub {
+        /** 第 a、b 个物体（0 是地形）在 {@code at} 这里蹭着，{@code n} 从 a 指向 b，摩擦每秒发多少热。 */
+        void at(int a, int b, double x, double y, double z, float nx, float ny, float nz, double power);
+    }
+
+    /** 上一步里滑得比 {@code speed} 快的接触。 */
+    public void rubbing(double speed, float dt, Rub out) {
+        float[] c = new float[3], r = new float[3];
+        for (int k = 0; k < manifolds; k++) {
+            int a = ma[k], b = mb[k], w = k * REC;
+            if (ghost[a] || ghost[b] || group[a] == LIVING || group[b] == LIVING) continue;
+            float push = 0;
+            for (int p = 0; p < mn[k]; p++) push += mf[w + IMPULSE + p];
+            if (push <= 0) continue;
+            Arrays.fill(c, 0);
+            for (int p = 0; p < mn[k]; p++) for (int d = 0; d < 3; d++) c[d] += mf[w + LOCAL + p * 3 + d] / mn[k];
+            rotate(q, a * 4, c, r);
+            double x = pos[a * 3] + r[0], y = pos[a * 3 + 1] + r[1], z = pos[a * 3 + 2] + r[2];
+            double vx = speed(b, 0, x, y, z) - speed(a, 0, x, y, z), vy = speed(b, 1, x, y, z) - speed(a, 1, x, y, z), vz = speed(b, 2, x, y, z) - speed(a, 2, x, y, z);
+            float nx = mf[w + NORMAL], ny = mf[w + NORMAL + 1], nz = mf[w + NORMAL + 2];
+            double in = vx * nx + vy * ny + vz * nz, s = Math.sqrt(Math.max(0, vx * vx + vy * vy + vz * vz - in * in));
+            if (s > speed) out.at(a, b, x, y, z, nx, ny, nz, push / dt * Math.sqrt((a == 0 ? 0.6 : friction[a]) * (b == 0 ? 0.6 : friction[b])) * s);
+        }
+    }
+
+    private double speed(int i, int d, double x, double y, double z) {
+        if (i == 0) return 0;
+        int o = i * 8, u = (d + 1) % 3, v = (d + 2) % 3;
+        double[] r = {x - pos[i * 3], y - pos[i * 3 + 1], z - pos[i * 3 + 2]};
+        return vel[o + d] + vel[o + 3 + u] * r[v] - vel[o + 3 + v] * r[u];
     }
 
     public boolean asleep(int i) {
@@ -635,6 +730,10 @@ public final class World {
         wake(j.a);
         wake(j.b);
         joints.remove(j);
+        if (j instanceof Mirror m) {
+            mirrors.remove(m);
+            twins[m.a] = twins[m.b] = 0;
+        }
         if (shape[j.a] == null && alive[j.a]) release(j.a);
         if (shape[j.b] == null && alive[j.b]) release(j.b);
         rejoin();
@@ -1298,7 +1397,8 @@ public final class World {
         float speed = (float) Math.sqrt(x * x + y * y + z * z) + spin(va) * s.radius + (t == null ? 0 : spin(vb) * t.radius);
         int old = find(key(a, b));
         // 刚被撞飞的得往前看，不能沿用
-        if (old >= 0 && speed * dt < 0.01F && reuse(a, b, old, o)) return true;
+        Cut ca = cut(a), cb = cut(b);
+        if (ca == null && cb == null && old >= 0 && speed * dt < 0.01F && reuse(a, b, old, o)) return true;
         float margin = MARGIN + Math.min(speed * dt, Math.min(s.thin, t == null ? 0.5F : t.thin));
         System.arraycopy(rot, a * 9, o.ra, 0, 9);
         System.arraycopy(rot, b * 9, o.rb, 0, 9);
@@ -1306,6 +1406,7 @@ public final class World {
         System.arraycopy(pos, b * 3, o.bt, 0, 3);
         Collide c = o.c;
         c.begin();
+        c.cut(ca, cb, o.at);
         shapes(terrain, o, s, o.at, o.ra, t, o.bt, o.rb, margin);
         if (c.groups == 0) return false;
         c.finish();
@@ -1313,6 +1414,7 @@ public final class World {
         float[] r = o.ra;
         boolean touching = false, skinned = s.surfaced() || (t == null ? terrain.surfaced : t.surfaced());
         for (int g = 0; g < c.groups; g++) {
+            if (c.count[g] == 0) continue;
             room(o);
             int w = o.count * REC;
             float[] f = o.f;
@@ -1633,8 +1735,8 @@ public final class World {
     private void solve(float dt, Crew crew) {
         float h = dt / substeps, inv = 1 / h;
         int bodies = (awakeCount + 127) / 128, extra = hard();
-        // 接触少的时候 SIMD 写法老是热不起来，解释执行慢几十倍；两种写法结果逐位一样
-        Kernel kernel = blockCount < 48 ? plain : this.kernel;
+        // SIMD 写法没热好之前是解释执行，慢几十倍；两种写法结果逐位一样，随时能换
+        Kernel kernel = this.kernel.ready() ? this.kernel : plain;
         for (int s = 0; s < substeps; s++) {
             crew.run(bodies, c -> {
                 for (int k = c * 128; k < Math.min(awakeCount, c * 128 + 128); k++) push(awake[k], h);
@@ -1646,6 +1748,7 @@ public final class World {
             for (int n = 0; n < 2; n++) for (Wheel w : rolling) w.solve(this, inv, true);
             pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
+            join();
             crew.run(bodies, c -> {
                 for (int k = c * 128; k < Math.min(awakeCount, c * 128 + 128); k++) move(awake[k], h);
             });
@@ -1655,6 +1758,7 @@ public final class World {
             for (Wheel w : rolling) w.move(h);
             pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, false));
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, false));
+            join();
         }
     }
 
@@ -2168,6 +2272,7 @@ public final class World {
         at(a, f, o.at, o.ra, tmp);
         at(b, f, o.bt, o.rb, tmp);
         o.c.begin();
+        o.c.cut(cut(a), cut(b), o.at);
         shapes(terrain, o, s, o.at, o.ra, t, o.bt, o.rb, 0);
         return o.c.deepest;
     }

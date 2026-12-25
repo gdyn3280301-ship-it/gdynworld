@@ -132,6 +132,8 @@ public final class Platforms {
                     +2*Math.acos(Math.min(1,Math.abs(from.x()*next.x()+from.y()*next.y()+from.z()*next.z()+from.w()*next.w())))*p.radius);
             p.revision++;
         }
+        /** 从传送门里露出来的那半：推开、带着走路上的生物，挡不住就停一下。 */
+        public void follow(Pose next) { if(!p.closed) p.moveTo(next); }
         public void close() { p.close(); }
         public void reshape(List<Box> boxes) { if(!p.closed) p.reshape(boxes); }
         public AABB bounds() { return p.bounds; }
@@ -145,6 +147,25 @@ public final class Platforms {
         world.bodies.put(id,p);
         world.all.put(p.id,p);
         return new Surface(p);
+    }
+    /** 从传送门里露出来的那半，给生物站、给生物撞。盒子太多的不做，返回 null。 */
+    public static Surface half(ServerLevel level,List<Box> boxes,Pose pose) {
+        if(boxes.isEmpty() || boxes.size()>64) return null;
+        var world=WORLDS.computeIfAbsent(level,Platforms::new);
+        var p=new Platform(world,null,IDS.incrementAndGet(),new Shape(List.copyOf(boxes),List.of()),pose,Motion.KINEMATIC);
+        p.half=true;
+        world.all.put(p.id,p);
+        return new Surface(p);
+    }
+    /** 附近的，不算藏在传送门后面、这个实体碰不到的那半截。 */
+    List<Platform> near(net.minecraft.world.entity.Entity e,AABB area) {
+        var list=near(area);
+        if(list.isEmpty()) return list;
+        for(var p:list) if(hidden(e,p)) return list.stream().filter(q->!hidden(e,q)).toList();
+        return list;
+    }
+    static boolean hidden(net.minecraft.world.entity.Entity e,Platform p) {
+        return (p.body || p.half) && com.gaodynasty.gdynworld.internal.portal.Holes.hides(e,p.bounds,p.half?null:p.pose.position());
     }
     /** 服务端由刚体带着走的生物。 */
     public static boolean carried(net.minecraft.world.entity.Entity e) {

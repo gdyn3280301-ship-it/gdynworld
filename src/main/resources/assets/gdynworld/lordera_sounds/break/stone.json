@@ -1,0 +1,84 @@
+{
+  "bus": "physics",
+  "distance": [
+    4,
+    56
+  ],
+  "limit": 5,
+  "cooldown": 0.03,
+  "jitter": {
+    "volume": 0.1,
+    "pitch": 0.08
+  },
+  "params": {
+    "size": {
+      "min": 0,
+      "max": 3,
+      "default": 1
+    }
+  },
+  "layers": [
+    {
+      "samples": [
+        "minecraft:block.stone.break"
+      ],
+      "pitch": 0.75
+    },
+    {
+      "samples": [
+        {
+          "sound": "minecraft:block.stone.break",
+          "pitch": 0.5
+        }
+      ],
+      "volume": {
+        "by": "size",
+        "curve": [
+          [
+            0.8,
+            0
+          ],
+          [
+            2.5,
+            0.8
+          ]
+        ]
+      }
+    },
+    {
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "rumble",
+              "seconds": 0.9,
+              "cutoff": 500,
+              "cutoffTo": 90,
+              "curve": 4
+            },
+            {
+              "wave": "sine",
+              "freq": 59.49999999999999,
+              "to": 24.0,
+              "seconds": 0.7,
+              "curve": 4
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "size",
+        "curve": [
+          [
+            0.8,
+            0
+          ],
+          [
+            3,
+            1
+          ]
+        ]
+      }
+    }
+  ]
+}

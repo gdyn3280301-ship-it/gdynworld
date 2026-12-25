@@ -32,8 +32,10 @@ public abstract class SectionCompilerMixin {
     }
 
     @Inject(method = SectionCompilerMixin.COMPILE, at = @At("RETURN"))
-    private void gdynworld$unpinMaterials(CallbackInfoReturnable<?> cir) {
+    private void gdynworld$unpinMaterials(net.minecraft.core.SectionPos section, net.minecraft.client.renderer.chunk.RenderChunkRegion region, com.mojang.blaze3d.vertex.VertexSorting sorting,
+            net.minecraft.client.renderer.SectionBufferBuilderPack pack, java.util.List<?> more, CallbackInfoReturnable<SectionCompiler.Results> cir) {
         TerrainMaterials.unpin();
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.MeshRuns.prepare(section, cir.getReturnValue().renderedLayers);
     }
 
     @WrapOperation(method = SectionCompilerMixin.COMPILE, at = @At(value = "INVOKE",
@@ -69,5 +71,14 @@ public abstract class SectionCompilerMixin {
         } finally {
             sink.gdynworld$material(-1);
         }
+    }
+
+    /** 六面都被实心方块盖住的，一个面也不会留下，不用去问模型。 */
+    @WrapOperation(method = SectionCompilerMixin.COMPILE, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/block/state/BlockState;getRenderShape()Lnet/minecraft/world/level/block/RenderShape;"))
+    private net.minecraft.world.level.block.RenderShape gdynworld$buried(BlockState state, Operation<net.minecraft.world.level.block.RenderShape> original,
+            @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) net.minecraft.client.renderer.chunk.RenderChunkRegion region,
+            @com.llamalad7.mixinextras.sugar.Local(ordinal = 2) BlockPos pos) {
+        return com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.buried(region, pos, state) ? net.minecraft.world.level.block.RenderShape.INVISIBLE : original.call(state);
     }
 }

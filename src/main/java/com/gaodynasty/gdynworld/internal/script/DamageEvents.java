@@ -44,6 +44,7 @@ final class DamageEvents {
             return;
         }
         event.setAmount(Math.max(0, hit.amount));
+        ((ScriptCarrier) victim).lordera$setRapid(hit.has(com.gaodynasty.gdynworld.api.script.Parts.RAPID));
         PENDING.push(new Pending(hit, event.getOriginalAmount()));
     }
 

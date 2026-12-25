@@ -1,0 +1,703 @@
+{
+  "bus": "ambient",
+  "spatial": false,
+  "loop": true,
+  "limit": 1,
+  "priority": -10,
+  "params": {
+    "rain": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.6
+    }
+  },
+  "volume": {
+    "by": "rain",
+    "curve": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0.32
+      ]
+    ]
+  },
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 6.3,
+          "cutoff": 1500,
+          "volume": 0.3,
+          "loop": true,
+          "low": 350,
+          "seed": 14
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.235,
+          "cutoff": 3235.2076577461326,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.14,
+          "seed": 20
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.833,
+          "cutoff": 2950.9571888226874,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.121,
+          "seed": 21
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.927,
+          "cutoff": 2709.908245908021,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.179,
+          "seed": 22
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.475,
+          "cutoff": 2107.7373390879866,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.121,
+          "seed": 23
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.463,
+          "cutoff": 2633.2530385403634,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.402,
+          "seed": 24
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.862,
+          "cutoff": 2069.2923133249687,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.385,
+          "seed": 25
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.919,
+          "cutoff": 3163.2997170885333,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.323,
+          "seed": 26
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.008,
+          "cutoff": 2667.892065488776,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.228,
+          "seed": 27
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.406,
+          "cutoff": 2775.283448512592,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.124,
+          "seed": 28
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.871,
+          "cutoff": 3068.5506163166756,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.121,
+          "seed": 29
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.543,
+          "cutoff": 3032.241030420649,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.127,
+          "seed": 30
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.805,
+          "cutoff": 1995.2376784100065,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.365,
+          "seed": 31
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.942,
+          "cutoff": 1834.1765170284339,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.29,
+          "seed": 32
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.606,
+          "cutoff": 1829.625913269534,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.153,
+          "seed": 33
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.662,
+          "cutoff": 2444.6647405450735,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 34
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.985,
+          "cutoff": 2096.41434172542,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.124,
+          "seed": 35
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.241,
+          "cutoff": 3266.822966324331,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.336,
+          "seed": 36
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.236,
+          "cutoff": 3261.856061052299,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.286,
+          "seed": 37
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.124,
+          "cutoff": 3490.3874381743826,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.124,
+          "seed": 38
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.198,
+          "cutoff": 2886.2125008939583,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.228,
+          "seed": 39
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.615,
+          "cutoff": 3568.278734568233,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.358,
+          "seed": 40
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.023,
+          "cutoff": 1979.7224476981812,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.161,
+          "seed": 41
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.941,
+          "cutoff": 1937.9534827288016,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 42
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.734,
+          "cutoff": 3558.174379401343,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.16,
+          "seed": 43
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.417,
+          "cutoff": 2205.5510754712705,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 44
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.337,
+          "cutoff": 3288.1087599848015,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.386,
+          "seed": 45
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.633,
+          "cutoff": 3596.780707512972,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.339,
+          "seed": 46
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.021,
+          "cutoff": 3559.8330749882325,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.176,
+          "seed": 47
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.7,
+          "cutoff": 3209.949585065956,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 48
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.398,
+          "cutoff": 2970.2099731173107,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.369,
+          "seed": 49
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.342,
+          "cutoff": 3381.652539908135,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.18,
+          "seed": 50
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.076,
+          "cutoff": 3423.809173056338,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.162,
+          "seed": 51
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.48,
+          "cutoff": 2177.425762867543,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.129,
+          "seed": 52
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.536,
+          "cutoff": 2479.6844266938633,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.141,
+          "seed": 53
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.279,
+          "cutoff": 2560.1435452786172,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.156,
+          "seed": 54
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.402,
+          "cutoff": 2053.3876669095034,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.154,
+          "seed": 55
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.038,
+          "cutoff": 3138.783648194447,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.21,
+          "seed": 56
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 4.228,
+          "cutoff": 3108.2203224270697,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.177,
+          "seed": 57
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.965,
+          "cutoff": 2287.4827216123376,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 58
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.301,
+          "cutoff": 2333.8219578923777,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.122,
+          "seed": 59
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.843,
+          "cutoff": 2903.686974346928,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 60
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.362,
+          "cutoff": 2445.6801698303925,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.258,
+          "seed": 61
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.964,
+          "cutoff": 2665.009471790293,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.162,
+          "seed": 62
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.239,
+          "cutoff": 3318.297077383919,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.179,
+          "seed": 63
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.533,
+          "cutoff": 2997.938593872978,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.343,
+          "seed": 64
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.686,
+          "cutoff": 2186.823914429061,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.147,
+          "seed": 65
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.507,
+          "cutoff": 1825.5143157949083,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.318,
+          "seed": 66
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 2.181,
+          "cutoff": 1881.6297869016773,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.121,
+          "seed": 67
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.399,
+          "cutoff": 3518.4598137499374,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.187,
+          "seed": 68
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.415,
+          "cutoff": 3466.670804958693,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.14,
+          "seed": 69
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.085,
+          "cutoff": 3311.665219437358,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.12,
+          "seed": 70
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.51,
+          "cutoff": 2721.8781171383844,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.288,
+          "seed": 71
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 6.066,
+          "cutoff": 1838.217076184863,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.226,
+          "seed": 72
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.826,
+          "cutoff": 2649.3189636321463,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.4,
+          "seed": 73
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.665,
+          "cutoff": 2727.6581661095706,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.414,
+          "seed": 74
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.56,
+          "cutoff": 2148.021451340474,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.123,
+          "seed": 75
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 5.989,
+          "cutoff": 3039.9919394478,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.179,
+          "seed": 76
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 0.264,
+          "cutoff": 1844.3880580979226,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.155,
+          "seed": 77
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 3.601,
+          "cutoff": 3579.211584448144,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.189,
+          "seed": 78
+        },
+        {
+          "wave": "noise",
+          "seconds": 0.03,
+          "start": 1.39,
+          "cutoff": 1827.9446161496612,
+          "low": 500,
+          "curve": 5,
+          "attack": 0.001,
+          "volume": 0.216,
+          "seed": 79
+        }
+      ]
+    }
+  ]
+}

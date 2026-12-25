@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.exec;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.script.Command;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.server.level.ServerLevel;
@@ -10,7 +11,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -24,7 +24,7 @@ import java.util.function.Consumer;
  * 派单要过授权（{@link Authority}）：NPC 授权给了别的上层，就派不了。
  */
 public final class Dispatch {
-    private static final Map<ServerLevel, Dispatch> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, Dispatch> BY_LEVEL = PerLevel.map();
 
     public static Dispatch get(ServerLevel level) {
         return BY_LEVEL.computeIfAbsent(level, l -> new Dispatch());

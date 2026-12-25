@@ -19,7 +19,7 @@ import static com.gaodynasty.gdynworld.api.script.Co.sleep;
 
 /** 机械箱：潜行右键轮换，哪怕正对着一台机器；每种都放得出来；「拆除」拆得掉。 */
 public class MachineKitTest extends ScriptTest {
-    private static final String[] KINDS = {"DemoCar", "Turntable", "GearTrain", "LiftPlatform", "RopeSwing", "Catapult", "HoverDeck", "HotAirBalloon", "Biplane", "ControlPanel", "Barrel", "shapes", "trampoline", "flag", "jelly", "balance"};
+    private static final String[] KINDS = {"DemoCar", "Turntable", "GearTrain", "Dynamo", "LiftPlatform", "RopeSwing", "Catapult", "HoverDeck", "HotAirBalloon", "Biplane", "ControlPanel", "Barrel", "shapes", "trampoline", "flag", "jelly", "balance"};
 
     private static int count(TestSite t, String tag) {
         return Bodies.kept(t.level(), tag).size() + Softs.kept(t.level(), tag).size();
@@ -42,7 +42,7 @@ public class MachineKitTest extends ScriptTest {
             sleep(8);
             int put = count(t, tag);   // 车门也算
             t.expect(KINDS[i], put - before).above(0);
-            if (i > 8) {
+            if (i > 9) {
                 sleep(40);
                 Vec3 at = t.at(0, 0, -125 + i * 16);
                 t.shot(KINDS[i], at.add(7, 4, -5), at.add(0, 2, 0));

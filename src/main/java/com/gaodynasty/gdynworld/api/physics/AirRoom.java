@@ -36,6 +36,24 @@ public interface AirRoom {
     /** 充气，返回真的充进去多少。一间只装一种，里面还有别的气时充不进去。 */
     double fill(Gas gas, double cells);
 
+    /** 多少度。这几个要开 {@link PhysicsRule#ROOMS}，没开就是外面的样子。 */
+    double temperature();
+
+    /** 几个大气压，海平面的外面是 1。烧热、打气、水烧开都会涨，撑不住就从最弱的那格炸开（{@link Bodies#ROOM_BURST}）。 */
+    double pressure();
+
+    /** 氧气还剩几成，火烧着会用掉，不到三成火就灭了，只闷着。 */
+    double oxygen();
+
+    /** 闷烧攒下来的可燃烟，0～1。突然开门会一下子烧起来。 */
+    double fuel();
+
+    /** 加热这么多度，负数是降温。 */
+    void heat(double degrees);
+
+    /** 打进去几格常压的空气，负数是抽出来。返回真的进去多少。 */
+    double pumpAir(double cells);
+
     /** 放气，返回放掉多少。 */
     double vent(double cells);
 }

@@ -45,6 +45,17 @@ import java.util.function.Function;
 public final class Explosions {
     public enum Shape { SPHERE, ELLIPSOID, CONE, RING }
 
+    /** 炸了，原版和别的模组的也算。只会在服务端线程发。 */
+    public record Blast(ServerLevel level, Vec3 center, float radius, @Nullable Entity source, boolean breaksBlocks) {}
+
+    public static final Signal<Blast> BLAST = new Signal<>("lordera:blast");
+
+    @SubscribeEvent
+    static void onDetonate(ExplosionEvent.Detonate event) {
+        var e = event.getExplosion();
+        if (BLAST.listened() && event.getLevel() instanceof ServerLevel s) BLAST.emit(new Blast(s, e.center(), e.radius(), e.getDirectSourceEntity(), e.interactsWithBlocks()));
+    }
+
     private static final List<PendingJob> JOBS = new ArrayList<>();
 
     private Explosions() {}
@@ -79,6 +90,7 @@ public final class Explosions {
         private boolean fire = false;
         private boolean chainTnt = true;
         private int blocksPerTick = 256;
+        private float power = 0;
         @Nullable private Function<BlockState, @Nullable BlockState> transformSurface;
         @Nullable private BiConsumer<BlockPos, BlockState> onBlockBroken;
 
@@ -131,6 +143,12 @@ public final class Explosions {
 
         public Builder breaksBlocks(boolean breaks) { this.breaksBlocks = breaks; return this; }
         public Builder maxResistance(float maxRes) { this.maxResistance = maxRes; return this; }
+        /**
+         * 炸力从中心往外冲，碰到墙就被吃掉：躲在墙后伤得轻，硬墙后面的方块炸不到，走廊里冲得远。不写就是整个范围一起没。
+         *
+         * @param power 和原版一个意思，TNT 是 4。冲不出 {@code sphere} 这些画的范围
+         */
+        public Builder power(float power) { this.power = Math.clamp(power, 0, 64); return this; }
         public Builder dropChance(float chance) { this.dropChance = Mth.clamp(chance, 0.0F, 1.0F); return this; }
         public Builder flyingDebris(int maxCount) { this.flyingDebris = Math.max(0, maxCount); return this; }
         public Builder fire(boolean ignite) { this.fire = ignite; return this; }
@@ -158,7 +176,7 @@ public final class Explosions {
                     rx * 0.25, ry * 0.25, rz * 0.25, 0.05);
 
             // 1. 收集受影响方块与实体
-            List<BlockPos> toBreak = breaksBlocks ? collectBlocks() : new ArrayList<>();
+            List<BlockPos> toBreak = breaksBlocks ? power > 0 ? burst() : collectBlocks() : new ArrayList<>();
             List<Entity> affected = collectEntities();
 
             // 2. 触发 NeoForge ExplosionEvent.Detonate 兼容领地/他模组过滤
@@ -178,6 +196,7 @@ public final class Explosions {
                 }
                 double dist = living.position().add(0, living.getBbHeight() * 0.5, 0).distanceTo(center);
                 float falloff = Mth.clamp(1.0F - (float) (dist / Math.max(0.5, maxR + 0.5)), 0.15F, 1.0F);
+                if (power > 0) falloff *= Math.max(0.05F, Explosion.getSeenPercent(center, living));
                 float dmg = damage * falloff;
                 if (dmg > 0.0F) {
                     living.hurt(ds, dmg);
@@ -222,6 +241,31 @@ public final class Explosions {
                     yield h2 >= innerRadius * innerRadius && h2 <= rx * rx;
                 }
             };
+        }
+
+        /** 原版那一套射线，方向多少按范围大小定。 */
+        private List<BlockPos> burst() {
+            var out = new java.util.LinkedHashSet<BlockPos>();
+            float reach = Math.max(rx, Math.max(ry, rz));
+            int n = Mth.clamp((int) (reach * 4), 16, 64);
+            BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) {
+                if (i != 0 && j != 0 && k != 0 && i != n - 1 && j != n - 1 && k != n - 1) continue;
+                Vec3 way = new Vec3(i * 2.0 / (n - 1) - 1, j * 2.0 / (n - 1) - 1, k * 2.0 / (n - 1) - 1).normalize().scale(0.3);
+                float left = power * (0.7F + level.random.nextFloat() * 0.6F);
+                double x = 0, y = 0, z = 0;
+                for (; left > 0; left -= 0.225F, x += way.x, y += way.y, z += way.z) {
+                    if (shape == Shape.RING ? Math.abs(y) > ry || x * x + z * z > rx * rx : !inside(x, y, z)) break;
+                    p.set(Mth.floor(center.x + x), Mth.floor(center.y + y), Mth.floor(center.z + z));
+                    if (level.isOutsideBuildHeight(p)) break;
+                    BlockState s = level.getBlockState(p);
+                    if (s.isAir()) continue;
+                    float res = Math.max(s.getBlock().getExplosionResistance(), s.getFluidState().getExplosionResistance());
+                    left -= (res + 0.3F) * 0.3F;
+                    if (left > 0 && res <= maxResistance && s.getFluidState().isEmpty() && inside(x, y, z)) out.add(p.immutable());
+                }
+            }
+            return new ArrayList<>(out);
         }
 
         private List<BlockPos> collectBlocks() {

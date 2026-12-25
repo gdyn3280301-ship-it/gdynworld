@@ -128,7 +128,7 @@ public final class BodyEvents {
                 }
                 if (best == null || stands) continue;
                 // 站着被压到也要算，所以高低只看一点点；玩家的速度是客户端报的
-                Vec3 own = (e instanceof net.minecraft.server.level.ServerPlayer p ? p.getKnownMovement() : e.position().subtract(e.xOld, e.yOld, e.zOld)).scale(20);
+                Vec3 own = (e instanceof net.minecraft.server.level.ServerPlayer p ? going(p) : e.position().subtract(e.xOld, e.yOld, e.zOld)).scale(20);
                 Vec3 rel = b.velocityAt(best).subtract(own), push = m.getCenter().subtract(best);
                 push = push.lengthSqr() < 1e-6 ? rel : new Vec3(push.x, push.y * 0.5, push.z);
                 if (push.lengthSqr() < 1e-9) continue;
@@ -153,16 +153,41 @@ public final class BodyEvents {
         return 1;
     }
 
-    /** 玩家上一刻走了多快。 */
-    private static final java.util.Map<net.minecraft.server.level.ServerPlayer, Vec3> GOING = new java.util.WeakHashMap<>();
+    /** 一个玩家最近走了多快。 */
+    private static final class Going {
+        Vec3 told = Vec3.ZERO, at;
+        final double[] went = new double[3];
+        int next;
+
+        /**
+         * 客户端报的速度，最多算到最近几刻真的走过的那么快。踩在物体上的时候原版那个数不更新，
+         * 会一直停在上船之前，等它归零就像是撞了墙。
+         */
+        Vec3 real(Vec3 v) {
+            double most = Math.max(went[0], Math.max(went[1], went[2])), l = v.length();
+            return l <= most || l < 1e-9 ? v : v.scale(most / l);
+        }
+    }
+
+    private static final java.util.Map<net.minecraft.server.level.ServerPlayer, Going> GOING = new java.util.WeakHashMap<>();
+
+    private static Vec3 going(net.minecraft.server.level.ServerPlayer p) {
+        Going g = GOING.get(p);
+        return g == null ? p.getKnownMovement() : g.real(p.getKnownMovement());
+    }
 
     /** 横着飞出去撞停了。玩家的移动在自己的客户端算，这里看报上来的速度是不是一下子没了，又正好贴着东西。 */
     @SubscribeEvent
     static void slammed(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer p) || !Bodies.BLOW.listened()) return;
-        Vec3 now = p.getKnownMovement(), was = GOING.put(p, now);
-        if (was == null || was.horizontalDistanceSqr() < SLAM * SLAM / 400) return;
-        slam(p, new Vec3(was.x - now.x, 0, was.z - now.z).scale(20));
+        Going g = GOING.computeIfAbsent(p, k -> new Going());
+        Vec3 now = p.getKnownMovement(), was = g.told, at = p.position();
+        g.told = now;
+        g.went[g.next = (g.next + 1) % 3] = g.at == null ? 0 : at.distanceTo(g.at);
+        g.at = at;
+        Vec3 lost = g.real(new Vec3(was.x - now.x, 0, was.z - now.z));
+        if (was.horizontalDistanceSqr() < SLAM * SLAM / 400) return;
+        slam(p, lost.scale(20));
     }
 
     /** 比跑跳快得多才算撞。 */
@@ -198,6 +223,13 @@ public final class BodyEvents {
             var e = event.getExplosion();
             blast(level, e.center(), e.radius() * 2, BLAST);
             harm(level, e.center(), e.radius(), e.getDirectSourceEntity(), e.interactsWithBlocks());
+            if (e.interactsWithBlocks() && com.gaodynasty.gdynworld.api.physics.PhysicsRule.DAMAGE.on()) {
+                // 坑边上那一圈也裂了
+                var gone = new java.util.HashSet<>(event.getAffectedBlocks());
+                var rim = new java.util.HashSet<net.minecraft.core.BlockPos>();
+                for (var p : gone) for (var d : net.minecraft.core.Direction.values()) if (!gone.contains(p.relative(d))) rim.add(p.relative(d));
+                for (var p : rim) crack(level, p, e.radius() - Math.sqrt(p.distToCenterSqr(e.center())) * 0.75);
+            }
         }
     }
 
@@ -234,6 +266,13 @@ public final class BodyEvents {
         }
     }
 
+    /** 炸到了没炸碎。{@code left}：到这里还剩多大威力。 */
+    private static void crack(ServerLevel level, net.minecraft.core.BlockPos at, double left) {
+        if (left <= 0 || !com.gaodynasty.gdynworld.api.physics.PhysicsRule.DAMAGE.on()) return;
+        double need = (level.getBlockState(at).getBlock().getExplosionResistance() + 0.3) * 0.3;
+        com.gaodynasty.gdynworld.internal.physics.damage.DamageStore.add(level, at, left / need, 0.95, false);
+    }
+
     /** 爆炸打坏零件和船上的方块。 */
     private static void harm(ServerLevel level, Vec3 at, float power, @org.jetbrains.annotations.Nullable net.minecraft.world.entity.Entity source, boolean blocks) {
         double reach = power * 2;
@@ -261,6 +300,7 @@ public final class BodyEvents {
                 // 原版射线每走 0.3 格掉 0.225，穿过方块再按抗爆掉
                 double left = power - d * 0.75 - (state.getBlock().getExplosionResistance() + 0.3) * 0.3;
                 if (left > 0) piece.destroy(cell, level.random.nextFloat() < 1 / power);
+                else crack(piece.level(), piece.at(cell), power - d * 0.75);
             });
         }
     }
@@ -269,6 +309,11 @@ public final class BodyEvents {
 
     /** 走路顶着推，最快推到这么快（格/秒）。 */
     private static final double SHOVE = 4;
+
+    /** 上一次推是哪一刻、让它快了多少：推的结果晚一刻才看得到，不减掉就会重复加，推得比人走得还快。 */
+    private record Pushed(int tick, int body, double speed) {}
+
+    private static final java.util.Map<LivingEntity, Pushed> PUSHED = new java.util.WeakHashMap<>();
 
     /** 顶着走，用力推一刻。脚底蹬地能给多大力就能推多大力，所以推得动和自己差不多重的东西。 */
     public static void shove(LivingEntity e, Vec3 way) {
@@ -286,9 +331,20 @@ public final class BodyEvents {
             var hit = BodyRay.nearest(near, from, from.add(way.scale(e.getBbWidth() / 2 + 0.7)));
             if (hit == null) continue;
             BodyBase b = (BodyBase) hit.body();
-            double most = com.gaodynasty.gdynworld.api.physics.Physics.mass(e) * 24, lack = SHOVE - b.velocityAt(hit.point()).dot(way);
-            if (lack <= 0) return;
-            b.pushAt(hit.point(), way.scale(Math.min(most * 0.05, b.mass() * lack)));
+            double most = com.gaodynasty.gdynworld.api.physics.Physics.mass(e) * 24, v = b.velocityAt(hit.point()).dot(way);
+            int now = level.getServer().getTickCount();
+            var was = PUSHED.get(e);
+            boolean going = was != null && was.body == b.net && now - was.tick <= 4;
+            if (going && now - was.tick <= 1) v += was.speed;
+            double lack = SHOVE - v;
+            double push = lack <= 0 ? 0 : Math.min(most * 0.05, b.mass() * lack);
+            // 撞上来的那一下：两边最后一样快。玩家报的是撞停之前那一刻走了多快，顶住以后自然就没有了
+            if (!going && e instanceof net.minecraft.world.entity.player.Player) {
+                double m = com.gaodynasty.gdynworld.api.physics.Physics.mass(e), over = Math.min(12, e.getKnownMovement().dot(way) * 20) - v;
+                if (over > 0) push = Math.max(push, over * m * b.mass() / (m + b.mass()));
+            }
+            PUSHED.put(e, new Pushed(now, b.net, push / b.mass()));
+            if (push > 0) b.pushAt(hit.point(), way.scale(push));
             return;
         }
     }
@@ -321,12 +377,9 @@ public final class BodyEvents {
                     return 1;
                 })
                 .then(Commands.literal("clear").executes(ctx -> {
-                    var level = ctx.getSource().getLevel();
-                    var list = new ArrayList<BodyBase>(Backends.of(level).all(level));
-                    list.removeIf(BodyBase::still);   // 错开放的方块是建筑，不是物体
-                    for (var b : list) b.close();
-                    ctx.getSource().sendSuccess(() -> Component.translatable("message.gdynworld.physics.cleared", list.size()), true);
-                    return list.size();
+                    int n = com.gaodynasty.gdynworld.api.physics.Bodies.clear(ctx.getSource().getLevel());
+                    ctx.getSource().sendSuccess(() -> Component.translatable("message.gdynworld.physics.cleared", n), true);
+                    return n;
                 }))));
     }
 }

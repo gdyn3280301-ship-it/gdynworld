@@ -1,0 +1,25 @@
+{
+  "bus": "ambient",
+  "distance": [
+    6,
+    34
+  ],
+  "limit": 2,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.2
+  },
+  "samples": [
+    {
+      "sound": "minecraft:entity.frog.ambient",
+      "volume": 0.5,
+      "pitch": 1
+    },
+    {
+      "sound": "minecraft:entity.frog.ambient",
+      "volume": 0.4,
+      "pitch": 0.8
+    }
+  ]
+}

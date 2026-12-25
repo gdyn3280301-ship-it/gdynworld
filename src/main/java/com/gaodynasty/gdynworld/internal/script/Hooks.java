@@ -95,6 +95,13 @@ public final class Hooks {
         return found;
     }
 
+    /** 能挂的回调名。 */
+    static synchronized java.util.Set<String> names() {
+        java.util.Set<String> out = new java.util.TreeSet<>();
+        for (Spec s : SPECS) out.add(s.name);
+        return out;
+    }
+
     // ---- 钩子的定义（解析脚本类时得到）----
 
     enum Op { BEFORE, AFTER, AROUND, REPLACE, REMOVE }
@@ -124,52 +131,59 @@ public final class Hooks {
         return new Def(Op.valueOf(hook.op().name()), spec, "", null, hook.priority(), hook);
     }
 
-    private static boolean annotated(Method m) {
+    static boolean annotated(Method m) {
         return m.isAnnotationPresent(Before.class) || m.isAnnotationPresent(After.class) || m.isAnnotationPresent(Around.class)
                 || m.isAnnotationPresent(Replace.class) || m.isAnnotationPresent(com.gaodynasty.gdynworld.api.script.Remove.class);
     }
 
     /** 解析脚本类里挂原版回调的钩子方法（值里不带 # 的）。签名不对直接报错。 */
     static List<Def> parse(Class<?> cls, ScriptType.Kind kind) {
+        List<Def> out = new ArrayList<>();
+        for (Method m : ScriptInherit.methods(cls, Hooks::annotated)) {
+            Def d = parse(m, kind);
+            if (d != null) out.add(d);
+        }
+        return out;
+    }
+
+    /** 一个方法挂的原版回调；它是改写别的脚本的，返回 null。 */
+    @Nullable
+    static Def parse(Method m, ScriptType.Kind kind) {
         Class<?> host = switch (kind) {
             case PLAYER -> net.minecraft.server.level.ServerPlayer.class;
             case MOB -> net.minecraft.world.entity.Mob.class;
             case LIVING -> net.minecraft.world.entity.LivingEntity.class;
             default -> GdynNpc.class;   // NPC 脚本，以及规则 / 维度脚本（它们的回调钩子作用在 NPC 上）
         };
-        List<Def> out = new ArrayList<>();
-        for (Method m : ScriptInherit.methods(cls, Hooks::annotated)) {
-            Op op;
-            String value;
-            Class<?>[] params;
-            int priority;
-            if (m.getAnnotation(Before.class) instanceof Before a) {
-                op = Op.BEFORE; value = a.value(); params = a.params(); priority = a.priority();
-            } else if (m.getAnnotation(After.class) instanceof After a) {
-                op = Op.AFTER; value = a.value(); params = a.params(); priority = a.priority();
-            } else if (m.getAnnotation(Around.class) instanceof Around a) {
-                op = Op.AROUND; value = a.value(); params = a.params(); priority = a.priority();
-            } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
-                op = Op.REPLACE; value = a.value(); params = a.params(); priority = a.priority();
-            } else {
-                continue;
-            }
-            if (value.contains("#") || value.contains(":")) {
-                continue; // 改写别的脚本（编译期），不在这里
-            }
-            Spec target = find(value, params);
-            if (target == null) {
-                throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): no such hookable callback on NPCs");
-            }
-            if (!available(target.id, kind)) {
-                throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): only NPCs have this callback; "
-                        + "write it in an NpcScript (" + kind + " scripts can use the callbacks listed for their layer in the README)");
-            }
-            check(m, op, target, host);
-            m.setAccessible(true);
-            out.add(new Def(op, target, "", m, priority));
+        Op op;
+        String value;
+        Class<?>[] params;
+        int priority;
+        if (m.getAnnotation(Before.class) instanceof Before a) {
+            op = Op.BEFORE; value = a.value(); params = a.params(); priority = a.priority();
+        } else if (m.getAnnotation(After.class) instanceof After a) {
+            op = Op.AFTER; value = a.value(); params = a.params(); priority = a.priority();
+        } else if (m.getAnnotation(Around.class) instanceof Around a) {
+            op = Op.AROUND; value = a.value(); params = a.params(); priority = a.priority();
+        } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
+            op = Op.REPLACE; value = a.value(); params = a.params(); priority = a.priority();
+        } else {
+            return null;
         }
-        return out;
+        if (value.contains("#") || value.contains(":")) {
+            return null; // 改写别的脚本（编译期），不在这里
+        }
+        Spec target = find(value, params);
+        if (target == null) {
+            throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): no such hookable callback on NPCs");
+        }
+        if (!available(target.id, kind)) {
+            throw new IllegalArgumentException("@" + op + "(\"" + value + "\"): only NPCs have this callback; "
+                    + "write it in an NpcScript (" + kind + " scripts can use the callbacks listed for their layer in the README)");
+        }
+        check(m, op, target, host);
+        m.setAccessible(true);
+        return new Def(op, target, "", m, priority);
     }
 
     /**
@@ -178,42 +192,54 @@ public final class Hooks {
     static List<Def> parsePatches(Class<?> cls) {
         List<Def> out = new ArrayList<>();
         for (Method m : ScriptInherit.methods(cls, Hooks::annotated)) {
-            Op op;
-            String value;
-            com.gaodynasty.gdynworld.api.script.At at;
-            int priority;
-            if (m.getAnnotation(Before.class) instanceof Before a) {
-                op = Op.BEFORE; value = a.value(); at = a.at(); priority = a.priority();
-            } else if (m.getAnnotation(After.class) instanceof After a) {
-                op = Op.AFTER; value = a.value(); at = a.at(); priority = a.priority();
-            } else if (m.getAnnotation(Around.class) instanceof Around a) {
-                op = Op.AROUND; value = a.value(); at = a.at(); priority = a.priority();
-            } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
-                op = Op.REPLACE; value = a.value(); at = a.at(); priority = a.priority();
-            } else if (m.getAnnotation(com.gaodynasty.gdynworld.api.script.Remove.class) instanceof com.gaodynasty.gdynworld.api.script.Remove a) {
-                op = Op.REMOVE; value = a.value(); at = a.at(); priority = a.priority();
-            } else {
-                continue;
-            }
-            boolean tree = value.startsWith("tree:");   // 行为树节点包装
-            if (!value.contains("#") && !tree) {
-                continue;
-            }
-            Class<?>[] p = m.getParameterTypes();
-            boolean ok = switch (op) {
-                case BEFORE, REPLACE -> p.length == 2 && p[1] == Args.class;
-                case AFTER -> (p.length == 2 || p.length == 3) && p[1] == Args.class;
-                case AROUND -> p.length == 2 && p[1] == Orig.class;
-                case REMOVE -> p.length <= 1 && (m.getReturnType() == void.class || m.getReturnType() == boolean.class);
-            };
-            if (!ok) {
-                throw new IllegalArgumentException("@" + op + "(\"" + value + "\") on " + m.getName() + ": wrong signature, see the README");
-            }
-            m.setAccessible(true);
-            String key = tree ? value : ScriptRewriter.keyOf(value, at.call(), at.step(), at.ordinal(), op == Op.REMOVE);
-            out.add(new Def(op, null, key, m, priority));
+            Def d = parsePatch(m);
+            if (d != null) out.add(d);
         }
         return out;
+    }
+
+    /** 一个方法改写的点；它挂的是原版回调，返回 null。 */
+    @Nullable
+    static Def parsePatch(Method m) {
+        Op op;
+        String value;
+        com.gaodynasty.gdynworld.api.script.At at;
+        int priority;
+        if (m.getAnnotation(Before.class) instanceof Before a) {
+            op = Op.BEFORE; value = a.value(); at = a.at(); priority = a.priority();
+        } else if (m.getAnnotation(After.class) instanceof After a) {
+            op = Op.AFTER; value = a.value(); at = a.at(); priority = a.priority();
+        } else if (m.getAnnotation(Around.class) instanceof Around a) {
+            op = Op.AROUND; value = a.value(); at = a.at(); priority = a.priority();
+        } else if (m.getAnnotation(Replace.class) instanceof Replace a) {
+            op = Op.REPLACE; value = a.value(); at = a.at(); priority = a.priority();
+        } else if (m.getAnnotation(com.gaodynasty.gdynworld.api.script.Remove.class) instanceof com.gaodynasty.gdynworld.api.script.Remove a) {
+            op = Op.REMOVE; value = a.value(); at = a.at(); priority = a.priority();
+        } else {
+            return null;
+        }
+        boolean tree = value.startsWith("tree:");   // 行为树节点包装
+        if (!value.contains("#") && !tree) {
+            return null;
+        }
+        Class<?>[] p = m.getParameterTypes();
+        boolean ok = switch (op) {
+            case BEFORE, REPLACE -> p.length == 2 && p[1] == Args.class;
+            case AFTER -> (p.length == 2 || p.length == 3) && p[1] == Args.class;
+            case AROUND -> p.length == 2 && p[1] == Orig.class;
+            case REMOVE -> p.length <= 1 && (m.getReturnType() == void.class || m.getReturnType() == boolean.class);
+        };
+        if (!ok) {
+            throw new IllegalArgumentException("@" + op + "(\"" + value + "\") on " + m.getName() + ": wrong signature, must take " + switch (op) {
+                case BEFORE, REPLACE -> "(owner, Args)";
+                case AFTER -> "(owner, Args) or (owner, Args, result)";
+                case AROUND -> "(owner, Orig<...>)";
+                case REMOVE -> "(owner) and return void or boolean";
+            });
+        }
+        m.setAccessible(true);
+        String key = tree ? value : ScriptRewriter.keyOf(value, at.call(), at.step(), at.ordinal(), op == Op.REMOVE);
+        return new Def(op, null, key, m, priority);
     }
 
     private static void check(Method m, Op op, Spec t, Class<?> host) {
@@ -228,7 +254,9 @@ public final class Hooks {
             case REPLACE -> ok &= p.length == 2 && p[1] == Args.class && (isVoid || box(m.getReturnType()) == box(t.returns));
         }
         if (!ok) {
-            throw new IllegalArgumentException("@" + op + "(\"" + t.name + "\") on " + m.getName() + ": wrong signature, see the README");
+            String back = isVoid || op == Op.BEFORE ? "" : t.returns.getSimpleName() + " ";
+            throw new IllegalArgumentException("@" + op + "(\"" + t.name + "\") on " + m.getName() + ": wrong signature, must be " + back + m.getName() + "("
+                    + host.getSimpleName() + ", " + (op == Op.AROUND ? "Orig<...>" : "Args") + (op == Op.AFTER && !isVoid ? ", " + back.trim() : "") + ")");
         }
     }
 

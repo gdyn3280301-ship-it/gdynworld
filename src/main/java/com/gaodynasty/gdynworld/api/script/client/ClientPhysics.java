@@ -21,4 +21,21 @@ public final class ClientPhysics {
     public static @Nullable Hit ray(Vec3 from, Vec3 way, double reach) {
         return ClientBodies.ray(from, way.normalize(), reach);
     }
+
+    /** 一格热着的方块。{@code pos} 在船上时是隐藏世界的坐标，真正在哪用 {@link #place}。 */
+    public interface HeatVisitor {
+        void at(net.minecraft.core.BlockPos pos, float celsius, float charred);
+    }
+
+    /** 看得出热（一百五十度以上）或者烧焦了的格子，见 {@link com.gaodynasty.gdynworld.api.physics.Heat}。 */
+    public static void heat(HeatVisitor out) {
+        com.gaodynasty.gdynworld.internal.client.physics.ClientHeat.each(out);
+    }
+
+    /** 方块坐标系里的一点真正在哪；{@code pos} 是普通世界的方块就原样返回。 */
+    public static net.minecraft.world.phys.Vec3 place(net.minecraft.core.BlockPos pos, net.minecraft.world.phys.Vec3 at) {
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        var ship = level == null ? null : com.gaodynasty.gdynworld.internal.physics.space.FarZone.ship(level, pos);
+        return ship == null ? at : ship.real(at);
+    }
 }

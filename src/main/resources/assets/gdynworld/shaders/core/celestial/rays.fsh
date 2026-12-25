@@ -1,6 +1,8 @@
 #version 330
 // 体积光：沿视线走几步，看空气里哪几段晒得到太阳
 #moj_import <gdynworld:celestial/shadow.glsl>
+#moj_import <gdynworld:celestial/cloud.glsl>
+uniform vec3 CameraPos;
 uniform sampler2D DepthSampler;
 uniform mat4 InvProjMat;
 uniform mat4 InvViewMat;
@@ -31,9 +33,10 @@ void main() {
     float d = min(length(rel), Effect.z);
     vec3 dir = normalize(rel);
     int steps = int(Effect.y);
-    float sum = 0.0, at = cel_noise(gl_FragCoord.xy);
+    float sum = 0.0, at = cel_noise(gl_FragCoord.xy + 5.588238 * Turn);
     for (int i = 0; i < steps; i++) sum += sunlit(dir * d * (float(i) + at) / float(steps));
     float g = 0.72, c = dot(dir, LightDir.xyz), phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.10 + 0.05;
     float air = 1.0 - exp(-d * 0.0085 * (1.0 + SkyInfo.x * 1.2));
+    sum *= 0.4 + 0.6 * cel_cloud_shade(dir * d * 0.6, CameraPos.y);
     fragColor = vec4(cel_direct(SunWay.y) * sum / float(steps) * phase * air * Effect.x, 1.0);
 }

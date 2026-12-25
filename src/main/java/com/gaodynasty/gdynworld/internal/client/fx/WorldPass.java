@@ -14,7 +14,7 @@ import org.joml.Matrix4f;
 import static org.lwjgl.opengl.GL32C.*;
 
 public final class WorldPass {
-    private static boolean failed,inside,filterLayers;
+    private static boolean failed,inside,filterLayers,raw;
     private static int original;
     private static RenderTarget main;
     private static float shiftX,shiftY;
@@ -55,7 +55,8 @@ public final class WorldPass {
         filterLayers=com.gaodynasty.gdynworld.api.render.RenderHooks.LIVING_LAYER.active() && RenderMode.custom();
         ShaderFx.beginWorld();
         RenderProfile.next();
-        if(failed || !GdynClientConfig.worldHdr() || !RenderMode.custom()) {
+        raw=RenderHooks.FLOAT_SCENE.active();
+        if(failed || !(raw || GdynClientConfig.worldHdr()) || !RenderMode.custom()) {
             if(main!=null) release();
             return true;
         }
@@ -108,7 +109,7 @@ public final class WorldPass {
                 }
                 if(completed) {
                     RenderProfile.begin(RenderTimers.Stage.HDR);
-                    try { WorldExposure.resolve(main.frameBufferId,GdynClientConfig.autoExposure(),System.nanoTime()); }
+                    try { if(raw) WorldExposure.copy(main.frameBufferId); else WorldExposure.resolve(main.frameBufferId,GdynClientConfig.autoExposure(),System.nanoTime()); }
                     finally { RenderProfile.end(RenderTimers.Stage.HDR); }
                 }
             } finally {

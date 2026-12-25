@@ -68,13 +68,13 @@ public record ScriptImportPayload(List<Entry> entries) implements CustomPacketPa
         context.enqueueWork(() -> {
             var denied = ScriptImport.denied(player, payload.entries());
             if (!denied.isEmpty()) {
-                player.sendSystemMessage(Component.translatable("message.gdynworld.packs.denied", String.join(", ", denied)));
+                com.gaodynasty.gdynworld.api.script.Notices.send(player, com.gaodynasty.gdynworld.api.script.Notices.SCRIPTS, com.gaodynasty.gdynworld.api.script.Notices.Level.BAD, Component.translatable("message.gdynworld.packs.denied", String.join(", ", denied)));
                 return;
             }
             var result = ScriptImport.apply(player.server, payload.entries());
-            player.sendSystemMessage(Component.translatable(result.ok()
+            com.gaodynasty.gdynworld.api.script.Notices.send(player, com.gaodynasty.gdynworld.api.script.Notices.SCRIPTS, result.ok() ? com.gaodynasty.gdynworld.api.script.Notices.Level.GOOD : com.gaodynasty.gdynworld.api.script.Notices.Level.BAD, Component.translatable(result.ok()
                     ? "message.gdynworld.script_import.ok" : "message.gdynworld.script_import.failed"));
-            // 客户端工具可直接接收结构化结果，聊天栏也能看见详细诊断。
+            // 客户端工具可直接接收结构化结果，小窗里也能看见详细诊断。
             PacketDistributor.sendToPlayer(player, new Reply(result));
         });
     }
@@ -106,7 +106,7 @@ public record ScriptImportPayload(List<Entry> entries) implements CustomPacketPa
 
         public static void handle(Reply reply, IPayloadContext context) {
             context.enqueueWork(() -> reply.result().errors().forEach(error ->
-                    context.player().sendSystemMessage(Component.literal(error))));
+                    com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.SCRIPTS, com.gaodynasty.gdynworld.api.script.Notices.Level.BAD, Component.literal(error))));
         }
     }
 }

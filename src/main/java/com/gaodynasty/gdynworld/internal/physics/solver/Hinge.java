@@ -59,6 +59,14 @@ public final class Hinge extends Joint {
 
     @Override void warm(World w) {
         frame(w);
+        float[] d = w.dlt;
+        int oa = a * 8, ob = b * 8;
+        float ex = dx + d[ob] - d[oa] + rbx - rax, ey = dy + d[ob + 1] - d[oa + 1] + rby - ray, ez = dz + d[ob + 2] - d[oa + 2] + rbz - raz;
+        if (ex * ex + ey * ey + ez * ez > TORN * TORN) {
+            jx *= LEAK;
+            jy *= LEAK;
+            jz *= LEAK;
+        }
         push(w, jx, jy, jz);
         float s = turn.sum();
         turn(w, ux * s + vx * p1 + wx * p2, uy * s + vy * p1 + wy * p2, uz * s + vz * p1 + wz * p2);

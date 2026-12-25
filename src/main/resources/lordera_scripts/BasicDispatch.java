@@ -22,7 +22,7 @@ import net.minecraft.server.level.ServerLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 
 /**
  * 核心内置规则脚本 core:BasicDispatch：默认的自动调度器。每个维度开一个主调度器（{@link Coordinator}，{@code main() = true}：
@@ -45,7 +45,7 @@ public class BasicDispatch extends RuleScript {
     static final Param.Int REPAIR_CREW = Param.integer("repair_crew", 2).range(0, 8);
     static final Param.Dbl RANGE = Param.decimal("range", 128).range(16, 256).step(16);
 
-    private final Map<ServerLevel, Main> mains = new WeakHashMap<>();
+    private final Map<ServerLevel, Main> mains = PerLevel.map();
 
     /** 每个维度保证有一个主调度器（第一次、或者被结束了的时候开）。 */
     @Update(interval = 40)

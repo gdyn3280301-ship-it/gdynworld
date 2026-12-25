@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.mixin.client;
 
+import com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
@@ -16,6 +17,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererVanillaTerrainMixin {
+    @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final
+    private it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection> visibleSections;
+
+    /** 排这帧区段时的编号；中间插进来画了别的视图就重排。 */
+    @org.spongepowered.asm.mixin.Unique private int gdynworld$listed;
+
     // Terrain layer programs: swap the shader vanilla is about to apply, bind extra outputs around the section draws.
     @ModifyExpressionValue(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
             target = "Lcom/mojang/blaze3d/systems/RenderSystem;getShader()Lnet/minecraft/client/renderer/ShaderInstance;"))
@@ -25,8 +32,29 @@ public abstract class LevelRendererVanillaTerrainMixin {
 
     @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/ShaderInstance;apply()V", shift = At.Shift.AFTER))
-    private void gdynworld$terrainBegin(CallbackInfo ci) {
+    private void gdynworld$terrainBegin(RenderType type, double x, double y, double z, org.joml.Matrix4f view, org.joml.Matrix4f projection, CallbackInfo ci,
+                                        @com.llamalad7.mixinextras.sugar.Local ShaderInstance shader) {
         com.gaodynasty.gdynworld.internal.client.fx.TerrainPasses.beginDraw();
+        if (!Regions.on() || Regions.layer(type) < 0) return;
+        if (type == RenderType.solid() || !Regions.still(gdynworld$listed)) {
+            gdynworld$listed = Regions.begin();
+            for (var section : visibleSections) Regions.add(section);
+        }
+        var offset = shader.CHUNK_OFFSET;
+        Regions.draw(type, new net.minecraft.world.phys.Vec3(x, y, z), null, (a, b, c) -> {
+            if (offset == null) return;
+            offset.set(a, b, c);
+            offset.upload();
+        });
+    }
+
+    // Opaque layers were already drawn in batches above, so vanilla has nothing left to loop over.
+    @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "renderSectionLayer", at = @At(value = "INVOKE",
+            target = "Lit/unimi/dsi/fastutil/objects/ObjectArrayList;listIterator(I)Lit/unimi/dsi/fastutil/objects/ObjectListIterator;"))
+    private it.unimi.dsi.fastutil.objects.ObjectListIterator<?> gdynworld$batched(it.unimi.dsi.fastutil.objects.ObjectArrayList<?> sections, int from,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<it.unimi.dsi.fastutil.objects.ObjectListIterator<?>> original,
+            @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) RenderType type) {
+        return Regions.on() && Regions.layer(type) >= 0 ? it.unimi.dsi.fastutil.objects.ObjectIterators.EMPTY_ITERATOR : original.call(sections, from);
     }
 
     @Inject(method = "renderSectionLayer", require = 0, at = @At(value = "INVOKE",

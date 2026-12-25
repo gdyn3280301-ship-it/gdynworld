@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.exec;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
@@ -9,7 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 公开上报（每个维度一份）：执行实例把「我缺食物」这类事发布出来，上层调度者按类型查、按变化处理。
@@ -25,7 +25,7 @@ public final class Reports {
     /** 需求上报：数据是一条转换（{@code Process}），发布者是 NPC（UUID）。 */
     public static final String NEED = "lordera:need";
 
-    private static final Map<ServerLevel, Reports> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, Reports> BY_LEVEL = PerLevel.map();
 
     public static Reports get(ServerLevel level) {
         return BY_LEVEL.computeIfAbsent(level, l -> new Reports());

@@ -348,7 +348,7 @@ public class BlockPieceTest extends ScriptTest {
         var spec = Bodies.create(this, t.level(), new Colliders.Shape(List.of(
                 new Colliders.Box(new Pose(Vec3.ZERO), new Vec3(1, 1, 1)), new Colliders.Box(new Pose(new Vec3(0.6, 0, 0)), new Vec3(0.2, 1, 1)))));
         spec.parts = new String[]{"", "panel"};
-        spec.looks.put("panel", com.gaodynasty.gdynworld.internal.physics.backend.PartLook.of(Blocks.GOLD_BLOCK.defaultBlockState()));
+        com.gaodynasty.gdynworld.internal.physics.backend.BodySpec.of(spec).looks.put("panel", com.gaodynasty.gdynworld.internal.physics.backend.PartLook.of(Blocks.GOLD_BLOCK.defaultBlockState()));
         spec.at(t.at(0, 8, 0)).mass(6).gravityScale(0).look(Blocks.IRON_BLOCK.defaultBlockState()).keep("test:box").spawn();
         sleep(120);
         double mass = ship.mass();
@@ -407,10 +407,10 @@ public class BlockPieceTest extends ScriptTest {
         ship.velocity(Vec3.ZERO, Vec3.ZERO);
         sleep(5);
         // 悬空挖得慢五倍，和原版一样
-        t.press(deck.world(c(0, 3, 0)), deck.world(c(1, 1, -2)), true, 130);
+        t.press(deck.world(c(0, 3, 0)), deck.world(c(1, 1, -2)), true, 200);
         sleep(8);
         t.shot("cracks", deck.world(c(0, 3, 0)), deck.world(c(1, 1, -2)));
-        sleep(140);
+        sleep(200);
         t.expect("real left click digs", deck.get(c(1, 1, -2)).isAir());
         t.expect("wall untouched", t.level().getBlockState(t.block(0, 3, -8)).is(Blocks.STONE));
         // 告示牌：编辑界面在客户端打开

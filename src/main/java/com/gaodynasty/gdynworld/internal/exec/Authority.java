@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.exec;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
@@ -9,7 +10,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 调度授权（每个维度一份）：主调度器之外的上层调度者（攻城、战斗）临时接管一组 NPC。
@@ -20,7 +20,7 @@ import java.util.WeakHashMap;
  * </ul>
  */
 public final class Authority {
-    private static final Map<ServerLevel, Authority> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, Authority> BY_LEVEL = PerLevel.map();
 
     public static Authority get(ServerLevel level) {
         return BY_LEVEL.computeIfAbsent(level, l -> new Authority());

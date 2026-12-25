@@ -83,9 +83,35 @@ public final class Piece implements BlockPiece, Building.Patch {
         stale.addAll(cells);
     }
 
+    /** 从世界里拿起来的：第 (0,0,0) 格原来在哪。草地颜色、石头贴图转几下按那里算，拿起来、断开都不会变样。别处来的是 null。 */
+    public @Nullable BlockPos skin;
+
+    private long[] sampled;
+    private int sampledVersion = -1;
+
+    /** 随便一格有方块的。 */
+    public @Nullable BlockPos sample(net.minecraft.util.RandomSource random) {
+        if (sampledVersion != shape.version) {
+            sampledVersion = shape.version;
+            sampled = shape.strong.keySet().toLongArray();
+        }
+        return sampled.length == 0 ? null : BlockPos.of(sampled[random.nextInt(sampled.length)]);
+    }
+
+    /** 坏了的格子。 */
+    public final com.gaodynasty.gdynworld.internal.physics.damage.Wear wear = new com.gaodynasty.gdynworld.internal.physics.damage.Wear();
+
+    /** 这一刻坏得不一样了的，没有是 null。{@code all}：刚看见的人要全部。 */
+    public com.gaodynasty.gdynworld.internal.physics.damage.@Nullable WearPayload worn(boolean all) {
+        long[] at = all ? wear.all() : wear.changed();
+        return at == null || at.length == 0 ? null : com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.of(wear, at, base());
+    }
+
     public static Piece load(BodyBase body, Pose local, CompoundTag t) {
         var p = new Piece(body, local, t.getString("on"), SpaceBlocks.load(t, body.level().registryAccess().registryOrThrow(Registries.BIOME)));
         p.air.load(t);
+        p.wear.load(t, "worn");
+        if (t.contains("skin")) p.skin = BlockPos.of(t.getLong("skin"));
         int[] dents = t.getIntArray("dents");
         p.dents = new float[dents.length];
         for (int i = 0; i < dents.length; i++) p.dents[i] = Float.intBitsToFloat(dents[i]);
@@ -96,6 +122,8 @@ public final class Piece implements BlockPiece, Building.Patch {
         CompoundTag t = blocks.save();
         if (!on.isEmpty()) t.putString("on", on);
         air.save(t);
+        wear.save(t, "worn");
+        if (skin != null) t.putLong("skin", skin.asLong());
         if (dents.length > 0) {
             int[] raw = new int[dents.length];
             for (int i = 0; i < raw.length; i++) raw[i] = Float.floatToRawIntBits(dents[i]);
@@ -117,6 +145,7 @@ public final class Piece implements BlockPiece, Building.Patch {
     @Override public int owner() { return body.net; }
     @Override public Vec3 middle() { return body.position(); }
     @Override public double radius() { return body.radius; }
+    @Override public com.gaodynasty.gdynworld.internal.portal.Fold fold() { return body.fold(); }
     @Override public boolean there() { return body.active() && body.simulated(); }
 
     @Override public Pose pose() {
@@ -135,12 +164,12 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     /** 挂回隐藏世界。 */
     public void wake() {
-        if (!closed && !blocks.running()) space.attach(blocks);
+        if (!closed && !blocks.here()) space.attach(blocks);
     }
 
     /** 停下，收回数据。 */
     public void sleep() {
-        if (blocks.running()) space.detach(blocks);
+        if (blocks.here()) space.detach(blocks);
     }
 
     @Override public BlockPos at(BlockPos cell) {
@@ -196,7 +225,7 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     /** 真实世界里的一段射线碰到的第一格，按碰撞形状。 */
     public @Nullable Hit clip(Vec3 from, Vec3 to) {
-        if (!blocks.running()) return null;
+        if (!blocks.here()) return null;
         Vec3 way = to.subtract(from).normalize();
         var found = trace(from, way, to.distanceTo(from), (a, b) -> space.clip(new ClipContext(a, b, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty())));
         if (found == null) return null;
@@ -249,7 +278,7 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     /** 物体的盒子变了。 */
     public void rebacked() {
-        if (blocks.running()) tidy(true);
+        if (blocks.here()) tidy(true);
     }
 
     // ---- 变了 ----
@@ -372,6 +401,7 @@ public final class Piece implements BlockPiece, Building.Patch {
         if (made != null) {
             Piece next = made.pieces().get(0);
             hand(next, going, o);
+            if (skin != null) next.skin = skin.offset(o);
             next.dents = dents.clone();
             for (int i = 0; i < next.dents.length; i += 7) {
                 int a = (int) next.dents[i];
@@ -428,6 +458,8 @@ public final class Piece implements BlockPiece, Building.Patch {
             BlockEntity e = space.getBlockEntity(from), f = e == null ? null : space.getBlockEntity(to);
             if (f != null) f.loadWithComponents(e.saveWithFullMetadata(space.registryAccess()), space.registryAccess());
             BlockState s = blocks.get(p);
+            next.wear.set(p.subtract(o).asLong(), wear.get(c));
+            com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.moved(space, from, to);
             if (space.getBlockTicks().hasScheduledTick(from, s.getBlock())) space.scheduleTick(to, s.getBlock(), 2);   // 红石中继器正等着的那一下
         }
     }
@@ -493,7 +525,7 @@ public final class Piece implements BlockPiece, Building.Patch {
             BlockState s = blocks.get(BlockPos.of(c));
             if (s.hasBlockEntity()) PieceSync.data(space, at(BlockPos.of(c)), c, data);
         }
-        return new PieceSync.Full(body.net, net, blocks.land, local, on, list, data);
+        return new PieceSync.Full(body.net, net, blocks.land, local, on, skin, list, data);
     }
 
     // ---- 拆开 ----
@@ -561,6 +593,8 @@ public final class Piece implements BlockPiece, Building.Patch {
         for (var part : leaving) for (long c : part) {
             BlockPos p = BlockPos.of(c), at = next.at(p);
             space.setBlock(at, blocks.get(p), QUIET);
+            next.wear.set(c, wear.get(c));
+            com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.moved(space, at(p), at);
             CompoundTag t = tags.get(i++);
             BlockEntity e = t == null ? null : space.getBlockEntity(at);
             if (e != null) e.loadWithComponents(t, space.registryAccess());

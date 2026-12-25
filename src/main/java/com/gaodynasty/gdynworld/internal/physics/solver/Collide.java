@@ -233,18 +233,84 @@ final class Collide {
         }
         if (near < 0.7F && g < groups - 1) return;   // 组满了又差太远
         for (int i = 0; i < points; i++) {
-            if (count[g] == CAP) reduce(g);
-            int o = i * 4, q = (g * CAP + count[g]++) * 4;
+            int o = i * 4;
             float a = p[o], b = p[o + 1], c = p[o + 2];
-            gp[q] = wb[0] * a + wb[1] * b + wb[2] * c + ox;
-            gp[q + 1] = wb[3] * a + wb[4] * b + wb[5] * c + oy;
-            gp[q + 2] = wb[6] * a + wb[7] * b + wb[8] * c + oz;
+            float gx = wb[0] * a + wb[1] * b + wb[2] * c + ox, gy = wb[3] * a + wb[4] * b + wb[5] * c + oy, gz = wb[6] * a + wb[7] * b + wb[8] * c + oz;
+            if (halved && hide(g, gx, gy, gz, p[o + 3])) continue;
+            if (count[g] == CAP) reduce(g);
+            int q = (g * CAP + count[g]++) * 4;
+            gp[q] = gx;
+            gp[q + 1] = gy;
+            gp[q + 2] = gz;
             gp[q + 3] = p[o + 3];
             deepest = Math.min(deepest, p[o + 3]);
         }
     }
 
+    // ---- 隔着门的一半 ----
+
+    private boolean halved;
+    private final Cut[] cuts = new Cut[2];
+    /** 门中间相对 A 质心。 */
+    private final float[] mid = new float[6];
+    /** 门面后面的点：位置、间距、哪一组、被哪扇门藏起来的。 */
+    private final float[] lost = new float[64 * 6];
+    private int losts;
+
+    void cut(Cut a, Cut b, double[] at) {
+        halved = a != null || b != null;
+        if (!halved) return;
+        cuts[0] = a;
+        cuts[1] = b;
+        losts = 0;
+        for (int k = 0; k < 2; k++) if (cuts[k] != null) {
+            mid[k * 3] = (float) (cuts[k].x - at[0]);
+            mid[k * 3 + 1] = (float) (cuts[k].y - at[1]);
+            mid[k * 3 + 2] = (float) (cuts[k].z - at[2]);
+        }
+    }
+
+    /** 点或者它压着的那个面在门后面，就不算碰着。 */
+    private boolean hide(int g, float x, float y, float z, float gap) {
+        for (int k = 0; k < 2; k++) {
+            Cut c = cuts[k];
+            if (c == null) continue;
+            float a = x - mid[k * 3], b = y - mid[k * 3 + 1], d = z - mid[k * 3 + 2];
+            float lean = Math.abs(gn[g * 3] * c.nx + gn[g * 3 + 1] * c.ny + gn[g * 3 + 2] * c.nz) * Math.abs(gap);
+            if (c.front(a, b, d) - lean >= Cut.FLUSH || !c.within(a, b, d)) continue;
+            if (losts < 64) {
+                int o = losts++ * 6;
+                lost[o] = x; lost[o + 1] = y; lost[o + 2] = z; lost[o + 3] = gap; lost[o + 4] = g; lost[o + 5] = k;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** 接触面被门面切开：从前面的点走到后面的点，正好在门面上的地方补一个，不然半截搭在地上的会以为门槛那头悬空。 */
+    private void sill() {
+        for (int g = 0; g < groups; g++) {
+            int own = count[g];
+            for (int i = 0; i < losts; i++) {
+                int o = i * 6, k = (int) lost[o + 5] * 3;
+                if ((int) lost[o + 4] != g) continue;
+                Cut c = cuts[k / 3];
+                float behind = c.front(lost[o] - mid[k], lost[o + 1] - mid[k + 1], lost[o + 2] - mid[k + 2]);
+                if (behind >= 0) continue;
+                for (int j = 0; j < own && count[g] < CAP; j++) {
+                    int v = (g * CAP + j) * 4;
+                    float ahead = c.front(gp[v] - mid[k], gp[v + 1] - mid[k + 1], gp[v + 2] - mid[k + 2]);
+                    if (ahead <= Cut.FLUSH) continue;
+                    float t = ahead / (ahead - behind);
+                    int w = (g * CAP + count[g]++) * 4;
+                    for (int d = 0; d < 4; d++) gp[w + d] = gp[v + d] + (lost[o + d] - gp[v + d]) * t;
+                }
+            }
+        }
+    }
+
     void finish() {
+        if (halved && losts > 0) sill();
         for (int g = 0; g < groups; g++) if (count[g] > 4) reduce(g);
     }
 

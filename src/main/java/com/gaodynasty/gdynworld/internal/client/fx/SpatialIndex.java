@@ -85,12 +85,21 @@ public final class SpatialIndex {
             int ox = cx, oy = cy, oz = cz;
             cx = x; cy = y; cz = z;
             placed = true;
+            var fresh = new it.unimi.dsi.fastutil.longs.LongArrayList();
             for (int sx = x - radius; sx <= x + radius; sx++)
                 for (int sz = z - radius; sz <= z + radius; sz++)
                     for (int sy = y - below; sy <= y + above; sy++) {
                         if (was && Math.abs(sx - ox) <= radius && Math.abs(sz - oz) <= radius && sy >= oy - below && sy <= oy + above) continue;
-                        queue.add(SectionPos.asLong(sx, sy, sz));
+                        fresh.add(SectionPos.asLong(sx, sy, sz));
                     }
+            // 近的先来：刚进世界、传送以后，眼前的先补上
+            if (fresh.size() > 64) fresh.sort((a, b) -> Integer.compare(far(a, x, y, z), far(b, x, y, z)));
+            for (int i = 0; i < fresh.size(); i++) queue.add(fresh.getLong(i));
+        }
+
+        private static int far(long key, int x, int y, int z) {
+            int dx = SectionPos.x(key) - x, dy = SectionPos.y(key) - y, dz = SectionPos.z(key) - z;
+            return dx * dx + dy * dy + dz * dz;
         }
     }
 

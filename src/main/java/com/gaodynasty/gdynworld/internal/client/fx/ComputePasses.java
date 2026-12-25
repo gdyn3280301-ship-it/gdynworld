@@ -99,6 +99,8 @@ public final class ComputePasses {
         int program, builtFor = -1;
         boolean failed, closed;
         String error;
+        /** 现在这个程序是用哪份源码编的。 */
+        private String builtText;
 
         Prog(String id, @Nullable String source, @Nullable ResourceLocation resource) {
             this.id = id;
@@ -116,13 +118,19 @@ public final class ComputePasses {
         }
 
         private boolean ensure() {
+            String text = source;
             if (resource != null && builtFor != resourceGeneration) {
+                text = read(resource);
+                if (program != 0 && text != null && text.equals(builtText)) {   // 换了资源，这个程序没变
+                    builtFor = resourceGeneration;
+                    return true;
+                }
                 delete();
                 failed = false;
             }
             if (program != 0) return true;
             if (failed) return false;
-            String text = source != null ? source : read(resource);
+            if (text == null) text = read(resource);
             builtFor = resourceGeneration;
             if (text == null) {
                 failed = true;
@@ -151,6 +159,7 @@ public final class ComputePasses {
                 return false;
             }
             program = p;
+            builtText = text;
             error = null;
             locations.clear();
             return true;

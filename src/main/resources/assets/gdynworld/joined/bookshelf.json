@@ -1,0 +1,6 @@
+{
+  "blocks": ["minecraft:bookshelf"],
+  "textures": ["minecraft:block/bookshelf"],
+  "sides": ["left", "right"],
+  "border": 1
+}

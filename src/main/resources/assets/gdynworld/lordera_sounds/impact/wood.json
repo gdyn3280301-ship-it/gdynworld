@@ -1,0 +1,175 @@
+{
+  "bus": "physics",
+  "distance": [
+    3,
+    40
+  ],
+  "limit": 4,
+  "cooldown": 0.05,
+  "jitter": {
+    "volume": 0.1,
+    "pitch": 0.06
+  },
+  "params": {
+    "speed": {
+      "min": 0,
+      "max": 30,
+      "default": 4
+    },
+    "mass": {
+      "min": 0,
+      "max": 1000,
+      "default": 1
+    }
+  },
+  "pitch": {
+    "by": "mass",
+    "curve": [
+      [
+        0,
+        1.15
+      ],
+      [
+        5,
+        1
+      ],
+      [
+        100,
+        0.75
+      ],
+      [
+        1000,
+        0.6
+      ]
+    ]
+  },
+  "layers": [
+    {
+      "samples": [
+        "minecraft:block.wood.hit"
+      ],
+      "volume": {
+        "by": "speed",
+        "curve": [
+          [
+            0,
+            0.15
+          ],
+          [
+            4,
+            0.6
+          ],
+          [
+            8,
+            0.8
+          ],
+          [
+            14,
+            0.3
+          ]
+        ]
+      }
+    },
+    {
+      "samples": [
+        "minecraft:block.wood.break",
+        "minecraft:block.wood.fall"
+      ],
+      "volume": {
+        "by": "speed",
+        "curve": [
+          [
+            3,
+            0
+          ],
+          [
+            7,
+            0.7
+          ],
+          [
+            20,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "samples": [
+        {
+          "sound": "minecraft:block.wood.break",
+          "pitch": 0.6
+        }
+      ],
+      "volume": [
+        {
+          "by": "speed",
+          "curve": [
+            [
+              8,
+              0
+            ],
+            [
+              20,
+              0.6
+            ]
+          ]
+        },
+        {
+          "by": "mass",
+          "curve": [
+            [
+              3,
+              0
+            ],
+            [
+              60,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "samples": [
+        {
+          "synth": {
+            "wave": "sine",
+            "freq": 130,
+            "to": 60,
+            "seconds": 0.3,
+            "curve": 5,
+            "volume": 0.9
+          }
+        }
+      ],
+      "volume": [
+        {
+          "by": "speed",
+          "curve": [
+            [
+              3,
+              0
+            ],
+            [
+              16,
+              0.8
+            ]
+          ]
+        },
+        {
+          "by": "mass",
+          "curve": [
+            [
+              2,
+              0
+            ],
+            [
+              80,
+              1
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

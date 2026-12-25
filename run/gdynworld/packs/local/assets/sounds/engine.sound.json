@@ -1,0 +1,125 @@
+{
+  "bus": "vehicle",
+  "distance": [
+    4,
+    48
+  ],
+  "loop": true,
+  "limit": 6,
+  "priority": 60,
+  "params": {
+    "speed": {
+      "min": 0,
+      "max": 1.15,
+      "default": 0,
+      "smooth": 0.35
+    },
+    "load": {
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "smooth": 0.15
+    }
+  },
+  "layers": [
+    {
+      "name": "motor",
+      "samples": [
+        "local:sounds/engine"
+      ],
+      "volume": {
+        "by": "load",
+        "curve": [
+          [
+            0,
+            0
+          ],
+          [
+            0.45,
+            0.5
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      "pitch": {
+        "by": "speed",
+        "curve": [
+          [
+            0,
+            0.6
+          ],
+          [
+            1.15,
+            1.9
+          ]
+        ]
+      },
+      "high": {
+        "by": "load",
+        "curve": [
+          [
+            0,
+            0.35
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "low",
+      "samples": [
+        {
+          "synth": [
+            {
+              "wave": "rumble",
+              "seconds": 2,
+              "loop": true,
+              "cutoff": 140,
+              "volume": 0.9
+            },
+            {
+              "wave": "saw",
+              "freq": 42,
+              "seconds": 2,
+              "loop": true,
+              "cutoff": 180,
+              "volume": 0.35
+            }
+          ]
+        }
+      ],
+      "volume": {
+        "by": "load",
+        "curve": [
+          [
+            0.4,
+            0
+          ],
+          [
+            1,
+            0.8
+          ]
+        ]
+      },
+      "pitch": {
+        "by": "speed",
+        "curve": [
+          [
+            0,
+            0.75
+          ],
+          [
+            1.15,
+            1.5
+          ]
+        ]
+      }
+    }
+  ]
+}

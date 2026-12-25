@@ -26,7 +26,8 @@ public final class ScriptInherit {
     public static List<Class<?>> chain(Class<?> cls) {
         List<Class<?>> out = new ArrayList<>();
         ClassLoader loader = cls.getClassLoader();
-        for (Class<?> c = cls; c != null && c != Object.class && c.getClassLoader() == loader; c = c.getSuperclass()) {
+        // 只改了子类时，没改的基类还在上一代的加载器里，照样算脚本
+        for (Class<?> c = cls; c != null && c != Object.class && (c.getClassLoader() == loader || ScriptClasses.isScript(cls) && ScriptClasses.isScript(c)); c = c.getSuperclass()) {
             out.add(c);
         }
         return out;
@@ -115,6 +116,13 @@ public final class ScriptInherit {
      */
     public static List<PartRef> parts(Class<?> cls) {
         return LAYOUTS.get(cls).parts;
+    }
+
+    /** 只按字段声明的类型展开组件：不建对象，类不会初始化（写完代码只检查、不加载时用）。 */
+    static List<PartRef> declaredParts(Class<?> cls) {
+        List<PartRef> out = new ArrayList<>();
+        collectParts(cls, null, new java.lang.reflect.Field[0], "", out, new ArrayList<>(), new java.util.IdentityHashMap<>(), new HashSet<>());
+        return out;
     }
 
     /** 组件布局：组件，加上引用同一个组件的其余字段（别名路径 → 它引用的组件）。 */

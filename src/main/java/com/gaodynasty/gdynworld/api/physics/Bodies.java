@@ -80,12 +80,12 @@ public final class Bodies {
 
     /** 形状用 {@link Colliders} 的盒子（现在不收三角网格）。 */
     public static Builder create(ScriptBase owner, ServerLevel level, Colliders.Shape shape) {
-        return new Builder(Objects.requireNonNull(owner), level, shape);
+        return new com.gaodynasty.gdynworld.internal.physics.backend.BodySpec(Objects.requireNonNull(owner), level, shape);
     }
 
     /** 全是方块的物体（船、升降台），没有模型零件：接着用 {@link Builder#blocks} 放方块。 */
     public static Builder create(ScriptBase owner, ServerLevel level) {
-        return new Builder(Objects.requireNonNull(owner), level, Colliders.Shape.NONE);
+        return new com.gaodynasty.gdynworld.internal.physics.backend.BodySpec(Objects.requireNonNull(owner), level, Colliders.Shape.NONE);
     }
 
     /** {@link RigidBody#mount} 用：一个零件的图纸，搬到物体上的 {@code at}。 */
@@ -104,7 +104,7 @@ public final class Bodies {
         for (var h : in.holds) out.holds.add(new com.gaodynasty.gdynworld.internal.physics.backend.Hold(name, h.on, at.world(h.at), h.strength));
         in.tacks.forEach((k, t) -> out.tack(at.world(t.center()), t.mass()));
         for (var a : in.areas) out.buildArea(at.then(a.at()), a.width(), a.depth());
-        return out.builder(new Builder(null, level, new Colliders.Shape(out.boxes, List.of())));
+        return out.builder(new com.gaodynasty.gdynworld.internal.physics.backend.BodySpec(null, level, new Colliders.Shape(out.boxes, List.of())));
     }
 
     /**
@@ -118,7 +118,7 @@ public final class Bodies {
             else if (o instanceof BodyPart p) p.plan(plan.part(p.name()));
         });
         if (plan.boxes.isEmpty() && plan.blocks.isEmpty()) throw new IllegalStateException("Body script " + script + " has no shape: add boxes in plan()");
-        return plan.builder(new Builder(null, level, new Colliders.Shape(plan.boxes, List.of()))).at(position).rotation(rotation).keep(script).script(script).spawn();
+        return plan.builder(new com.gaodynasty.gdynworld.internal.physics.backend.BodySpec(null, level, new Colliders.Shape(plan.boxes, List.of()))).at(position).rotation(rotation).keep(script).script(script).spawn();
     }
 
     /** 比这慢的磕碰不发 {@link #IMPACT}，格/秒。 */
@@ -129,6 +129,16 @@ public final class Bodies {
      * 撞一下的速度大约是 {@code 冲量 / 质量}。只关心某一个的用 {@link RigidBody#onHit}。
      */
     public static final com.gaodynasty.gdynworld.api.script.Signal<RigidBody.Hit> IMPACT = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_impact");
+
+    /**
+     * 两样东西蹭着：在地上拖、贴着墙滑。{@code a}、{@code b} 有一个可能是 null（世界里的方块）。
+     *
+     * @param power 每秒磨掉多少动能，质量单位 × 格² / 秒³；越重、压得越紧、滑得越快越大
+     */
+    public record Rub(ServerLevel level, @Nullable RigidBody a, @Nullable RigidBody b, Vec3 at, Vec3 normal, double power) {}
+
+    /** 蹭着的时候每刻发，一个物体可能好几处。没人听就不算。刮擦声、火星用。 */
+    public static final com.gaodynasty.gdynworld.api.script.Signal<Rub> RUB = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_rub");
 
     /**
      * 活的东西（NPC、玩家、生物）狠狠撞了一下：被动着的刚体撞上，或者被甩出去撞墙、撞栏杆。推开是核心做的，掉不掉血、飞多远归规则脚本。
@@ -196,8 +206,17 @@ public final class Bodies {
 
     public static final com.gaodynasty.gdynworld.api.script.Signal<Split> SPLIT = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_split");
 
-    /** 原来密封的房间破了。{@code gas} 是里面装的气，没装是 null。 */
-    public record Leak(RigidBody body, Vec3 at, double volume, @org.jetbrains.annotations.Nullable Gas gas, double amount) {}
+    /**
+     * 原来密封的房间破了、门开了。{@code gas} 是里面装的气，没装是 null。
+     *
+     * @param temperature 刚才里面多少度 @param over 比外面高几个大气压 @param oxygen 氧气剩几成 @param fuel 攒了多少可燃的烟，见 {@link AirRoom#fuel}
+     */
+    public record Leak(RigidBody body, Vec3 at, double volume, @org.jetbrains.annotations.Nullable Gas gas, double amount, double temperature, double over, double oxygen, double fuel) {}
+
+    /** 密封的房间压力太大，从 {@code at} 那格炸开了。{@code over} 是比外面高几个大气压。 */
+    public record Burst(RigidBody body, Vec3 at, double volume, double over, double temperature) {}
+
+    public static final com.gaodynasty.gdynworld.api.script.Signal<Burst> ROOM_BURST = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:room_burst");
 
     public static final com.gaodynasty.gdynworld.api.script.Signal<Leak> ROOM_OPENED = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:room_opened");
 
@@ -226,6 +245,16 @@ public final class Bodies {
         List<RigidBody> out = new ArrayList<>();
         for (var b : Backends.of(level).all(level)) if (!tag.isEmpty() && b.tag().equals(tag)) out.add(b);
         return out;
+    }
+
+    /** 这个维度会动的全部收掉：刚体（没加载的也算）和软的东西。错开放的方块是建筑，不动。返回收了几个。 */
+    public static int clear(ServerLevel level) {
+        var list = new ArrayList<>(Backends.of(level).all(level));
+        list.removeIf(b -> b.still());
+        list.forEach(RigidBody::close);
+        var soft = List.copyOf(Backends.of(level).softs(level));
+        soft.forEach(SoftBody::close);
+        return list.size() + soft.size();
     }
 
     /** 按 {@link RigidBody#id} 找，没有是 null。 */
@@ -328,7 +357,8 @@ public final class Bodies {
         com.gaodynasty.gdynworld.internal.physics.backend.BodyEvents.blast(level, center, radius, strength);
     }
 
-    public static final class Builder {
+    /** 用 {@link Bodies#create} 拿。 */
+    public static class Builder {
         public final ScriptBase owner;
         public final ServerLevel level;
         public final Colliders.Shape shape;
@@ -344,14 +374,6 @@ public final class Bodies {
         /** 每个盒子属于哪个零件，null 是都属于主体。 */
         public String @Nullable [] parts;
         public final java.util.Set<String> closed = new java.util.HashSet<>();
-        public final List<com.gaodynasty.gdynworld.internal.physics.backend.BuildArea> areas = new ArrayList<>(0);
-        /** 零件靠哪几处装着，和没有碰撞盒的零件。 */
-        public final List<com.gaodynasty.gdynworld.internal.physics.backend.Hold> holds = new ArrayList<>(0);
-        public final java.util.Map<String, com.gaodynasty.gdynworld.internal.physics.backend.Hold.Tack> tacks = new java.util.HashMap<>();
-        /** 零件自己的外观。 */
-        public final java.util.Map<String, com.gaodynasty.gdynworld.internal.physics.backend.PartLook> looks = new java.util.LinkedHashMap<>();
-        /** 挖得动的零件。 */
-        public final java.util.Map<String, com.gaodynasty.gdynworld.internal.physics.backend.PartDig> digs = new java.util.LinkedHashMap<>();
         /** 一片方块：on 是它长在哪个零件上，空串是物体本身。 */
         public record Blocks(String on, Colliders.Pose local, java.util.Map<net.minecraft.core.BlockPos, BlockState> cells) {}
 
@@ -359,7 +381,8 @@ public final class Bodies {
         public final java.util.Set<String> groups = new java.util.HashSet<>(), ignores = new java.util.HashSet<>();
         final List<String> scripts = new ArrayList<>(0);
 
-        private Builder(ScriptBase owner, ServerLevel level, Colliders.Shape shape) {
+        /** 引擎用。 */
+        protected Builder(ScriptBase owner, ServerLevel level, Colliders.Shape shape) {
             this.owner = owner;
             this.level = level;
             this.shape = com.gaodynasty.gdynworld.internal.physics.Forms.solid(shape);
@@ -433,7 +456,7 @@ public final class Bodies {
 
         /** 像方块一样挖得掉，见 {@link BodyPlan#breakable}。 */
         public Builder breakable(BlockState like, net.minecraft.world.item.ItemStack drop) {
-            digs.put("", new com.gaodynasty.gdynworld.internal.physics.backend.PartDig(like, drop.copy()));
+            com.gaodynasty.gdynworld.internal.physics.backend.BodySpec.of(this).digs.put("", new com.gaodynasty.gdynworld.internal.physics.backend.PartDig(like, drop.copy()));
             return this;
         }
 
@@ -482,7 +505,7 @@ public final class Bodies {
             if (!backend.ready(level)) throw new IllegalStateException("Physics backend " + backend.id() + " is not available here");
             if (shape.boxes().size() > 1) Backends.require(backend, Feature.COMPOUND);
             if (!blocks.isEmpty()) Backends.require(backend, Feature.BLOCKS);
-            for (var b : shape.boxes()) if (b.form() != null) Backends.require(backend, Feature.SHAPES);
+            for (var b : shape.boxes()) if (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) != null) Backends.require(backend, Feature.SHAPES);
             if (material) Backends.require(backend, Feature.MATERIAL);
             if (!tag.isEmpty()) Backends.require(backend, Feature.KEEP);
             if (!scripts.isEmpty() && tag.isEmpty()) throw new IllegalArgumentException("A body with scripts must be kept");

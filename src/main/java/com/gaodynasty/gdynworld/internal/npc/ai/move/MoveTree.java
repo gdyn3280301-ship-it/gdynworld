@@ -355,6 +355,9 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
         public void resumed(GdynNpc npc) {
             t.needPath = true;   // 暂停时交出了导航：恢复后重新找路
             t.lastPlan = -1;
+            t.retryAt = 0;
+            t.bestDistance = Double.MAX_VALUE;   // 可能被炸远了：按现在的位置重新算有没有进展
+            t.stuckTicks = 0;
         }
 
         @Override

@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.task;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -14,7 +15,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 任务目标的双向索引（每个维度一份），两层：
@@ -28,7 +28,7 @@ import java.util.WeakHashMap;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class TargetIndex {
-    private static final Map<ServerLevel, TargetIndex> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, TargetIndex> BY_LEVEL = PerLevel.map();
 
     /** 目标 → 以它为目标的任务。 */
     private final Map<UUID, Set<UUID>> tasksOf = new HashMap<>();

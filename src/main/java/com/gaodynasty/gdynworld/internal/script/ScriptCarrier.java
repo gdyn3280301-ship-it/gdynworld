@@ -16,4 +16,12 @@ public interface ScriptCarrier {
     Object[] lordera$hooks();
 
     void lordera$setHooks(Object[] hooks);
+
+    /** 正在结算的这一下是连击（{@code Parts.RAPID}）：不看也不改受伤后的无敌时间。 */
+    void lordera$setRapid(boolean rapid);
+
+    /** 最近十六刻的位置，延迟补偿用；没记过是 null。 */
+    double[] lordera$trail();
+
+    void lordera$setTrail(double[] trail);
 }

@@ -13,6 +13,7 @@ import com.gaodynasty.gdynworld.api.script.client.ClientEvents;
 import com.gaodynasty.gdynworld.api.script.client.ClientHud;
 import com.gaodynasty.gdynworld.api.script.client.ClientInputs;
 import com.gaodynasty.gdynworld.api.script.client.ClientPhysics;
+import com.gaodynasty.gdynworld.api.script.client.ClientPortals;
 import com.gaodynasty.gdynworld.api.script.client.ClientScript;
 import com.gaodynasty.gdynworld.api.script.client.HudDraw;
 import com.gaodynasty.gdynworld.api.script.client.WorldDraw;
@@ -47,7 +48,7 @@ public class PhysicsKit extends RuleScript {
 
     private static ScriptTabs tab() {
         var t = ScriptTabs.define("lordera_creation:physics").title("itemGroup.lordera_creation.physics").icon(Items.HEART_OF_THE_SEA);
-        for (String id : new String[]{"physicalizer", "physics_handle", "physics_adjuster", "physics_bearing", "physics_spring", "physics_damper", "physics_torsion", "physics_rope", "physics_slider", "physics_weld", "physics_balloon", "physics_thruster", "physics_gyro", "coaster_track", "coaster_cart", "trebuchet", "physics_buggy"})
+        for (String id : new String[]{"physicalizer", "physics_handle", "physics_adjuster", "physics_bearing", "physics_spring", "physics_damper", "physics_torsion", "physics_rope", "physics_slider", "physics_weld", "physics_balloon", "physics_thruster", "physics_gyro", "physics_portal", "coaster_track", "coaster_cart", "trebuchet", "physics_buggy"})
             t.stack(() -> ScriptItem.stackOf(KitItem.NS + id, 1));
         return t;
     }
@@ -153,6 +154,10 @@ public class PhysicsKit extends RuleScript {
             });
             ClientInputs.onScroll(dy -> {
                 var mc = Minecraft.getInstance();
+                if (dy != 0 && holding("physics_portal") && (mc.options.keyShift.isDown() || mc.options.keySprint.isDown())) {
+                    act(mc.options.keyShift.isDown() ? dy > 0 ? "bigger" : "smaller" : dy > 0 ? "roll_up" : "roll_down");
+                    return true;
+                }
                 boolean handle = grabbing && holding("physics_handle"), adjust = panel != null && holding("physics_adjuster");
                 if (!handle && !adjust || dy == 0) return false;
                 String way = dy > 0 ? "up" : "down";
@@ -162,12 +167,13 @@ public class PhysicsKit extends RuleScript {
             });
             ClientInputs.onClick(c -> {
                 var mc = Minecraft.getInstance();
-                if (c != ClientInputs.Click.ATTACK || !holding("physics_handle") || !mc.player.isCreative()) return false;
-                if (!grabbing && !pointing(mc)) return false;
+                boolean portal = holding("physics_portal");
+                if (c != ClientInputs.Click.ATTACK || !portal && !holding("physics_handle") || !mc.player.isCreative()) return false;
+                if (!portal && !grabbing && !pointing(mc)) return false;
                 long now = mc.level.getGameTime();
                 boolean again = now - clickedAt < 6;   // 按住不放原版会接着点
                 clickedAt = now;
-                if (!again) act(grabbing && mc.options.keyShift.isDown() ? "toss" : "lock");
+                if (!again) act(portal ? "outline" : grabbing && mc.options.keyShift.isDown() ? "toss" : "lock");
                 return true;
             });
             ClientInputs.onTurn((dx, dy) -> {
@@ -226,6 +232,15 @@ public class PhysicsKit extends RuleScript {
 
         @Override public void renderWorld(WorldDraw draw) {
             float f = draw.partialTick();
+            for (var d : ClientPortals.all()) {
+                var skin = (d.linked() ? Blocks.SEA_LANTERN : Blocks.CRYING_OBSIDIAN).defaultBlockState();
+                Vec3 c = d.center().add(d.normal().scale(0.03));   // 贴着墙、地面的，框要露在外面才照得到光
+                var ring = new ArrayList<Vec3>();
+                for (Vec3 p : d.outline()) ring.add(c.add(p.subtract(d.center()).scale(1 + 0.06 / Math.max(0.1, p.distanceTo(d.center())))));
+                // 立在地上的，底下那根别埋进地里
+                if (d.up().y > 0.9 && ring.size() == 4) for (int i = 0; i < 2; i++) ring.set(i, new Vec3(ring.get(i).x, c.y - d.height() / 2 + 0.03, ring.get(i).z));
+                for (int i = 0; i < ring.size(); i++) draw.tube(List.of(ring.get(i), ring.get((i + 1) % ring.size())), 0.05, 4, d.normal(), skin);
+            }
             for (Link l : links) {
                 Vec3 a = end(l.a, l.pa, f), b = end(l.b, l.pb, f);
                 var pose = ClientPhysics.pose(l.a, f);

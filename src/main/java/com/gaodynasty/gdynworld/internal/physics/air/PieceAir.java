@@ -28,6 +28,8 @@ public final class PieceAir implements AirView {
     /** 各间的水、水面、气。 */
     double[] water = {}, level = {}, amount = {};
     Gas[] gas = {};
+    /** 开了气室规则才算的（{@link Climate}）：多少度、几格常压的空气、氧气几成、攒了多少可燃的烟。 */
+    double[] warm = {}, air = {}, oxygen = {}, fuel = {};
     /** 正在进水、漏气，睡着也要接着算。 */
     public boolean busy;
     private boolean wet;
@@ -62,7 +64,7 @@ public final class PieceAir implements AirView {
     /** 方块变了、翻了个面就重找；改得再勤也隔几刻才找一次。找好了换上。返回换了没有。 */
     public boolean refresh(long now, Consumer<Bodies.Leak> opened) {
         if (making != null) {
-            if (!making.isDone()) return false;
+            if (!making.isDone() && !com.gaodynasty.gdynworld.internal.testing.TestMode.ON) return false;   // 测试里时间跑得快，等它算完结果才稳
             AirMap next = making.join();
             making = null;
             version = makingVersion;
@@ -99,12 +101,15 @@ public final class PieceAir implements AirView {
         int n = next.rooms.size();
         double[] w = new double[n], a = new double[n], l = new double[n];
         Gas[] g = new Gas[n];
+        double[] warm = new double[n], air = new double[n], oxygen = new double[n], fuel = new double[n], share = new double[n];
+        double around = com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.around(piece.level(), piece.at(BlockPos.ZERO)), out = Aero.thin(piece.body().level(), piece.body().position().y);
+        boolean rules = Climate.on();
         java.util.Arrays.fill(l, Double.NEGATIVE_INFINITY);
         if (old != null) for (int r = 0; r < old.rooms.size(); r++) {
             var room = old.rooms.get(r);
             int cells = room.cells.length / 3, open = 0;
             boolean full = water[r] > 0 || amount[r] > 0, sealed = room.mouths.isEmpty();
-            if (!full && !sealed) continue;
+            if (!full && !sealed && !rules) continue;
             Vec3 at = null;
             for (int i = 0; i < cells; i++) {
                 int x = room.cells[i * 3], y = room.cells[i * 3 + 1], z = room.cells[i * 3 + 2], to = next.at(x, y, z);
@@ -114,12 +119,32 @@ public final class PieceAir implements AirView {
                     continue;
                 }
                 w[to] += water[r] / cells;
+                double each = room.volume / cells;
+                share[to] += each;
+                warm[to] += this.warm[r] * each;
+                air[to] += this.air[r] / cells;
+                oxygen[to] += this.oxygen[r] * each;
+                fuel[to] += this.fuel[r] * each;
                 if (amount[r] > 0 && (g[to] == null || g[to].equals(gas[r]))) {
                     g[to] = gas[r];
                     a[to] += amount[r] / cells;
                 }
             }
-            if (sealed && open * 2 > cells) opened.accept(new Bodies.Leak(piece.body(), pose().world(at != null ? at : room.center), room.volume, gas[r], amount[r]));
+            // 口子在哪：格子没了的地方，或者新房间往外通的那几格中间
+            if (at == null && sealed && open > 0) {
+                double sum = 0;
+                Vec3 mid = Vec3.ZERO;
+                for (int i = 0; i < cells && sum == 0; i++) {
+                    int to = next.at(room.cells[i * 3], room.cells[i * 3 + 1], room.cells[i * 3 + 2]);
+                    if (to >= 0) for (var m : next.rooms.get(to).mouths) {
+                        mid = mid.add(new Vec3(m.x(), m.y(), m.z()).scale(m.area()));
+                        sum += m.area();
+                    }
+                }
+                if (sum > 0) at = mid.scale(1 / sum);
+            }
+            if (sealed && open * 2 > cells) opened.accept(new Bodies.Leak(piece.body(), pose().world(at != null ? at : room.center), room.volume, gas[r], amount[r],
+                    rules ? this.warm[r] : around, rules ? Climate.pressure(this, r) - out : 0, this.oxygen[r], this.fuel[r]));
         }
         if (saved != null) for (Tag tag : saved) {
             var t = (CompoundTag) tag;
@@ -127,6 +152,13 @@ public final class PieceAir implements AirView {
             int r = next.at(c.getX(), c.getY(), c.getZ());
             if (r < 0) continue;
             w[r] += t.getDouble("water");
+            if (t.contains("air")) {
+                double v = share[r] = next.rooms.get(r).volume;
+                warm[r] = t.getDouble("warm") * v;
+                air[r] = t.getDouble("air");
+                oxygen[r] = t.getDouble("oxygen") * v;
+                fuel[r] = t.getDouble("fuel") * v;
+            }
             if (!t.contains("gas")) continue;
             g[r] = new Gas(t.getString("gas"), t.getDouble("lift"), t.getDouble("leak"));
             a[r] += t.getDouble("amount");
@@ -136,7 +168,26 @@ public final class PieceAir implements AirView {
             w[r] = Math.min(w[r], next.rooms.get(r).volume);
             a[r] = Math.min(a[r], next.rooms.get(r).capacity);
             if (a[r] <= 0) g[r] = null;
+            // 新围进来的那部分是外面的空气
+            double v = next.rooms.get(r).volume;
+            // 一直关着的房间里拆掉、烧掉一块东西，不会多出外面的新鲜空气
+            if (share[r] > 0 && next.rooms.get(r).mouths.isEmpty()) {
+                air[r] *= Math.max(1, v / share[r]);
+                warm[r] /= share[r];
+                oxygen[r] /= share[r];
+                fuel[r] /= share[r];
+                continue;
+            }
+            double more = Math.max(0, v - share[r]), all = share[r] + more;
+            warm[r] = (warm[r] + around * more) / all;
+            air[r] += out * more * 293 / (around + 273);
+            oxygen[r] = (oxygen[r] + more) / all;
+            fuel[r] /= all;
         }
+        this.warm = warm;
+        this.air = air;
+        this.oxygen = oxygen;
+        this.fuel = fuel;
         map = next;
         water = w;
         level = l;
@@ -153,11 +204,18 @@ public final class PieceAir implements AirView {
         }
         var list = new ListTag();
         for (int r = 0; r < water.length; r++) {
-            if (water[r] < 0.01 && amount[r] < 0.01) continue;
+            boolean kept = Climate.on() && map.rooms.get(r).mouths.isEmpty();
+            if (water[r] < 0.01 && amount[r] < 0.01 && !kept) continue;
             int[] c = map.rooms.get(r).cells;
             var t = new CompoundTag();
             t.putLong("at", BlockPos.asLong(c[0], c[1], c[2]));
             t.putDouble("water", water[r]);
+            if (kept) {
+                t.putDouble("warm", warm[r]);
+                t.putDouble("air", air[r]);
+                t.putDouble("oxygen", oxygen[r]);
+                t.putDouble("fuel", fuel[r]);
+            }
             if (gas[r] != null) {
                 t.putString("gas", gas[r].id());
                 t.putDouble("lift", gas[r].lift());
@@ -229,6 +287,33 @@ public final class PieceAir implements AirView {
         @Override public double capacity() { return room.capacity; }
         @Override public double amount() { return live() ? amount[r] : 0; }
         @Override public @Nullable Gas gas() { return live() ? gas[r] : null; }
+
+        private boolean rules() {
+            return live() && Climate.on();
+        }
+
+        @Override public double temperature() {
+            return rules() ? warm[r] : com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.around(piece.level(), piece.at(BlockPos.ZERO));
+        }
+
+        @Override public double pressure() {
+            return rules() ? Climate.pressure(PieceAir.this, r) : Aero.thin(piece.body().level(), center().y);
+        }
+
+        @Override public double oxygen() { return rules() ? oxygen[r] : 1; }
+        @Override public double fuel() { return rules() ? fuel[r] : 0; }
+
+        @Override public void heat(double degrees) {
+            if (rules() && Double.isFinite(degrees)) warm[r] = Math.clamp(warm[r] + degrees, -200, 1400);
+        }
+
+        @Override public double pumpAir(double cells) {
+            if (!rules() || !Double.isFinite(cells)) return 0;
+            double was = air[r];
+            air[r] = Math.max(0, was + cells);
+            if (cells > 0) oxygen[r] = (oxygen[r] * was + cells) / Math.max(1e-6, air[r]);
+            return air[r] - was;
+        }
 
         @Override public boolean contains(Vec3 world) {
             Vec3 l = pose().local(world);

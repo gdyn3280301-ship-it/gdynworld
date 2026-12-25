@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.exec;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
@@ -11,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 跨执行者的共享资源（每个维度一份）：地图上的法阵、建筑工位这类按实例 ID 预约的东西，每个有容量（默认 1）。
@@ -25,7 +25,7 @@ import java.util.WeakHashMap;
  * </ul>
  */
 public final class SharedResources {
-    private static final Map<ServerLevel, SharedResources> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, SharedResources> BY_LEVEL = PerLevel.map();
 
     public static SharedResources get(ServerLevel level) {
         return BY_LEVEL.computeIfAbsent(level, l -> new SharedResources());

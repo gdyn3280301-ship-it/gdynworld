@@ -1,10 +1,10 @@
 package com.gaodynasty.gdynworld.internal.client.asset;
 
 import com.gaodynasty.gdynworld.GdynWorld;
+import com.gaodynasty.gdynworld.api.script.Notices;
+import com.gaodynasty.gdynworld.api.script.client.ClientNotices;
 import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -19,11 +19,10 @@ import java.util.List;
 
 /**
  * 外置素材热更新的提示和客户端命令 {@code /lordera_client assets reload [purge]}。
- * 服务端换了本客户端用过的素材，等新内容真正加载好后弹一个系统提示；一秒内的合并成一条。
+ * 服务端换了本客户端用过的素材，等新内容真正加载好后在右上角小窗说一声，下载时那里有进度；一秒内的合并成一条。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT)
 final class AssetUpdates {
-    private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId(4000L);
     /** 合并窗口（毫秒）。 */
     private static final long BATCH = 1000L;
     /** 提示里最多列几个名字。 */
@@ -40,6 +39,7 @@ final class AssetUpdates {
         if (++ticks % 5 != 0) {
             return;
         }
+        downloads();
         var ready = ClientAssets.pollUpdates();
         if (!ready.isEmpty()) {
             if (READY.isEmpty()) {
@@ -54,6 +54,22 @@ final class AssetUpdates {
         if (!READY.isEmpty() && net.minecraft.Util.getMillis() - firstReady >= BATCH) {
             flush();
         }
+    }
+
+    /** 这一轮一共要过几个。都到齐了归零。 */
+    private static int asked, waited;
+
+    private static void downloads() {
+        int waiting = ClientAssets.waiting();
+        if (waiting == 0) {
+            if (waited > 0) ClientNotices.done(Notices.ASSETS);
+            asked = waited = 0;
+            return;
+        }
+        asked += Math.max(0, waiting - waited);
+        waited = waiting;
+        int here = asked - waiting;
+        ClientNotices.busy(Notices.ASSETS, Component.translatable("notice.gdynworld.assets.downloading", here, asked), (here + ClientAssets.arrived()) / asked);
     }
 
     private static void flush() {
@@ -71,8 +87,7 @@ final class AssetUpdates {
                     + (paths.size() > LIST ? ", …" : "");
             message = Component.translatable("toast.gdynworld.asset_updated.many", paths.size(), names);
         }
-        mc.getToasts().addToast(SystemToast.multiline(mc, TOAST,
-                Component.translatable("toast.gdynworld.asset_updated"), message));
+        ClientNotices.say(Notices.ASSETS, Notices.Level.GOOD, Component.translatable("toast.gdynworld.asset_updated").append(" ").append(message));
     }
 
     @SubscribeEvent
@@ -88,6 +103,7 @@ final class AssetUpdates {
                         .then(Commands.literal("reload")
                                 .executes(c -> reload(false))
                                 .then(Commands.literal("purge").executes(c -> reload(true)))))
+                .then(Commands.literal("notices").executes(c -> { ClientNotices.open(); return 1; }))
                 .then(Commands.literal("ui")
                         .then(Commands.literal("gallery").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.UiGalleryView::new)))
                         .then(Commands.literal("widgets").executes(c -> show(com.gaodynasty.gdynworld.internal.client.uikit.debug.WidgetGalleryView::new)))
@@ -115,9 +131,6 @@ final class AssetUpdates {
     }
 
     private static void say(Component text) {
-        var mc = Minecraft.getInstance();
-        if (mc.gui != null) {
-            mc.gui.getChat().addMessage(text.copy().withStyle(ChatFormatting.GRAY));
-        }
+        ClientNotices.say(Notices.ASSETS, Notices.Level.INFO, text);
     }
 }

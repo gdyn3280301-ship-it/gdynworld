@@ -1,0 +1,12 @@
+{
+  "vertex": "gdynworld:world_post",
+  "fragment": "gdynworld:celestial/meter",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [{ "name": "SceneSampler" }, { "name": "HistorySampler" }],
+  "uniforms": [
+    { "name": "LightDir", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "SkyInfo", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "HistorySamplerValid", "type": "float", "count": 1, "values": [0] },
+    { "name": "TemporalInfo", "type": "float", "count": 4, "values": [0, 0, 0, 0] }
+  ]
+}

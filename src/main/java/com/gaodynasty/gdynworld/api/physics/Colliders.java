@@ -64,32 +64,36 @@ public final class Colliders {
         }
     }
 
-    /**
-     * @param form 不是盒子的（球、胶囊、圆柱、凸包）是什么样，{@code size} 是包住它的盒子。不要自己造，用 {@link #sphere} 这些
-     * @param skin 各面的摩擦和弹性，null = 用整个物体的。用 {@link #grip} 写
-     */
-    public record Box(Pose local, Vec3 size, @org.jetbrains.annotations.Nullable com.gaodynasty.gdynworld.internal.physics.solver.Form form,
-                      @org.jetbrains.annotations.Nullable com.gaodynasty.gdynworld.internal.physics.solver.Skin skin) {
-        public Box(Pose local, Vec3 size) { this(local,size,null,null); }
-        /** 每个面都是这样。 */
-        public Box grip(double friction, double bounce) {
-            return new Box(local,size,form,com.gaodynasty.gdynworld.internal.physics.solver.Skin.all((float)friction,(float)bounce));
-        }
-        /** 只改一个面的摩擦，方向按盒子自己的。 */
-        public Box grip(net.minecraft.core.Direction face, double friction) {
-            var s=skin!=null?skin:com.gaodynasty.gdynworld.internal.physics.solver.Skin.all(-1,-1);
-            return new Box(local,size,form,s.face(face.getAxis().ordinal()*2+(face.getAxisDirection()==net.minecraft.core.Direction.AxisDirection.POSITIVE?1:0),(float)friction));
-        }
-        /** 这个面自己的摩擦，没写过是 -1。 */
-        public float grip(net.minecraft.core.Direction face) {
-            return skin==null?-1:skin.friction(face.getAxis().ordinal()*2+(face.getAxisDirection()==net.minecraft.core.Direction.AxisDirection.POSITIVE?1:0));
-        }
-        public double volume() { return form!=null?form.volume:size.x*size.y*size.z; }
-        public Box {
+    /** 一块碰撞盒，或者包着球、胶囊、圆柱、凸包的盒子（用 {@link #sphere} 这些造）。建好以后不变。 */
+    public static class Box {
+        private final Pose local;
+        private final Vec3 size;
+        public Box(Pose local, Vec3 size) {
             if (!(Math.min(size.x,Math.min(size.y,size.z)) >= .001 &&
                     local.position.length()+size.length()*.5 <= 256))
                 throw new IllegalArgumentException("Box must fit within 256 blocks of origin");
+            this.local=local;
+            this.size=size;
         }
+        public final Pose local() { return local; }
+        public final Vec3 size() { return size; }
+        /** 每个面都是这样。 */
+        public final Box grip(double friction, double bounce) {
+            return com.gaodynasty.gdynworld.internal.physics.Forms.grip(this,null,friction,bounce);
+        }
+        /** 只改一个面的摩擦，方向按盒子自己的。 */
+        public final Box grip(net.minecraft.core.Direction face, double friction) {
+            return com.gaodynasty.gdynworld.internal.physics.Forms.grip(this,face,friction,-1);
+        }
+        /** 这个面自己的摩擦，没写过是 -1。 */
+        public final float grip(net.minecraft.core.Direction face) {
+            return com.gaodynasty.gdynworld.internal.physics.Forms.friction(this,face);
+        }
+        public double volume() { return size.x*size.y*size.z; }
+        @Override public boolean equals(Object o) {
+            return o==this || o!=null && o.getClass()==getClass() && ((Box)o).local.equals(local) && ((Box)o).size.equals(size);
+        }
+        @Override public int hashCode() { return local.hashCode()*31+size.hashCode(); }
     }
     public record Face(int a,int b,int c) {}
 
@@ -140,7 +144,7 @@ public final class Colliders {
         /** 整个挪到 {@code at}，拼复合形状用。 */
         public Shape moved(Pose at) {
             if(!meshes.isEmpty()) return com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).moved(at);
-            return new Shape(boxes.stream().map(b->new Box(at.then(b.local),b.size,b.form,b.skin)).toList());
+            return new Shape(boxes.stream().map(b->com.gaodynasty.gdynworld.internal.physics.Forms.move(b,at.then(b.local))).toList());
         }
         /** Only for rigid bodies made of blocks. */
         public static final Shape NONE=new Shape(List.of());
@@ -196,7 +200,7 @@ public final class Colliders {
     }
     /** Pure OBB test in a common coordinate system (blocks). Touching faces are allowed. */
     public static boolean overlaps(Pose a,Box first,Pose b,Box second) {
-        if(first.form!=null || second.form!=null) return com.gaodynasty.gdynworld.internal.physics.backend.Probe.overlaps(a,first,b,second);
+        if(com.gaodynasty.gdynworld.internal.physics.Forms.form(first)!=null || com.gaodynasty.gdynworld.internal.physics.Forms.form(second)!=null) return com.gaodynasty.gdynworld.internal.physics.backend.Probe.overlaps(a,first,b,second);
         return com.gaodynasty.gdynworld.internal.physics.movement.BlockSweep.overlaps(a,first,b,second);
     }
 

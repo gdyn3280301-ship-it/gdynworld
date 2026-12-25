@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.config.GdynServerConfig;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -17,7 +18,6 @@ import net.neoforged.neoforge.common.world.chunk.TicketController;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 让有活干的 NPC 所在的区块一直加载（NeoForge 区块加载票）：玩家走远了，在执行命令、施工、打仗、被派单的 NPC 照常干活。
@@ -65,7 +65,7 @@ public final class NpcChunkLoader {
         long inheritUntil = -1;
     }
 
-    private static final Map<ServerLevel, State> STATES = new WeakHashMap<>();
+    private static final Map<ServerLevel, State> STATES = PerLevel.map();
 
     private static State state(ServerLevel level) {
         return STATES.computeIfAbsent(level, l -> new State());

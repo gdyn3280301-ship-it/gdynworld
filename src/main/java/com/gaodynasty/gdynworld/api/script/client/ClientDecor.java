@@ -37,6 +37,9 @@ public final class ClientDecor {
         /** 在世界坐标的一点上给一下冲量（质量 × 格/秒）。 */
         void push(Vec3 impulse, Vec3 at);
 
+        /** 不再自己动，听摆布：每刻调一次，画面上平滑挪过去。 */
+        void place(Colliders.Pose pose);
+
         void remove();
     }
 

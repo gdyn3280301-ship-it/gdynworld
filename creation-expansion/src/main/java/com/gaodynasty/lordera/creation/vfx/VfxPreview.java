@@ -195,7 +195,7 @@ final class VfxPreview implements VfxOut {
 
     @Override
     public void sound(Vfx.Handle handle, String id, SoundSource source, float volume, float pitch, Vec3 pos, @Nullable Entity entity, boolean loop, double seconds) {
-        if (!quiet) ClientSounds.play(id, pos.x, pos.y, pos.z, Mth.clamp(volume, 0, 4), pitch);
+        if (!quiet) ClientSounds.play(id, pos, -1, -1, false, Mth.clamp(volume, 0, 4), pitch, java.util.Map.of());
     }
 
     @Override

@@ -32,6 +32,7 @@ final class ScriptClassLoader extends ClassLoader {
         super("gdynworld-scripts", parent);
         this.classes = classes;
         this.others = others;
+        com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.add(this);
     }
 
     /** 这一代自己装的类名。 */

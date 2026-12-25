@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.task;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.core.BlockPos;
@@ -24,7 +25,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 一个维度的活跃工地（挖掘和施工；运行时的，不存档）。列表<b>按通知</b>同步给这个维度的玩家：工地新建、结束、进度、
@@ -34,7 +34,7 @@ import java.util.WeakHashMap;
 public final class WorkSites {
     /** 每个工地向客户端同步的最大方块数。更大的工地仍可正常运作，客户端只显示其边界框。 */
     private static final int MAX_SYNCED_BLOCKS = 4096;
-    private static final Map<ServerLevel, WorkSites> BY_LEVEL = new WeakHashMap<>();
+    private static final Map<ServerLevel, WorkSites> BY_LEVEL = PerLevel.map();
 
     private final ServerLevel level;
     private boolean dirty;

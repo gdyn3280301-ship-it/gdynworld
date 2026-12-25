@@ -26,6 +26,8 @@ public final class ClientTilt {
     private static final double LAG = 0.18, MOST = Math.toRadians(70);
 
     private static Vec3 up = UP;
+    /** 坐在车里时车的「上」：只让画面跟着左右歪，视线不动，不然开飞机时机头一抬视线也抬，越抬越高。 */
+    private static Vec3 seat = UP;
     private static long last;
     private static Entity who;
 
@@ -45,10 +47,16 @@ public final class ClientTilt {
         LocalPlayer p = mc.player;
         if (p != who) {
             who = p;
-            up = UP;
+            up = seat = UP;
         }
         if (p == null || mc.isPaused() || p.isSleeping()) return;
-        Vec3 want = GdynClientConfig.shipView() == 0 ? UP : want(p, event.getPartialTick().getGameTimeDeltaPartialTick(true));
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(true);
+        Vec3 sway = p.getVehicle() instanceof SeatEntity s ? leaning(s.net(), partial, VehicleCamera.lean()) : UP;
+        if (sway != UP || seat != UP) {
+            seat = seat.lerp(sway, 1 - Math.exp(-dt / 0.08)).normalize();
+            if (sway == UP && seat.y > 0.99999) seat = UP;
+        }
+        Vec3 want = GdynClientConfig.shipView() == 0 ? UP : want(p, partial);
         if (want == UP && up == UP) return;
         Vec3 next = up.lerp(want, 1 - Math.exp(-dt / LAG)).normalize();
         if (want == UP && next.y > 0.99999) next = UP;
@@ -68,19 +76,23 @@ public final class ClientTilt {
     }
 
     private static Vec3 want(LocalPlayer p, float partial) {
-        int body = p.getVehicle() instanceof SeatEntity s ? s.net() : p.isPassenger() ? -1 : ClientRiders.underfoot(p);
+        return leaning(p.isPassenger() ? -1 : ClientRiders.underfoot(p), partial, GdynClientConfig.shipView() / 100.0);
+    }
+
+    private static Vec3 leaning(int body, float partial, double much) {
+        if (much <= 0) return UP;
         var pose = body < 0 ? null : ClientBodies.shown(body, partial);
         if (pose == null) return UP;
         Vec3 u = pose.rotate(UP);
         double angle = Math.acos(Math.clamp(u.y, -1, 1)), flat = Math.sqrt(u.x * u.x + u.z * u.z);
         if (angle < 0.002 || flat < 1e-4) return UP;
         // 快翻过去的时候反而回正，不然来回甩
-        double lean = Math.min(angle, MOST) * Math.clamp((Math.PI - angle) / 0.8, 0, 1) * GdynClientConfig.shipView() / 100, k = Math.sin(lean) / flat;
+        double lean = Math.min(angle, MOST) * Math.clamp((Math.PI - angle) / 0.8, 0, 1) * much, k = Math.sin(lean) / flat;
         return new Vec3(u.x * k, Math.cos(lean), u.z * k);
     }
 
     private static boolean plain() {
-        return up == UP || ControlCamera.isActive() || Minecraft.getInstance().getCameraEntity() != who;
+        return up == UP && seat == UP || ControlCamera.isActive() || Minecraft.getInstance().getCameraEntity() != who;
     }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
@@ -91,7 +103,8 @@ public final class ClientTilt {
     /** 这样看出去，画面要歪多少，「上」才在屏幕正上方。快和「上」平行时慢慢不歪。 */
     private static double roll(float yaw, float pitch) {
         Vec3 look = Vec3.directionFromRotation(pitch, yaw), top = Vec3.directionFromRotation(pitch - 90, yaw), right = look.cross(top);
-        double x = up.dot(right), y = up.dot(top);
+        Vec3 u = seat == UP ? up : seat;
+        double x = u.dot(right), y = u.dot(top);
         return Math.atan2(x, y) * Math.clamp(Math.sqrt(x * x + y * y) * 4, 0, 1);
     }
 

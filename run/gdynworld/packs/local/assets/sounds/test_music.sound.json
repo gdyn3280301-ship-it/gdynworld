@@ -1,0 +1,43 @@
+{
+  "bus": "music",
+  "params": {
+    "danger": {
+      "min": 0,
+      "max": 1,
+      "default": 0
+    }
+  },
+  "music": {
+    "bpm": 240,
+    "beats": 2,
+    "sections": {
+      "calm": {
+        "layers": [
+          "local:sounds/slot_demo_chime"
+        ]
+      },
+      "fight": {
+        "bars": 4,
+        "layers": [
+          "local:sounds/engine",
+          {
+            "sound": "local:sounds/rotor",
+            "volume": {
+              "by": "danger",
+              "curve": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  1,
+                  1
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

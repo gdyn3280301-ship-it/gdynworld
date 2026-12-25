@@ -1,6 +1,9 @@
 package com.gaodynasty.lordera.creation.mcp;
 
 import com.gaodynasty.gdynworld.api.test.Inspect;
+import com.gaodynasty.gdynworld.internal.concurrent.Workers;
+import com.gaodynasty.gdynworld.internal.profile.Report;
+import com.gaodynasty.gdynworld.internal.profile.Sampler;
 import com.gaodynasty.lordera.creation.CreationExpansion;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -51,7 +54,8 @@ final class McpDebug {
             Path dir = lastMark();
             if (dir == null) throw new McpTools.Failure("no_mark");
             return new Picture(Files.readAllBytes(dir.resolve("shot.png")), Files.readString(dir.resolve("inspect.txt"))
-                    + "trace: " + Minecraft.getInstance().gameDirectory.toPath().toRealPath().relativize(dir.resolve("trace.csv").toRealPath()).toString().replace('\\', '/') + "\n");
+                    + "trace: " + Minecraft.getInstance().gameDirectory.toPath().toRealPath().relativize(dir.resolve("trace.csv").toRealPath()).toString().replace('\\', '/') + "\n"
+                    + (Files.exists(dir.resolve("profile.json")) ? "profile (last 30 s): " + Files.readString(dir.resolve("profile.json")) + "\n" : ""));
         }
         var done = new CompletableFuture<byte[]>().orTimeout(20, TimeUnit.SECONDS);
         Minecraft.getInstance().execute(() -> {
@@ -177,6 +181,15 @@ final class McpDebug {
                     Files.writeString(dir.resolve("trace.csv"), csv);
                     Files.writeString(dir.resolve("inspect.txt"), text);
                     trim();
+                    // 「卡顿记录」开着：把刚才那几十秒的采样也存下
+                    if (Sampler.running()) Workers.background().execute(() -> {
+                        try {
+                            var report = Report.recent(30);
+                            if (report != null) report.write(dir);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            com.mojang.logging.LogUtils.getLogger().warn("Could not save the profile of a mark", e);
+                        }
+                    });
                     said = Component.translatable("message.lordera_creation.mark.saved", dir.getFileName().toString()).withStyle(ChatFormatting.GRAY);
                 } catch (Exception e) {
                     said = Component.translatable("message.lordera_creation.mark.failed", e.toString()).withStyle(ChatFormatting.RED);
@@ -203,11 +216,11 @@ final class McpDebug {
         return null;
     }
 
-    /** 只留最近的，只删自己写的三个文件。 */
+    /** 只留最近的，只删自己写的。 */
     private static void trim() throws java.io.IOException {
         var all = allMarks();
         for (Path d : all.subList(0, Math.max(0, all.size() - MARKS))) {
-            for (String f : List.of("inspect.txt", "shot.png", "trace.csv")) Files.deleteIfExists(d.resolve(f));
+            for (String f : List.of("inspect.txt", "shot.png", "trace.csv", "profile.json", "flame.html")) Files.deleteIfExists(d.resolve(f));
             try { Files.delete(d); } catch (java.nio.file.DirectoryNotEmptyException kept) { /* 玩家自己放了东西 */ }
         }
     }

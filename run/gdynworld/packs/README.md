@@ -541,7 +541,7 @@ for (Skill<?> s : Skills.withTag(ally, Parts.ATTACK)) {   // 附近友方的攻�
 
 - **标签 `Parts`**：`@Effect(tags = {Parts.RANGED, Parts.AREA})`。标签有上级：近战、远程算攻击，控制算减益，
   所以 `hasTag(Parts.ATTACK)` 也认近战技能。核心标准标签：`attack` `melee` `ranged` `heal` `buff` `debuff` `control` `defense`
-  `mobility` `summon` `magic` `area` `projectile` `utility` `unavoidable`（不带命名空间，直接写字符串也行）。附属登记自己的：
+  `mobility` `summon` `magic` `area` `projectile` `utility` `unavoidable` `rapid`（不带命名空间，直接写字符串也行）。附属登记自己的：
   `Parts.register("mymod:fire", "part.mymod.fire", Parts.MAGIC)`（火系算魔法）。按钮悬停提示会列出标签名。
   内置的移动是 `mobility`，攻击是 `attack`，挖掘和快速建造是 `utility`。
 - **查**：`Skills.of(实体)` / `withTag(实体, 标签)` / `has(实体, 标签)` 收 NPC、玩家、挂了脚本的原版生物；
@@ -1343,6 +1343,29 @@ public void slow(GdynNpc npc, int deltaTime) { // deltaTime：上次实际执行
 }
 ```
 
+## 服务器压力
+
+可做可不做的事（碎片、装饰、大范围搜索）先问服务器忙不忙，不用自己量耗时。两端都能读。
+
+| 档 | 最近一秒平均一刻 |
+|---|---|
+| `IDLE` 空闲 | 不到 10 毫秒 |
+| `NORMAL` 正常 | 不到 30 |
+| `BUSY` 吃紧 | 不到 45 |
+| `OVERLOADED` 超载 | 不到 80 |
+| `CRITICAL` 严重超载 | 80 以上 |
+
+```java
+if (ServerLoad.atLeast(ServerLoad.Level.OVERLOADED)) return;   // 超载了就不生成这批碎片
+int most = ServerLoad.share(150);                              // 吃紧 112，超载 75，严重超载 37
+int wait = ServerLoad.stretch(20);                             // 超载 40，严重超载 80
+ServerLoad.CHANGED.on(c -> log(c.from() + " -> " + c.to()));   // 换档时通知，只在服务端
+```
+
+- 升档要连着半秒都忙，一次卡顿不算；降档每次一档，要连着两秒低过门槛的 85%。
+- `ms()`、`worst()`、`spare()` 是具体毫秒数。控制界面左上角显示现在哪一档。
+- 写了 `@Update(lod = ...)` 的，超载时中、远距离的间隔自动再翻倍，严重超载翻四倍，近处不变。
+
 ## 说一句话
 
 内核不再调用任何模型、不自动触发台词，只留通用的文本展示：`Gdyn.say(npc, Component.translatable("..."))` 发表现事件 `lordera:say`，内置客户端脚本 `core:BasicHud` 画头顶气泡（它的参数可以同时进聊天栏）。AI 台词由「领主纪元-创造」提供。
@@ -1644,6 +1667,7 @@ Proj p = new Orb().launch(level, npc, from, dir.scale(0.8), new ItemStack(Items.
 ## 自定义射线和区域场
 
 - `CustomBeam` 用原版碰撞查询先定位挡住射线的方块，再找这段以内第一个符合条件的生物。脚本通过 `accepts`、`draw`、`onHitEntity` 和 `onHitBlock` 控制资格、外观和命中行为。示例 `PrismBeam`、`PullBeam` 暂存在 `test/script-staging/`（见第 15 节）。
+- **延迟补偿 `Rewind`**：玩家开枪瞄的是他屏幕上的位置，比服务器晚一点。自己写枪、激光、挥砍时用 `Rewind.ray(开枪的人, 起点, 终点, 放大, 筛选)` 代替原版的实体射线，按他看到的位置算；要打穿一串用 `pierce`，要自己判断用 `box(实体, Rewind.age(开枪的人))`。它不管方块，终点先用原版 `clip` 截短。`CustomBeam` 已经用上了。NPC 开枪不受影响；箭、弹幕、刚体和船不补偿。最多补多少在服务端设置里。
 - `CustomField` 用原版效果云显示场，每 8 刻采样一次成员，提供 `onEnter`、`onStay` 和 `onLeave`。恢复法阵在进入时治疗，迟滞场给停留的敌方 NPC 刷新短缓速效果。
 - 烟雾也继承 `CustomField`，用 `configure(cloud)` 配置半径变化和原版药水效果，用 `tracksMembers()` 关闭额外的脚本采样。见 `effects/SmokeCloud.java`。
 
@@ -1752,6 +1776,8 @@ public class MyPack extends RuleScript {
 
 原版真的扣了血以后，`Damage.DEALT.on(d -> ...)` 的订阅者拿到这一下（`d.hit()`、`d.dealt()` 扣了多少）。真的死了发 `Damage.KILLED`。
 
+**连击**：原版受伤后半秒内，不比上一下重的伤害都打不进去。带 `rapid` 标签（`Parts.RAPID`）的不受这个限制，每一下都算，也不会让别人的攻击打不进去。机枪、喷火、多段斩写在 `Damage.hurt` 的标签、技能的标签或伤害类型的标签里都行。击退也是每一下都有，不想把人推走就用不带击退的伤害类型。
+
 **吸血**是默认开着的内置规则脚本 `core:BasicLifesteal`：带 `lifesteal` 的伤害扣了血，攻击者按比例（参数，默认 0.5）经 `Lifesteal.of` 回血，所以 `lordera:combat/lifesteal` 的翻倍、减疗、转吸收照样生效。让原版攻击也吸血，挂一个效果脚本：
 
 ```java
@@ -1833,7 +1859,7 @@ static final ScriptBlock ORE = ScriptBlock.define("mypack:glow_ore")
 - **方块的多个状态**：所有脚本方块都有原版方块属性 `stage`（0～15）。上面写的外观、亮度、形状、信号是状态 0；`.stage(1, s -> s.cube(...).emissive().light(15).signal(15))` 给状态 1 改其中几项，没写的跟状态 0 一样。`ScriptBlock.stageOf(state)` 读，`ScriptBlock.setStage(level, pos, n)` 换（通知周围，亮度、红石跟着变），`withStage(state, n)` 只算不放。状态存在方块本身（区块存档、`/setblock 方块[stage=2]` 都认），不用方块实体。红石：`.signal(强度)` 输出信号，`.onNeighbor((state, level, pos, power) -> ...)` 周围方块或红石变了时调，`power` 是收到的最强信号。形状只在自定义形状池生效（任一状态写了 `shape` 就进这个池）。示例：`demo/StageBlockDemo.java`（开关灯、会长大的水晶芽）。
 - **名字**：脚本语言表 `item.命名空间.名字`、`block.命名空间.名字`。
 - **拿到**：`WAND.stack(n)`、`ScriptItem.stackOf("mypack:frost_wand", n)`、`/lordera give @s mypack:frost_wand`、创造栏「脚本物品和方块」。
-- **热改**：服务端改了文件或脚本，客户端先把要用的外置文件下齐（按哈希缓存在本机）。只改了贴图像素（尺寸、透明轮廓、是否动画都没变）时直接写进方块图集，不卡；换模型、出现没见过的物品或方块 ID 时重载一次资源（像 F3+T）。资源按内容 ID 和外置文件路径生成，和占哪个空位无关：换世界、空位重新分配都不重载，回到去过的世界也不重载。物品性质改了以后，世界里已有的物品马上按新的算。
+- **热改**：服务端改了文件或脚本，客户端先把要用的外置文件下齐（按哈希缓存在本机），然后只换变了的贴图和模型，不重载资源，几十毫秒的事。新贴图放在方块图集预留的空白页里（512×512，大约一千张 16×16），放满了才重载一次。换世界、换空位也不重载。物品性质改了以后，世界里已有的物品马上按新的算。客户端设置「脚本物品直接换上」可以关。
 - **脚本之间怎么对上**：都按 ID。物品、方块用 `define` 的 ID（`ScriptItem.stackOf` / `idOf`、`ScriptBlock.blockOf` / `idOf`），效果用效果脚本的 ID（`EffectScript.of(level, "Chill", ticks)`）。示例：`demo/SlotContentDemo.java`、`demo/Chill.java`。
 
 ## 方块实体、按键、附魔、伤害类型
@@ -1884,6 +1910,27 @@ ClientUi.panel("lordera:npc_detail", true, (data, out) -> {
 ```
 
 物品格子、按钮的点击和悬停说明由引擎处理。窗口框、背包和仓储的物品格（原版容器同步）还在核心里。
+
+## 加载和上传的消息：`Notices`
+
+「正在编译」「下载到哪了」「哪里出错」这些显示在玩家右上角的小窗里，不进聊天栏。按 F9（可改）看全部，点一条就复制。开着聊天栏时点小窗也行。
+
+```java
+// 服务端
+Notices.send(player, "notice.mypack.import", Notices.Level.BUSY, Component.translatable("mypack.importing"));
+Notices.send(player, "notice.mypack.import", Notices.Level.GOOD, Component.translatable("mypack.imported", 12));
+// 客户端，每刻调也行，进度 0～1，不知道就写 -1
+ClientNotices.busy("notice.mypack.import", tr("mypack.importing"), 0.4);
+ClientNotices.done("notice.mypack.import");
+```
+
+第二个参数是这一类事的语言键。同一类只占一行，新的盖掉旧的，`BUSY` 等下一条来结束。玩家自己敲命令问的结果照旧发聊天栏。
+
+## 搜索框和输入法
+
+自己做搜索时用 `PinyinSearch.matches(名字, 输入)`（`api.script.client`），代替 `contains`：照字面找，也认全拼、首字母、混着打，「红石火把」打 `hongshi`、`hshb`、`红shi` 都算。多音字哪个音都行，跟着玩家的「拼音搜索」「模糊音」设置走。界面库的下拉筛选、命令面板、`AssetGrid` 已经带了。
+
+没有输入框在收文字时输入法是断开的。原版 `EditBox` 和界面库的 `textField` 会自动接上，什么都不用写；完全自己画、自己收字的控件不会，改用这两种。
 
 ## 自己写界面：`api/ui`
 
@@ -2425,6 +2472,8 @@ Arenas.close(arena);                                    // 下一个服务器刻
 
 示例 `demo/ArenaDemo.java`（挂到玩家）：技能「决斗」指着一个单位放，开竞技场把你们俩送进去，在里面再放一次就关掉。
 
+**按世界记东西**：脚本里要给每个世界（维度）记一份数据时，表用 `PerLevel.map()` 建：`final Map<ServerLevel, State> table = PerLevel.map();`。用 `HashMap` 或 `WeakHashMap` 的话，临时世界关掉以后内存放不掉。
+
 ## 原版流体空位 `ScriptFluid`
 
 在脚本里声明带命名空间的静态句柄。每个流体占用一组固定注册项，包含类型、源流体、流动流体、流体方块和桶。默认 16 组，空位分配随存档保存。扩容后需要重启，联机两端使用相同的空位数量。
@@ -2458,6 +2507,8 @@ static final ScriptFluid OIL = ScriptFluid.define("lordera:oil")
 - 引用出错（没有这个文件、没声明依赖、互相引用成环）和编译报错都会告诉 OP，带包名、文件和行号，比如 `mylib:common/noise.glsl:12`。出错时继续用上一版。
 - 展开后最多 64 个文件、65,536 个字符。
 
+`.json` 里的 `"blend"` 决定怎么混合，只对 `Shaders`、`ClientShaders`、`draw.shaderMesh` 画的有用：不写是普通半透明，`{"srcrgb": "1", "dstrgb": "1-srcalpha"}` 是预乘（透明度给 0 就是纯加色，发光用这个）。
+
 ## 批量导入 `ScriptImport`
 
 服务端主线程调用 `ScriptImport.apply(server, entries)`。每项传白名单目录、相对路径和字节数组，`null` 表示删除。先校验整批，单个文件用同目录原子替换。试编失败会还原文件，再重载旧版。返回 `result.ok()` 和 `result.errors()`。调用方负责授权，核心提供的远程导入包要求 OP 二级权限。
@@ -2476,7 +2527,7 @@ var result = ScriptImport.apply(server, List.of(
                 source.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
 ```
 
-文本文件最多 512 KiB，着色器受同步协议的 65,536 字符限制，PNG 和 OGG 受资源同步的 960 KiB 单文件限制。服务端调用每批最多 128 个文件、16 MiB，远程包每批最多 64 个文件、960 KiB 内容。路径须在白名单内，目录跳转和符号链接会被拒绝。
+文本文件最多 512 KiB，着色器受同步协议的 65,536 字符限制，经 `ScriptImport` 一次写入的单个素材最多 960 KiB（更大的声音放进包目录或用声音编辑器导入）。服务端调用每批最多 128 个文件、16 MiB，远程包每批最多 64 个文件、960 KiB 内容。路径须在白名单内，目录跳转和符号链接会被拒绝。
 导入着色器和素材会触发在线同步。公共的 GLSL 用 `#include` 引用，见「着色器里引用公共文件」。
 多人联机的 Java 客户端脚本仅在客户端启动参数配置了 `-Dlordera.trustedClientScriptServer=服务器地址`，且地址与多人列表一致时运行。远程脚本留在本次连接内存中，断开后卸载。单人游戏使用本机目录。
 
@@ -2663,9 +2714,30 @@ Vfx.slam(level, pos, 6, 0xFF453A);
 uv.x 沿着光束 0→1。内置着色器一共：`shockwave` `glow` `vignette` `heat_haze` `shock_distort` `screen_warp` `magic_circle` `shield`
 `energy_beam` `lightning` `vortex` `fireball` `slash`（都在 `gdynworld:` 下）。
 
+## 传送门
+
+两扇门连在一起，从一扇的正面看得到、走得进另一扇的正面。玩家、生物、掉落物、箭、单个刚体都能过，速度和朝向跟着转。
+
+```java
+var a = Portals.open(level, 门底中间, player.getYRot() + 180, 2, 3);   // 立着的，正面对着玩家，宽 2 高 3
+var b = Portals.open(level, 正中间, new Vec3(0, 1, 0), new Vec3(0, 0, 1), 2, 2);   // 躺在地上：正面朝哪、上边朝哪
+if (a != null && b != null) a.link(b);                                 // 服务端关了、开满了是 null
+a.roll(90, 20).size(4, 4, 20).shape(Portals.star(5, 0.5), 20);         // 20 刻里边转边变大边变成星形
+a.close();
+```
+
+- 核心只管看穿和过去。门框、声音、谁能开由脚本写，客户端用 `ClientPortals.all()` 拿到位置画门框。示例是创造附属的 `PortalItem`。
+- **单面。** 背面什么都没有，要双面的就背靠背再开一对。两扇要在同一个维度，不存档。
+- **大小不一样的两扇**，看过去是放大缩小的；打开 `resize(true)`，活物穿过去也跟着变大变小。刚体不变。
+- **刚体能一半在这边、一半在那边**，两边都受力、都碰得着、都能放方块挖方块。骑着东西的、坐着人的、用连接连着的刚体过不去。
+- **太大的过不去。** 刚体卡在门框上，换个方向塞得进就能过；两扇不一样大按小的算。生物比门大就不送。
+- **门过门。** 门只是一个位置，不会被另一扇门送走。两扇交错时，先碰到哪扇就进哪扇，一刻最多连着穿四扇。
+- **隔着门能动手。** 准星穿过门接着走，放、挖、打、开箱子都行，距离按走过门的路算。怪不会隔着门看见你。
+- 客户端设置「性能 → 传送门」调同时看穿几扇、门里能看几层，层数设 0 就不画门里的画面，照样能走；服务端设置「性能 → 传送门」有总开关和数量上限。
+
 ## 音效库 `Sounds`
 
-内置和外置写法一样：内置是任何声音事件 ID（原版、模组、资源包 `sounds.json` 里的），一次性的走原版放音包；外置 `local:sounds/名字` = 服务端 `gdynworld/packs/<包>/assets/sounds/名字.ogg`（OGG Vorbis，单声道才有方位，最大 960 KB），进服只发清单，第一次放时客户端才下载，按哈希缓存，改了文件自动换。
+内置和外置写法一样：内置是任何声音事件 ID（原版、模组、资源包 `sounds.json` 里的），一次性的走原版放音包；外置 `local:sounds/名字` = 服务端 `gdynworld/packs/<包>/assets/sounds/名字.ogg`（OGG 或 WAV，单声道才有方位，最大 8 MB），进服只发清单，第一次放时客户端才下载，按哈希缓存，改了文件自动换。
 
 ```java
 Sounds.at(level, pos, "minecraft:entity.generic.explode", 1.2F, 0.8F);
@@ -2688,6 +2760,43 @@ Sounds.tune(hum, 1.0F, 1.4F);                                     // 音调 0.5�
 - 回声看耳朵周围的空腔多大、漏多少、墙是什么。吸音的方块在标签 `gdynworld:sound_soft`（羊毛、树叶、雪），硬的在 `gdynworld:sound_hard`（石头、玻璃、金属），其余算中间。数据包可以往里加。
 - 自己站在船上时，船上发出的一次性声音跟着船走。
 - 音乐、界面声和 `Sounds.to` 不受影响。双声道的 OGG 没有方位，也就没有这些效果，做成单声道。
+
+### 声音事件：一个声音怎么变写在 JSON 里
+
+`assets/sounds/engine.sound.json` 就是 `local:sounds/engine`（和 OGG 同名时用它），内置的放 `assets/<命名空间>/lordera_sounds/`。没写 JSON 的就是普通声音。脚本只给参数，音量、音调、分几层由 JSON 定，改文件马上生效。
+
+```json
+{ "bus": "vehicle", "distance": [4, 48], "loop": true, "limit": 6,
+  "params": { "load": { "min": 0, "max": 1, "smooth": 0.15 } },
+  "layers": [
+    { "samples": ["local:sounds/engine"], "volume": { "by": "load", "curve": [[0, 0], [1, 1]] } },
+    { "samples": [{ "synth": [{ "wave": "saw", "freq": 42, "seconds": 2, "loop": true, "cutoff": 180 }] }], "volume": 0.4 } ] }
+```
+
+```java
+Sounds.emit(level, pos, "gdynworld:blast").param("radius", 6).range(260);     // 放一次，也能跟着实体、刚体
+Sounds.Playing hum = Sounds.attach(car, "local:sounds/engine");              // 一直响，没了自己停
+hum.param("load", 0.7);                                                       // 可以每刻调
+Sounds.hold(player, "mypack:stun", "world", 0.2, 0.1, 5);                     // 压住世界的声音 5 秒：耳鸣、水下、过场
+```
+
+| 键 | 是什么 |
+|---|---|
+| `samples` / `layers` | 只有一层直接写 `samples`；几条里随机挑，写成 `{sound, volume, pitch, weight}` 能分别调。每层还有 `name` `delay` `loop` `off` `grain {at, size}`（把长录音切碎，按参数挑位置，变调不变快慢） |
+| `volume` `pitch` `high` | 一个数，或 `{by: 参数, curve: [[参数, 值], …]}`，或几个这样的数组相乘。`high` 是高频剩几成。自带参数 `distance`、`time` |
+| `params` | `min` `max` `default` `smooth`（几秒跟上） |
+| `jitter {volume, pitch}` | 每次随机差一点，不会机关枪一样 |
+| `distance` `falloff` | 多近开始变小、多远听不见；`smooth` `linear` `none` |
+| `limit` `cooldown` `priority` `loud` | 同时几个、隔几秒、挤的时候留谁、多少分贝（响的压过轻的） |
+| `bus` `duck` | 归哪条总线：`combat` `creature` `vehicle` `physics` `ambient`（都在 `world` 下）、`music` `ui` `voice`。`duck {bus, to, high, attack, release}` 响的时候压低别人 |
+| `travel` `spatial` `subtitle` | 远处晚到、有没有方位、字幕键 |
+| `synth` | 不用录音，直接合成：`wave`（sine square saw triangle noise rumble）`freq` `to` `seconds` `attack` `hold` `curve` `cutoff` `cutoffTo` `low` `ring` `vibrato` `fm` `drive` `crush` `loop` `seed` |
+
+客户端脚本用 `ClientSound.play / at / loop / hold`，界面声也走它。`at(id, 位置, 音量, 参数)` 能单独给这一次定音量。内置的动态环境（`core:ambient/`）全是这样写的，声音都在 `lordera_sounds/ambient/`。
+
+**会变的音乐** `music {bpm, beats, start, fade, sections}`：每段有几层，换段等到小节末尾。`ClientMusic.play(id, 1, 40)`、`param("danger", 0.8)`、`section("boss")`。
+
+做声音不用手写 JSON：创造附属按 F7 打开创作台，进「声音编辑器」，把音频拖进去就行。`/lordera_creation sound debug` 看现在在响的每一个。MP3、FLAC 要电脑上装了 ffmpeg。
 
 音量大于 1 传得更远（16 × 音量 格）。下载：`/lordera asset url sound <名字> <网址>`。
 
@@ -2936,7 +3045,7 @@ var armor = ObjectLayers.material("mypack:armor", List.of(), List.of(), List.of(
 
 - **视图**：`RenderViews.view(id).orthographic(朝光源方向, 半边长) | perspective(...) | matrix(...)`，`.resolution`、`.every(帧)`、`.atlas(图集, 边长, x, y)`（多级阴影共用一张深度图集）、`.color()`、`.layers(地形, 实体, 方块实体)`、`.terrainShader(id)`（和主画面同一个地形程序，`ViewPass` = 1）、`.publish(前缀)`。着色器里读 `前缀Matrix`（主相机相对坐标 → 视图裁剪坐标）、`前缀Region`、`前缀Info`、`前缀Depth` / `前缀Color`。只画已编译的区块和附近模型，不递归渲染世界；每帧按像素预算，超了沿用旧图；没人读两秒不画。
 - **区段数据**：`SpatialData.subscribe(中心, 半径, 向下, 向上)` 按范围通知变了的区段（方块、光照、区块加载卸载），`poll` 取键；`SpatialData.section(键)` 给状态（未加载 / 空 / 有数据）、版本、不透光和流体位图、发光方块、方块光和天空光。
-- **方块颜色**：`SpatialData.tones(键)` 给 4096 个格子大概的颜色和挡光，体素化、光线追踪用。按 RGBA8 排，能直接 `Volume.pack` 上传；透明度高 4 位是挡光（15 整块、9 树叶、0 不挡），低 4 位是发光等级，发光的格子颜色就是光的颜色。都从地图颜色和贴图算，模组方块不用配。每次现算，自己按 `poll` 到的区段更新。`SpatialData.glow(方块状态)` 单问一种方块的光色。注意数据按 y、z、x 排，三维图要 z、y、x，上传前换一下。
+- **方块颜色**：`SpatialData.tones(键)` 给 4096 个格子大概的颜色和挡光，体素化、光线追踪用。按 RGBA8 排，能直接 `Volume.pack` 上传（无缝平铺的体积贴图再调一次 `Volume.repeat()`）；透明度高 4 位是挡光（15 整块、9 树叶、3 染色玻璃、0 不挡），低 4 位是发光等级，发光的格子颜色就是光的颜色。都从地图颜色和贴图算，模组方块不用配。每次现算，自己按 `poll` 到的区段更新。`SpatialData.glow(方块状态)` 单问一种方块的光色。注意数据按 y、z、x 排，三维图要 z、y、x，上传前换一下。
 - 完整示例见 `examples/view-shadows`（三级阴影图集、级联着色、区段统计）。
 
 #### 镜片里的放大画面 `ZoomView`
@@ -3083,7 +3192,7 @@ public final class EchoFrame extends ClientScript {
 - SurfacePass.capture(order, name) 在该顺序位置保存画面。SurfacePass.blend(order, name, previous, weight) 以 0 到 1 的权重混入目标，previous 为 true 时取上一帧。返回的每个通道均应在 close 中释放。
 - 自定义着色器用 SurfacePass.output(look, name) 指定输出，input(look, sampler, name) 读本帧，previous(look, sampler, name) 读上一帧。先绑定，再 open。JSON 必须声明自定义 sampler2D。可额外声明一个 float，名称为采样器名后接 Valid，如 LayerSamplerValid，读取历史时 0 表示首帧用当前场景代替，1 表示历史有效。
 - 目标名用 namespace:path。每个目标每帧仅接受按绘制顺序最先声明的写入者。没有生产者或本帧读取早于写入时跳过该读者。反馈循环请用 previous。切换世界、尺寸、HDR 格式、更新脚本或生产者时会重置历史。
-- 默认输出是和主画面同尺寸的颜色贴图，普通模式 RGBA8，HDR 模式 RGBA16F。深度仍来自原场景。每个普通目标一张贴图，读取历史时两张交替使用。命名目标的颜色贴图合计上限 128 MiB，超出时跳过分配。1080p 普通历史目标约 15.8 MiB。每个通道多一次目标范围绘制。此示例使用固定的每帧权重，没有运动矢量重投影，转动相机也会留下残影。
+- 默认输出是和主画面同尺寸的颜色贴图，普通模式 RGBA8，HDR 模式 RGBA16F。深度仍来自原场景。每个普通目标一张贴图，读取历史时两张交替使用。命名目标的颜色贴图合计上限 512 MiB，超出时跳过分配。1080p 普通历史目标约 15.8 MiB。每个通道多一次目标范围绘制。此示例使用固定的每帧权重，没有运动矢量重投影，转动相机也会留下残影。
 
 ##### 自定义离屏目标与通道计时
 
@@ -3098,9 +3207,11 @@ group.open(31, "local:surface_blend", mix.param(0,.25));
 ```
 
 - scale 接受大于 0 且不超过 1 的比例，各轴向上取整。pixels(w,h,format) 指定 1～16384 的固定像素尺寸，实际受设备和总预算限制。SCENE 跟随主画面，另有 R8、RG8、RGBA8、R16F、RG16F、RGBA16F、R32F、RG32F。bytes(w,h,hdr,history) 估算单个目标的颜色存储字节数。
-- layout.output 保留到目标不再声明。layout.temporary 允许最后一次本帧读取完成后复用同尺寸同格式纹理。previous 读取自动保护历史双缓冲。空闲池最多 8 张，计入 128 MiB 总预算，压力下优先淘汰，闲置超过 30 个路由帧后释放。停止整个路由、切世界、改变窗口尺寸或切换 HDR 会清空池。
+- layout.output 保留到目标不再声明。layout.temporary 允许最后一次本帧读取完成后复用同尺寸同格式纹理。previous 读取自动保护历史双缓冲。空闲池最多 8 张，计入 512 MiB 总预算，压力下优先淘汰，闲置超过 30 个路由帧后释放。停止整个路由、切世界、改变窗口尺寸或切换 HDR 会清空池。
 - GLSL 和 JSON 声明 vec2 TargetSize，使用 gl_FragCoord.xy / TargetSize 得到归一化坐标。用 textureSize(输入采样器,0) 获取源尺寸。深度、原始场景和历史首帧回退可能与目标尺寸不同。具体采样与重建交给着色器。
-- 在客户端线程调用 com.gaodynasty.gdynworld.api.render.RenderMetrics.current()。pressure() 为 0～3，targetFps() 为自动预算目标，停用时为 0。targetBytes() 含空闲纹理，idleBytes() 为其中空闲部分。读取只返回统计信息。
+- 在客户端线程调用 com.gaodynasty.gdynworld.api.render.RenderMetrics.current()。pressure() 为 0～3，targetFps() 为自动预算目标，停用时为 0。targetBytes() 含空闲纹理，idleBytes() 为其中空闲部分。读取只返回统计信息。passes() 里名字以 stage: 开头的是整个阶段的耗时，和单个通道有重叠，别加在一起。
+- **浮点世界**：登记 RenderHooks.FLOAT_SCENE 后世界画在 RGBA16F 上，亮过 1 的值不丢，自己在 PostStage 8 压回 0～1，看 FrameInfo.w 知道这一帧是不是真的浮点。
+- **世界分辨率**：玩家可以把世界画小再放大（客户端设置「世界分辨率」「自动降分辨率」），界面不受影响。着色器里要用 ScreenSize 或 TargetSize，别写死窗口大小。
 - 开启性能面板且设备支持时间戳时，gpuTiming() 为真。passes() 每约半秒更新，按目标名或主画面着色器 ID 汇总平均毫秒、峰值毫秒和采样次数。每帧最多计前 12 个已绑定的脚本世界后处理通道，异步查询未就绪时可能缺样。统计范围从绑定后到提交结束，包含离屏准备，不含之前的场景快照和脚本 CPU 时间。面板显示其中平均耗时最高的三项。
 - 参见 examples/adaptive-glow。默认不安装，主手拿荧石方块按潜行切换。
 
@@ -3249,7 +3360,7 @@ ClientShaders.at(pos, "gdynworld:energy_field",
 
 #### 地面反射（SSR）与 GLB 金属反射
 
-这是可移除的外部模块。将 examples/ground-reflections 下的 client_scripts 和 shaders 合并到当前实例的 gdynworld 下，保留目录结构。单人开发实例已安装。客户端打开自定义渲染，再在核心设置中开启「地面反射（SSR）」。开关默认关闭，光影包接管时停用。单开开关不会自动安装模块。
+这是可移除的外部模块。将 examples/ground-reflections 下的 client_scripts 和 shaders 合并到当前实例的 gdynworld 下，保留目录结构。单人开发实例已安装。客户端打开自定义渲染，再在设置的「光影」页开启「地面反射（SSR）」。开关默认关闭，光影包接管时停用。单开开关不会自动安装模块。
 
 其他 ClientScript 可直接 import visuals.GroundReflections，在客户端线程使用这组脚本 API。调用者和模块要一起安装、一起编译。示例只保留金属反射，并在调用者关闭时还原。
 
@@ -3695,7 +3806,7 @@ void main() {
 ```
 
 **分发和热编译**：玩家进服时收到全部源码；之后服务端每秒看一次文件，改了、加了、删了的只发那一个。首次使用时按实际用途在渲染线程编译，普通特效用 fx_quad，模型用 model_fx（自带顶点着色器时用自带版本）。后续改动只重编已使用过的类型。
-成功马上换成新版（正在放的效果下一帧就用新版），失败继续用上一版，日志里有编译错误，OP 的聊天栏也会提示。不用重启、不用资源包。
+成功马上换成新版（正在放的效果下一帧就用新版），失败继续用上一版，日志里有编译错误，OP 右上角的小窗也会提示。不用重启、不用资源包。
 资源包里的核心着色器（`assets/<命名空间>/shaders/core/`）照样能用，按资源 ID 引用，资源重载时重新加载。
 
 **放**：一行。
@@ -4083,7 +4194,7 @@ r.move(新范围); r.close(); h.close();           // 挪、撤销（可以重�
 ## 刚体 `Bodies`（会倒、会滚、会叠的东西）
 
 箱子、木桶、车身、吊桥这类要真翻真撞的东西用刚体。它们不是实体，也不占方块，由后端来算。
-默认是内置引擎，不用装别的模组；服务端设置「物理 → 后端」可以换成 Sable，重进世界生效。
+默认是内置引擎，不用装别的模组；服务端设置「物理 → 用哪个引擎」可以换成 Sable，重进世界生效。
 核心只给刚体、连接和受力，轴承、螺旋桨、车辆这些具体玩法写在脚本里。
 
 ```java
@@ -4301,6 +4412,16 @@ switch (Bodies.land(body)) { case DONE -> …; case TILTED -> 先扶正; case BL
 
 箱子里的东西、熔炉的进度都带着。基岩这种挖不动的、登记成建筑的自动跳过。**只动列出来的格子，核心永远不会自己把建筑变成物体。**
 
+变成物体的那一刻看不出来：贴图的随机朝向、明暗、墙角的暗角都接着用，画面也不会空一拍。例子是 `demo/BlackHole.java`，一块块吸走地上的方块。
+
+### 清理
+
+`Bodies.clear(level)` 清掉会动的物体和软体（微调放的层、钉住的不动），`Damages.clear` 清裂纹，`Heat.clear` 清热和烧焦，客户端 `ClientEffects.clear()` 清粒子、放完就没的着色器特效和装饰碎块。清掉的找不回来。例子是 `demo/ClearWand.java`。
+
+### 坐在上面的视角
+
+坐进刚体的座位，第一人称跟着车转、左右歪；第三人称按物体大小拉远，对准它的中心，不被自己挡，仍然躲开地形。脚本不用管，玩家在客户端设置里能关、能调远近。
+
 ### 水、气室
 
 - 水会托、会拦：轻的浮，空心的船按排开的水浮。船破了水从洞里慢慢灌进来，灌满就沉。水有多重是服务端设置「水」。
@@ -4328,6 +4449,23 @@ Physics.attach(body, (b, out) -> { out.force(在哪, 多大); out.torque(力矩)
 
 - `body.loads()` 是上一刻每一处受的力（接触、连接、空气、水、脚本推的），`body.lifts()` 是每一片翼面的升力和失速没有。读了才开始记，不读不花时间。
 - `stress()`、`weakest()` 看哪里快断了。
+
+### 拟真规则 `PhysicsRule`
+
+压弯折断、裂纹、撞坏方块、撞坏地图、跳弹、战损烟火、撞飞倒地、发热、燃烧、气室、进阶空气、高空吸人、抗压不抗拉、磁力、引力源，都是服务端设置「拟真」里的单独开关，**默认全关**，三档预设一次改一批（撞坏地图只能单独开）。脚本问 `PhysicsRule.HEAT.on()`，小游戏里临时改 `PhysicsRule.STRESS.force(this, true)`（返回的句柄关掉就还原）。
+
+- **裂纹 `Damages`**：每格 0～1，挖掘、爆炸、撞击、子弹记在同一处，船上的方块也算。`get / add / repair`，`fair(level, pos)` 问这一格让不让打坏（建筑、保护区不让），`WORN` 是变了的通知。
+- **弹道 `Shots.fly(level, 从, 速度, 质量, 多粗, 多远, 谁)`**：按重量、速度、粗细算打穿、弹开还是停下，返回折线、剩下的速度和打中的每一处。不管生物，自己沿 `path` 查。
+- **热 `Heat`**：`get / add / set`（摄氏度）、`charred` 烧焦几成、`material(this, 方块, 导热, 膨胀)`，通知 `BURNT`、`QUENCHED`。客户端用 `ClientPhysics.heat`。
+- **房间 `AirRoom`** 开了气室规则后还有 `temperature / pressure / oxygen / fuel`、`heat(度)`、`pumpAir`。压力太大发 `Bodies.ROOM_BURST`。封住的热房间会像气球一样往上浮，这是真的物理。
+- **蹭着** `Bodies.RUB` 每刻给哪里、多大功率，刮擦声和火星用它。
+- **倒地** `Actions.knockdown(谁, 躺几刻, 往哪推)`，玩家、NPC、原版生物都行，起来接着做原来的事。画面挂 `Actions.DOWNED`。
+- **爆炸** `Explosions` 加 `.power(4)` 就按原版那样被墙挡、按抗爆性打坏，任何爆炸（包括 TNT）都发 `Explosions.BLAST`。
+- **风** `Physics.wind(this, level, () -> 范围, 位置 -> 速度)` 范围可以跟着东西动，`Physics.wind(level, 位置)` 读这里的风。
+- **磁铁 `Magnets`**：`add(this, 世界或刚体, 位置, 磁矩, 多远)`，磁矩指着 N 极，长度是多强；返回的句柄能 `moment(…)` 通断电、反接。方块里用 `hold(level, pos, 磁矩, 多远, 几刻)`，在 `onTick` 里反复调，船上也管用。什么算铁看方块、物品、实体标签 `gdynworld:magnetic`，模型做的物体写 `Magnets.iron(body, 几块铁)`。推拉是相互的；力随距离掉得很快，超过四五格就很弱。
+- **引力源 `Gravity`**：`add(this, 世界或刚体, 位置, 形状)`。`new Gravity.Well(几倍, 星球半径, 多远)` 往一点拉，负数往外推；`new Gravity.Zone(盒子, 方向)` 把盒子里的重力整个换掉，`(0, -1, 0)` 是平时，`Vec3.ZERO` 是失重，装在船上就跟着船转。方块用 `Gravity.hold(…)`，`Gravity.at(level, 位置)` 读这里的重力。只改力，人还是头朝上站着，不能绕着小行星走。
+
+想看实物：`/lordera give @s lab:ruler`（还有别的 `lab:` 方块，见 `demo/lab/LabBlocks.java`；磁铁、电磁铁、引力核心、重力板见 `FieldBlocks.java`），发电机在机械箱里。
 
 **客户端画在物体上**：服务端把 `body.syncId()` 发过去，客户端脚本用 `ClientPhysics.pose(编号, draw.partialTick())` 拿画面上的位置，`ClientPhysics.ray(从, 朝哪, 多远)` 看指着谁。`WorldDraw.tube(点们, 半径, 几边, 上, 方块贴图)` 画绳子、弹簧、铁轨，`xrayQuad` 隔着东西也看得见。`ClientInputs.onClick(c -> …)` 在原版处理之前拦鼠标键，返回 true 吃掉这一下，只该在拿着自己的物品时用。
 
@@ -4368,7 +4506,7 @@ Decor.item(new ItemStack(Items.BONE)).life(400).pile().spawn(level, pos);   // p
 
 - **设置**：`size` / `shaped(形状)`、`mass`（比水轻的会浮）、`material(摩擦, 弹性)`、`gravity`、`life`（默认 200 刻）、`pile()`、`through()`（连方块也穿过去）。`Decor.model(模型, 形状)` 用 GLB。
 - 会落在方块和船上，跟着船走，掉水里会漂。96 格以外的人收不到。
-- **客户端脚本**用 `ClientDecor`：`spawn(Decor, 位姿, 画法)` 返回 `Piece`（位姿、推、去掉），`join` 用关节连两块，`blast` 炸开附近的，`limbs(生物)` 把任何原版画法的生物按模型拆成一节一节，盔甲和手里的东西跟着走。
+- **客户端脚本**用 `ClientDecor`：`spawn(Decor, 位姿, 画法)` 返回 `Piece`（位姿、推、去掉，`place` 是不再自己动、听你摆），`join` 用关节连两块，`blast` 炸开附近的，`limbs(生物)` 把任何原版画法的生物按模型拆成一节一节，盔甲和手里的东西跟着走。
 - 每人在设置里定最多留多少块（「装饰物理数量」，默认 400，0 是关掉）。
 
 **布娃娃**是默认开着的内置脚本 `core:BasicRagdolls`，全用上面这些写成：生物死后顺着最后那一下飞出去、瘫在地上。参数有击飞力度（世界脚本），留多久、关节多紧、最多几个、对谁生效（客户端脚本）。关掉它就是原版的倒下。用 GLB 模型的 NPC、末影龙拆不开，照原版倒。

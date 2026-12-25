@@ -70,7 +70,7 @@ final class FarRenderer {
     private final TreeMap<Integer, Integer> free = new TreeMap<>();
     private final List<Node> chosen = new ArrayList<>(), fading = new ArrayList<>();
     private int vao, vbo, ibo, capacity, program, maskTexture;
-    private boolean failed;
+    boolean failed;
     private ByteBuffer scratch;
     private FarMesh waiting;
     // 原版画到哪了
@@ -473,7 +473,7 @@ final class FarRenderer {
         glDepthFunc(GL_LEQUAL);
         glDepthMask(true);
         glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(1, 1);
+        glPolygonOffset(0, 8);   // 只整体往后一点，让着原版。不能按坡度推：斜着看的地面会被推到竖着的裙边后面，满地泥土色条纹
         glBindVertexArray(vao);
         var frustum = new FrustumIntersection(m);
         PointerBuffer offsets = MemoryUtil.memCallocPointer(chosen.size() * 6 + 6);

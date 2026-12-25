@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.physics.space;
 
+import com.gaodynasty.gdynworld.internal.portal.DoorHit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -47,13 +48,14 @@ public final class Landing {
         BlockPos cell = hit.getBlockPos();
         boolean model = PartCell.here(cell);
         if (FarZone.far(at)) return model && !clear && at.distManhattan(cell) == 1 ? onModel(s, cell) : null;
-        Vec3 where = hit.getLocation(), c = Vec3.atCenterOf(at);
+        Vec3 where = hit.getLocation(), c = Vec3.atCenterOf(at);   // 隔着门点中的，两个都是门那边的坐标
         if (Math.abs(where.x - c.x) > 1.5 || Math.abs(where.y - c.y) > 1.5 || Math.abs(where.z - c.z) > 1.5) return null;
         if (!s.getBlockState(at).canBeReplaced()) return null;   // 船边上真有一块，那就是要动它
         if (model) return clear ? null : onModel(s, cell);
         Ship ship = FarZone.ship(s, cell);
         if (ship == null) return null;
         if (clear) return cell;
+        if (hit instanceof DoorHit d && d.fold != null) c = d.fold.back().rigid(c);
         BlockPos to = BlockPos.containing(ship.inside(c));
         // 落点正好在面上，取整会取到被点的那一格或者斜着的一格：都算点的那一面外边
         if (to.distManhattan(cell) != 1 || !ship.space().getBlockState(to).canBeReplaced()) to = cell.relative(hit.getDirection());
@@ -62,7 +64,7 @@ public final class Landing {
 
     private static @Nullable BlockPos onModel(ServerLevel s, BlockPos cell) {
         if (!(FarZone.ship(s, cell) instanceof PartCells.Cell part) || !part.there()) return null;
-        var spot = Building.spot(part.body, part.index, part.body.pose().local(hit.getLocation()));
+        var spot = Building.spot(part.body, part.index, part.body.pose().local(hit instanceof DoorHit d ? d.own : hit.getLocation()));
         return spot == null ? null : spot.piece().base().offset(spot.cell());
     }
 }

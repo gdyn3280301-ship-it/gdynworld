@@ -16,6 +16,18 @@ public abstract class GameRendererMixin {
     private void gdynworld$beforeHand(DeltaTracker delta, CallbackInfo ci) {
         ShaderFx.beforeHand();
         com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.render(delta);
+        com.gaodynasty.gdynworld.internal.client.fx.Resolution.end();
+    }
+
+    /** 世界按低一些的分辨率画，画手之前放大；不画手时画完世界就放大。 */
+    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "renderLevel")
+    private void gdynworld$scaled(DeltaTracker delta, com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
+        com.gaodynasty.gdynworld.internal.client.fx.Resolution.begin();
+        try {
+            original.call(delta);
+        } finally {
+            com.gaodynasty.gdynworld.internal.client.fx.Resolution.end();
+        }
     }
 
     @Inject(method = "renderLevel", require = 0, at = @At("TAIL"))
@@ -27,6 +39,24 @@ public abstract class GameRendererMixin {
     @com.llamalad7.mixinextras.injector.ModifyReturnValue(method = "getDepthFar", at = @At("RETURN"))
     private float gdynworld$far(float original) {
         return com.gaodynasty.gdynworld.internal.client.far.FarTerrain.depthFar(original);
+    }
+
+    /** 着色器文件没变就不重编。 */
+    @Inject(method = "reloadShaders", at = @At("HEAD"), cancellable = true)
+    private void gdynworld$sameShaders(net.minecraft.server.packs.resources.ResourceProvider from, CallbackInfo ci) {
+        if (com.gaodynasty.gdynworld.internal.client.reload.ShaderFiles.same(from)) ci.cancel();
+    }
+
+    @Inject(method = "reloadShaders", at = @At("TAIL"))
+    private void gdynworld$builtShaders(net.minecraft.server.packs.resources.ResourceProvider from, CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.reload.ShaderFiles.built();
+    }
+
+    /** 准星穿过传送门接着走。 */
+    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "pick(Lnet/minecraft/world/entity/Entity;DDF)Lnet/minecraft/world/phys/HitResult;")
+    private net.minecraft.world.phys.HitResult gdynworld$through(net.minecraft.world.entity.Entity who, double blocks, double entities, float partial,
+                                                                 com.llamalad7.mixinextras.injector.wrapoperation.Operation<net.minecraft.world.phys.HitResult> vanilla) {
+        return com.gaodynasty.gdynworld.internal.client.portal.ClientReach.pick(who, blocks, entities, partial, () -> vanilla.call(who, blocks, entities, partial));
     }
 
     /** 准星按这一帧画出来的位置算。 */

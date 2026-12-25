@@ -25,6 +25,7 @@ void main() {
     rel.y -= (bits & 32) != 0 ? 0.13 : 0.02;   // 水面本来就低一点；其余让原版地形盖得住
     // 往外撑一丝，拼大块留下的针眼看不见
     vec2 o = (vec2(corner & 1, corner >> 1) * 2.0 - 1.0) * length(rel) * 0.0004;
+    if (dir >= 2) o.y = -abs(o.y);   // 墙的上沿不许冒出地面，不然平地上一条条泥土色；那道缝由顶面往外撑的部分盖住
     rel += dir < 2 ? vec3(o.x, 0, o.y) : dir < 4 ? vec3(o.x, o.y, 0) : vec3(0, o.y, o.x);
     normal = NORMALS[dir];
     color = vec4(Tint.rgb * Shade[dir] * textureLod(Lightmap, (vec2(level & 15, level >> 4) + 0.5) / 16.0, 0.0).rgb, 1);

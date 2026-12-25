@@ -381,6 +381,38 @@ public final class TestSite {
         shot(name, target.add(distance * 0.62, distance * 0.42, distance * 0.66), target);
     }
 
+    // ---- 跑分（{@code run.py --bench}；平时跳过，不花时间） ----
+
+    private final com.google.gson.JsonObject benches = new com.google.gson.JsonObject();
+
+    /**
+     * 镜头钉在 from 看着 to，记这么多秒里每帧、每刻、显卡每一步多久。写 {@code await(t.bench(...))}，做完才往下走。
+     * 没开画面时只记每刻。结果和上次存的基准比，见 docs/AI-TESTING.md。
+     */
+    public java.util.concurrent.CompletableFuture<Void> bench(String name, Vec3 from, Vec3 to, double seconds) {
+        return bench(name, from, to, seconds, null);
+    }
+
+    /** 同一次运行里把一个开关来回切着比，比两次运行准得多。{@code toggle} 在客户端线程上调，做完停在关。没开画面时跳过。 */
+    public java.util.concurrent.CompletableFuture<Void> compare(String name, Vec3 from, Vec3 to, double seconds, java.util.function.Consumer<Boolean> toggle) {
+        return Shots.camera == null ? java.util.concurrent.CompletableFuture.completedFuture(null) : bench(name, from, to, seconds, toggle);
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> bench(String name, Vec3 from, Vec3 to, double seconds, java.util.function.@org.jetbrains.annotations.Nullable Consumer<Boolean> toggle) {
+        return com.gaodynasty.gdynworld.internal.testing.TickBench.run(level.getServer(), from, to, seconds, toggle).thenAccept(o -> {
+            if (o != null) benches.add(name, o);
+        });
+    }
+
+    /** 这次是不是在跑分。搭场景很慢的，不是就直接返回。 */
+    public boolean benching() {
+        return Shots.benching;
+    }
+
+    public com.google.gson.JsonObject benches() {
+        return benches;
+    }
+
     /** 从现在起每 {@code every} 刻拍一张，共 {@code count} 张，拼成一张大图。不停下来等。 */
     public void film(String name, int every, int count, Vec3 from, Vec3 to) {
         films.add(new Film(name, Math.max(1, every), Math.clamp(count, 1, 36), from, to, tick, new ArrayList<>()));

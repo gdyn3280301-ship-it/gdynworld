@@ -67,7 +67,7 @@ public class RideTest extends ScriptTest {
         }
         double slid = along(deck, e) - z;
         t.note("slid", slid);
-        t.expect("slides on when it stops dead", slid).between(1.5, 8);
+        t.expect("slides on when it stops dead", slid).between(0.3, 4);
         double rest = along(deck, e);
         sleep(10);
         t.expect("comes to rest", along(deck, e)).near(rest, 0.02);

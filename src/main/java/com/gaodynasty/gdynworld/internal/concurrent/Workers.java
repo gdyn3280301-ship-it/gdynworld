@@ -176,6 +176,11 @@ public final class Workers {
         }
     }
 
+    /** 等计算线程上现有的活做完，最多等这么久。 */
+    public static void settle(long millis) {
+        COMPUTE.awaitQuiescence(millis, TimeUnit.MILLISECONDS);
+    }
+
     /** 运行情况（调试、性能采样用）。 */
     public static String stats() {
         return "threads=" + THREADS + " compute(active=" + COMPUTE.getActiveThreadCount() + ", queued=" + COMPUTE.getQueuedSubmissionCount()

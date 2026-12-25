@@ -76,6 +76,10 @@ public final class TestClient {
             aim(mc, j.from, j.to);
             waited++;
         }
+        if (bench != null) {
+            aim(mc, bench.from, bench.to);
+            waited++;
+        }
         Press p = press;
         if (pressing != null) pressing.setDown(false);   // 上一次还没松手就换了下一次
         pressing = null;
@@ -138,6 +142,16 @@ public final class TestClient {
             return done;
         }
 
+        @Override public CompletableFuture<com.google.gson.JsonObject> bench(Vec3 from, Vec3 to, double seconds, java.util.function.@Nullable Consumer<Boolean> toggle) {
+            var b = new ClientBench(from, to, seconds, toggle);
+            Minecraft.getInstance().execute(() -> {
+                if (bench != null) bench.close();
+                waited = 0;
+                bench = b;
+            });
+            return b.done;
+        }
+
         @Override public CompletableFuture<Void> take(Path file, ServerLevel level, Vec3 from, Vec3 to, boolean overlay) {
             return TestClient.take(file, level, from, to, overlay);
         }
@@ -188,13 +202,34 @@ public final class TestClient {
         }
     }
 
+    private static @Nullable ClientBench bench;
+    private static int drawn, steady;
+
+    /** 看得见的区段都建好了，而且连着几帧没再多出来。刚换机位时排队是空的，只看排队会拍到一片天。 */
+    private static boolean built(Minecraft mc) {
+        int now = mc.levelRenderer.countRenderedSections();
+        boolean same = now == drawn && mc.levelRenderer.hasRenderedAllSections() && mc.levelRenderer.isSectionCompiled(mc.gameRenderer.getMainCamera().getBlockPosition());
+        drawn = now;
+        steady = same ? steady + 1 : 0;
+        return steady >= (now > 0 ? 4 : 40);   // 真的只有天的，多等一会儿也就认了
+    }
+
+    @SubscribeEvent
+    static void benchBefore(RenderFrameEvent.Pre event) {
+        if (bench != null) bench.before(waited >= SETTLE && (waited >= LIMIT || Minecraft.getInstance().levelRenderer.hasRenderedAllSections()));
+    }
+
     @SubscribeEvent
     static void frame(RenderFrameEvent.Post event) {
         frames++;
+        if (bench != null) {
+            bench.after();
+            if (bench.done.isDone()) bench = null;
+        }
         Job j = job;
-        if (j == null || waited < settle) return;
+        if (j == null) return;
         var mc = Minecraft.getInstance();
-        if (waited < LIMIT && !mc.levelRenderer.hasRenderedAllSections()) return;
+        if (!built(mc) && waited < LIMIT || waited < settle) return;
         job = null;
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             image.writeToFile(j.file);

@@ -1,0 +1,23 @@
+{
+  "values": [
+    "#c:storage_blocks/iron",
+    "#c:storage_blocks/raw_iron",
+    "#c:ores/iron",
+    "#minecraft:anvil",
+    "#minecraft:cauldrons",
+    "minecraft:iron_bars",
+    "minecraft:iron_door",
+    "minecraft:iron_trapdoor",
+    "minecraft:heavy_weighted_pressure_plate",
+    "minecraft:chain",
+    "minecraft:hopper",
+    "minecraft:rail",
+    "minecraft:detector_rail",
+    "minecraft:activator_rail",
+    "minecraft:blast_furnace",
+    "minecraft:stonecutter",
+    "minecraft:smithing_table",
+    "minecraft:lantern",
+    "minecraft:soul_lantern"
+  ]
+}

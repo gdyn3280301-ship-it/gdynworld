@@ -1,0 +1,30 @@
+{
+  "bus": "ambient",
+  "distance": [
+    3,
+    24
+  ],
+  "limit": 3,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.2
+  },
+  "samples": [
+    {
+      "sound": "minecraft:block.pointed_dripstone.drip_water",
+      "volume": 0.8,
+      "pitch": 1
+    },
+    {
+      "sound": "minecraft:block.pointed_dripstone.drip_water",
+      "volume": 0.7,
+      "pitch": 0.85
+    },
+    {
+      "sound": "minecraft:block.pointed_dripstone.drip_water_into_cauldron",
+      "volume": 0.25,
+      "pitch": 0.8
+    }
+  ]
+}

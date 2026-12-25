@@ -146,7 +146,7 @@ public final class SpaceLevel extends ServerLevel {
     /** 换算到真实世界；不属于任何物体的原样返回。 */
     public Vec3 real(Vec3 at) {
         Ship p = ship(BlockPos.containing(at));
-        return p == null ? at : p.real(at);
+        return p == null ? at : p.shown(at);
     }
 
     private SpaceLevel(ServerLevel owner) {
@@ -182,8 +182,9 @@ public final class SpaceLevel extends ServerLevel {
     }
 
     public void attach(SpaceBlocks blocks) {
+        boolean known = blocks.dozing;
         chunks.attach(blocks);
-        if (blocks.piece != null) pieces.add(blocks.piece);
+        if (blocks.piece != null && !known) pieces.add(blocks.piece);
     }
 
     public void detach(SpaceBlocks blocks) {
@@ -193,7 +194,12 @@ public final class SpaceLevel extends ServerLevel {
 
     /** 船内第 (0, 0, 0) 格在这个世界的位置。 */
     public BlockPos base(SpaceBlocks blocks) {
-        return chunks.base(blocks.slot);
+        return SpaceChunks.base(this, blocks.land);
+    }
+
+    /** 正挂着多少块地，闲着收起来的不算。 */
+    public int awake() {
+        return chunks.count();
     }
 
     public int spilled() {
@@ -246,7 +252,7 @@ public final class SpaceLevel extends ServerLevel {
     public int getBrightness(LightLayer type, BlockPos pos) {
         Piece p = piece(pos);
         if (p == null) return type == LightLayer.SKY ? 15 : 0;
-        int there = owner.getBrightness(type, BlockPos.containing(p.real(Vec3.atCenterOf(pos))));
+        int there = owner.getBrightness(type, BlockPos.containing(p.shown(Vec3.atCenterOf(pos))));
         return type == LightLayer.SKY ? Math.max(0, there - 15 + p.light().sky(p.cell(pos))) : Math.max(there, p.light().block(p.cell(pos)));
     }
 
@@ -275,10 +281,10 @@ public final class SpaceLevel extends ServerLevel {
         }
         // 按中间换算：船歪着时脚下那一点会偏到隔壁格子里
         double mid = e.getBbHeight() / 2;
-        Vec3 at = p.real(e.position().add(0, mid, 0)).subtract(0, mid, 0), way = Vec3.directionFromRotation(e.getXRot(), e.getYRot());
-        Pose pose = p.pose();
-        way = pose.rotate(way);
-        e.setDeltaMovement(pose.rotate(e.getDeltaMovement()).add(p.velocityAt(at).scale(0.05)));
+        Vec3 in = e.position().add(0, mid, 0), at = p.shown(in).subtract(0, mid, 0), way = p.turned(in, Vec3.directionFromRotation(e.getXRot(), e.getYRot()));
+        Vec3 with = p.velocityAt(p.real(in)).scale(0.05);
+        if (p.fold() != null) with = p.fold().turned(p.real(in), with);
+        e.setDeltaMovement(p.turned(in, e.getDeltaMovement()).add(with));
         e.setLevel(owner);
         e.setPos(at);
         e.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
@@ -297,8 +303,8 @@ public final class SpaceLevel extends ServerLevel {
         Piece p = piece(BlockPos.containing(box.getCenter()));
         if (p == null) return;
         Pose pose = p.pose();
-        Vec3 c = p.real(box.getCenter()), h = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
-        Vec3 u = pose.rotate(new Vec3(h.x, 0, 0)), v = pose.rotate(new Vec3(0, h.y, 0)), w = pose.rotate(new Vec3(0, 0, h.z));
+        Vec3 c = p.shown(box.getCenter()), h = new Vec3(box.getXsize() / 2, box.getYsize() / 2, box.getZsize() / 2);
+        Vec3 m = box.getCenter(), u = p.turned(m, new Vec3(h.x, 0, 0)), v = p.turned(m, new Vec3(0, h.y, 0)), w = p.turned(m, new Vec3(0, 0, h.z));
         AABB there = AABB.ofSize(c, 2 * (Math.abs(u.x) + Math.abs(v.x) + Math.abs(w.x)), 2 * (Math.abs(u.y) + Math.abs(v.y) + Math.abs(w.y)), 2 * (Math.abs(u.z) + Math.abs(v.z) + Math.abs(w.z)));
         Aboard.out(() -> {   // 正在动手的那个人也要找得到
             ask.accept(there);
@@ -392,14 +398,14 @@ public final class SpaceLevel extends ServerLevel {
             if (p instanceof Piece own) own.event(e.getPos(), e.getBlock(), e.getB0(), e.getB1());
             return;
         } else if (packet instanceof ClientboundSoundPacket s) {
-            Vec3 to = p.real(at);
+            Vec3 to = p.shown(at);
             at = to;
             out = new ClientboundSoundPacket(s.getSound(), s.getSource(), to.x, to.y, to.z, s.getVolume(), s.getPitch(), s.getSeed());
         } else if (packet instanceof ClientboundLevelEventPacket e) {
-            at = p.real(Vec3.atCenterOf(e.getPos()));
+            at = p.shown(Vec3.atCenterOf(e.getPos()));
             out = e;   // 位置留着船上的：客户端要拿它读方块、认出是哪台唱片机
         } else {   // 别的（跟着实体的声音、模组自己的包）不认识，原样给附近的人
-            at = p.real(at);
+            at = p.shown(at);
             out = packet;
         }
         getServer().getPlayerList().broadcast(except, at.x, at.y, at.z, radius, owner.dimension(), out);
@@ -419,13 +425,19 @@ public final class SpaceLevel extends ServerLevel {
     // ---- 推进 ----
 
     private void run() {
-        if (pieces.isEmpty() && chunks.count() <= (parts == null ? 0 : 1)) return;   // 只有模型零件时没东西要推进
+        if (chunks.count() <= (parts == null ? 0 : 1)) return;   // 只有模型零件，或者全都闲着收起来了
         resetEmptyTime();   // 没有玩家的世界原版 300 刻后就不推进方块实体了
         tick(() -> true);
     }
 
     @EventBusSubscriber(modid = GdynWorld.MOD_ID)
     static final class Events {
+        /** 临时世界关掉，它的隐藏世界也不留。 */
+        @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.LOWEST)
+        static void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
+            if (event.getLevel() instanceof ServerLevel level) ALL.remove(level);
+        }
+
         @SubscribeEvent(priority = EventPriority.HIGHEST)
         static void onLevelTick(LevelTickEvent.Post event) {
             if (ALL.isEmpty() || !(event.getLevel() instanceof ServerLevel level)) return;

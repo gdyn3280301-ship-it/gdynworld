@@ -22,7 +22,33 @@ public final class Surfaces {
     /** 改一次加一，地形看它决定要不要重抄。 */
     private static int version;
 
+    /** 登记过的方块在原版那边该多滑，走在上面的人、掉落物、船都问原版。渲染、寻路线程也会问，所以整个换掉。 */
+    private static volatile Map<Block, Float> walked = Map.of();
+
     private Surfaces() {}
+
+    private static void changed() {
+        version++;
+        var now = new IdentityHashMap<Block, Float>();
+        RULES.forEach((b, l) -> now.put(b, slick(l.get(l.size() - 1).friction)));
+        walked = now;
+    }
+
+    public static Map<Block, Float> walked() {
+        return walked;
+    }
+
+    /** 客户端收到的。 */
+    static void walked(Map<Block, Float> m) {
+        walked = m;
+    }
+
+    public static float walk(Block b, float vanilla) {
+        var m = walked;
+        if (m.isEmpty()) return vanilla;
+        Float f = m.get(b);
+        return f == null ? vanilla : f;
+    }
 
     /** 重量、弯曲能力改了也走这里。 */
     static void touch() {
@@ -37,7 +63,7 @@ public final class Surfaces {
         if (!(friction >= 0 && friction <= 2.5 && bounce >= 0 && bounce <= 1)) throw new IllegalArgumentException("Invalid surface");
         var rule = new Rule(block, (float) friction, (float) bounce);
         RULES.computeIfAbsent(block, b -> new ArrayList<>()).add(rule);
-        version++;
+        changed();
         var handle = new Handle() {
             private boolean on = true;
 
@@ -47,7 +73,7 @@ public final class Surfaces {
                 var list = RULES.get(block);
                 list.removeIf(r -> r == rule);
                 if (list.isEmpty()) RULES.remove(block);
-                version++;
+                changed();
                 owner.disown(this);
             }
 

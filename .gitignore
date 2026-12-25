@@ -6,6 +6,11 @@ run/
 /run/*
 !/run/gdynworld/
 /run/gdynworld/*
+!/run/gdynworld/packs/
+/run/gdynworld/packs/*
+!/run/gdynworld/packs/local/
+!/run/gdynworld/packs/demo-arena/
+!/run/gdynworld/packs/demo-lib/
 !/run/gdynworld/server_scripts/
 !/run/gdynworld/client_scripts/
 !/run/gdynworld/shaders/

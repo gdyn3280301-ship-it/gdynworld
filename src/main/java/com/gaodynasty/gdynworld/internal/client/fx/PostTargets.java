@@ -10,7 +10,7 @@ import static org.lwjgl.opengl.GL32C.*;
 /** Script-sized color targets owned by the main world pass. Never attach a sampled image for writing. */
 final class PostTargets implements AutoCloseable {
     static final String OUTPUT = "@output", INPUT = "@input:", HISTORY = "@history:";
-    private static final long LIMIT = 128L << 20;
+    private static final long LIMIT = 512L << 20;
     private static final float[] TRANSPARENT = new float[4];
     private final Map<String,Slot> slots = new HashMap<>();
     private final Set<String> history = new HashSet<>();

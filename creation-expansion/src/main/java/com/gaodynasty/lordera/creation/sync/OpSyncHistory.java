@@ -238,9 +238,22 @@ final class OpSyncHistory {
                 }
             }
             OpSyncFiles.write(staged.resolve(".manifest"), OpSyncFiles.manifestHash(manifest).getBytes(StandardCharsets.US_ASCII));
-            Files.move(staged, target, ATOMIC_MOVE);
+            rename(staged, target);
         } finally {
             cleanup(staged);
+        }
+    }
+
+    /** 杀毒、索引刚好在看新文件时，Windows 会拒绝改目录名，等一下就好。 */
+    private static void rename(Path from, Path to) throws IOException {
+        for (int left = 20; ; left--) {
+            try {
+                Files.move(from, to, ATOMIC_MOVE);
+                return;
+            } catch (java.nio.file.AccessDeniedException e) {
+                if (left == 0) throw e;
+                java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L);
+            }
         }
     }
 

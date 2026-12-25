@@ -149,7 +149,7 @@ public final class ShaderSync {
     /** 展不开的告诉在线的 OP。 */
     private static void report(ServerPlayer to, String name, String message) {
         if (to.hasPermissions(2)) {
-            to.sendSystemMessage(net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed", name, message)
+            com.gaodynasty.gdynworld.api.script.Notices.send(to, com.gaodynasty.gdynworld.api.script.Notices.SHADERS, net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed", name, message)
                     .withStyle(net.minecraft.ChatFormatting.RED));
         }
     }

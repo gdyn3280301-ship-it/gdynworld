@@ -47,7 +47,9 @@ import java.util.Map;
 public final class Acoustics {
     private static final TagKey<Block> SOFT = tag("sound_soft"), HARD = tag("sound_hard");
     private static final int RAYS = 64, RAYS_PER_TICK = 4, VOICES_PER_TICK = 12;
-    private static final double SIGHT = 40, SPEED_OF_SOUND = 343.3;
+    /** 每刻最多给几个声音找绕行的路。 */
+    private static final int WAYS_PER_TICK = 2;
+    static final double SIGHT = 40, SPEED_OF_SOUND = 343.3;
 
     /** 一个正在放的声音。 */
     private static final class Voice {
@@ -58,7 +60,12 @@ public final class Acoustics {
         Vec3 last, speed = Vec3.ZERO;
         float loss, gain = 1, high = 1;
         long due;
-        boolean plain;
+        /** 从门窗绕过来的：听起来在哪、闷几分。 */
+        @Nullable Vec3 seem, shown;
+        float around;
+        long ways;
+        /** 不分方位的，只管总线。 */
+        boolean flat;
 
         Voice(SoundInstance sound) {
             this.sound = sound;
@@ -92,10 +99,11 @@ public final class Acoustics {
         int on = aboard;
         aboard = -1;
         var mc = Minecraft.getInstance();
-        if (to == null || mc.level == null || !placed(s)) return;
+        if (to == null || mc.level == null) return;
         Voice v = new Voice(s);
+        v.flat = !placed(s);
         v.last = new Vec3(s.getX(), s.getY(), s.getZ());
-        if (!(s instanceof TickableSoundInstance)) {
+        if (!v.flat && !(s instanceof TickableSoundInstance)) {
             if (on < 0) on = beside(v.last);
             Colliders.Pose pose = on < 0 ? null : ClientBodies.shown(on, 1);
             if (pose != null) {
@@ -105,13 +113,17 @@ public final class Acoustics {
             }
         }
         VOICES.put(s, v);
-        if (GdynClientConfig.soundMuffle() && !ControlCamera.isActive()) {
+        if (!v.flat && GdynClientConfig.soundMuffle() && !ControlCamera.isActive()) {
             level = mc.level;
             ear = mc.gameRenderer.getMainCamera().getPosition();
             v.loss = loss(v);
             settle(v, 1);
         }
         send(v, to, false);
+    }
+
+    static Vec3 ear() {
+        return ControlCamera.isActive() ? ControlCamera.listenerPosition() : Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
     }
 
     private static boolean placed(SoundInstance s) {
@@ -138,9 +150,11 @@ public final class Acoustics {
         if (level == null || mc.player == null) return;
         tick++;
         boolean rts = ControlCamera.isActive(), echo = !rts && GdynClientConfig.soundEcho(), muffle = !rts && GdynClientConfig.soundMuffle(),
-                doppler = !rts && GdynClientConfig.soundDoppler(), flat = !echo && !muffle && !doppler;
+                doppler = !rts && GdynClientConfig.soundDoppler();
         ear = mc.gameRenderer.getMainCamera().getPosition();
-        wet = level.getFluidState(BlockPos.containing(ear)).is(FluidTags.WATER);
+        // 按水面实际高度算，头刚出水就算出来了
+        boolean under = mc.gameRenderer.getMainCamera().getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER, crossed = under != wet;
+        wet = under;
         var eyes = mc.getCameraEntity() == null ? mc.player : mc.getCameraEntity();
         Vec3 now = eyes.getRootVehicle().position();
         Vec3 went = seat == null || !doppler ? Vec3.ZERO : now.subtract(seat);
@@ -149,9 +163,13 @@ public final class Acoustics {
         if (echo) look();
         measure(!echo);
 
-        int budget = VOICES_PER_TICK;
+        int budget = VOICES_PER_TICK, ways = WAYS_PER_TICK;
         for (Voice v : VOICES.values()) {
             var to = playing.get(v.sound);
+            if (v.flat) {
+                send(v, to, false);
+                continue;
+            }
             Vec3 at = new Vec3(v.sound.getX(), v.sound.getY(), v.sound.getZ());
             boolean moved = false;
             if (v.body >= 0) {
@@ -167,13 +185,23 @@ public final class Acoustics {
             v.last = at;
             v.speed = !doppler || d.lengthSqr() > 100 ? Vec3.ZERO : v.speed.lerp(d.scale(20), 0.4);
             if (!muffle) v.loss = 0;
-            else if (tick >= v.due && budget-- > 0) {
+            else if (crossed || tick >= v.due && budget-- > 0) {   // 进出水那一下全部重算，不排队
                 v.loss = loss(v);
                 v.due = tick + 4;
             }
-            settle(v, 0.35F);
-            if (v.plain && flat && !moved) continue;
-            v.plain = flat;
+            if (!muffle || v.loss < 0.9F) v.seem = null;
+            else if (tick >= v.ways && ways-- > 0) {
+                around(v);
+                v.ways = tick + 8;
+            }
+            if (v.seem != null || v.shown != null) {
+                // 慢慢挪过去，开关门的时候不会一下子跳方向
+                Vec3 want = v.seem != null ? v.seem : at;
+                v.shown = v.shown == null ? at.lerp(want, 0.3) : v.shown.lerp(want, 0.3);
+                if (v.seem == null && v.shown.distanceToSqr(at) < 0.04) v.shown = null;
+                moved = true;
+            }
+            settle(v, crossed ? 1 : 0.35F);
             send(v, to, moved);
         }
         float[] r = {room, decay, delay, bright};
@@ -182,25 +210,42 @@ public final class Acoustics {
     }
 
     private static void settle(Voice v, float rate) {
-        v.gain = Mth.lerp(rate, v.gain, Math.max(0.12F, (float) Math.exp(-0.32 * v.loss)));
-        v.high = Mth.lerp(rate, v.high, Math.max(0.015F, (float) Math.exp(-1.0 * v.loss)));
+        float loss = v.seem != null ? Math.min(v.around, v.loss) : v.loss, air = GdynClientConfig.soundMuffle() ? (float) (v.last.distanceTo(ear) * 0.004) : 0;   // 空气先吃掉高的
+        v.gain = Mth.lerp(rate, v.gain, Math.max(0.12F, (float) Math.exp(-0.32 * loss)));
+        v.high = Mth.lerp(rate, v.high, Math.max(0.015F, (float) Math.exp(-loss - air)));
     }
 
     private static void send(Voice v, ChannelAccess.ChannelHandle to, boolean moved) {
-        float gain = v.gain, high = v.high;
-        Vec3 at = v.last, speed = v.speed;
-        boolean dry = room <= 0.001F;
+        var bus = Mixer.bus(v.sound);
+        float gain = v.gain * bus.gain * Mixer.yield(v.sound, bus), high = v.high * bus.high * (v.sound instanceof Playing p ? Mixer.high(p) : 1);
+        Vec3 at = v.shown != null ? v.shown : v.last, speed = v.speed;
+        boolean dry = v.flat || room <= 0.001F;
         to.execute(c -> {
             if (moved) c.setSelfPosition(at);
             Efx.voice(c, gain, high, speed, dry);
         });
     }
 
+    /** 直着听闷得厉害的：看看能不能从门窗绕过来。绕得过来就从那个口子传来，按走的路算远近，每拐一次闷一点。 */
+    private static void around(Voice v) {
+        double far = v.last.distanceTo(ear);
+        v.seem = null;
+        if (far > 40) return;
+        Ways.Way w = Ways.find(level, ear, v.last, 14 + far * 2.2);
+        if (w == null) return;
+        float loss = 0.2F + 0.3F * w.turns() + (float) Math.max(0, w.length() - far) * 0.05F;
+        if (loss >= v.loss) return;
+        v.seem = ear.add(w.corner().subtract(ear).normalize().scale(w.length()));
+        v.around = loss;
+    }
+
     /** 声源到耳朵隔着多少东西。直着、从上面、从两边各看一次，取最通的；绕过来的多少闷一点。 */
     private static float loss(Voice v) {
         Vec3 to = v.last, way = to.subtract(ear);
         double far = way.length();
-        float water = level.getFluidState(BlockPos.containing(to)).is(FluidTags.WATER) != wet ? 1.6F : wet ? 0.5F : 0;
+        boolean source = level.getFluidState(BlockPos.containing(to)).is(FluidTags.WATER);
+        // 自己身边的水花、划水是在水面上响的，脚下那格是水不等于隔着水
+        float water = source == wet || far < 2.5 && !wet ? wet ? 1.2F : 0 : wet ? 2.2F : 1.6F;
         if (far < 1 || far > 96) return water;
         float best = through(ear, to, ear, to, v.body);
         if (best > 0.4F) {
@@ -300,6 +345,24 @@ public final class Acoustics {
             return new float[]{v.gain, v.high, (float) (v.speed.dot(way) - earSpeed.dot(way))};
         }
         return null;
+    }
+
+    /** 名字里带 {@code id} 的声音听起来在哪，没在放是 null。 */
+    public static @Nullable Vec3 seems(String id) {
+        for (Voice v : VOICES.values()) if (v.sound.getLocation().toString().contains(id)) return v.shown != null ? v.shown : v.last;
+        return null;
+    }
+
+    /**
+     * 一个占着声道的声音，调试画面用。
+     *
+     * @param heard 听起来在哪，绕过来的和 {@code at} 不一样
+     * @param loss 闷了几格石头那么多
+     */
+    public record Shown(String id, Vec3 at, Vec3 heard, float gain, float high, float loss, boolean around, boolean flat, String bus) {}
+
+    public static java.util.List<Shown> voices() {
+        return VOICES.values().stream().map(v -> new Shown(v.sound.getLocation().toString(), v.last, v.shown != null ? v.shown : v.last, v.gain, v.high, v.loss, v.seem != null, v.flat, Mixer.bus(v.sound).name)).toList();
     }
 
     /** 声卡驱动支持不支持混响和滤波；还没放过声音是 false。 */

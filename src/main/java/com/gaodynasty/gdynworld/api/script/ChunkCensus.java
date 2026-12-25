@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.api.script;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -19,7 +20,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
 /**
@@ -39,7 +39,7 @@ public final class ChunkCensus {
         final Reference2LongOpenHashMap<LivingEntity> chunkOf = new Reference2LongOpenHashMap<>();
     }
 
-    private static final Map<ServerLevel, Index> INDEX = new WeakHashMap<>();
+    private static final Map<ServerLevel, Index> INDEX = PerLevel.map();
 
     private ChunkCensus() {}
 

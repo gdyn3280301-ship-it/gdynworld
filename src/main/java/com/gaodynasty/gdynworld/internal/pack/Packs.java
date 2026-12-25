@@ -676,6 +676,8 @@ public final class Packs {
     /** 建一个空的文件夹包（全局或本世界），可选登记所有者。ID 先用 {@link #checkNewId} 查。 */
     public static synchronized void create(String id, String name, boolean world, @Nullable java.util.UUID owner) throws IOException {
         String bad = checkNewId(id, world);
+        // 世界包会盖掉同名的全局包：不是 OP 的人不能借新建拿到别人的包
+        if (bad == null && owner != null && (has(id) || checkNewId(id, !world) != null && worldRoot != null || !owners(id).isEmpty())) bad = "already exists";
         if (bad != null) throw new IOException(bad);
         Path root = (world ? worldRoot : globalRoot()).resolve(id);
         Files.createDirectories(root.resolve(SERVER_SCRIPTS));

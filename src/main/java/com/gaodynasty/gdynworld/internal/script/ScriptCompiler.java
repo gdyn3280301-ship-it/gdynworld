@@ -15,6 +15,7 @@ import org.eclipse.jdt.internal.compiler.env.INameEnvironment;
 import org.eclipse.jdt.internal.compiler.env.NameEnvironmentAnswer;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
 import org.eclipse.jdt.internal.compiler.problem.DefaultProblemFactory;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 使用 ECJ 在内存中编译脚本源码。游戏随附的 Java 通常没有 javac，因此模组内置了 ECJ。Minecraft、NeoForge、本模组和 JDK 的依赖类直接从运行中的类加载器读取，
@@ -37,8 +40,33 @@ public final class ScriptCompiler {
     /** 一个要编译的源文件：脚本 ID、显示用的文件名（带包路径，唯一）、源码。 */
     record Unit(String id, String fileName, String text) {}
 
-    /** 每个脚本编出来的类（类名 → 字节码）和它的错误（行号 + 信息）。 */
-    record Result(Map<String, Map<String, byte[]>> classes, Map<String, List<String>> errors) {}
+    /** 一处错误。行、列从 1 数，0 表示说不准；{@code raw} 是 ECJ 原来的错误（别处查出来的没有）。 */
+    record Problem(int line, int column, String message, @Nullable CategorizedProblem raw) {
+        static Problem at(int line, String message) {
+            return new Problem(line, 0, message, null);
+        }
+
+        /** {@code line N: 说明} 拆开。 */
+        static Problem parse(String text) {
+            Matcher m = LINE.matcher(text);
+            return m.matches() ? at(Integer.parseInt(m.group(1)), m.group(2)) : at(0, text);
+        }
+
+        String text() {
+            return line > 0 ? "line " + line + ": " + message : message;
+        }
+    }
+
+    private static final Pattern LINE = Pattern.compile("line (\\d+): (.*)", Pattern.DOTALL);
+
+    /** 每个脚本编出来的类（类名 → 字节码）和它的错误。 */
+    record Result(Map<String, Map<String, byte[]>> classes, Map<String, List<Problem>> problems) {
+        Map<String, List<String>> errors() {
+            Map<String, List<String>> out = new HashMap<>();
+            problems.forEach((id, list) -> out.put(id, list.stream().map(Problem::text).toList()));
+            return out;
+        }
+    }
 
     private ScriptCompiler() {}
 
@@ -47,25 +75,20 @@ public final class ScriptCompiler {
      * 编译时当作已有的类引用，不重编。
      */
     static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader) {
-        return compile(units, cached, loader, false, null);
+        return compile(units, cached, loader, false);
     }
 
     public static ScriptValidation.Result validate(ScriptValidation.Side side, Map<String,String> sources) {
         var diagnostics = new ArrayList<ScriptValidation.Diagnostic>();
         var units = new ArrayList<Unit>();
         sources.forEach((path, source) -> units.add(new Unit(path, path, source)));
-        if (!units.isEmpty()) compile(units, Map.of(), ScriptCompiler.class.getClassLoader(),
-                side == ScriptValidation.Side.SERVER, (id, problem) -> {
-            String text = sources.get(id);
-            int offset = Math.clamp(problem.getSourceStart(), 0, text.length());
-            diagnostics.add(new ScriptValidation.Diagnostic(id, problem.getSourceLineNumber(),
-                    offset - text.lastIndexOf('\n', offset - 1), problem.getMessage()));
-        });
+        if (!units.isEmpty()) compile(units, Map.of(), ScriptCompiler.class.getClassLoader(), side == ScriptValidation.Side.SERVER).problems()
+                .forEach((id, list) -> list.forEach(p -> diagnostics.add(new ScriptValidation.Diagnostic(id, p.line(), p.column(), p.message()))));
         return new ScriptValidation.Result(diagnostics);
     }
 
     private static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader,
-                                  boolean serverOnly, java.util.function.BiConsumer<String,CategorizedProblem> report) {
+                                  boolean serverOnly) {
         List<ICompilationUnit> ecjUnits = new ArrayList<>();
         Set<String> ownTypes = new HashSet<>();
         // 编译结果按编译单元对象本身对回脚本（不靠文件名：ECJ 报回来的文件名可能和传进去的写法不一样）
@@ -83,7 +106,7 @@ public final class ScriptCompiler {
         }
 
         Map<String, Map<String, byte[]>> classes = new HashMap<>();
-        Map<String, List<String>> errors = new HashMap<>();
+        Map<String, List<Problem>> errors = new HashMap<>();
         ICompilerRequestor requestor = (CompilationResult result) -> {
             String id = idByUnit.get(result.getCompilationUnit());
             if (id == null) {
@@ -95,10 +118,11 @@ public final class ScriptCompiler {
             }
             final String sid = id;
             if (result.hasErrors()) {
+                char[] text = result.getCompilationUnit().getContents();
                 for (CategorizedProblem p : result.getErrors()) {
-                    if (report != null) report.accept(sid, p);
-                    errors.computeIfAbsent(sid, f -> new ArrayList<>())
-                            .add("line " + p.getSourceLineNumber() + ": " + p.getMessage());
+                    int start = Math.clamp(p.getSourceStart(), 0, text.length), column = 1;
+                    while (column <= start && text[start - column] != '\n') column++;
+                    errors.computeIfAbsent(sid, f -> new ArrayList<>()).add(new Problem(p.getSourceLineNumber(), column, p.getMessage(), p));
                 }
             }
             for (ClassFile cf : result.getClassFiles()) {
@@ -128,7 +152,7 @@ public final class ScriptCompiler {
     }
 
     /** 协程方法改写成状态机（编译后、装类前）；类继承关系从这一批、没重编的脚本和类路径读。 */
-    private static void coroutines(Map<String, Map<String, byte[]>> classes, Map<String, List<String>> errors,
+    private static void coroutines(Map<String, Map<String, byte[]>> classes, Map<String, List<Problem>> errors,
                                    Map<String, byte[]> cached, ClassLoader loader) {
         Map<String, byte[]> batch = new HashMap<>();
         for (Map<String, byte[]> m : classes.values()) batch.putAll(m);
@@ -145,7 +169,7 @@ public final class ScriptCompiler {
                     errs.add(c.getKey() + ": coroutine rewrite failed: " + ex);
                 }
             }
-            if (!errs.isEmpty()) errors.computeIfAbsent(e.getKey(), k -> new ArrayList<>()).addAll(errs);
+            if (!errs.isEmpty()) errors.computeIfAbsent(e.getKey(), k -> new ArrayList<>()).addAll(errs.stream().map(Problem::parse).toList());
         }
     }
 

@@ -6,6 +6,7 @@ import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
 import com.gaodynasty.gdynworld.internal.physics.solver.Form;
 import com.gaodynasty.gdynworld.internal.physics.solver.Shape;
 import com.gaodynasty.gdynworld.internal.physics.solver.Skin;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.phys.Vec3;
@@ -18,6 +19,50 @@ import java.util.List;
 /** 盒子以外的形状：造、存、发，和求解器的形状互相换算。 */
 public final class Forms {
     private Forms() {}
+
+    /** 不是盒子的（球、胶囊、圆柱、凸包），或者各面的摩擦、弹性不一样的。 */
+    private static final class Special extends Box {
+        final @Nullable Form form;
+        final @Nullable Skin skin;
+
+        Special(Pose local, Vec3 size, @Nullable Form form, @Nullable Skin skin) {
+            super(local, size);
+            this.form = form;
+            this.skin = skin;
+        }
+
+        @Override public double volume() { return form != null ? form.volume : super.volume(); }
+        @Override public boolean equals(Object o) { return super.equals(o) && ((Special) o).form == form && java.util.Objects.equals(((Special) o).skin, skin); }
+        @Override public int hashCode() { return super.hashCode() * 31 + System.identityHashCode(form); }
+    }
+
+    public static Box make(Pose at, Vec3 size, @Nullable Form form, @Nullable Skin skin) {
+        return form == null && skin == null ? new Box(at, size) : new Special(at, size, form, skin);
+    }
+
+    /** 不是盒子的是什么样，盒子是 null。 */
+    public static @Nullable Form form(Box b) { return b instanceof Special s ? s.form : null; }
+    /** 各面的摩擦和弹性，null = 用整个物体的。 */
+    public static @Nullable Skin skin(Box b) { return b instanceof Special s ? s.skin : null; }
+    /** 同一块换个位置。 */
+    public static Box move(Box b, Pose at) { return make(at, b.size(), form(b), skin(b)); }
+
+    /** face 是 null 就是每个面。 */
+    public static Box grip(Box b, @Nullable Direction face, double friction, double bounce) {
+        Skin s = skin(b);
+        if (face == null) s = Skin.all((float) friction, (float) bounce);
+        else s = (s != null ? s : Skin.all(-1, -1)).face(side(face), (float) friction);
+        return make(b.local(), b.size(), form(b), s);
+    }
+
+    public static float friction(Box b, Direction face) {
+        Skin s = skin(b);
+        return s == null ? -1 : s.friction(side(face));
+    }
+
+    private static int side(Direction d) {
+        return d.getAxis().ordinal() * 2 + (d.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0);
+    }
 
     /** 原点挪到包围盒中心。 */
     public static Box of(double[] points, double round) {
@@ -33,7 +78,7 @@ public final class Forms {
     }
 
     private static Box box(Pose at, Form f) {
-        return new Box(at, new Vec3(f.half[0] * 2, f.half[1] * 2, f.half[2] * 2), f, null);
+        return make(at, new Vec3(f.half[0] * 2, f.half[1] * 2, f.half[2] * 2), f, null);
     }
 
     /** 凸包换成刚体用的形状；空心的网格不行。 */
@@ -53,9 +98,9 @@ public final class Forms {
     }
 
     public static void write(FriendlyByteBuf b, Box box) {
-        Form f = box.form();
-        b.writeVarInt((f == null ? 0 : f.v.length / 3) << 1 | (box.skin() == null ? 0 : 1));
-        if (box.skin() != null) for (float x : box.skin().raw()) b.writeFloat(x);
+        Form f = form(box);
+        b.writeVarInt((f == null ? 0 : f.v.length / 3) << 1 | (skin(box) == null ? 0 : 1));
+        if (skin(box) != null) for (float x : skin(box).raw()) b.writeFloat(x);
         if (f == null) {
             b.writeVec3(box.size());
             return;
@@ -68,7 +113,7 @@ public final class Forms {
         int n = b.readVarInt();
         Skin skin = (n & 1) == 0 ? null : skin(b);
         n >>= 1;
-        if (n == 0) return new Box(at, b.readVec3(), null, skin);
+        if (n == 0) return make(at, b.readVec3(), null, skin);
         if (n < 0 || n > Form.MAX_POINTS) throw new IllegalArgumentException("Invalid solid");
         float round = b.readFloat();
         double[] p = new double[n * 3];
@@ -83,17 +128,17 @@ public final class Forms {
     }
 
     private static Box with(Box b, @Nullable Skin s) {
-        return s == null ? b : new Box(b.local(), b.size(), b.form(), s);
+        return s == null ? b : make(b.local(), b.size(), form(b), s);
     }
 
     public static void save(CompoundTag t, Box box) {
-        if (box.skin() != null) {
-            float[] s = box.skin().raw();
+        if (skin(box) != null) {
+            float[] s = skin(box).raw();
             int[] v = new int[s.length];
             for (int i = 0; i < v.length; i++) v[i] = Float.floatToRawIntBits(s[i]);
             t.putIntArray("skin", v);
         }
-        Form f = box.form();
+        Form f = form(box);
         if (f == null) return;
         int[] v = new int[f.v.length + 1];
         v[0] = Float.floatToRawIntBits(f.round);
@@ -130,9 +175,9 @@ public final class Forms {
 
     public static void add(Shape s, Box b, double mass) {
         var p = b.local().position();
-        if (b.form() != null) s.add(p.x, p.y, p.z, b.form(), turn(b.local()), mass);
+        if (form(b) != null) s.add(p.x, p.y, p.z, form(b), turn(b.local()), mass);
         else s.add(p.x, p.y, p.z, b.size().x / 2, b.size().y / 2, b.size().z / 2, turn(b.local()), mass);
-        s.skin(b.skin());
+        s.skin(skin(b));
     }
 
     /** 只拿来判断碰没碰着的。 */

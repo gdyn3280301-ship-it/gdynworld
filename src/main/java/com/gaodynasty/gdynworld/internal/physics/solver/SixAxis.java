@@ -180,6 +180,11 @@ public class SixAxis extends Joint {
 
     @Override void warm(World w) {
         frame(w);
+        for (int f = 0; f < 6; f += 3) {
+            float off = 0;
+            for (int i = f; i < f + 3; i++) if ((locked >> i & 1) != 0) off += at[i] * at[i];
+            if (off > TORN * TORN) for (int i = f; i < f + 3; i++) p[i] *= LEAK;
+        }
         for (int i = 0; i < 6; i++) {
             float j = drives[i] != null ? drives[i].sum() : p[i];
             if (j == 0) continue;

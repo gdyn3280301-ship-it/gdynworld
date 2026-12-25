@@ -1,0 +1,15 @@
+{
+  "blocks": [
+    "minecraft:glass",
+    "minecraft:tinted_glass",
+    "minecraft:*_stained_glass",
+    "minecraft:glass_pane",
+    "minecraft:*_stained_glass_pane"
+  ],
+  "textures": [
+    "minecraft:block/glass",
+    "minecraft:block/tinted_glass",
+    "minecraft:block/*_stained_glass"
+  ],
+  "border": 1
+}

@@ -41,7 +41,7 @@ public final class ScriptImports {
     private static final Map<Root, Set<String>> SUFFIXES = Map.of(
             Root.SCRIPTS, Set.of(".java"), Root.CLIENT_SCRIPTS, Set.of(".java"),
             Root.SHADERS, Set.of(".fsh", ".vsh", ".glsl", ".json"),
-            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg"), Root.LANG, Set.of(".json"), Root.VFX, Set.of(".json"));
+            Root.ASSETS, Set.of(".png", ".mcmeta", ".json", ".obj", ".mtl", ".glb", ".ogg", ".wav"), Root.LANG, Set.of(".json"), Root.VFX, Set.of(".json"));
 
     private static boolean importing;
 
@@ -216,7 +216,8 @@ public final class ScriptImports {
     }
 
     private static void sync(MinecraftServer server, Set<Root> roots) {
-        // 混合提交和回滚都只在整批校验结束后分发一次。
+        // 混合提交和回滚都只在整批校验结束后分发一次。读和发在后台，放不下的要在这里就查出来，整批退回。
+        if (roots.contains(Root.CLIENT_SCRIPTS)) ClientScriptSync.checkLimits();
         if (roots.contains(Root.CLIENT_SCRIPTS) || roots.contains(Root.SCRIPTS) || roots.contains(Root.LANG))
             ClientScriptSync.broadcast(server);
         if (roots.contains(Root.SHADERS)) ShaderSync.refresh();
@@ -282,7 +283,7 @@ public final class ScriptImports {
         }
         if (data != null) {
             int limit = kind == Root.ASSETS && relative.endsWith(".glb") ? AssetSync.MAX_GLB
-                    : kind == Root.ASSETS && relative.endsWith(".ogg") ? AssetSync.MAX_SOUND_BYTES
+                    : kind == Root.ASSETS && (relative.endsWith(".ogg") || relative.endsWith(".wav")) ? AssetSync.MAX_SOUND_BYTES
                     : kind == Root.ASSETS && relative.endsWith(".png") ? AssetSync.MAX_PNG : TEXT_LIMIT;
             if (data.length > limit) throw new IOException("File exceeds " + limit + " bytes");
             if (relative.endsWith(".png")) {
@@ -293,6 +294,8 @@ public final class ScriptImports {
                     throw new IOException("Invalid GLB 2.0 header");
             } else if (relative.endsWith(".ogg")) {
                 validateOgg(data);
+            } else if (relative.endsWith(".wav")) {
+                if (data.length < 44 || ByteBuffer.wrap(data).getInt(0) != 0x52494646) throw new IOException("Invalid WAV audio header");
             } else {
                 String source = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
                 if (kind == Root.SHADERS && source.length() > ShaderSync.MAX_SOURCE) {

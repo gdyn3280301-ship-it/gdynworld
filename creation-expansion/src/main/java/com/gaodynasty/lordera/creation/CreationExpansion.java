@@ -53,6 +53,8 @@ public final class CreationExpansion {
         modBus.addListener(OpSyncNetwork::register);
         modBus.addListener(com.gaodynasty.lordera.creation.ai.AgentNetwork::register);
         modBus.addListener(com.gaodynasty.lordera.creation.vfx.VfxFiles::register);
+        modBus.addListener(com.gaodynasty.lordera.creation.sound.SoundFiles::register);
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(com.gaodynasty.lordera.creation.sound.SoundFiles::left);
     }
 
     @EventBusSubscriber(modid = MOD_ID, value = Dist.CLIENT)

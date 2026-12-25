@@ -237,6 +237,12 @@ public final class TestPlayer {
         return (out + "\n" + String.join("\n", said.subList(had, said.size()))).strip();
     }
 
+    /** 服务端有没有把这个物体发给他：太远的不发。 */
+    public boolean sees(RigidBody body) {
+        link.drain();
+        return link.bodies.contains(body.syncId());
+    }
+
     /** 到现在为止收到的聊天和快捷栏上方的文字（语言键已换成服务端能翻的文字）。 */
     public List<String> messages() {
         link.drain();

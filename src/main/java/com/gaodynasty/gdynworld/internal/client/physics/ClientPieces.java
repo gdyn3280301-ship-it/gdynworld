@@ -55,12 +55,18 @@ public final class ClientPieces {
     /** 每帧最多花这么久重画变了的段。 */
     private static final long BUDGET = 4_000_000;
     private static int materials, atlas;
+    private static final net.minecraft.world.phys.AABB SECTION = new net.minecraft.world.phys.AABB(0, 0, 0, 16, 16, 16);
 
     static final class Piece implements Building.Patch {
         final int id, body, land;
         final Colliders.Pose local;
         final String on;
         final BlockPos base;
+        /** 从世界里拿起来的：第 (0,0,0) 格原来在哪。 */
+        final @Nullable BlockPos skin;
+        /** 还在原地没动，照原来的样子画。离开过就不再算。 */
+        boolean home;
+        private int age;
         final PieceShape shape = new PieceShape();
         final ClientAir air = new ClientAir(this);
         final LongOpenHashSet cells = new LongOpenHashSet();
@@ -95,10 +101,98 @@ public final class ClientPieces {
             land = p.land();
             local = p.local();
             on = p.on();
+            skin = p.skin();
             this.base = base;
             var e = entry();
             still = e != null && e.still;
             corner = still ? on(e.now).position() : null;
+        }
+
+        /** 收到的最新位置还在不在原地。画面比它晚两刻，所以真的动起来之前就知道了。 */
+        private boolean athome() {
+            var e = entry();
+            if (skin == null || still || e == null) return false;
+            var at = on(e.sample(e.newest()));
+            return at.position().distanceToSqr(Vec3.atLowerCornerOf(skin)) < 0.0036 && Math.abs(at.rotation().w) > 0.99999;
+        }
+
+        private void shade(long cell, boolean on) {
+            BlockPos c = BlockPos.of(cell), at = base.offset(c);
+            if (!on || space.getBlockState(at).isSolidRender(space, at)) Shades.set(skin.offset(c), on);
+        }
+
+        void arrive() {
+            if (!(home = athome())) return;
+            for (long c : cells) shade(c, true);
+        }
+
+        /** 停稳了几刻，和是不是已经交给 {@link RestMeshes} 了。 */
+        private int calm;
+        private boolean rests;
+
+        /** 有什么变了：马上回到自己画。 */
+        void stir() {
+            calm = 0;
+            if (!rests) return;
+            rests = false;
+            for (PieceMesh m : sections.values()) {
+                RestMeshes.remove(m.rest);
+                m.rest = null;
+            }
+        }
+
+        /** 每刻看一次，停稳一秒就合起来画。大船自己画就不多，不合。 */
+        private void rest(@Nullable ClientBodies.Entry e) {
+            boolean ok = e != null && e.quiet() && !easing && !relight && cells.size() <= 512 && RestMeshes.on()
+                    && shows == com.gaodynasty.gdynworld.internal.config.GdynClientConfig.bending() && e.fold() == null;
+            if (ok) for (PieceMesh m : sections.values()) ok &= m.settled();
+            if (!ok) stir();
+            else if (!rests && ++calm >= 20) {
+                rests = true;
+                var pose = on(e.now);
+                for (var s : sections.long2ObjectEntrySet()) {
+                    PieceMesh m = s.getValue();
+                    if (!m.solid()) continue;
+                    Vec3 corner = Vec3.atLowerCornerOf(BlockPos.of(s.getLongKey())), at = pose.world(corner);
+                    m.rest = RestMeshes.add(pose.world(corner.add(m.middle())), new RestMeshes.Source() {
+                        @Override public void put(Vec3 origin, RestMeshes.Sink to) {
+                            m.put(at.subtract(origin), pose.rotation(), to);
+                        }
+
+                        @Override public boolean relit() {
+                            return m.relook(space.real, pose, corner);
+                        }
+                    });
+                }
+            }
+        }
+
+        void leave() {
+            stir();
+            home = false;
+            for (long c : cells) shade(c, false);
+            for (PieceMesh m : sections.values()) m.dirty = m.leaving = true;
+        }
+
+        /** 不透明的全在合起来的那份里了。 */
+        private boolean gathered() {
+            for (PieceMesh m : sections.values()) if (m.rest != null && !m.rest.in) return false;
+            return true;
+        }
+
+        private boolean clear() {
+            for (PieceMesh m : sections.values()) if (m.has(RenderType.translucent()) || m.has(RenderType.tripwire())) return true;
+            return false;
+        }
+
+        /** 有箱子、告示牌这类要单独画的。 */
+        private boolean busy() {
+            for (PieceMesh m : sections.values()) if (!m.entities.isEmpty()) return true;
+            return false;
+        }
+
+        @Nullable Skin look() {
+            return skin == null ? null : new Skin(this, space, home);
         }
 
         /** 第 (0,0,0) 格的角在哪，只有钉着的才有。 */
@@ -161,6 +255,11 @@ public final class ClientPieces {
             return e == null ? Vec3.ZERO : e.now.position();
         }
 
+        @Override public com.gaodynasty.gdynworld.internal.portal.Fold fold() {
+            var e = entry();
+            return e == null ? null : e.fold();
+        }
+
         @Override public double radius() {
             var e = entry();
             return e == null ? 0 : e.radius + e.now.position().distanceTo(e.last.position());
@@ -179,8 +278,14 @@ public final class ClientPieces {
         void put(BlockPos cell, BlockState state) {
             long c = cell.asLong();
             if (state.isAir() || HullBlock.is(state)) {
-                if (cells.remove(c) && still) StillMeshes.remove(this, c);
-            } else if (cells.add(c) && still) StillMeshes.add(this, c);
+                if (cells.remove(c)) {
+                    if (still) StillMeshes.remove(this, c);
+                    else if (home) shade(c, false);
+                }
+            } else if (cells.add(c)) {
+                if (still) StillMeshes.add(this, c);
+                else if (home) shade(c, true);
+            }
             stale.add(c);
         }
 
@@ -212,6 +317,7 @@ public final class ClientPieces {
         }
 
         private void toward(@Nullable Bender next) {
+            stir();
             from = now();
             to = next;
             along = 0;
@@ -288,6 +394,7 @@ public final class ClientPieces {
         }
 
         private void dirty(BlockPos cell, boolean create) {
+            stir();
             if (still) {
                 StillMeshes.touch(this, cell.asLong());
                 return;
@@ -302,7 +409,9 @@ public final class ClientPieces {
         }
 
         void close() {
+            stir();
             air.close();
+            if (home) for (long c : cells) shade(c, false);
             for (PieceMesh m : sections.values()) m.close();
             if (still) for (long c : cells) StillMeshes.remove(this, c);
         }
@@ -378,6 +487,8 @@ public final class ClientPieces {
         LANDS.clear();
         ON.clear();
         StillMeshes.clear();
+        RestMeshes.clear();
+        Shades.clear();
         SHIPS.clear();
         MOVING.clear();
         draft = null;
@@ -394,7 +505,7 @@ public final class ClientPieces {
 
     static Piece draft(int body, Colliders.Pose local, String on) {
         undraft();
-        draft = new Piece(new PieceSync.Full(body, -1, PartCell.DRAFT, local, on, List.of(), List.of()), PieceSync.base(space, PartCell.DRAFT));
+        draft = new Piece(new PieceSync.Full(body, -1, PartCell.DRAFT, local, on, null, List.of(), List.of()), PieceSync.base(space, PartCell.DRAFT));
         draftLeft = 40;
         PIECES.put(draft.id, draft);
         ON.computeIfAbsent(body, k -> new ArrayList<>(1)).add(draft);
@@ -413,6 +524,19 @@ public final class ClientPieces {
         Piece p = draft;
         draft = null;
         if (p != null) drop(PIECES.remove(p.id));
+    }
+
+    /** 世界里这一点是不是在某艘船的方块里，是哪种；没有是 null。 */
+    public static @Nullable BlockState at(Vec3 world) {
+        if (space == null) return null;
+        for (var e : ON.entrySet()) {
+            if (!ClientBodies.near(e.getKey(), world, 1)) continue;
+            for (Piece p : e.getValue()) {
+                BlockPos c = BlockPos.containing(p.pose().local(world));
+                if (p.cells.contains(c.asLong())) return space.getBlockState(p.base.offset(c));
+            }
+        }
+        return null;
     }
 
     static @Nullable Piece in(int land) {
@@ -460,6 +584,7 @@ public final class ClientPieces {
         }
         for (var d : f.data()) data(p, d);
         p.settle();
+        p.arrive();
         p.inherit();
     }
 
@@ -508,8 +633,15 @@ public final class ClientPieces {
     public static void move(net.minecraft.client.resources.sounds.AbstractSoundInstance s) {
         if (space == null) return;
         Ship on = FarZone.ship(space.real, BlockPos.containing(s.x, s.y, s.z));
-        if (on == null) return;
-        Vec3 at = on.real(new Vec3(s.x, s.y, s.z));
+        if (on == null) {
+            Vec3 at = com.gaodynasty.gdynworld.internal.client.portal.ClientReach.heard(new Vec3(s.x, s.y, s.z));   // 自己隔着门敲的那一下，从门里传过来
+            if (at == null) return;
+            s.x = at.x;
+            s.y = at.y;
+            s.z = at.z;
+            return;
+        }
+        Vec3 at = on.shown(new Vec3(s.x, s.y, s.z));
         com.gaodynasty.gdynworld.internal.client.sound.Acoustics.from(on.owner());
         s.x = at.x;
         s.y = at.y;
@@ -520,7 +652,7 @@ public final class ClientPieces {
         if (space == null || !FarZone.far(p.x, p.z)) return;
         Ship s = FarZone.ship(space.real, BlockPos.containing(p.x, p.y, p.z));
         if (s == null) return;
-        Vec3 at = s.real(new Vec3(p.x, p.y, p.z)), v = s.turn(new Vec3(p.xd, p.yd, p.zd));
+        Vec3 in = new Vec3(p.x, p.y, p.z), at = s.shown(in), v = s.turned(in, new Vec3(p.xd, p.yd, p.zd));
         p.setPos(at.x, at.y, at.z);
         p.xo = at.x;
         p.yo = at.y;
@@ -528,6 +660,17 @@ public final class ClientPieces {
         p.xd = v.x;
         p.yd = v.y;
         p.zd = v.z;
+    }
+
+    /** 船上这一格是哪个物体的。 */
+    static @Nullable ClientBodies.Entry owner(BlockPos at) {
+        Ship s = space == null || !FarZone.far(at) ? null : FarZone.ship(space.real, at);
+        return s == null ? null : ClientBodies.BODIES.get(s.owner());
+    }
+
+    /** 选中框、裂纹这类贴着船画的：骑在传送门上就两边各画一次。 */
+    public static void each(BlockPos at, Vec3 cam, Runnable draw, Runnable flush) {
+        ClientHalves.each(owner(at), cam, Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true), draw, flush);
     }
 
     /** 画船上的一格之前：坐标系挪过去，原点在那一格的角上。不是船上的返回 false，什么都不动。 */
@@ -548,14 +691,19 @@ public final class ClientPieces {
             BlockPos at = BlockPos.of(e.getLongKey());
             if (e.getValue().isEmpty()) continue;
             if (ClientBodies.part(PartCell.index(space, at)) instanceof ClientBodies.Part p) {
-                p.crack(stack, cam, e.getValue().last().getProgress());
+                int much = e.getValue().last().getProgress();
+                ClientHalves.each(ClientBodies.BODIES.get(p.owner()), cam, mc.getTimer().getGameTimeDeltaPartialTick(true), () -> p.crack(stack, cam, much), buffers::endBatch);
                 continue;
             }
-            if (!enter(stack, at, cam)) continue;
+            Piece on = in(PieceSync.land(at));
+            if (on == null) continue;
             BlockState state = space.getBlockState(at);
+            ClientHalves.each(on.entry(), cam, mc.getTimer().getGameTimeDeltaPartialTick(true), () -> {
+            if (!enter(stack, at, cam)) return;
             var to = new com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator(buffers.getBuffer(net.minecraft.client.resources.model.ModelBakery.DESTROY_TYPES.get(e.getValue().last().getProgress())), stack.last(), 1);
             mc.getBlockRenderer().renderBreakingTexture(state, at, space, stack, to, space.getModelData(at));
             stack.popPose();
+            }, buffers::endBatch);
             any = true;
         }
         if (any) buffers.endBatch();
@@ -573,7 +721,10 @@ public final class ClientPieces {
             if (p.still) {
                 if (p.relight) p.light();
             } else p.air.tick();
+            p.age++;
+            if (p.home && !p.athome()) p.leave();
             var e = p.entry();
+            if (!p.still) p.rest(e);
             if (p.feel() && e != null) e.measure();
             if (e != null && e.now.position().distanceTo(mc.player.position()) < e.radius + 32) space.animate(p);
         }
@@ -584,25 +735,62 @@ public final class ClientPieces {
     @SubscribeEvent
     static void render(RenderLevelStageEvent event) {
         boolean solid = event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES, clear = event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS;
-        if (!solid && !clear || PIECES.isEmpty()) return;
+        boolean early = event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY;
+        if (early) Shades.flush();   // 接下来原版就要挑区段去编译
+        if (!solid && !clear && !early || PIECES.isEmpty()) return;
         var mc = Minecraft.getInstance();
         if (space == null || mc.level != space.real) return;
         Vec3 cam = event.getCamera().getPosition();
+        if (early) {
+            // 刚从地图上拿起来的当场画好：地图上那格这一帧就要没了，晚一帧就会闪一下
+            for (Piece p : MOVING) if (p.home && p.age <= 2) {
+                if (p.relight) p.light();
+                var eye = p.pose().local(cam);
+                for (var s : p.sections.long2ObjectEntrySet()) if (s.getValue().dirty) s.getValue().build(space, eye.subtract(Vec3.atLowerCornerOf(BlockPos.of(s.getLongKey()))), p.look());
+            }
+            return;
+        }
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(true);
         int stitched = com.gaodynasty.gdynworld.internal.client.fx.TerrainAtlas.generation();
         if (materials != TerrainMaterials.version() || atlas != stitched) {   // 光影给方块编的号变了，或者贴图重排了
             materials = TerrainMaterials.version();
             atlas = stitched;
-            for (Piece p : PIECES.values()) for (PieceMesh m : p.sections.values()) m.dirty = true;
+            for (Piece p : PIECES.values()) {
+                p.stir();
+                for (PieceMesh m : p.sections.values()) m.dirty = true;
+            }
             for (var s : StillMeshes.ALL.values()) s.mesh.dirty = true;
         }
         long until = System.nanoTime() + BUDGET;
+        var cuts = ClientHalves.all(partial);
+        cuts.keySet().forEach(ClientBodies.Entry::stir);
+        if (solid) RestMeshes.refresh(until);
+        paint(event, solid, partial, until, cuts.isEmpty() ? MOVING : MOVING.stream().filter(p -> !cuts.containsKey(p.entry())).toList(), true, true);
+        // 隔着传送门的：两处各画一次，在门面切开
+        cuts.forEach((e, views) -> {
+            var own = MOVING.stream().filter(p -> p.entry() == e).toList();
+            if (!own.isEmpty()) for (var v : views) {
+                v.clip(cam, event.getModelViewMatrix(), event.getProjectionMatrix());
+                try {
+                    ClientBodies.as(e, v, () -> paint(event, solid, partial, until, own, false, v == views.getFirst()));
+                } finally {
+                    com.gaodynasty.gdynworld.internal.client.fx.Clip.off();
+                }
+            }
+        });
+        if (solid) cracks(event.getPoseStack(), cam);
+    }
+
+    private static void paint(RenderLevelStageEvent event, boolean solid, float partial, long until, java.util.Collection<Piece> pieces, boolean stills, boolean light) {
+        var mc = Minecraft.getInstance();
+        Vec3 cam = event.getCamera().getPosition();
+        boolean clear = !solid;
         var view = new Matrix4f(event.getModelViewMatrix());
         record Seen(PieceMesh mesh, Matrix4f at, double distance) {}
         List<Seen> seen = new ArrayList<>();
         PoseStack stack = event.getPoseStack();
         var buffers = mc.renderBuffers().bufferSource();
-        for (var s : StillMeshes.ALL.values()) {
+        if (stills) for (var s : StillMeshes.ALL.values()) {
             Vec3 middle = s.origin.add(s.mesh.middle());
             if (middle.distanceTo(cam) > SIGHT + 14) continue;
             double wide = 2 * s.mesh.radius() + 0.1;
@@ -612,33 +800,40 @@ public final class ClientPieces {
             Vec3 at = s.origin.subtract(cam);
             seen.add(new Seen(s.mesh, new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z), s.origin.add(s.mesh.middle()).distanceTo(cam)));
         }
-        for (Piece p : MOVING) {
+        var rested = stills && solid ? RestMeshes.seen(event.getFrustum(), cam, SIGHT + 14) : List.<RestMeshes.Cell>of();
+        for (Piece p : pieces) {
+            if (p.rests && solid && p.gathered()) continue;
+            if (clear && !p.clear()) continue;
             var e = p.entry();
-            if (e == null || e.now.position().distanceTo(cam) > SIGHT + e.radius || e.surface != null && !event.getFrustum().isVisible(e.surface.bounds().inflate(1))) continue;
+            if (e == null || e.now.position().distanceTo(cam) > SIGHT + e.radius || e.as == null && e.surface != null && !event.getFrustum().isVisible(e.surface.bounds().inflate(1))) continue;
+            if (e.as == null && e.surface != null && com.gaodynasty.gdynworld.internal.client.fx.terrain.Unseen.hides(~e.id, e.surface.bounds(), cam)) continue;
             var pose = p.shown(partial);
             if (solid && p.relight) p.light();
             if (solid) p.ease();
             var eye = pose.local(cam);
             for (var s : p.sections.long2ObjectEntrySet()) {
                 PieceMesh m = s.getValue();
+                if (solid && m.rest != null && m.rest.in) continue;
                 Vec3 origin = Vec3.atLowerCornerOf(BlockPos.of(s.getLongKey()));
-                if (solid && m.dirty && System.nanoTime() < until) m.build(space, eye.subtract(origin));
+                if (solid && m.dirty && System.nanoTime() < until) m.build(space, eye.subtract(origin), p.look());
+                if (solid && m.fading()) m.fade(System.nanoTime());
                 Vec3 middle = pose.world(origin.add(m.middle())), at = pose.world(origin).subtract(cam);
                 double wide = 2 * m.radius() + 2;   // 多一格：压弯了会超出去一点
                 if (!event.getFrustum().isVisible(net.minecraft.world.phys.AABB.ofSize(middle, wide, wide, wide))) continue;
-                if (solid) m.light(space.real, pose, origin);
+                if (solid && light) m.light(space.real, pose, origin);
                 seen.add(new Seen(m, new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z).rotate(new Quaternionf(pose.rotation())), middle.distanceTo(cam)));
             }
         }
         if (solid) {
             var to = ObjectPasses.beginScene("pieces", buffers);
             try {
-                for (Piece p : MOVING) {
+                for (Piece p : pieces) {
+                    if (!p.busy()) continue;
                     var pose = p.shown(partial);
                     if (pose != null) for (PieceMesh m : p.sections.values()) for (BlockPos at : m.entities)
-                        entity(p, at, pose, cam, partial, stack, to, () -> m.world((float) (at.getX() & 15) + 0.5F, (float) (at.getY() & 15) + 0.5F, (float) (at.getZ() & 15) + 0.5F));
+                        entity(p, at, pose, cam, partial, stack, to, () -> p.home ? LevelRenderer.getLightColor(space.real, at.subtract(p.base).offset(p.skin)) : m.world((float) (at.getX() & 15) + 0.5F, (float) (at.getY() & 15) + 0.5F, (float) (at.getZ() & 15) + 0.5F));
                 }
-                for (var s : StillMeshes.ALL.values()) if (s.origin.distanceTo(cam) < NEAR + 28) for (var x : s.entities) {
+                if (stills) for (var s : StillMeshes.ALL.values()) if (s.origin.distanceTo(cam) < NEAR + 28) for (var x : s.entities) {
                     var pose = x.piece().pose();
                     entity(x.piece(), x.at(), pose, cam, partial, stack, to, () -> StillMeshes.light(space.real, pose.world(Vec3.atCenterOf(x.at().subtract(x.piece().base)))));
                 }
@@ -647,21 +842,22 @@ public final class ClientPieces {
             }
         }
         if (solid) buffers.endBatch();
-        if (solid) for (Piece p : MOVING) {
+        if (solid) for (Piece p : pieces) {
             var pose = p.shown(partial);
             if (pose != null) p.air.render(pose, cam, stack, buffers);
         }
         if (clear) seen.sort((a, b) -> Double.compare(b.distance, a.distance));
         for (RenderType type : RenderType.chunkBufferLayers()) {
-            boolean see = type == RenderType.translucent() || type == RenderType.tripwire();
-            if (see != clear || seen.stream().noneMatch(s -> s.mesh.has(type))) continue;
+            if (PieceMesh.clear(type) != clear || seen.stream().noneMatch(s -> s.mesh.has(type)) && !RestMeshes.has(rested, type)) continue;
             PieceMesh.begin(type);
             var shader = TerrainPasses.chooseBody(type);
+            if (shader == null) RestMeshes.blocks(rested, type, null, view, event.getProjectionMatrix(), cam);   // 先画：下面会改雾
             if (shader == null) for (Seen s : seen) s.mesh.draw(type, new Matrix4f(view).mul(s.at), event.getProjectionMatrix(), (float) s.distance);
             else {
                 shader.safeGetUniform("ChunkOffset").set(0F, 0F, 0F);
                 TerrainPasses.beginDraw();
                 try {
+                    RestMeshes.blocks(rested, type, shader, view, event.getProjectionMatrix(), cam);
                     for (Seen s : seen) s.mesh.draw(type, shader, view, event.getProjectionMatrix(), s.at);
                 } finally {
                     shader.getUniform("BodyMat").set(new Matrix4f());
@@ -670,12 +866,19 @@ public final class ClientPieces {
             }
             PieceMesh.end(type);
         }
-        if (solid) cracks(stack, cam);
     }
 
     /** 世界的这一段要重画了。 */
     public static void world(int x, int y, int z) {
         StillMeshes.world(x, y, z);
+        RestMeshes.world(x, y, z);
+        for (Piece p : MOVING) if (p.home && p.age > 3) for (var s : p.sections.long2ObjectEntrySet()) {
+            BlockPos o = BlockPos.of(s.getLongKey()).offset(p.skin);
+            if (o.getX() - 1 >> 4 <= x && o.getX() + 16 >> 4 >= x && o.getY() - 1 >> 4 <= y && o.getY() + 16 >> 4 >= y && o.getZ() - 1 >> 4 <= z && o.getZ() + 16 >> 4 >= z) {
+                s.getValue().dirty = true;
+                p.stir();
+            }
+        }
     }
 
     public static boolean any() {
@@ -683,29 +886,31 @@ public final class ClientPieces {
     }
 
     /** 画进阴影和额外视图。{@code each} 收到这一段的姿态（相对 {@code eye}），设好 uniform 返回 true 才画。 */
-    public static void shadow(Vec3 eye, double reach, java.util.function.Predicate<Matrix4f> each) {
+    public static void shadow(Vec3 eye, double reach, RestMeshes.Shadow each) {
         var mc = Minecraft.getInstance();
         if (PIECES.isEmpty() || space == null || mc.level != space.real) return;
         float partial = mc.getTimer().getGameTimeDeltaPartialTick(true);
-        boolean any = false;
+        boolean any = RestMeshes.shadow(eye, reach, each);
         for (var s : StillMeshes.ALL.values()) {
             if (s.origin.add(s.mesh.middle()).distanceTo(eye) > reach + s.mesh.radius()) continue;
             Vec3 at = s.origin.subtract(eye);
-            if (!each.test(new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z))) continue;
+            if (!each.test(new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z), SECTION)) continue;
             s.mesh.draw(RenderType.solid());
             s.mesh.draw(RenderType.cutoutMipped());
             s.mesh.draw(RenderType.cutout());
             any = true;
         }
         for (Piece p : MOVING) {
+            if (p.rests && p.gathered()) continue;
             var pose = p.shown(partial);
             if (pose == null) continue;
             for (var s : p.sections.long2ObjectEntrySet()) {
                 PieceMesh m = s.getValue();
+                if (m.rest != null && m.rest.in) continue;
                 Vec3 origin = Vec3.atLowerCornerOf(BlockPos.of(s.getLongKey()));
                 if (pose.world(origin.add(m.middle())).distanceTo(eye) > reach + m.radius()) continue;
                 Vec3 at = pose.world(origin).subtract(eye);
-                if (!each.test(new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z).rotate(new Quaternionf(pose.rotation())))) continue;
+                if (!each.test(new Matrix4f().translate((float) at.x, (float) at.y, (float) at.z).rotate(new Quaternionf(pose.rotation())), SECTION)) continue;
                 m.draw(RenderType.solid());
                 m.draw(RenderType.cutoutMipped());
                 m.draw(RenderType.cutout());

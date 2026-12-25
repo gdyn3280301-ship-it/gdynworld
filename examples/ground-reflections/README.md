@@ -1,6 +1,6 @@
 # 地面反射（SSR）与 GLB 金属反射
 
-这是可移除的外部模块。将 examples/ground-reflections 下的 client_scripts 和 shaders 合并到当前实例的 gdynworld 下，保留目录结构。单人开发实例已安装。客户端打开自定义渲染，再在核心设置中开启「地面反射（SSR）」。开关默认关闭，光影包接管时停用。单开开关不会自动安装模块。
+这是可移除的外部模块。将 examples/ground-reflections 下的 client_scripts 和 shaders 合并到当前实例的 gdynworld 下，保留目录结构。单人开发实例已安装。客户端打开自定义渲染，再在设置的「光影」页开启「地面反射（SSR）」。开关默认关闭，光影包接管时停用。单开开关不会自动安装模块。
 
 其他 ClientScript 可直接 import visuals.GroundReflections，在客户端线程使用这组脚本 API。调用者和模块要一起安装、一起编译。示例只保留金属反射，并在调用者关闭时还原。
 

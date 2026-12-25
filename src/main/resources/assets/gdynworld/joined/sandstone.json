@@ -1,0 +1,7 @@
+{
+  "blocks": ["minecraft:sandstone", "minecraft:red_sandstone"],
+  "textures": ["minecraft:block/sandstone", "minecraft:block/red_sandstone"],
+  "sides": ["top"],
+  "border": 4,
+  "from": 6
+}

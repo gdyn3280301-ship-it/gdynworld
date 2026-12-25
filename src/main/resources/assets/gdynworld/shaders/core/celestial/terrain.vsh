@@ -41,6 +41,9 @@ vec3 bend(vec2 p, float t, float height, float soft) {
 
 void main() {
     vec3 pos = Position + ChunkOffset;
+    // 两个区段共用的边，各自加出来的结果会差最后一位，中间偶尔漏一个亮的像素。换成先加整数再减镜头，共用的角算出来一位不差
+    vec3 origin = ChunkOffset + CameraLocal, whole = round(origin);
+    if (BodyMat == mat4(1.0) && all(lessThan(abs(origin - whole), vec3(0.004)))) pos = (Position + whole) - CameraLocal;
     int id = int(MaterialId);
     bool crop = id > 0 && id == int(Tall.x), low = id > 0 && id == int(Tall.y), high = id > 0 && id == int(Tall.z);
     bool grass = id > 0 && id == int(Ids.x) || crop || low || high, leaves = id > 0 && id == int(Ids.y), weed = id > 0 && id == int(Ids.z);

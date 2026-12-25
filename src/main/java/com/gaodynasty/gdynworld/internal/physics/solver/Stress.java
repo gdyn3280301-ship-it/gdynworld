@@ -47,6 +47,75 @@ public final class Stress {
         for (int i = 0; i < n; i++) for (int a = 0; a < 3; a++)
             next[i * 3 + a] = index.get(key(at[i * 3] + (a == 0 ? 1 : 0), at[i * 3 + 1] + (a == 1 ? 1 : 0), at[i * 3 + 2] + (a == 2 ? 1 : 0)));
         for (int a = 0; a < 3; a++) axes[a] = new Axis(a, next, mass, strength, anchored, bendy, give);
+        hard = strength;
+        this.next = next;
+    }
+
+    private final float[] hard;
+    private final int[] next;
+    /** 坏到底的方块还剩几成强度。 */
+    private static final double RUIN = 0.3;
+
+    /** 每格是不是石头那样的：抗压不抗拉。{@link #brittle} 打开才分。 */
+    public boolean[] stone = {};
+    private boolean split;
+
+    public void brittle(boolean on) {
+        if (split == on) return;
+        split = on;
+        for (Axis x : axes) x.sides();
+    }
+
+    /** 热胀的方块每胀一份、每隔一格弯多少弧度，夸张过的。 */
+    private static final double SWELL = 4e-5;
+
+    /** 每格胀了多少，null 是都凉着。一边胀得多就往另一边弯；两种金属贴在一起烧，也是这么弯的。 */
+    public void swell(float[] much) {
+        for (Axis x : axes) {
+            Arrays.fill(x.warm, 0);
+            if (much == null) continue;
+            double[] mean = new double[x.nodes];
+            for (int i = 0; i < n; i++) if (x.cross[i] >= 0) mean[x.cross[i]] += (much[i] + much[next[i * 3 + x.axis]]) / 2 / x.area[x.cross[i]];
+            for (int i = 0; i < n; i++) {
+                int p = x.cross[i];
+                if (p < 0) continue;
+                double s = (much[i] + much[next[i * 3 + x.axis]]) / 2 - mean[p], up = at[i * 3 + x.u] + 0.5 - x.cu[p], side = at[i * 3 + x.v] + 0.5 - x.cv[p], sign = x.plane[p] == x.deep(p) ? SWELL : -SWELL;
+                x.warm[p * 3 + x.u] += sign * s * side / x.iu(p, false);
+                x.warm[p * 3 + x.v] -= sign * s * up / x.iu(p, true);
+            }
+            for (int d = 0; d < x.warm.length; d++) x.warm[d] = Math.clamp(x.warm[d], -0.15, 0.15);
+        }
+    }
+
+    /** 每格坏了几成，烧软了还剩几成（null 是没软）：截面的强度跟着降。 */
+    public void wear(float[] worn, float[] left) {
+        for (Axis x : axes) {
+            Arrays.fill(x.worn, 0);
+            for (int p = 0; p < x.nodes; p++) if (x.bridge[p]) x.strong[p] = 0;
+            for (int i = 0; i < n; i++) {
+                int p = x.cross[i], j = next[i * 3 + x.axis];
+                if (p < 0) continue;
+                x.strong[p] += Math.min(hard[i] * (1 - (1 - RUIN) * worn[i]) * (left == null ? 1 : left[i]), hard[j] * (1 - (1 - RUIN) * worn[j]) * (left == null ? 1 : left[j])) / x.area[p];
+                x.worn[p] += Math.max(worn[i], worn[j]) / x.area[p];
+            }
+            x.sides();
+        }
+    }
+
+    /** 最吃紧的截面平均坏了几成。 */
+    public double worn() {
+        return worstAxis == null ? 0 : worstAxis.worn[worstNode];
+    }
+
+    /** 最吃紧的截面两边挨着的格子。 */
+    public int[] section() {
+        int[] out = new int[n * 2];
+        int c = 0;
+        for (int i = 0; i < n; i++) if (worstAxis.cross[i] == worstNode) {
+            out[c++] = i;
+            out[c++] = next[i * 3 + worstAxis.axis];
+        }
+        return Arrays.copyOf(out, c);
     }
 
     private static long key(int x, int y, int z) {
@@ -254,9 +323,41 @@ public final class Stress {
         final boolean[] bridge;
         final double[] area, cu, cv, iu, iv, eu, ev, strong, flex;
         final int[] plane;
+        /** 从这一格往正方向那一面属于哪个截面，不是桥是 -1。 */
+        final int[] cross = new int[n];
+        final double[] worn;
         final boolean model;
         /** 这一刻该弯多少，和慢慢跟上的。 */
-        final double[] turn, soft;
+        final double[] turn, soft, swing;
+        /** 烧热了自己要弯多少，和受力没关系。 */
+        final double[] warm;
+        /** 抗拉、抗压各是平均强度的几倍，null 是不分。 */
+        double[] tens, comp;
+
+        double iu(int p, boolean u) {
+            return u ? iu[p] : iv[p];
+        }
+
+        void sides() {
+            tens = comp = null;
+            if (!split || stone.length != n) return;
+            tens = new double[nodes];
+            comp = new double[nodes];
+            double[] all = new double[nodes];
+            for (int i = 0; i < n; i++) {
+                int p = cross[i], j = next[i * 3 + axis];
+                if (p < 0) continue;
+                double h = Math.min(hard[i], hard[j]);
+                boolean s = stone[i] && stone[j];
+                all[p] += h;
+                tens[p] += h * (s ? 0.35 : 1);
+                comp[p] += h * (s ? 6 : 1);
+            }
+            for (int p = 0; p < nodes; p++) if (all[p] > 0) {
+                tens[p] /= all[p];
+                comp[p] /= all[p];
+            }
+        }
         /** 弯了回不来的那部分，和每个截面有多容易这样。 */
         final double[] set, give;
 
@@ -342,6 +443,8 @@ public final class Stress {
             }
             turn = new double[nodes * 3];
             soft = new double[nodes * 3];
+            swing = new double[nodes * 3];
+            warm = new double[nodes * 3];
             set = new double[nodes * 3];
             this.give = new double[nodes];
             m = new double[nodes];
@@ -410,6 +513,14 @@ public final class Stress {
             area = new double[nodes]; cu = new double[nodes]; cv = new double[nodes]; iu = new double[nodes]; iv = new double[nodes];
             eu = new double[nodes]; ev = new double[nodes]; strong = new double[nodes]; flex = new double[nodes];
             plane = new int[nodes];
+            worn = new double[nodes];
+            int[] child = new int[ec];
+            Arrays.fill(child, -1);
+            for (int p = 0; p < nodes; p++) if (bridge[p]) child[via[p]] = p;
+            for (int i = 0; i < n; i++) {
+                int j = next[i * 3 + axis];
+                cross[i] = j < 0 ? -1 : child[edges.get((long) patch[i] << 32 | patch[j])];
+            }
             for (int p = 0; p < nodes; p++) {
                 if (!bridge[p]) continue;
                 int o = via[p] * 12;
@@ -442,9 +553,11 @@ public final class Stress {
             if (!bridge[p]) return false;
             double most = Math.min(0.25, 0.05 * Math.max(1, flex[p]));
             for (int d = p * 3; d < p * 3 + 3; d++) {
-                double off = Math.clamp(turn[d] / strength, -most, most) - soft[d];
-                soft[d] += off * 0.4;
-                moving |= Math.abs(off) > 0.002;
+                double off = Math.clamp(turn[d] / strength, -most, most) + warm[d] - soft[d];
+                // 带一点惯性：松手以后晃几下才停
+                swing[d] = swing[d] * 0.7 + off * 0.35;
+                soft[d] += swing[d];
+                moving |= Math.abs(off) + Math.abs(swing[d]) > 0.002;
             }
             return !small(p);
         }
@@ -482,8 +595,10 @@ public final class Stress {
                 double bend = Math.abs(bu) * ev[p] / iv[p] + Math.abs(bv) * eu[p] / iu[p];
                 turn[p * 3 + u] = STRETCH * flex[p] * bu / (iv[p] * strong[p]);
                 turn[p * 3 + v] = STRETCH * flex[p] * bv / (iu[p] * strong[p]);
+                turn[p * 3 + axis] = STRETCH * flex[p] * twist / ((iu[p] + iv[p]) * strong[p]);
                 double shear = Math.sqrt(f[u] * f[u] + f[v] * f[v]) / area[p] + Math.abs(twist) * Math.sqrt(eu[p] * eu[p] + ev[p] * ev[p]) / (iu[p] + iv[p]);
                 double use = Math.max(pull / area[p] + bend, shear / 0.6) / strong[p];
+                if (tens != null) use = Math.max(Math.max((pull / area[p] + bend) / tens[p], (-pull / area[p] + bend) / comp[p]), shear / 0.6) / strong[p];
                 if (give[p] > 0 && use > YIELD * scale) stay(p, use / scale);
                 if (use <= worst) continue;
                 worst = use;

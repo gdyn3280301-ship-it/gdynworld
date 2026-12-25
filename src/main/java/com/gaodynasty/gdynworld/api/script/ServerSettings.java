@@ -22,7 +22,6 @@ import java.util.function.Function;
  * 脚本可在类初始化或 onAttach 中注册，重载会重新收集这些注册。
  */
 public final class ServerSettings {
-    public static final String CORE = "gdynworld:core";
     public static final String EXTERNAL_SCRIPTS = "gdynworld:external_scripts";
 
     private ServerSettings() {}
@@ -31,7 +30,7 @@ public final class ServerSettings {
         Objects.requireNonNull(title);
         Objects.requireNonNull(builder);
         if (pageId.length() > ServerSettingsManager.MAX_KEY_LENGTH || ResourceLocation.tryParse(pageId) == null
-                || (CORE.equals(pageId) ? order != 0 : EXTERNAL_SCRIPTS.equals(pageId) ? order != 5 : order < 10)) {
+                || !pageId.startsWith("gdynworld:") && order < 10) {
             throw new IllegalArgumentException("Invalid settings page id or order: " + pageId);
         }
         var page = new PageBuilder();
@@ -44,6 +43,11 @@ public final class ServerSettings {
         @Nullable private Consumer<MinecraftServer> save;
 
         private PageBuilder() {}
+
+        /** 这一页已经有这个字段了。 */
+        public boolean has(String key) {
+            return fields.containsKey(key);
+        }
 
         /** 本页批量写入后执行一次保存。事务失败时，还原值后会再调用一次。 */
         public PageBuilder saveWith(Consumer<MinecraftServer> save) {

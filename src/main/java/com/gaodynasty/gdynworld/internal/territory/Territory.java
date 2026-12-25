@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.territory;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.internal.building.BuildingInstance;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.faction.Factions;
@@ -12,7 +13,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
 
 /**
  * 按建筑归属计算区块领地。已激活的建筑在其类型规定的半径内为所有者的阵营主张区块。半径为 0 时仅主张建筑自身所在区块，基础小屋就是如此。没有阵营时由所有者个人主张，
@@ -27,7 +27,7 @@ public final class Territory {
     /** 一个玩家看到的 区块。仅添加 (ordinal是同步的). */
     public enum Status { WILD, MINE, OTHERS, CONTESTED }
 
-    private static final Map<ServerLevel, Map<Long, Set<String>>> CLAIMS = new WeakHashMap<>();
+    private static final Map<ServerLevel, Map<Long, Set<String>>> CLAIMS = PerLevel.map();
 
     private Territory() {}
 

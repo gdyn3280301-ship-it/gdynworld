@@ -15,10 +15,13 @@ import java.util.Set;
 public final class GdynMixinPlugin implements IMixinConfigPlugin {
     private boolean sodiumLoaded;
     private boolean veilLoaded;
+    private boolean compactStates;
 
     @Override
     public void onLoad(String mixinPackage) {
         var mods = LoadingModList.get();
+        // 注册方块时就要用，来不及读设置；要关用启动参数 -Dlordera.compactStates=false
+        compactStates = !"false".equals(System.getProperty("lordera.compactStates")) && (mods == null || mods.getModFileById("ferritecore") == null);
         veilLoaded = mods != null && mods.getModFileById("veil") != null;
         sodiumLoaded = mods != null && mods.getModFileById("sodium") != null;
     }
@@ -26,6 +29,7 @@ public final class GdynMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.endsWith(".VeilUniformMixin")) return veilLoaded;
+        if (mixinClassName.endsWith(".StateHolderMixin")) return compactStates;
         if (sodiumLoaded && mixinClassName.endsWith(".LevelRendererVanillaTerrainMixin")) {
             return false;
         }

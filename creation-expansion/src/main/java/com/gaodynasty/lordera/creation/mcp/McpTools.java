@@ -62,6 +62,13 @@ final class McpTools {
         add(tools,"list_scripts",schema("pack",pack,"root",root));
         add(tools,"read_script",schema("pack",pack,"root",root,"path",path),"root","path");
         add(tools,"import_files",schema("files",batch),"files");
+        var source = schema("path",path,"text",property("string"));
+        require(source,"path");
+        var sources = property("array");
+        sources.add("items",source);
+        sources.addProperty("minItems",1);
+        sources.addProperty("maxItems",128);
+        add(tools,"check_script",schema("files",sources),"files");
         var wait = property("integer");
         wait.addProperty("minimum",0);
         wait.addProperty("maximum",5000);
@@ -72,7 +79,7 @@ final class McpTools {
         add(tools,"sync_result",schema("job",property("string"),"waitMs",wait),"job");
         add(tools,"check_errors",schema());
         add(tools,"list_slots",schema());
-        add(tools,"recent_logs",schema("lines",lines,"filter",property("string")));
+        add(tools,"recent_logs",schema("lines",lines,"filter",property("string"),"digest",property("boolean")));
         add(tools,"run_command",schema("command",property("string")),"command");
         var ticks = property("integer");
         ticks.addProperty("minimum",1);
@@ -84,6 +91,11 @@ final class McpTools {
         add(tools,"screenshot",schema("mark",property("boolean")));
         add(tools,"inspect",schema("id",property("string")));
         add(tools,"trace",schema("id",property("string"),"ticks",ticks));
+        var seconds = property("integer");
+        seconds.addProperty("minimum",1);
+        seconds.addProperty("maximum",McpProfile.LONGEST);
+        seconds.addProperty("default",10);
+        add(tools,"profile",schema("seconds",seconds));
         add(tools,"test",schema("filter",property("string"),"changed",property("boolean"),"view",property("boolean"),
                 "verbose",property("boolean"),"times",times,"job",property("string")));
         var out = new JsonObject();
@@ -139,6 +151,7 @@ final class McpTools {
                 case "lordera_inspect" -> McpDebug.inspect(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "");
                 case "lordera_trace" -> McpDebug.trace(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "",
                         McpFiles.present(a,"ticks") ? a.get("ticks").getAsInt() : 60);
+                case "lordera_profile" -> McpProfile.run(a);
                 case "lordera_test" -> McpDebug.test(a);
                 case "lordera_status", "lordera_check_errors" -> McpGame.invoke(config,active,Operation.STATUS,List.of(),null);
                 case "lordera_list_dir" -> files.listDir(a).toString();
@@ -147,6 +160,7 @@ final class McpTools {
                 case "lordera_list_packs" -> files.listPacks(McpFiles.optionalBoolean(a,"counts",false)).toString();
                 case "lordera_list_scripts" -> files.list(a).toString();
                 case "lordera_read_script" -> files.read(a);
+                case "lordera_check_script" -> files.check(a).toString();
                 case "lordera_import_files" -> McpGame.invoke(config,active,Operation.IMPORT,McpFiles.entries(a),null);
                 case "lordera_sync_push", "lordera_sync_pull", "lordera_sync_rollback", "lordera_sync_result" ->
                         transfers.call(name,a,active);
@@ -162,7 +176,7 @@ final class McpTools {
                 default -> throw new Failure("tool");
             };
             boolean failed = false;
-            if (name.equals("lordera_import_files") || name.startsWith("lordera_sync_") || name.equals("lordera_test")) {
+            if (name.equals("lordera_import_files") || name.equals("lordera_check_script") || name.startsWith("lordera_sync_") || name.equals("lordera_test")) {
                 var response = JsonParser.parseString(text).getAsJsonObject();
                 failed = response.has("ok") && !response.get("ok").getAsBoolean();
             }

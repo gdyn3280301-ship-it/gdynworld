@@ -7,6 +7,9 @@ uniform float HistorySamplerValid;
 uniform mat4 ClipToPrevious;
 uniform vec4 TemporalInfo;
 uniform vec2 TargetSize;
+uniform samplerBuffer CelLamps;    // 每盏两个：位置（相对 LampBase）和照多远，颜色和自己多大
+uniform sampler3D CelGrid;         // 世界每 8 格一格，叠着 4 层，每层 4 个编号（从 1 数，0 是没有了）
+uniform vec3 LampBase;
 uniform vec4 Effect;      // 开、最多几步、多远、第几帧
 in float strength;
 out vec4 fragColor;       // 受到的光；w 是离镜头多远，刚露出来的是负的
@@ -36,8 +39,7 @@ void main() {
     vec3 light = cel_seen(cel_march(from, d, 28.0, int(Effect.y), w.x), from, d);
     // 灯：按这里分到多少光随机挑一盏，只给它打影子
     float sum = 0.0, pick = w.y;
-    int best = -1;
-    float bestWeight = 0.0;
+    vec4 bestAt = vec4(0.0), bestBody = vec4(-1.0);
     for (int i = 0; i < LightCount; i++) {
         vec4 l = texelFetch(LightBuffer, i * 4);
         vec3 to = l.xyz - from;
@@ -47,16 +49,30 @@ void main() {
         if (g <= 0.0) continue;
         sum += g;
         float p = g / sum;
-        if (pick < p) { best = i; bestWeight = g; pick /= p; }
+        if (pick < p) { bestAt = l; bestBody = vec4(texelFetch(LightBuffer, i * 4 + 2).rgb, texelFetch(LightBuffer, i * 4 + 3).x); pick /= p; }
         else pick = (pick - p) / max(1.0 - p, 1e-5);
     }
-    if (best >= 0) {
-        vec4 l = texelFetch(LightBuffer, best * 4), body = texelFetch(LightBuffer, best * 4 + 3);
-        vec3 soft = vec3(cos(a) * s, z, sin(a) * s) * 0.18, to = l.xyz + soft - from;
-        float far = length(to), stop = far - body.x;
+    ivec3 slot = ivec3(floor((from + CameraLocal) / 8.0)) & 15;
+    for (int k = 0; k < 16; k++) {
+        int id = int(texelFetch(CelGrid, ivec3(slot.xy, slot.z * 4 + (k >> 2)), 0)[k & 3] * 255.0 + 0.5) - 1;
+        if (id < 0) break;
+        vec4 l = texelFetch(CelLamps, id * 2), c = texelFetch(CelLamps, id * 2 + 1);
+        l.xyz += LampBase;
+        vec3 to = l.xyz - from;
+        float d2 = dot(to, to);
+        if (d2 >= l.w * l.w) continue;
+        float g = cel_reach(d2, l.w) * clamp(dot(n.xyz, to) / sqrt(max(d2, 1e-4)) + 0.05, 0.0, 1.0) * cel_luma(c.rgb);
+        if (g <= 0.0) continue;
+        sum += g;
+        float p = g / sum;
+        if (pick < p) { bestAt = l; bestBody = c; pick /= p; }
+        else pick = (pick - p) / max(1.0 - p, 1e-5);
+    }
+    if (bestBody.w >= 0.0) {
+        vec3 soft = vec3(cos(a) * s, z, sin(a) * s) * 0.18, to = bestAt.xyz + soft - from;
+        float far = length(to), stop = far - bestBody.w;
         if (stop <= 0.0 || !cel_march(from, to / far, stop, int(Effect.y), w.x).hit) {
-            vec3 c = texelFetch(LightBuffer, best * 4 + 2).rgb;
-            light += c / max(cel_luma(c), 1e-3) * sum;
+            light += bestBody.rgb / max(cel_luma(bestBody.rgb), 1e-3) * sum;
         }
     }
     light = min(light, vec3(5.0));

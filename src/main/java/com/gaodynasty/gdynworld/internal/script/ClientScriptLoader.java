@@ -40,6 +40,18 @@ public final class ClientScriptLoader {
     /** 现在这一代里叫这个名字的类，没有是 null。 */
     public synchronized Class<?> current(String name) { return library.current(name); }
 
+    /** 最近一次加载本机脚本的那个，只检查脚本时拿它编好的当底。 */
+    private static volatile ClientScriptLoader latest;
+
+    /** 本机脚本库的副本；还没加载过是空的。 */
+    static ScriptLibrary copyLibrary() {
+        ClientScriptLoader l = latest;
+        if (l == null) return new ScriptLibrary(false);
+        synchronized (l) {
+            return l.library.fork();
+        }
+    }
+
     private ClientScriptLoader(ScriptLibrary library) { this.library = library; }
 
     public synchronized ClientScriptLoader fork() {
@@ -111,6 +123,7 @@ public final class ClientScriptLoader {
         lastErrors = errors;
         instances = Map.copyOf(made);
         initialized = true;
+        if (!authoritative) latest = this;
         LOGGER.info("Loaded {} client scripts, {} errors, {} remote sources", out.size(), errors, remote.size());
         return new Batch(out, errors);
     }

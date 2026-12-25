@@ -330,6 +330,17 @@ public final class GpuRes {
             });
         }
 
+        @Override
+        public TexRes repeat() {
+            check();
+            withBound(() -> {
+                glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_REPEAT);
+            });
+            return this;
+        }
+
         @Override public int width() { return w; }
         @Override public int height() { return h; }
         @Override public int depth() { return d; }

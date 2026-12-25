@@ -175,7 +175,7 @@ public final class DimensionSlots {
 
     /** 运行中建一个世界放进服务器的世界表（原版照常推进和存档）。 */
     @SuppressWarnings("deprecation")
-    static ServerLevel createLevel(MinecraftServer server, ResourceKey<Level> key, Holder<DimensionType> type, ChunkGenerator gen) {
+    public static ServerLevel createLevel(MinecraftServer server, ResourceKey<Level> key, Holder<DimensionType> type, ChunkGenerator gen) {
         var worldData = server.getWorldData();
         ServerLevel overworld = server.overworld();
         ServerLevel level = new ServerLevel(server, server.executor, server.storageSource,
@@ -195,7 +195,7 @@ public final class DimensionSlots {
      * 卸掉运行中建的世界：调用前要把玩家送走（还在里面的其他实体跟着世界存盘）。不能在世界推进当中调，放在服务器刻末尾。
      * {@code delete} 时再删掉它的存档文件夹。
      */
-    static void unloadLevel(MinecraftServer server, ServerLevel level, boolean delete) {
+    public static void unloadLevel(MinecraftServer server, ServerLevel level, boolean delete) {
         ResourceKey<Level> key = level.dimension();
         NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
         server.forgeGetWorldMap().remove(key);
@@ -211,6 +211,7 @@ public final class DimensionSlots {
         } catch (Exception e) {
             LOGGER.error("Could not close dimension {}", key.location(), e);
         }
+        com.gaodynasty.gdynworld.api.script.PerLevel.forget(level);
         if (delete) {
             deleteTree(server.storageSource.getDimensionPath(key));
         }

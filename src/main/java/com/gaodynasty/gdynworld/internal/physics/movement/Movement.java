@@ -42,7 +42,7 @@ public final class Movement {
     public static final java.util.Set<ServerPlayer> LOCAL=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     /** 刚体的位置客户端晚一点点，服务端不拿自己的位置去否决玩家，免得来回拉。 */
     private static List<Platform> around(Platforms world,Entity e,AABB area) {
-        var list=world.near(area);
+        var list=world.near(e,area);
         if(!remote(e) || list.isEmpty()) return list;
         for(var p:list) if(p.body) return list.stream().filter(q->!q.body).toList();
         return list;
@@ -82,7 +82,7 @@ public final class Movement {
     /** 踩着的刚体，没踩着是 null。 */
     static Platform underfoot(Platforms world,Entity e) {
         var box=e.getBoundingBox();
-        for(var p:world.near(box.inflate(.003))) if(p.body && supported(p,box)) return p;
+        for(var p:world.near(e,box.inflate(.003))) if(p.body && supported(p,box)) return p;
         return null;
     }
     static boolean underCeiling(Platform p,AABB box) {
@@ -102,7 +102,7 @@ public final class Movement {
         double rise=Math.min(distance,Math.sqrt(x*x+z*z)*1.2)+.002;
         var foot=new AABB(b.minX,b.minY+rise,b.minZ,b.maxX,b.minY+rise+.001,b.maxZ);
         var down=new Vec3(0,-rise-distance-.00001,0);
-        var nearby=world.near(foot.expandTowards(down));
+        var nearby=world.near(e,foot.expandTowards(down));
         return !nearby.isEmpty() && floor(first(nearby,foot,down));
     }
     public static boolean standing(Entity e) {
@@ -171,7 +171,10 @@ public final class Movement {
             if(lost>1e-4 && lost>.1*vanilla.horizontalDistanceSqr() && against(e,vanilla)) {
                 if(!e.level().isClientSide) {
                     if(!remote(e) && e instanceof LivingEntity l) com.gaodynasty.gdynworld.internal.physics.backend.BodyEvents.shove(l,new Vec3(x,0,z));
-                } else if(e instanceof Player p && p.isLocalPlayer()) com.gaodynasty.gdynworld.internal.physics.ShovePayload.send(x,z);
+                } else if(e instanceof Player p && p.isLocalPlayer()) {
+                    com.gaodynasty.gdynworld.internal.physics.ShovePayload.send(x,z);
+                    com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.shoved(p,new Vec3(x,0,z),vanilla);
+                }
             }
         }
         if(!e.level().isClientSide || !(e instanceof Player p) || !p.isLocalPlayer() || CARRY.get()==e) return result;
@@ -339,7 +342,7 @@ public final class Movement {
         for(int i=0;i<4;i++) {
             var box=e.getBoundingBox().move(total);
             Solid.Hit worst=null;
-            for(var p:world.near(box)) if(p.body) {
+            for(var p:world.near(e,box)) if(p.body || p.half) {
                 var h=penetration(p.solids(box),box);
                 if(h!=null && h.depth()>.001 && (worst==null || h.depth()>worst.depth())) worst=h;
             }
@@ -360,8 +363,8 @@ public final class Movement {
 
     private record Shift(Entity entity, Vec3 delta, boolean riding) {}
 
-    /** 静摩擦能给的加速度，按原版重力的几成算：普通地面大约 11 格/秒²，比真鞋底稳一点。打滑以后再小两成。 */
-    private static final double HOLD=.6, SLIDING=.8;
+    /** 静摩擦能给的加速度，按原版重力的几成算：普通地面大约 11 格/秒²，比真鞋底稳一点。 */
+    private static final double HOLD=.6;
 
     private static Vec3 flat(Vec3 v) { return new Vec3(v.x,0,v.z); }
 
@@ -379,10 +382,13 @@ public final class Movement {
         Vec3 was=ride!=null && now-ride.tick<=2 ? flat(ride.carried) : e.tickCount<20 ? deck : Vec3.ZERO;
         Vec3 need=deck.subtract(was);
         var at=e.getOnPos();
-        double rub=com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.rub(e.level().getBlockState(at).getFriction(e.level(),at,e));
+        float slick=e.level().getBlockState(at).getFriction(e.level(),at,e);
+        double rub=com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.rub(slick);
         double most=rub*HOLD*grip*e.getGravity(), much=need.length();
         if(much<=most) return Vec3.ZERO;
-        return was.add(need.scale(most*SLIDING/much)).subtract(deck);
+        // 滑起来以后和原版松开方向键停步一样快：普通地面每刻剩 0.546，冰上 0.89
+        double left=Math.pow(Math.min(.99,slick*.91),grip);
+        return need.scale(-left);
     }
 
     /** 这里站得下人，不和任何物体重叠。 */
@@ -391,7 +397,7 @@ public final class Movement {
     public static boolean clear(Entity e,AABB box,Platforms.Surface except) {
         var world=Platforms.WORLDS.get(e.level());
         if(!e.level().noCollision(e,box)) return false;
-        if(world!=null) for(var p:world.near(box)) if((except==null || except.id()!=p.id) && penetration(p.solids(box),box)!=null) return false;
+        if(world!=null) for(var p:world.near(e,box)) if((except==null || except.id()!=p.id) && penetration(p.solids(box),box)!=null) return false;
         return true;
     }
 
@@ -399,7 +405,7 @@ public final class Movement {
     public static double drop(Entity e,AABB box,double most) {
         var world=Platforms.WORLDS.get(e.level());
         var down=new Vec3(0,-most,0);
-        var hit=world==null?null:first(world.near(box.expandTowards(down)),box,down);
+        var hit=world==null?null:first(world.near(e,box.expandTowards(down)),box,down);
         return floor(hit)?hit.time()*most:-1;
     }
 
@@ -426,7 +432,7 @@ public final class Movement {
         List<Entity> jumping=new ArrayList<>();
         for(var e:entities) {
             var b=e.getBoundingBox();
-            if(b.intersects(p.bounds.inflate(distance+.01))) {
+            if(b.intersects(p.bounds.inflate(distance+.01)) && !Platforms.hidden(e,p)) {
                 shifts.put(e,Vec3.ZERO);
                 if(supported(p,b) && !(e instanceof Player player && player.getAbilities().flying)) {
                     if(e.getDeltaMovement().y<=.01) riders.add(e);

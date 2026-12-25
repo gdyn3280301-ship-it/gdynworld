@@ -360,8 +360,8 @@ final class FilesView extends View {
                 ui.spacer();
                 ui.text(t("count", items.size())).muted().fontSize(11);
             });
-            ui.list(items, Item::id, 24, i -> {
-                var row = ui.row().cls("tree-row").widthPercent(100).height(24).gap(4).center().tooltip(i.path()).onClick(() -> picked.set(i.id()));
+            ui.list(items, Item::id, 32, i -> {
+                var row = ui.row().cls("tree-row").widthPercent(100).height(32).gap(4).center().tooltip(i.path()).onClick(() -> picked.set(i.id()));
                 if (i.id().equals(picked.get())) row.cls("selected");
                 row.build(() -> {
                     ui.checkbox(tick(i), "").width(18);

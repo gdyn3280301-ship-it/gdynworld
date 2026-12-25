@@ -68,11 +68,22 @@ final class SpaceChunks extends ServerChunkCache {
         final SpaceBlocks blocks;
         final Long2ObjectLinkedOpenHashMap<LevelChunk> chunks = new Long2ObjectLinkedOpenHashMap<>();
         final int chunkX, chunkZ;   // 船内 (0, 0) 那一列对应的区块
+        /** 上次有人来问是什么时候。 */
+        int touched = clock;
 
         Slot(SpaceBlocks blocks) {
             this.blocks = blocks;
             chunkX = chunkX(blocks.land);
             chunkZ = chunkZ(blocks.land);
+        }
+
+        /** 里面有东西要推进：方块实体、定时刻、随机刻。 */
+        boolean busy() {
+            for (LevelChunk c : chunks.values()) {
+                if (!c.getBlockEntities().isEmpty() || c.getBlockTicks().count() > 0 || c.getFluidTicks().count() > 0) return true;
+                for (LevelChunkSection s : c.getSections()) if (s.isRandomlyTicking()) return true;
+            }
+            return false;
         }
 
         LevelChunk chunk(int x, int z) {
@@ -100,6 +111,10 @@ final class SpaceChunks extends ServerChunkCache {
 
     private final SpaceLight light;
     private final Long2ObjectOpenHashMap<Slot> slots = new Long2ObjectOpenHashMap<>();
+    /** 十秒没人问、里面也没有东西要推进的：只留方块数据，区块扔掉，问到再挂。 */
+    private final Long2ObjectOpenHashMap<SpaceBlocks> dozing = new Long2ObjectOpenHashMap<>();
+    private static final int IDLE = 200;
+    private int clock;
     private final Thread thread = Thread.currentThread();
     /** 船内第 0 段是隐藏世界的第几段：放在正中，上下留一样多。 */
     final int sectionY;
@@ -125,6 +140,7 @@ final class SpaceChunks extends ServerChunkCache {
         if (blocks.land < 0) blocks.land = nextLand;
         if (blocks.land != PartCell.LAND) nextLand = Math.max(nextLand, blocks.land + 1);
         if (nextLand == PartCell.DRAFT) nextLand = PartCell.LAND + 1;
+        rouse(blocks);
         Slot slot = new Slot(blocks);
         slots.put(key(slot.chunkX, slot.chunkZ), slot);
         blocks.slot = slot;
@@ -148,6 +164,7 @@ final class SpaceChunks extends ServerChunkCache {
     }
 
     void detach(SpaceBlocks blocks) {
+        rouse(blocks);
         Slot slot = blocks.slot;
         if (slot == null) return;
         slot.write(blocks);
@@ -165,6 +182,12 @@ final class SpaceChunks extends ServerChunkCache {
         blocks.slot = null;
     }
 
+    private void rouse(SpaceBlocks blocks) {
+        if (!blocks.dozing) return;
+        blocks.dozing = false;
+        dozing.remove(key(chunkX(blocks.land), chunkZ(blocks.land)));
+    }
+
     private LevelChunk open(Slot slot, int x, int z, List<SavedTick<Block>> blockTicks, List<SavedTick<Fluid>> fluidTicks) {
         ChunkPos pos = new ChunkPos(x, z);
         LevelChunkSection[] sections = new LevelChunkSection[level.getSectionsCount()];
@@ -177,7 +200,10 @@ final class SpaceChunks extends ServerChunkCache {
         }
         LevelChunk c = new LevelChunk(level, pos, UpgradeData.EMPTY, new LevelChunkTicks<>(in(blockTicks, pos)), new LevelChunkTicks<>(in(fluidTicks, pos)),
                 0, sections, null, null);
-        Heightmap.primeHeightmaps(c, ChunkStatus.FULL.heightmapsAfter());
+        // 全空的高度图本来就是对的，从头扫一遍很贵
+        boolean bare = true;
+        for (LevelChunkSection s : sections) bare &= s.hasOnlyAir();
+        if (!bare) Heightmap.primeHeightmaps(c, ChunkStatus.FULL.heightmapsAfter());
         c.setFullStatus(() -> FullChunkStatus.BLOCK_TICKING);
         slot.chunks.put(pos.toLong(), c);
         c.unpackTicks(level.getGameTime());
@@ -216,9 +242,23 @@ final class SpaceChunks extends ServerChunkCache {
     @Nullable
     Slot slot(int x, int z) {
         Slot s = last;
-        if (s != null && Math.floorDiv(x, SIZE) == Math.floorDiv(s.chunkX, SIZE) && Math.floorDiv(z, SIZE) == Math.floorDiv(s.chunkZ, SIZE)) return s;
-        s = slots.get(key(x, z));
-        if (s != null) last = s;
+        if (s != null && Math.floorDiv(x, SIZE) == Math.floorDiv(s.chunkX, SIZE) && Math.floorDiv(z, SIZE) == Math.floorDiv(s.chunkZ, SIZE)) {
+            s.touched = clock;
+            return s;
+        }
+        long k = key(x, z);
+        s = slots.get(k);
+        if (s == null && !dozing.isEmpty() && Thread.currentThread() == thread) {
+            SpaceBlocks b = dozing.get(k);
+            if (b != null) {
+                attach(b);
+                s = b.slot;
+            }
+        }
+        if (s != null) {
+            last = s;
+            s.touched = clock;
+        }
         return s;
     }
 
@@ -277,7 +317,17 @@ final class SpaceChunks extends ServerChunkCache {
     public void tick(BooleanSupplier hasTimeLeft, boolean tickChunks) {
         if (!tickChunks || !level.tickRateManager().runsNormally()) return;
         int speed = level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
+        clock++;
         for (Slot s : new ArrayList<>(slots.values())) {
+            if (clock - s.touched > IDLE && s.blocks.piece != null) {
+                if (s.busy()) s.touched = clock - IDLE + 20;   // 一秒后再看
+                else {
+                    detach(s.blocks);
+                    s.blocks.dozing = true;
+                    dozing.put(key(s.chunkX, s.chunkZ), s.blocks);
+                    continue;
+                }
+            }
             for (LevelChunk c : new ArrayList<>(s.chunks.values())) {
                 for (LevelChunkSection section : c.getSections()) {
                     if (section.isRandomlyTicking()) {

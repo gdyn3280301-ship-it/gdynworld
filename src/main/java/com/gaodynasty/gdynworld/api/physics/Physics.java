@@ -115,6 +115,11 @@ public final class Physics {
 
     /** 一片风，吹得动刚体（船、飞机、气球），不直接推生物。{@code area} 以外没有。 */
     public static Handle wind(com.gaodynasty.gdynworld.api.script.ScriptBase owner, ServerLevel level, AABB area, WindField field) {
+        return com.gaodynasty.gdynworld.internal.physics.air.Aero.wind(owner, level, () -> area, field);
+    }
+
+    /** 同上，范围会动：风扇、螺旋桨后面的风。 */
+    public static Handle wind(com.gaodynasty.gdynworld.api.script.ScriptBase owner, ServerLevel level, java.util.function.Supplier<AABB> area, WindField field) {
         return com.gaodynasty.gdynworld.internal.physics.air.Aero.wind(owner, level, area, field);
     }
 

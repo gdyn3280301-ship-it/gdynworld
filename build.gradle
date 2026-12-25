@@ -93,6 +93,17 @@ tasks.register('packCheck', JavaExec) {
     jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
+tasks.register('apiCheck', JavaExec) {
+    group = 'verification'
+    description = '公共接口的签名里不许新露出 internal 的类型'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.script.ApiCheck'
+    args sourceSets.main.java.classesDirectory.get().asFile, file('test/client-sync/api-internal.txt')
+    if (project.hasProperty('write')) args 'write'
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
 tasks.register('reloadBench', JavaExec) {
     group = 'verification'
     description = '用真实脚本量热重载：改一个文件重编几个、多久。只出数字，不挂在 check 下面'
@@ -141,7 +152,17 @@ tasks.register('modelCheck') {
     description = '模型动画、光影包切换的离线检查'
     dependsOn modelChecks
 }
-tasks.named('check') { dependsOn 'modelCheck', 'clientSyncCheck', 'reloadCheck', 'packCheck', 'shaderIncludeCheck', 'inheritCheck', 'coroutineCheck', 'uikitCheck' }
+tasks.register('pinyinCheck', JavaExec) {
+    group = 'verification'
+    description = '拼音搜索的离线检查和耗时'
+    dependsOn tasks.named('clientSyncTestClasses')
+    classpath = sourceSets.clientSyncTest.output + sourceSets.clientSyncTest.compileClasspath
+    mainClass = 'com.gaodynasty.gdynworld.internal.text.PinyinCheck'
+    args file('src/main/resources/assets/gdynworld/lang/zh_cn.json')
+    jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.named('check') { dependsOn 'pinyinCheck', 'modelCheck', 'clientSyncCheck', 'reloadCheck', 'packCheck', 'apiCheck', 'shaderIncludeCheck', 'inheritCheck', 'coroutineCheck', 'uikitCheck' }
 
 neoForge {
     version = project.neo_version

@@ -41,7 +41,7 @@ final class StillMeshes {
                     BlockPos cell = BlockPos.of(c), at = p.base.offset(cell);
                     if (put.block(at, to.x + cell.getX(), to.y + cell.getY(), to.z + cell.getZ())) entities.add(new Placed(p, at));
                 }
-            }), (x, y, z) -> light.at(origin.x + x, origin.y + y, origin.z + z));
+            }), (x, y, z) -> light.at(origin.x + x, origin.y + y, origin.z + z), null);
         }
     }
 

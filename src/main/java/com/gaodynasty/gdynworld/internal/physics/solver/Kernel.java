@@ -34,6 +34,11 @@ class Kernel {
         return false;
     }
 
+    /** 编译好了没有，没好之前用普通写法。 */
+    boolean ready() {
+        return true;
+    }
+
     /** 把上一步留下的冲量先加上。 */
     void warm(float[] c, int[] body, int block, float[] vel) {
         int base = block * SIZE;

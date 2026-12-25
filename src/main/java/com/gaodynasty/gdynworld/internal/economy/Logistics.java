@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.economy;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.script.Channel;
 import com.gaodynasty.gdynworld.api.script.Coordinator;
 import com.gaodynasty.gdynworld.api.script.Process;
@@ -144,7 +145,7 @@ public final class Logistics {
         Snapshot snap;
     }
 
-    private static final Map<ServerLevel, Ledger> LEDGERS = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, Ledger> LEDGERS = PerLevel.map();
 
     private static Ledger ledger(ServerLevel level) {
         return LEDGERS.computeIfAbsent(level, k -> new Ledger());

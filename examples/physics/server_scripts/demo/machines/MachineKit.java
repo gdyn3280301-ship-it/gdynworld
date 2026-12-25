@@ -39,7 +39,7 @@ public final class MachineKit extends ItemScript {
     private static final String FOLDER = "local:demo/machines/";
 
     private enum Kind {
-        CAR("DemoCar", 0.9, 5), TURNTABLE("Turntable", 0, 5), GEARS("GearTrain", 0, 4), LIFT("LiftPlatform", 0, 4),
+        CAR("DemoCar", 0.9, 5), TURNTABLE("Turntable", 0, 5), GEARS("GearTrain", 0, 4), DYNAMO("Dynamo", 0, 4), LIFT("LiftPlatform", 0, 4),
         SWING("RopeSwing", 0.8, 3), CATAPULT("Catapult", 0, 5), DECK("HoverDeck", 1.5, 9), BALLOON("HotAirBalloon", 0.6, 9), PLANE("Biplane", 3.1, 11), PANEL("ControlPanel", 0, 4), BARREL("Barrel", 0.05, 4), SHAPES("shapes", 0, 5),
         TRAMPOLINE("trampoline", 0, 5), FLAG("flag", 0, 4), JELLY("jelly", 0, 4), BALANCE("balance", 0, 9), REMOVE("", 0, 0);
 

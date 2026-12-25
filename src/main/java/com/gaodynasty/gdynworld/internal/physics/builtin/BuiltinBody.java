@@ -44,6 +44,8 @@ final class BuiltinBody extends BodyBase {
     /** 求解器里的质量是自己的几倍，多的是灌进来的水。 */
     private double heavier = 1;
     private boolean floats;
+    /** 一半在传送门那边。 */
+    Halves.@Nullable Half half;
 
     BuiltinBody(BuiltinWorld world, UUID id, @Nullable ScriptBase owner, Colliders.Shape shape, double mass, String tag,
                 @Nullable BlockState block, @Nullable ScriptModel model, double friction, double restitution, double gravityScale, double @Nullable [] masses) {
@@ -102,6 +104,7 @@ final class BuiltinBody extends BodyBase {
         }
         if (frozen) for (var p : pieces()) p.sleep();
         if (!any && !forced) return;
+        world.halves.drop(this);
         double x = cx, y = cy, z = cz;
         if (!form()) {   // 方块挖光了
             close();
@@ -178,15 +181,16 @@ final class BuiltinBody extends BodyBase {
                 b.friction, b.restitution, b.gravityScale, b.masses);
         body.still = b.still;
         var q = b.orientation;
-        body.parts(b.parts, b.looks, b.digs);
-        body.building(b.closed, b.areas);
-        body.holds(b.holds, b.tacks);
+        var s = com.gaodynasty.gdynworld.internal.physics.backend.BodySpec.of(b);
+        body.parts(b.parts, s.looks, s.digs);
+        body.building(b.closed, s.areas);
+        body.holds(s.holds, s.tacks);
         body.groups(b.groups, b.ignores);
         body.state(b.position.x, b.position.y, b.position.z, q.x, q.y, q.z, q.w, b.velocity, b.spin);
         for (var e : b.blocks) {
             var piece = body.piece(e.local(), e.on());
             // 先摆好再通知邻居，不然火把会因为墙还没放而掉
-            e.cells().forEach((c, s) -> piece.level().setBlock(piece.at(c), s, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE));
+            e.cells().forEach((c, state) -> piece.level().setBlock(piece.at(c), state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE));
             for (var c : e.cells().keySet()) piece.support(c);
         }
         body.strength(b.strength);
@@ -245,6 +249,7 @@ final class BuiltinBody extends BodyBase {
             double want = (mass + air.ballast) / mass;
             if (Math.abs(want / heavier - 1) > 0.003 || want == 1 && heavier != 1) {
                 world.solver.ballast(index, want / heavier);
+                if (half != null) world.solver.ballast(half.twin, want / heavier);
                 heavier = want;
                 if (sleeping) world.solver.wake(index);
             }
@@ -294,10 +299,29 @@ final class BuiltinBody extends BodyBase {
     @Override protected void filtered() {
         world.later(() -> {
             if (index != 0) world.solver.filter(index, world.bits(groups()), world.bits(ignores()));
+            if (half != null) world.solver.filter(half.twin, world.bits(groups()), world.bits(ignores()));
         });
     }
 
+    double heavier() {
+        return heavier;
+    }
+
+    @Override public com.gaodynasty.gdynworld.internal.portal.Fold fold() {
+        return half == null ? null : half.fold();
+    }
+
+    @Override public boolean halves() {
+        return half != null;
+    }
+
+    /** 挪到了门的另一边：站人的表面重新摆，不能一路扫过去。 */
+    void jumped() {
+        lift();
+    }
+
     void extract() {
+        world.halves.drop(this);
         strain = null;
         for (var w : wheels) w.lost();
         world.at(index, null);
@@ -359,6 +383,10 @@ final class BuiltinBody extends BodyBase {
         });
     }
 
+    @Override public float loose() {
+        return joints.isEmpty() && wheels.isEmpty() && !still && !frozen ? (float) mass() : 0;
+    }
+
     @Override public void pushAt(Vec3 at, Vec3 j) {
         require();
         if (still) return;
@@ -385,7 +413,9 @@ final class BuiltinBody extends BodyBase {
         linear = v;
         spin = w;
         world.later(() -> {
-            if (index != 0) world.solver.setVelocity(index, v.x, v.y, v.z, w.x, w.y, w.z);
+            if (index == 0) return;
+            world.solver.setVelocity(index, v.x, v.y, v.z, w.x, w.y, w.z);
+            world.halves.speed(this, v, w);
         });
     }
 
@@ -398,6 +428,7 @@ final class BuiltinBody extends BodyBase {
         Vec3 c = center();
         var p = pose();
         world.later(() -> {
+            world.halves.drop(this);
             if (index != 0) world.solver.setPose(index, c.x, c.y, c.z, (float) p.x(), (float) p.y(), (float) p.z(), (float) p.w());
             ground = Long.MIN_VALUE;
         });
@@ -422,6 +453,12 @@ final class BuiltinBody extends BodyBase {
         var r = back.transform(new org.joml.Vector3d(at.x - center().x, at.y - center().y, at.z - center().z));
         var g = back.transform(new org.joml.Vector3d(f.x, f.y, f.z));
         presses.add(new Vec3[]{new Vec3(r.x, r.y, r.z), new Vec3(g.x, g.y, g.z)});
+    }
+
+    @Override public void stir() {
+        if (sleeping && !still) world.later(() -> {
+            if (index != 0) world.solver.wake(index);
+        });
     }
 
     /** 这一刻挨了一下重的，睡着也要算受力。 */

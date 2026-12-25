@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.ai;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.script.Autonomy;
 import com.gaodynasty.gdynworld.api.script.Reactions;
 import com.gaodynasty.gdynworld.api.script.Targeting;
@@ -14,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.function.BiFunction;
 
 /**
@@ -51,7 +51,7 @@ public final class TargetWatch {
         ServerLevel level;
     }
 
-    private static final Map<ServerLevel, Long2ObjectOpenHashMap<List<GdynNpc>>> WATCHERS = new WeakHashMap<>();
+    private static final Map<ServerLevel, Long2ObjectOpenHashMap<List<GdynNpc>>> WATCHERS = PerLevel.map();
 
     // ---- 登记反应 ----
 

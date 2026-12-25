@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.gpu;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.BlockSnapshot;
 import com.gaodynasty.gdynworld.internal.concurrent.Workers;
@@ -25,7 +26,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
@@ -48,7 +48,7 @@ public final class GpuSight {
     private record Request(Entity owner, Vec3 from, List<Vec3> to, BlockSnapshot snap, IntConsumer done) {}
 
     private static final Map<ServerLevel, List<Request>> PENDING = new HashMap<>();
-    private static final Map<ServerLevel, Cache> CACHES = new WeakHashMap<>();
+    private static final Map<ServerLevel, Cache> CACHES = PerLevel.map();
 
     private static final AtomicLong BATCHES = new AtomicLong(), RAYS = new AtomicLong(), EXACT = new AtomicLong();
     private static volatile long lastNanos;

@@ -1,5 +1,7 @@
 package com.gaodynasty.gdynworld.internal.script;
 
+import com.gaodynasty.gdynworld.api.script.Notices;
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.api.script.ServerSettings;
 import com.gaodynasty.gdynworld.internal.config.ServerSettingsManager;
 import com.gaodynasty.gdynworld.internal.network.ServerSettingsNetwork;
@@ -94,7 +96,7 @@ public final class ScriptRuntime {
     /** 规则脚本的宿主（全服一个）和各维度脚本的宿主。 */
     @Nullable
     private static ScriptHost ruleHost;
-    private static final Map<ServerLevel, ScriptHost> DIM_HOSTS = new WeakHashMap<>();
+    private static final Map<ServerLevel, ScriptHost> DIM_HOSTS = PerLevel.map();
     /** 静态方法里的插入点：只有规则脚本的改写。 */
     @Nullable
     static Hooks.Chain globalSiteChain(int slot) {
@@ -111,9 +113,9 @@ public final class ScriptRuntime {
 
     private record Due(long at, ScriptHost host, ScriptHost.SkillEntry entry) {}
 
-    private static final Map<ServerLevel, Set<ScriptHost>> TICKERS = new WeakHashMap<>();
-    private static final Map<ServerLevel, PriorityQueue<Due>> QUEUE = new WeakHashMap<>();
-    private static final Map<ServerLevel, Map<UUID, ScriptHost>> BUILDINGS = new WeakHashMap<>();
+    private static final Map<ServerLevel, Set<ScriptHost>> TICKERS = PerLevel.map();
+    private static final Map<ServerLevel, PriorityQueue<Due>> QUEUE = PerLevel.map();
+    private static final Map<ServerLevel, Map<UUID, ScriptHost>> BUILDINGS = PerLevel.map();
     /** 记录构建建筑脚本宿主时使用的脚本列表，以检测建筑类型的配置变化。 */
     private static final Map<ScriptHost, List<String>> BUILT_FROM = new WeakHashMap<>();
 
@@ -176,13 +178,7 @@ public final class ScriptRuntime {
 
     public static void reload(MinecraftServer server) {
         reload(server, diagnostics -> true);
-        long start = System.nanoTime();
-        try {
-            ClientScriptSync.broadcast(server);
-        } catch (java.io.UncheckedIOException e) {
-            LOGGER.warn("Could not synchronize external client scripts on reload", e);
-        }
-        LOGGER.info("Client script release after reload: {} ms", (System.nanoTime() - start) / 1_000_000);
+        ClientScriptSync.broadcast(server);
     }
 
     static synchronized void reload(MinecraftServer server, java.util.function.Predicate<Map<Path, List<String>>> accept) {
@@ -199,7 +195,7 @@ public final class ScriptRuntime {
     private static boolean reloadScripts(MinecraftServer server, java.util.function.Predicate<Map<Path, List<String>>> accept, ReloadTimer timer) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.hasPermissions(2)) {
-                p.sendSystemMessage(Component.translatable("message.gdynworld.scripts_compiling").withStyle(net.minecraft.ChatFormatting.GRAY));   // 开始编了（编完有「已加载」）
+                Notices.send(p, Notices.SCRIPTS, Notices.Level.BUSY, Component.translatable("message.gdynworld.scripts_compiling"));   // 开始编了（编完有「已加载」）
             }
         }
         // 这个服务器第一次加载（或者换了存档）：全建；之后只换受影响的脚本
@@ -355,8 +351,10 @@ public final class ScriptRuntime {
             if (!player.hasPermissions(2)) {
                 continue;
             }
-            player.sendSystemMessage(Component.translatable("message.gdynworld.scripts_loaded", types.size()));
-            errors.forEach((file, list) -> list.stream().limit(3).forEach(msg -> player.sendSystemMessage(
+            Notices.send(player, Notices.SCRIPTS, errors.isEmpty() ? Notices.Level.GOOD : Notices.Level.WARN, errors.isEmpty()
+                    ? Component.translatable("message.gdynworld.scripts_loaded", types.size())
+                    : Component.translatable("message.gdynworld.scripts_loaded_errors", types.size(), errors.size()));
+            errors.forEach((file, list) -> list.stream().limit(3).forEach(msg -> Notices.send(player, Notices.SCRIPTS,
                     Component.translatable("message.gdynworld.script_error", shown(file), msg)
                             .withStyle(net.minecraft.ChatFormatting.RED))));
         }
@@ -1034,7 +1032,7 @@ public final class ScriptRuntime {
             if (npc.level() instanceof ServerLevel level) {
                 npc.scriptHost = build(npc, level, npc.attachments(), ScriptType.Kind.NPC); // 默认脚本在 build 里补上
                 // 钩子表：规则、这个维度、这个 NPC 自己的钩子按优先级合成一张
-                npc.hookChains = Hooks.table(java.util.Arrays.asList(ruleHost, DIM_HOSTS.get(level), (ScriptHost) npc.scriptHost));
+                npc.hooks(Hooks.table(java.util.Arrays.asList(ruleHost, DIM_HOSTS.get(level), (ScriptHost) npc.scriptHost)));
             }
         } else if (((ScriptHost) current).generation != generation || !((ScriptHost) current).alive) {
             detachNpc(npc);
@@ -1266,6 +1264,7 @@ public final class ScriptRuntime {
     /** 行为树节点包装（{@code @Around("tree:节点ID")} 等）：按这个 NPC 的改写范围（规则 → 维度 → 自己）。 */
     /** 行为树节点的改写点编号（{@code Nodes.id} 建节点时取一次）。 */
     public static int treeSlot(String id) {
+        Patches.TREES.add(id);
         return Patches.slot("tree:" + id);
     }
 
@@ -2208,7 +2207,7 @@ public final class ScriptRuntime {
     private static void setChains(LivingEntity e, ScriptHost host) {
         ModelSync.refresh(e, host);
         if (e instanceof GdynNpc npc) {
-            npc.hookChains = Hooks.table(java.util.Arrays.asList(ruleHost, DIM_HOSTS.get(host.level), host));
+            npc.hooks(Hooks.table(java.util.Arrays.asList(ruleHost, DIM_HOSTS.get(host.level), host)));
         } else {
             ((ScriptCarrier) e).lordera$setHooks(Hooks.table(List.of(host)));
         }
@@ -2393,12 +2392,12 @@ public final class ScriptRuntime {
 
 
     /** 每个维度：已加载的区块。 */
-    private static final Map<ServerLevel, Set<Long>> LOADED_CHUNKS = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, Set<Long>> LOADED_CHUNKS = PerLevel.map();
     /** 每个维度：区块 → 区块脚本的宿主。 */
-    private static final Map<ServerLevel, Map<Long, ScriptHost>> CHUNK_HOSTS = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, Map<Long, ScriptHost>> CHUNK_HOSTS = PerLevel.map();
     /** 等着处理的叫醒、每个区块上次处理叫醒的时刻。 */
-    private static final Map<ServerLevel, Set<Long>> WAKES = new java.util.WeakHashMap<>();
-    private static final Map<ServerLevel, Map<Long, Long>> LAST_WAKE = new java.util.WeakHashMap<>();
+    private static final Map<ServerLevel, Set<Long>> WAKES = PerLevel.map();
+    private static final Map<ServerLevel, Map<Long, Long>> LAST_WAKE = PerLevel.map();
 
     /** 有没有区块脚本；有没有要「区块一加载就挂上」的（写了 onLoad / onUnload / @Update）。 */
     private static boolean anyChunkScript() {

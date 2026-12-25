@@ -21,9 +21,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** 假玩家那条不通往任何地方的连接：发给它的包收下就扔，只留聊天文字。 */
+/** 假玩家那条不通往任何地方的连接：发给它的包收下就扔，只留聊天文字和看得见哪些刚体。 */
 public final class TestLink {
     public final List<String> messages = new ArrayList<>();
+    /** 这个人的客户端手上现在有哪些刚体（同步编号）。 */
+    public final java.util.Set<Integer> bodies = new java.util.HashSet<>();
     private EmbeddedChannel channel;
 
     /** 按原版进服流程加进玩家列表。 */
@@ -58,7 +60,10 @@ public final class TestLink {
         if (o instanceof BundlePacket<?> b) b.subPackets().forEach(this::read);
         else if (o instanceof ClientboundSystemChatPacket c) messages.add(c.content().getString());
         else if (o instanceof ClientboundSetActionBarTextPacket a) messages.add(a.text().getString());
-        else io.netty.util.ReferenceCountUtil.release(o);
+        else if (o instanceof net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket c && c.payload() instanceof com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload p) {
+            for (int id : p.gone()) bodies.remove(id);
+            for (var a : p.adds()) bodies.add(a.id());
+        } else io.netty.util.ReferenceCountUtil.release(o);
     }
 
     public static String command(CommandSourceStack source, String line) {

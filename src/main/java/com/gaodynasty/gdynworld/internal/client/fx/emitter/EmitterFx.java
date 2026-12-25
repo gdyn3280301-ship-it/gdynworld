@@ -25,7 +25,6 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.LightLayer;
@@ -36,7 +35,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
@@ -99,6 +97,8 @@ public final class EmitterFx {
     private static boolean timing;
     /** 测试用：不管能不能都让处理器算。 */
     public static boolean onCpu;
+    /** 测试用：粒子定住不动，好拿两种画法比同一刻。 */
+    public static boolean hold;
 
     public static void play(EmitterNet.Play p) { play(p, null); }
 
@@ -215,7 +215,7 @@ public final class EmitterFx {
         List<Live> shown = new ArrayList<>();
         for (Live l : LIVE) {
             if (l.level != mc.level) continue;
-            advance(l, partial);
+            if (!hold) advance(l, partial);
             particles += l.sim.live();
             if (l.sim.live() == 0) continue;
             if (l.place.distanceToSqr(eye) < FAR * FAR) shown.add(l);
@@ -529,15 +529,11 @@ public final class EmitterFx {
         out.set(out.x, out.y * cos - out.z * sin, out.y * sin + out.z * cos);
     }
 
-    @EventBusSubscriber(modid = GdynWorld.MOD_ID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
-    static final class Reload {
-        @SubscribeEvent
-        static void onReload(RegisterClientReloadListenersEvent event) {
-            event.registerReloadListener((ResourceManagerReloadListener) manager -> {
-                if (program != 0) glDeleteProgram(program);
-                program = 0;
-                failed = plain = false;
-            });
-        }
+    /** 资源重载：着色器变了，或者上次没编成，才重编。 */
+    public static void reload(boolean shaders) {
+        if (!shaders && !failed) return;
+        if (program != 0) glDeleteProgram(program);
+        program = 0;
+        failed = plain = false;
     }
 }

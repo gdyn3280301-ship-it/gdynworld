@@ -161,6 +161,8 @@ public final class McpConfig {
                 - `lordera_read_files`：paths 一次传 1–16 个相对路径，合计 512 KiB。目录翻页时使用 nextOffset 作为下一次 offset。
                 - `lordera_list_packs`：快速列出脚本包。传 counts=true 才统计文件数
                 - `lordera_list_scripts` / `lordera_read_script`：按 pack 和 root 浏览/读取脚本
+                - `lordera_check_script`：写完脚本先用它查能不能加载，不落盘、不重载，返回行号
+                - `lordera_profile`：采几秒，看最费时的方法、脚本和卡住的那几下
                 - `lordera_import_files`：小批量推送文本脚本并热重载（返回编译报错与行号；联机单次上限 960 KiB）
                 - `lordera_sync_push` / `lordera_sync_pull` / `lordera_sync_rollback`：【推荐】直接复用创造附属 OpSync 分片通道上传/下载/删除/回滚大包与 GLB
                 - `lordera_sync_result`：若同步返回 done=false，请带 job 和 waitMs=1500 查询，直到 done=true 再看 ok。不要重复提交。

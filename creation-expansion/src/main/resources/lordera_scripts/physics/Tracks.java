@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.WeakHashMap;
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 
 /** 把控制点连成一条条轨道。控制点变了就整个重算，车自己找新的那条扣上去。 */
 public final class Tracks {
@@ -85,7 +85,7 @@ public final class Tracks {
         List<Run> runs = List.of();
     }
 
-    private static final Map<ServerLevel, State> LEVELS = new WeakHashMap<>();
+    private static final Map<ServerLevel, State> LEVELS = PerLevel.map();
 
     private Tracks() {}
 

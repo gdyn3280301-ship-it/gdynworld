@@ -47,7 +47,7 @@ public final class UiMemory {
         KEPT.clear();
     }
 
-    static void save() {
+    public static void save() {
         if (!changed) return;
         changed = false;
         try (var out = Files.newBufferedWriter(file())) {

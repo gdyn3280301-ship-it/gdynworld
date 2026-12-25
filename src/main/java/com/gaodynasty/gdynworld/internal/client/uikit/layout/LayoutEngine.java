@@ -370,7 +370,10 @@ public final class LayoutEngine {
                 float childCross = baseCross[i];
                 Length explicitCross = isRow ? cs.height : cs.width;
                 if (align == Align.STRETCH && (explicitCross == null || explicitCross.isAuto())) {
-                    childCross = Math.max(0f, lineCross - marginCross[i]);
+                    float line = lineCross;
+                    // 横排只有这么高时，里面能滚的就滚，不把自己撑出去
+                    if (isRow && lines.size() == 1 && crossAvail > 0f && line > crossAvail) line = Math.max(crossAvail, Math.min(line, floor(c, false, finalMain[k]) + marginCross[i]));
+                    childCross = Math.max(0f, line - marginCross[i]);
                     if (isRow) childCross = clampSize(childCross, cs.minHeight, cs.maxHeight, crossAvail);
                     else childCross = clampSize(childCross, cs.minWidth, cs.maxWidth, crossAvail);
                 }
@@ -442,7 +445,7 @@ public final class LayoutEngine {
         Length fixed = width ? s.width : s.height, min = width ? s.minWidth : s.minHeight;
         float least = min == null || min.unit() != Unit.PX ? 0f : min.value();
         float cap = fixed != null && fixed.unit() == Unit.PX ? fixed.value() : Float.MAX_VALUE;
-        if (s.effOverflow() != Style.Overflow.VISIBLE || node.type.equals("spacer") || node.type.equals("skeleton")) return Math.min(cap, least);
+        if (s.effOverflow() != Style.Overflow.VISIBLE || node.type.equals("spacer") || !width && node.type.equals("list") && node.virtualItems != null || node.type.equals("skeleton")) return Math.min(cap, least);
         float content;
         Edges pad = s.effPadding();
         if (node.type.equals("text")) content = width ? Math.min(28f, measureIntrinsic(node, Float.NaN, Float.NaN)[0]) : measureIntrinsic(node, cross, Float.NaN)[1];

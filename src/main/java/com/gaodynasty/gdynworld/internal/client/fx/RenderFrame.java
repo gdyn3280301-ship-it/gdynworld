@@ -248,6 +248,16 @@ final class RenderFrame {
         }
     }
 
+    /** 换了资源但着色器没变：曝光、历史帧、命名画面留着，免得画面闪一下；别的放掉，关掉了的也再试一次。 */
+    static void refresh() {
+        DepthCopy.releaseAll();
+        ViewPasses.release();
+        GlbBloom.release();
+        PbrBuffer.release();
+        TerrainViews.release();
+        failed=false;
+    }
+
     static void release() {
         DepthCopy.releaseAll();
         ViewPasses.release();

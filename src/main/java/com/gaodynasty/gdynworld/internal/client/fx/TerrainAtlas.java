@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.client.fx;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.render.RenderHooks;
+import com.gaodynasty.gdynworld.internal.client.joined.JoinedSprites;
 import com.gaodynasty.gdynworld.internal.client.script.ScriptOwner;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.platform.TextureUtil;
@@ -98,6 +99,13 @@ public final class TerrainAtlas {
         layout = null;
     }
 
+    /** 没重拼，但是往里加了贴图、或者有方块换了贴图：存着坐标的网格一样要重做。 */
+    public static void changed() {
+        generation++;
+        layout = null;
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.StillBlocks.reset();
+    }
+
     // ---- 贴图材质规则 ----
 
     public static RenderHooks.Binding spriteMaterial(String key, List<String> textures) {
@@ -172,7 +180,7 @@ public final class TerrainAtlas {
                 boolean prefix = pattern.endsWith("*");
                 String stem = prefix ? pattern.substring(0, pattern.length() - 1) : ResourceLocation.parse(pattern).toString();
                 for (var s : l.sprites) {
-                    String name = s.contents().name().toString();
+                    String name = JoinedSprites.base(s.contents().name()).toString();
                     if (prefix ? name.startsWith(stem) : name.equals(stem)) byName.put(s.contents().name(), index + 1);
                 }
             }
@@ -315,10 +323,10 @@ public final class TerrainAtlas {
         int found = 0;
         for (var s : l.sprites) {
             ResourceLocation name = s.contents().name();
-            var file = name.withPath(p -> "textures/" + p + suffix + ".png");
+            var file = JoinedSprites.base(name).withPath(p -> "textures/" + p + suffix + ".png");
             var resource = manager.getResource(file);
             if (resource.isEmpty()) continue;
-            try (var in = resource.get().open(); NativeImage img = NativeImage.read(NativeImage.Format.RGBA, in)) {
+            try (var in = resource.get().open(); NativeImage img = JoinedSprites.follow(name, NativeImage.read(NativeImage.Format.RGBA, in), s.contents().width(), s.contents().height())) {
                 int w = s.contents().width(), h = s.contents().height();
                 if (img.getWidth() == w && img.getHeight() % h == 0) {
                     img.copyRect(atlas, 0, 0, s.getX(), s.getY(), w, h, false, false);   // 动画条：只取第一帧
@@ -341,7 +349,8 @@ public final class TerrainAtlas {
     private static Layout layout() {
         if (layout != null && layout.generation == generation) return layout;
         TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
-        List<TextureAtlasSprite> sprites = List.copyOf(atlas.getTextures().values());
+        List<TextureAtlasSprite> sprites = atlas.getTextures().values().stream()
+                .filter(s -> !s.contents().name().equals(com.gaodynasty.gdynworld.internal.client.reload.HotSprites.PAGE)).toList();   // 空白页里的贴图各算各的
         if (sprites.isEmpty()) return null;
         int width = 0, height = 0, cell = 0;
         for (var s : sprites) {

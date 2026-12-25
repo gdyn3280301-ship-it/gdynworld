@@ -28,7 +28,7 @@ import java.util.List;
  *   <li>1：不画影子、只套底层动作（不采样状态默认和动作动画）；盔甲、手持物品照画；</li>
  *   <li>2：控制模式里模型都不画（阵营圆点、选中提示、点选照常）；平常视角不画装备层。</li>
  * </ul>
- * 另外：最近的 {@link NpcBatch#NEAR_BUDGET} 个才可能是 0 档（人再多也只有这么多画全细节）；所有 NPC 的绘制合批（{@link NpcBatch}）。
+ * 另外：最近的 {@link NpcDetail#NEAR_BUDGET} 个才可能是 0 档（人再多也只有这么多画全细节）；所有 NPC 的绘制合批（{@link NpcDetail}）。
  * 档位边界在客户端设置里（{@code lod.medium} / {@code lod.far}），已经被视锥裁掉的实体原版本来就不会走到这里。
  */
 public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
@@ -116,12 +116,12 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
             return;   // 太远：只留 RTS 标记
         }
         shadowRadius = lod == 0 ? SHADOW : 0.0F;
-        if (com.gaodynasty.gdynworld.api.script.client.ClientModels.render(npc, yaw, partialTick, pose, NpcBatch.route(buffers), light)) {
+        if (com.gaodynasty.gdynworld.api.script.client.ClientModels.render(npc, yaw, partialTick, pose, buffers, light)) {
             return;   // 换了外观模型：交给模型适配器（脚本登记的，或者原版实体的渲染器）
         }
         model = SkinShape.slim(skin(npc)) ? slim : wide;
         BASE.set(pose.last().pose());
-        super.render(npc, yaw, partialTick, pose, ghostPass ? buffers : NpcBatch.route(buffers), light);   // 合批：同一种贴图整帧只提交一次
+        super.render(npc, yaw, partialTick, pose, buffers, light);
     }
 
     /** 这一帧的档位（带滞回，记在实体上，模型也读它决定要不要采样脚本动画）。 */
@@ -133,7 +133,7 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         int now = npc.renderLod;
         // 近处细节名额：最近的那些才画全细节（离镜头的真实距离超过第 64 近的就降一档）
         double medium = Math.min(RenderProfile.lodDistance(GdynClientConfig.lodMedium()),
-                NpcBatch.nearLimit() * 1.8 / Math.max(0.5, npc.getBbHeight()) + 0.01);
+                NpcDetail.nearLimit() * 1.8 / Math.max(0.5, npc.getBbHeight()) + 0.01);
         double far = RenderProfile.lodDistance(GdynClientConfig.lodFar());
         int next;
         if (d > far * (now >= 2 ? 1 - HYSTERESIS : 1 + HYSTERESIS)) {

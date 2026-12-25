@@ -73,6 +73,9 @@ public final class ClientAssets {
     private static final Set<String> INVALID_PNG = new HashSet<>();
     /** 模型：外置按哈希、内置按 ID（没有这个模型也记下，免得每帧去找）。 */
     private static final Map<String, Optional<GeoModel>> MODELS = new HashMap<>();
+    /** 正在后台解析的几何体模型（键同 {@link #MODELS}）→ 第几次要的；换了资源会重新要，先前那次的结果就不算了。 */
+    private static final Map<String, Integer> PARSING = new HashMap<>();
+    private static int parses;
 
     private static final Map<String,Optional<GlbModel>> GLB=new HashMap<>();
     private static final Set<String> LOADING=new HashSet<>();
@@ -160,11 +163,18 @@ public final class ClientAssets {
         promote();
     }
 
-    /** 在聊天栏给自己报一次（黄字），同一个哈希只报一次。 */
+    /** 在右上角小窗给自己报一次，同一个哈希只报一次。 */
     private static void warnOnce(String hash,String key,String path) {
         if(!REPORTED.add(hash)) return;
-        var mc=Minecraft.getInstance();
-        if(mc.gui!=null) mc.gui.getChat().addMessage(net.minecraft.network.chat.Component.translatable(key,path).withStyle(net.minecraft.ChatFormatting.YELLOW));
+        com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.ASSETS,com.gaodynasty.gdynworld.api.script.Notices.Level.WARN,net.minecraft.network.chat.Component.translatable(key,path));
+    }
+
+    /** 要到了还没到齐的几个，以及已经收到的比例加起来（一份大文件收了一半算半个）。 */
+    static int waiting() { return PENDING.size(); }
+    static float arrived() {
+        float all=0;
+        for(var in:INCOMING.values()) all+=in.received.cardinality()/(float)Math.max(1,in.received.size());
+        return all;
     }
 
     /** loadMesh 里刚下载的数据哈希不对。 */
@@ -528,7 +538,7 @@ public final class ClientAssets {
             if (Boolean.TRUE.equals(ok)) {
                 SETTLED.add(hash);
             }
-            if (Boolean.TRUE.equals(ok) && (path.endsWith(".ogg") || TEXTURES.containsKey(hash))) {
+            if (Boolean.TRUE.equals(ok) && (path.endsWith(".ogg") || path.endsWith(".wav") || TEXTURES.containsKey(hash))) {
                 dropData(hash);
             }
         }, Minecraft.getInstance());
@@ -696,6 +706,12 @@ public final class ClientAssets {
         return null;
     }
 
+    /** 外置资源现在这一版的内容哈希，没有这个文件是 null。 */
+    @Nullable
+    public static String hash(String path) {
+        return INDEX.get(path);
+    }
+
     /** 外置资源有没有这个文件（不下载）。 */
     public static boolean exists(String path) {
         return INDEX.containsKey(path);
@@ -716,41 +732,73 @@ public final class ClientAssets {
             }
             String modelKey = id + "#" + hash + "#" + exists(AssetSync.key(rl) + ".png");
             Optional<GeoModel> m = MODELS.get(modelKey);
-            if (m == null) {
+            if (m == null && !PARSING.containsKey(modelKey)) {
                 byte[] d = bytes(path);
-                if (d == null) {
-                    return null;   // 下载中
+                if (d != null) {
+                    String tex = exists(AssetSync.key(rl) + ".png") ? id : null;
+                    parse(modelKey, com.gaodynasty.gdynworld.internal.concurrent.Workers.compute(),
+                            () -> GeoModel.parse(path, new String(d, StandardCharsets.UTF_8), tex));
                 }
-                String tex = AssetSync.key(rl) + ".png";
-                m = Optional.ofNullable(GeoModel.parse(path, new String(d, StandardCharsets.UTF_8),
-                        exists(tex) ? id : null));
-                MODELS.put(modelKey, m);
             }
-            return m.orElse(null);
+            return m == null ? null : m.orElse(null);   // 还在下载或解析
         }
-        return MODELS.computeIfAbsent(id, k -> {
-            var res = Minecraft.getInstance().getResourceManager().getResource(rl.withPath("lordera_models/" + rl.getPath() + ".geo.json"));
+        Optional<GeoModel> m = MODELS.get(id);
+        if (m == null && !PARSING.containsKey(id)) {
+            parseBuiltin(id);
+        }
+        return m == null ? null : m.orElse(null);
+    }
+
+    /** 后台解析一个几何体模型，好之前调用方先画默认的；换资源时旧的一直用到新的好。 */
+    private static void parse(String key, java.util.concurrent.Executor on, java.util.function.Supplier<GeoModel> work) {
+        int turn = ++parses;
+        PARSING.put(key, turn);
+        java.util.concurrent.CompletableFuture.supplyAsync(work, on).whenCompleteAsync((model, error) -> {
+            if (!PARSING.remove(key, turn)) {
+                return;   // 退服、强制重载或又换了资源
+            }
+            if (error != null) {
+                LOGGER.warn("Could not read model {}", key, error);
+            }
+            MODELS.put(key, Optional.ofNullable(model));
+        }, Minecraft.getInstance());
+    }
+
+    /** 资源包里的模型；没有这个文件也记下。 */
+    private static void parseBuiltin(String id) {
+        ResourceLocation rl = ResourceLocation.parse(id);
+        var resources = Minecraft.getInstance().getResourceManager();
+        parse(id, com.gaodynasty.gdynworld.internal.concurrent.Workers.background(), () -> {
+            var res = resources.getResource(rl.withPath("lordera_models/" + rl.getPath() + ".geo.json"));
             if (res.isEmpty()) {
-                return Optional.empty();
+                return null;
             }
             try (var in = res.get().open()) {
                 String tex = rl.getNamespace() + ":lordera_models/" + rl.getPath() + ".png";
-                boolean hasTex = Minecraft.getInstance().getResourceManager().getResource(ResourceLocation.parse(tex)).isPresent();
-                return Optional.ofNullable(GeoModel.parse(id, new String(in.readAllBytes(), StandardCharsets.UTF_8), hasTex ? tex : null));
+                boolean hasTex = resources.getResource(ResourceLocation.parse(tex)).isPresent();
+                return GeoModel.parse(id, new String(in.readAllBytes(), StandardCharsets.UTF_8), hasTex ? tex : null);
             } catch (IOException e) {
-                LOGGER.warn("Could not read model {}", id, e);
-                return Optional.empty();
+                throw new java.io.UncheckedIOException(e);
             }
-        }).orElse(null);
+        });
     }
 
     @SubscribeEvent
     static void onReloadListeners(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) manager ->
-                com.mojang.blaze3d.systems.RenderSystem.recordRenderCall(()->{
-                    MODELS.clear();
-                    GLB.values().forEach(m->m.ifPresent(GlbModel::close));
-                }));
+                com.mojang.blaze3d.systems.RenderSystem.recordRenderCall(ClientAssets::onResources));
+    }
+
+    /** 换了资源包：外置的（GLB，和键里带哈希的几何体）跟资源包没关系，不动；资源包里的几何体重读。 */
+    private static void onResources() {
+        Set<String> builtin = new HashSet<>(MODELS.keySet());
+        builtin.addAll(PARSING.keySet());
+        for (String key : builtin) {
+            if (!key.contains("#")) {
+                parseBuiltin(key);
+            }
+        }
+        GLB.values().forEach(m -> m.ifPresent(GlbModel::retry));
     }
 
     @SubscribeEvent
@@ -763,6 +811,7 @@ public final class ClientAssets {
         READING.clear();
         NOT_CACHED.clear();
         MODELS.clear();
+        PARSING.clear();
         GLB.values().forEach(m->m.ifPresent(GlbModel::close));
         GLB.clear();
         LEVELS.clear();
@@ -863,6 +912,7 @@ public final class ClientAssets {
             }
         }
         MODELS.clear();
+        PARSING.clear();
         LEVELS.clear();
         DATA.clear();
         dataBytes = 0;

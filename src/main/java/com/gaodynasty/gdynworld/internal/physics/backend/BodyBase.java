@@ -139,6 +139,16 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         return surface;
     }
 
+    /** 正有一半在传送门那边，过门由后端自己管。 */
+    public boolean halves() {
+        return false;
+    }
+
+    /** 收掉站人的表面，下一刻在新的地方重新摆。 */
+    protected final void lift() {
+        surface(null);
+    }
+
     final void surface(@Nullable Platforms.Surface s) {
         if (surface != null) surface.close();
         surface = s;
@@ -325,7 +335,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         return !feelers.isEmpty();
     }
 
-    final boolean fragile() {
+    public final boolean fragile() {
         return !hurts.isEmpty() || holds.stream().anyMatch(h -> !tacks.containsKey(h.part));
     }
 
@@ -563,7 +573,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         if (weight == null) weight = Forms.split(all, boxMass());
         for (int i = 0; i < parts.length; i++) if (parts[i].equals(part)) {
             var b = all.get(i);
-            all.set(i, new Colliders.Box(by.then(b.local()), b.size(), b.form(), b.skin()));
+            all.set(i, Forms.move(b, by.then(b.local())));
         }
         shape = new Colliders.Shape(all);
         reform(shape, weight);
@@ -614,7 +624,8 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
             else rest[b++] = all[i];
         }
         // 原点不变，外观和方块片的位置都不用换算
-        var spec = com.gaodynasty.gdynworld.api.physics.Bodies.create(scriptOwner(), level, new Colliders.Shape(off)).at(position()).rotation(pose().rotation());
+        var spec = new BodySpec(scriptOwner(), level, new Colliders.Shape(off));
+        spec.at(position()).rotation(pose().rotation());
         spec.masses = gone;
         spec.mass = java.util.Arrays.stream(gone).sum();
         spec.parts = went.toArray(String[]::new);
@@ -686,7 +697,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         if (part.isEmpty()) throw new IllegalArgumentException("Name the part to mount");
         String name = part;
         for (int i = 2; parts().contains(name); i++) name = part + i;
-        var spec = com.gaodynasty.gdynworld.api.physics.Bodies.part(level, name, at, plan);
+        var spec = BodySpec.of(com.gaodynasty.gdynworld.api.physics.Bodies.part(level, name, at, plan));
         List<Colliders.Box> all = new ArrayList<>(shape.boxes());
         all.addAll(spec.shape.boxes());
         double[] old = boxMasses();
@@ -797,12 +808,22 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
 
     /** 这几格断开了，变成单独的物体。 */
     protected final void sever(Piece p, it.unimi.dsi.fastutil.longs.LongList cells, @Nullable Vec3 at, boolean overloaded) {
+        if (cells.size() <= CRUMB && !Debris.room(level)) {   // 一下子碎太多了，小的直接掉成物品
+            for (long c : cells) p.destroy(BlockPos.of(c), true);
+            return;
+        }
         var spec = com.gaodynasty.gdynworld.api.physics.Bodies.create(scriptOwner(), level).strength(strength).keep(tag.isEmpty() ? "lordera:piece" : tag.endsWith("#piece") ? tag : tag + "#piece");
         material(spec);
         BodyBase made = p.sever(cells, spec);
         if (made == null) return;
         splits.add(new com.gaodynasty.gdynworld.api.physics.Bodies.Split(this, made, at != null ? at : made.center(), overloaded));
     }
+
+    /** 碎成这么小的算残渣。 */
+    private static final int CRUMB = 6;
+
+    /** 身上有什么变了，睡着的要醒来重新算。 */
+    public void stir() {}
 
     /** 把方块的变化算进来，返回形状有没有变。求解器闲着的时候调。 */
     protected final boolean settlePieces() {

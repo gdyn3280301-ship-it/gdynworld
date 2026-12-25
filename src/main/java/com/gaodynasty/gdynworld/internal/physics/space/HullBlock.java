@@ -24,6 +24,24 @@ public final class HullBlock extends Block {
 
     private HullBlock(Properties p) {
         super(p);
+        registerDefaultState(defaultBlockState().setValue(SHADE, false));
+    }
+
+    /** 只留影子：不画、不挡旁边方块的面，但是照样让墙角、地面暗一圈。客户端编译区段时用，不会进世界。 */
+    private static final net.minecraft.world.level.block.state.properties.BooleanProperty SHADE = net.minecraft.world.level.block.state.properties.BooleanProperty.create("shade");
+
+    public static BlockState shade() {
+        return state().setValue(SHADE, true);
+    }
+
+    @Override
+    protected void createBlockStateDefinition(net.minecraft.world.level.block.state.StateDefinition.Builder<Block, BlockState> b) {
+        b.add(SHADE);
+    }
+
+    @Override
+    protected int getLightBlock(BlockState state, BlockGetter level, BlockPos pos) {
+        return state.getValue(SHADE) ? 15 : super.getLightBlock(state, level, pos);
     }
 
     public static BlockState state() {
@@ -41,7 +59,7 @@ public final class HullBlock extends Block {
 
     @Override
     protected float getShadeBrightness(BlockState state, BlockGetter level, BlockPos pos) {
-        return 1;
+        return state.getValue(SHADE) ? 0.2F : 1;
     }
 
     @Override

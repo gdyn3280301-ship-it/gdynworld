@@ -32,6 +32,7 @@
   "script.PlayerHud": "Player skill bar & menu",
   "script.BasicLifesteal": "Lifesteal",
   "param.BasicLifesteal.ratio": "Lifesteal ratio (of damage dealt)",
+  "script.BasicBlasts": "Explosion and damage effects",
   "script.BasicGlow": "Moving lights",
   "script.BasicImpacts": "Object impacts",
   "param.BasicImpacts.cracks": "Breaking effects (cracks, debris; 0 = off)",
@@ -40,7 +41,16 @@
   "param.BasicImpacts.damage": "Ramming damage multiplier",
   "param.BasicImpacts.safe": "Harmless ramming speed (blocks/s)",
   "param.BasicImpacts.knockback": "Ramming knockback multiplier",
-  "script.BasicRagdolls": "Death ragdolls",
+  "script.BasicRagdolls": "Ragdolls and knockdown",
+  "param.BasicRagdolls.down_speed": "Speed that knocks you down (blocks/s, needs the knockdown rule)",
+  "param.BasicRagdolls.down_players": "Players can be knocked down",
+  "param.BasicRagdolls.down_npcs": "NPCs can be knocked down",
+  "param.BasicRagdolls.down_mobs": "Mobs can be knocked down",
   "param.BasicRagdolls.force": "How hard the last hit throws them",
-  "script.CelestialShaders": "Celestial Shaders"
+  "script.CelestialShaders": "Celestial Shaders",
+  "script.AmbientScene": "Ambient effects",
+  "script.AmbientSounds": "Ambient effects: sounds",
+  "script.AmbientSky": "Ambient effects: night sky",
+  "script.BasicHeat": "Heat, burning and sealed cabins",
+  "block.lordera.ash": "Ash"
 }

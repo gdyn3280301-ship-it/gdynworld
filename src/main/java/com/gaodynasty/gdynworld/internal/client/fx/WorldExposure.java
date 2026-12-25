@@ -62,6 +62,23 @@ final class WorldExposure {
         }
     }
 
+    /** 脚本自己压过亮度了：原样抄。 */
+    static void copy(int destination) {
+        try(var state=new PassState()) {
+            glUseProgram(program);
+            glBindVertexArray(vao);
+            glBindTexture(GL_TEXTURE_2D,hdr);
+            glUniform1i(glGetUniformLocation(program,"scene"),0);
+            glUniform1i(glGetUniformLocation(program,"exposure"),1);
+            glUniform1i(glGetUniformLocation(program,"measure"),2);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);
+            glViewport(0,0,width,height);
+            glDrawArrays(GL_TRIANGLES,0,3);
+            RenderProfile.draw();
+            last=0;
+        }
+    }
+
     static int meterTexture() { return meter; }
 
     static long bytes() { return hdr==0?0:8L*width*height+2; }

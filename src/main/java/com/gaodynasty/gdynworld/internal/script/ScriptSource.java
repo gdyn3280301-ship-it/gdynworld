@@ -85,6 +85,20 @@ final class ScriptSource {
         return new ScriptSource(text, hex(code), hex(lines), Set.copyOf(names), Set.copyOf(types), pkg, anchors);
     }
 
+    /** 代码里第一次写这个名字的行，没写返回 0。 */
+    int lineOf(String name) {
+        if (!names.contains(name)) return 0;
+        Scanner scan = scanner(text);
+        try {
+            for (int t; (t = scan.getNextToken()) != TerminalTokens.TokenNameEOF; ) {
+                if (t != TerminalTokens.TokenNameStringLiteral && t != TerminalTokens.TokenNameTextBlock && name.contentEquals(new String(scan.getCurrentTokenSource())))
+                    return 1 + (int) text.chars().limit(scan.startPosition).filter(c -> c == '\n').count();
+            }
+        } catch (InvalidInputException | RuntimeException ignored) {
+        }
+        return 0;
+    }
+
     /** 去掉注释、空白和字符串内容的代码：两个单词之间留一个空格，别的紧挨着。 */
     static String plain(String text) {
         Scanner scan = scanner(text);

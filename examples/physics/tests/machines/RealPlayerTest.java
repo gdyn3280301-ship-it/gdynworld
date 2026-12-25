@@ -100,6 +100,65 @@ public class RealPlayerTest extends ScriptTest {
         me.setGameMode(GameType.SPECTATOR);
     }
 
+    /** 乱蹦的黏液块砸过来：不会被弹飞老远，更不会掉进地里。 */
+    @Test(sizeX = 32, sizeZ = 32, timeout = 1200)
+    @Coroutine
+    public void slimes(TestSite t) {
+        var me = t.eye();
+        if (me == null) {
+            t.note("skipped", "needs --view");
+            return;
+        }
+        var slime = java.util.Map.of(net.minecraft.core.BlockPos.ZERO, Blocks.SLIME_BLOCK.defaultBlockState());
+        var big = new java.util.HashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+        for (var p : net.minecraft.core.BlockPos.betweenClosed(-1, -1, -1, 1, 1, 1)) big.put(p.immutable(), Blocks.SLIME_BLOCK.defaultBlockState());
+        var random = new java.util.Random(5);
+        Vec3 home = t.at(0, 0, 0);
+        double low = 9, fastest = 0, far = 0;
+        var worst = new StringBuilder();
+        for (int round = 0; round < 12; round++) {
+            me.teleportTo(home.x, home.y, home.z);
+            me.setGameMode(GameType.SURVIVAL);
+            me.setHealth(20);
+            sleep(6);
+            var all = new java.util.ArrayList<RigidBody>();
+            for (int i = 0; i < 4; i++) {
+                double a = random.nextDouble() * Math.PI * 2, r = 4 + random.nextDouble() * 3, h = round % 3 == 0 ? 6 : 1.5;
+                Vec3 from = t.at(Math.cos(a) * r * (round % 3 == 0 ? 0.1 : 1), h + i, Math.sin(a) * r * (round % 3 == 0 ? 0.1 : 1));
+                var b = Bodies.create(this, t.level()).blocks(new Colliders.Pose(new Vec3(-0.5, -0.5, -0.5)), round % 3 == 2 ? big : slime).at(from).spawn();
+                b.velocity(home.add(0, 1, 0).subtract(from).normalize().scale(12 + random.nextDouble() * 10), new Vec3(random.nextDouble() * 16 - 8, random.nextDouble() * 16 - 8, random.nextDouble() * 16 - 8));
+                all.add(b);
+            }
+            if (round % 3 == 1) {   // 踩在一个打着转的上面，被它掀下来
+                var under = all.get(0);
+                under.teleport(home.add(0, 0.6, 0), new org.joml.Quaterniond());
+                under.velocity(new Vec3(random.nextDouble() * 6 - 3, 5, random.nextDouble() * 6 - 3), new Vec3(random.nextDouble() * 10 - 5, 2, random.nextDouble() * 10 - 5));
+                me.teleportTo(home.x, home.y + 1.3, home.z);
+            }
+            Vec3 was = me.position();
+            for (int i = 0; i < 30; i++) {
+                sleep(1);
+                Vec3 now = me.position();
+                double v = now.distanceTo(was) * 20;
+                was = now;
+                low = Math.min(low, t.local(now).y);
+                far = Math.max(far, now.distanceTo(home));
+                if (v > fastest) {
+                    fastest = v;
+                    worst.setLength(0);
+                    worst.append("round ").append(round).append(" tick ").append(i).append(" at ").append(t.local(now));
+                }
+            }
+            all.forEach(RigidBody::close);
+            sleep(2);
+        }
+        t.note("worst", worst);
+        t.expect("never in the ground", low).above(-0.1);
+        t.expect("never flung", fastest).below(30);
+        t.expect("stays around", far).below(12);
+        me.setGameMode(GameType.SPECTATOR);
+    }
+
     @Test(timeout = 600)
     @Coroutine
     public void side(TestSite t) {

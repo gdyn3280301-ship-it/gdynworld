@@ -122,7 +122,7 @@ public final class Riding {
             was.local = local;
             return;
         }
-        if (platform.pose.world(local).distanceToSqr(p.position()) > 40 * 40) return;
+        if (platform.pose.world(local).distanceToSqr(p.position()) > 40 * 40 || buried(p, platform.pose.world(local))) return;
         world.aboard.put(p, new Aboard(platform, local));
         settle(p, platform.pose.world(local));
     }
@@ -130,6 +130,12 @@ public final class Riding {
     private static void leave(Platforms world, ServerPlayer p) {
         world.aboard.remove(p);
         world.landed.add(p);
+    }
+
+    /** 换算过去陷在真方块里：两端的姿态对不上了，这时候只信玩家自己报的位置。 */
+    private static boolean buried(ServerPlayer p, Vec3 to) {
+        var box = p.getBoundingBox().move(to.subtract(p.position())).deflate(0.15);
+        return !p.level().noBlockCollision(p, box) && p.level().noBlockCollision(p, p.getBoundingBox().deflate(0.15));
     }
 
     /** 换了参照的那一下：直接放过去，不当成走过去的，不然会蹭着路上的东西、被原版当成穿墙拉回来。 */
@@ -152,7 +158,13 @@ public final class Riding {
                 it.remove();
                 continue;
             }
-            settle(p, a.platform.pose.world(a.local));
+            Vec3 to = a.platform.pose.world(a.local);
+            if (buried(p, to)) {
+                it.remove();
+                world.landed.add(p);
+                continue;
+            }
+            settle(p, to);
         }
         tell(world, level);
     }
@@ -162,7 +174,11 @@ public final class Riding {
         var world = Platforms.WORLDS.get(p.level());
         if (world == null || !packet.hasPosition()) return null;
         var a = world.aboard.get(p);
-        if (a != null && !p.isPassenger()) return a.platform.pose.world(a.local);
+        if (a != null && !p.isPassenger()) {
+            Vec3 to = a.platform.pose.world(a.local);
+            if (!buried(p, to)) return to;
+            leave(world, p);
+        }
         if (world.landed.remove(p)) {
             Vec3 to = new Vec3(packet.getX(0), packet.getY(0), packet.getZ(0));
             if (to.distanceToSqr(p.position()) < 40 * 40) settle(p, to);
@@ -217,6 +233,15 @@ public final class Riding {
         private @Nullable Platform on;
         private int sent = -1, quiet;
         private Vec3 last = Vec3.ZERO;
+        private com.gaodynasty.gdynworld.api.physics.Colliders.Pose was;
+
+        /** 两端的姿态差两三刻，按它转得多快估会差多远。翻着跟头的小东西换算过去可能在地底下。 */
+        private boolean tumbling(Player p) {
+            var now = on.pose;
+            double turn = was == null ? 0 : 2 * Math.acos(Math.min(1, Math.abs(was.rotation().dot(now.rotation()))));
+            was = now;
+            return turn * 3 * p.position().distanceTo(now.position()) > (p.onGround() ? 0.6 : 0.25);
+        }
 
         /** 踩着的那个的编号，没踩着是 -1。 */
         public int body() {
@@ -229,7 +254,9 @@ public final class Riding {
             Platform next = world == null || p.isSpectator() || p.isPassenger() || p.getAbilities().flying || p.isInWater() || p.isFallFlying() ? null : on;
             if (next != null && (next.closed || !next.bounds.inflate(LEAVE).contains(p.position()))) next = null;
             if (world != null && p.onGround() && !p.isPassenger()) next = Movement.underfoot(world, p);
+            if (on != next) was = null;
             on = next;
+            if (on != null && tumbling(p)) on = null;
             if (on == null) {
                 if (sent < 0) return null;
                 sent = -1;

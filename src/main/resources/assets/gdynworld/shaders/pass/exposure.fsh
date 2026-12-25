@@ -4,6 +4,7 @@ uniform float adaptation;
 uniform int measure;
 out vec4 result;
 void main() {
+    if(measure==2) { result=texelFetch(scene,ivec2(gl_FragCoord.xy),0); return; }
     if(measure!=0) {
         float logY=0.0;
         for(int y=0;y<8;y++) for(int x=0;x<12;x++) {

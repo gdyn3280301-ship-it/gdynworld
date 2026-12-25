@@ -1,8 +1,15 @@
 package com.gaodynasty.gdynworld.internal.config;
 
 import com.gaodynasty.gdynworld.api.script.ServerSettings;
+import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.common.ModConfigSpec;
+
+import com.gaodynasty.gdynworld.internal.chunk.ChunkConfig;
+
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * 服务端设置（存档的 serverconfig/gdynworld-server.toml）：逻辑 LOD 的距离阈值和降频倍率。
@@ -27,7 +34,8 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.IntValue PACKS_PER_PLAYER;
     private static final ModConfigSpec.BooleanValue DEV_OBSERVE_MODE;
     private static final ModConfigSpec.ConfigValue<String> PHYSICS_BACKEND;
-    private static final ModConfigSpec.BooleanValue PHYSICS_STRESS;
+    private static final java.util.Map<PhysicsRule, ModConfigSpec.BooleanValue> RULES = new java.util.EnumMap<>(PhysicsRule.class);
+    private static final java.util.List<String> PRESETS = java.util.List.of("leisure", "standard", "realistic", "custom");
     private static final ModConfigSpec.DoubleValue WATER, AIR;
     private static final ModConfigSpec.DoubleValue PLAYER_MASS;
     private static final ModConfigSpec.DoubleValue FOOT_GRIP;
@@ -77,15 +85,35 @@ public final class GdynServerConfig {
         b.push("physics");
         PHYSICS_BACKEND = b.comment("Rigid body engine: builtin (default), sable (needs the Sable mod), valkyrienskies (not supported yet). Takes effect after the world restarts; falls back to builtin when missing.")
                 .defineInList("backend", "builtin", PHYSICS_BACKENDS);
-        PHYSICS_STRESS = b.comment("Blocks on rigid bodies break apart when overloaded (too long, too heavy, spinning or crashing too hard).").define("stress", true);
         PLAYER_MASS = b.comment("How heavy a player is for physics; a stone block is 1. Multiplied by the gdynworld:mass attribute.").defineInRange("playerMass", 2.0, 0.1, 100.0);
         FOOT_GRIP = b.comment("How well feet hold on to moving decks. When a deck brakes or turns harder than this, whoever stands on it slides. 0 = always carried along exactly. Remote players need to rejoin after a change.").defineInRange("footGrip", 1.0, 0.0, 10.0);
         AIR = b.comment("How thick air is for physics (drag, lift, wings); a stone block is 1. Real air would be far too thin for block sized planes. 0 = no air drag and no lift.").defineInRange("air", 0.05, 0.0, 2.0);
         WATER = b.comment("How heavy one block of water is for physics; a stone block is 1. Lighter things float, hollow hulls float until they flood. 0 = water does nothing to rigid bodies.").defineInRange("water", 0.95, 0.0, 10.0);
         b.pop();
+        b.push("realism");
+        for (PhysicsRule r : PhysicsRule.values()) RULES.put(r, b.comment("Realism switch, see the server settings screen for what it does. Presets turn it on from tier " + r.tier + " (0 leisure, 1 standard, 2 realistic, 9 never).").define(r.key(), false));
+        b.pop();
         b.push("farTerrain");
         FAR_GENERATE = b.comment("Generate simplified terrain for players who draw far beyond the render distance, in the background. It never enters the world or the save.").define("generate", true);
         FAR_THREADS = b.comment("Low priority threads used for that").defineInRange("threads", Math.clamp(Runtime.getRuntime().availableProcessors() / 3, 1, 6), 1, 16);
+        b.pop();
+        ChunkConfig.define(b);
+        b.push("portals");
+        PORTALS = b.comment("Portals work. Turning this off closes every open one.").define("enabled", true);
+        PORTALS_MOST = b.comment("How many portals may be open in one dimension").defineInRange("most", 32, 0, 256);
+        b.pop();
+        b.push("vanilla");
+        SAVE_SPREAD = b.comment("Spread the periodic autosave over many ticks instead of saving everything in one").define("saveSpread", true);
+        FAR_MOBS = b.comment("While the server is busy, vanilla mobs far from players choose what to do next less often").define("farMobs", true);
+        FAST_REDSTONE = b.comment("Work out a whole net of redstone wire at once. Same strengths as vanilla, but other blocks may be told in a different order").define("fastRedstone", true);
+        MERGE_HEAPS = b.comment("Big heaps of experience orbs and dropped items merge from two blocks away. Totals never change").define("mergeHeaps", true);
+        CATCH_UP = b.comment("After the server stutters, at most this many missed ticks are made up for in a rush; the rest are dropped. Vanilla makes up for about 20").defineInRange("catchUp", 5, 1, 20);
+        TIMEOUT = b.comment("Seconds without an answer before a player counts as gone. Vanilla: 15 for the heartbeat, 30 for logging in").defineInRange("timeout", 90, 30, 600);
+        FASTEST_MOVE = b.comment("Players moving more blocks than this in one tick are pulled back. Never stricter than vanilla (10)").defineInRange("fastestMove", 40, 10, 200);
+        b.pop();
+        b.push("combat");
+        LAG_COMPENSATION = b.comment("Guns and beams hit what the shooter saw on screen, not where it has moved since").define("lagCompensation", true);
+        LAG_COMPENSATION_MOST = b.comment("At most this many ticks back").defineInRange("lagCompensationMost", 8, 1, 15);
         b.pop();
         b.push("balance");
         TNT_POWER = b.comment("Explosion power of vanilla TNT (vanilla is 4.0)").defineInRange("tntPower", 3.0, 0.0, 16.0);
@@ -93,58 +121,142 @@ public final class GdynServerConfig {
         SPEC = b.build();
     }
 
+    private static final ModConfigSpec.BooleanValue PORTALS;
+    private static final ModConfigSpec.IntValue PORTALS_MOST;
+
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
+    private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
+    private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
+
     private GdynServerConfig() {}
 
+    public static boolean saveSpread() { return SPEC.isLoaded() && SAVE_SPREAD.get(); }
+
+    public static boolean farMobs() { return SPEC.isLoaded() && FAR_MOBS.get(); }
+
+    public static boolean fastRedstone() { return SPEC.isLoaded() && FAST_REDSTONE.get(); }
+
+    /** 只给测试对照用，不写进文件。 */
+    public static void setFastRedstone(boolean on) { FAST_REDSTONE.set(on); }
+
+    public static boolean mergeHeaps() { return SPEC.isLoaded() && MERGE_HEAPS.get(); }
+
+    /** 只给测试对照用，不写进文件。 */
+    public static void setMergeHeaps(boolean on) { MERGE_HEAPS.set(on); }
+
+    public static int catchUp() { return get(CATCH_UP, 5); }
+
+    /** 只给测试对照用，不写进文件。 */
+    public static void setCatchUp(int ticks) { CATCH_UP.set(ticks); }
+
+    /** 秒。客户端没有服务端设置时用默认值。 */
+    public static int timeout() { return get(TIMEOUT, 90); }
+
+    public static int fastestMove() { return get(FASTEST_MOVE, 40); }
+
+    public static boolean lagCompensation() { return !SPEC.isLoaded() || LAG_COMPENSATION.get(); }
+
+    public static int lagCompensationMost() { return get(LAG_COMPENSATION_MOST, 8); }
+
+    public static boolean portals() { return !SPEC.isLoaded() || PORTALS.get(); }
+
+    public static int portalsMost() { return get(PORTALS_MOST, 32); }
+
     static void registerSettings() {
-        ServerSettings.registerPage(ServerSettings.CORE, Component.translatable("config.gdynworld.page.core"), 0, page -> {
-            page.saveWith(server -> SPEC.save());
-            integer(page, "lod.mediumChunks", LOD_MEDIUM_CHUNKS, 1, 256, 1);
-            integer(page, "lod.highChunks", LOD_HIGH_CHUNKS, 2, 512, 1);
-            integer(page, "lod.mediumMultiplier", LOD_MEDIUM_MULTIPLIER, 1, 64, 1);
-            integer(page, "lod.highMultiplier", LOD_HIGH_MULTIPLIER, 1, 256, 1);
-            bool(page, "performance.asyncPathfinding", ASYNC_PATHFINDING);
-            bool(page, "performance.pushLod", PUSH_LOD);
-            bool(page, "performance.pushBatch", PUSH_BATCH);
-            bool(page, "performance.gpu", GPU);
-            integer(page, "performance.pushCrowd", PUSH_CROWD, 2, 64, 1);
-            bool(page, "chunkLoading.enabled", CHUNK_LOADING);
-            integer(page, "chunkLoading.budget", CHUNK_BUDGET, 0, 65536, 16);
-            integer(page, "chunkLoading.margin", CHUNK_MARGIN, 0, 8, 1);
-            bool(page, "chunkLoading.randomTicks", CHUNK_RANDOM_TICKS);
-            integer(page, "slots.spare", SLOT_SPARE, 0, 4096, 4);
-            integer(page, "packs.perPlayer", PACKS_PER_PLAYER, 0, 64, 1);
-            bool(page, "dev.observeMode", DEV_OBSERVE_MODE);
-            page.enumField("gdynworld:physics.backend", section("physics.backend"), label("physics.backend"), hint("physics.backend"),
-                    PHYSICS_BACKENDS, true, server -> PHYSICS_BACKEND.get(), (server, value) -> PHYSICS_BACKEND.set(value));
-            bool(page, "physics.stress", PHYSICS_STRESS);
-            bool(page, "farTerrain.generate", FAR_GENERATE);
-            integer(page, "farTerrain.threads", FAR_THREADS, 1, 16, 1);
-            page.doubleField("gdynworld:physics.playerMass", section("physics.playerMass"), label("physics.playerMass"), hint("physics.playerMass"),
-                    0.1, 100, 0.5, false, server -> PLAYER_MASS.get(), (server, value) -> PLAYER_MASS.set(value));
-            page.doubleField("gdynworld:physics.footGrip", section("physics.footGrip"), label("physics.footGrip"), hint("physics.footGrip"),
-                    0, 10, 0.25, false, server -> FOOT_GRIP.get(), (server, value) -> FOOT_GRIP.set(value));
-            page.doubleField("gdynworld:physics.air", section("physics.air"), label("physics.air"), hint("physics.air"),
-                    0, 2, 0.02, false, server -> AIR.get(), (server, value) -> AIR.set(value));
-            page.doubleField("gdynworld:physics.water", section("physics.water"), label("physics.water"), hint("physics.water"),
-                    0, 10, 0.05, false, server -> WATER.get(), (server, value) -> WATER.set(value));
-            String path = "balance.tntPower";
-            page.doubleField("gdynworld:" + path, section(path), label(path), hint(path),
-                    0, 16, 0.25, false, server -> TNT_POWER.get(), (server, value) -> TNT_POWER.set(value));
+        page("realism", 0, page -> {
+            choice(page, "realism", "realism.preset", PRESETS, false, GdynServerConfig::preset, GdynServerConfig::preset);
+            rules(page, "structure", PhysicsRule.STRESS, PhysicsRule.TENSION);
+            rules(page, "impact", PhysicsRule.DAMAGE, PhysicsRule.IMPACT, PhysicsRule.TERRAIN, PhysicsRule.RICOCHET, PhysicsRule.SCARS, PhysicsRule.KNOCKDOWN);
+            rules(page, "heat", PhysicsRule.HEAT, PhysicsRule.FIRE);
+            rules(page, "air", PhysicsRule.ROOMS, PhysicsRule.SUCTION, PhysicsRule.AERO);
+            rules(page, "fields", PhysicsRule.MAGNETS, PhysicsRule.GRAVITY);
+            for (PhysicsRule r : PhysicsRule.values()) if (!page.has("gdynworld:realism." + r.key())) rules(page, "other", r);
+        });
+        page("physics", 1, page -> {
+            decimal(page, "player", "physics.playerMass", PLAYER_MASS, 0.1, 100, 0.5);
+            decimal(page, "player", "physics.footGrip", FOOT_GRIP, 0, 10, 0.25);
+            decimal(page, "medium", "physics.air", AIR, 0, 2, 0.02);
+            decimal(page, "medium", "physics.water", WATER, 0, 10, 0.05);
+            decimal(page, "blast", "balance.tntPower", TNT_POWER, 0, 16, 0.25);
+            choice(page, "engine", "physics.backend", PHYSICS_BACKENDS, true, PHYSICS_BACKEND, PHYSICS_BACKEND::set);
+        });
+        page("performance", 2, page -> {
+            bool(page, "chunkLoading", "chunkLoading.enabled", CHUNK_LOADING);
+            integer(page, "chunkLoading", "chunkLoading.budget", CHUNK_BUDGET, 0, 65536, 16);
+            integer(page, "chunkLoading", "chunkLoading.margin", CHUNK_MARGIN, 0, 8, 1);
+            bool(page, "chunkLoading", "chunkLoading.randomTicks", CHUNK_RANDOM_TICKS);
+            integer(page, "lod", "lod.mediumChunks", LOD_MEDIUM_CHUNKS, 1, 256, 1);
+            integer(page, "lod", "lod.mediumMultiplier", LOD_MEDIUM_MULTIPLIER, 1, 64, 1);
+            integer(page, "lod", "lod.highChunks", LOD_HIGH_CHUNKS, 2, 512, 1);
+            integer(page, "lod", "lod.highMultiplier", LOD_HIGH_MULTIPLIER, 1, 256, 1);
+            bool(page, "npc", "performance.asyncPathfinding", ASYNC_PATHFINDING);
+            bool(page, "npc", "performance.pushBatch", PUSH_BATCH);
+            bool(page, "npc", "performance.pushLod", PUSH_LOD);
+            integer(page, "npc", "performance.pushCrowd", PUSH_CROWD, 2, 64, 1);
+            integer(page, "chunks", "chunks.inFlight", ChunkConfig.IN_FLIGHT, ChunkConfig.VANILLA_IN_FLIGHT, 256, 4);
+            bool(page, "chunks", "chunks.ahead", ChunkConfig.AHEAD);
+            bool(page, "chunks", "chunks.asyncStorage", ChunkConfig.STORAGE);
+            bool(page, "chunks", "chunks.fastNoise", ChunkConfig.NOISE);
+            bool(page, "chunks", "chunks.parallel", ChunkConfig.PARALLEL);
+            integer(page, "chunks", "chunks.threads", ChunkConfig.THREADS, 0, 64, 1);
+            bool(page, "chunks", "chunks.farWaits", ChunkConfig.FAR_WAITS);
+            bool(page, "farTerrain", "farTerrain.generate", FAR_GENERATE);
+            integer(page, "farTerrain", "farTerrain.threads", FAR_THREADS, 1, 16, 1);
+            bool(page, "portals", "portals.enabled", PORTALS);
+            integer(page, "portals", "portals.most", PORTALS_MOST, 0, 256, 2);
+            bool(page, "vanilla", "vanilla.saveSpread", SAVE_SPREAD);
+            bool(page, "vanilla", "vanilla.farMobs", FAR_MOBS);
+            bool(page, "vanilla", "vanilla.fastRedstone", FAST_REDSTONE);
+            bool(page, "vanilla", "vanilla.mergeHeaps", MERGE_HEAPS);
+            integer(page, "vanilla", "vanilla.catchUp", CATCH_UP, 1, 20, 1);
+            integer(page, "vanilla", "vanilla.timeout", TIMEOUT, 30, 600, 30);
+            integer(page, "vanilla", "vanilla.fastestMove", FASTEST_MOVE, 10, 200, 5);
+            bool(page, "combat", "combat.lagCompensation", LAG_COMPENSATION);
+            integer(page, "combat", "combat.lagCompensationMost", LAG_COMPENSATION_MOST, 1, 15, 1);
+            bool(page, "gpu", "performance.gpu", GPU);
+        });
+        page("manage", 3, page -> {
+            integer(page, "packs", "packs.perPlayer", PACKS_PER_PLAYER, 0, 64, 1);
+            integer(page, "slots", "slots.spare", SLOT_SPARE, 0, 4096, 4);
+            bool(page, "dev", "dev.observeMode", DEV_OBSERVE_MODE);
         });
     }
 
-    private static void bool(ServerSettings.PageBuilder page, String path, ModConfigSpec.BooleanValue value) {
-        page.boolField("gdynworld:" + path, section(path), label(path), hint(path),
+    private static void page(String name, int order, Consumer<ServerSettings.PageBuilder> fields) {
+        ServerSettings.registerPage("gdynworld:" + name, Component.translatable("config.gdynworld.server.page." + name), order, page -> {
+            page.saveWith(server -> SPEC.save());
+            fields.accept(page);
+        });
+    }
+
+    private static void rules(ServerSettings.PageBuilder page, String section, PhysicsRule... rules) {
+        for (PhysicsRule r : rules) bool(page, section, "realism." + r.key(), RULES.get(r));
+    }
+
+    private static void bool(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.BooleanValue value) {
+        page.boolField("gdynworld:" + path, section(section), label(path), hint(path),
                 false, server -> value.get(), (server, next) -> value.set(next));
     }
 
-    private static void integer(ServerSettings.PageBuilder page, String path, ModConfigSpec.IntValue value, int min, int max, int step) {
-        page.intField("gdynworld:" + path, section(path), label(path), hint(path),
+    private static void integer(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.IntValue value, int min, int max, int step) {
+        page.intField("gdynworld:" + path, section(section), label(path), hint(path),
                 min, max, step, false, server -> value.get(), (server, next) -> value.set(next));
     }
 
-    private static Component section(String path) {
-        return Component.translatable("config.gdynworld.server.core." + path.substring(0, path.indexOf('.')));
+    private static void decimal(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.DoubleValue value, double min, double max, double step) {
+        page.doubleField("gdynworld:" + path, section(section), label(path), hint(path),
+                min, max, step, false, server -> value.get(), (server, next) -> value.set(next));
+    }
+
+    private static void choice(ServerSettings.PageBuilder page, String section, String path, List<String> options, boolean restart,
+                               Supplier<String> get, Consumer<String> set) {
+        page.enumField("gdynworld:" + path, section(section), label(path), hint(path),
+                options, restart, server -> get.get(), (server, next) -> set.accept(next));
+    }
+
+    private static Component section(String name) {
+        return Component.translatable("config.gdynworld.server.section." + name);
     }
 
     private static Component label(String path) {
@@ -171,8 +283,24 @@ public final class GdynServerConfig {
         return get(LOD_MEDIUM_MULTIPLIER, 2);
     }
 
-    public static boolean physicsStress() {
-        return !SPEC.isLoaded() || PHYSICS_STRESS.get();
+    /** 用 {@link PhysicsRule#on}。测试进程里结构受力一直开着，别的要自己打开。 */
+    public static boolean rule(PhysicsRule r) {
+        if (r == PhysicsRule.STRESS && com.gaodynasty.gdynworld.internal.testing.TestMode.ON) return true;
+        return SPEC.isLoaded() && RULES.get(r).get();
+    }
+
+    private static String preset() {
+        for (int t = 0; t < 3; t++) {
+            boolean same = true;
+            for (PhysicsRule r : PhysicsRule.values()) if (r.tier < 9) same &= RULES.get(r).get() == r.tier <= t;
+            if (same) return PRESETS.get(t);
+        }
+        return "custom";
+    }
+
+    private static void preset(String name) {
+        int t = PRESETS.indexOf(name);
+        if (t < 3) for (PhysicsRule r : PhysicsRule.values()) if (r.tier < 9) RULES.get(r).set(r.tier <= t);
     }
 
     public static double playerMass() {

@@ -9,8 +9,8 @@ import java.util.List;
 
 /**
  * 服务端开发报告公共 API：供附属模组（如创造附属的同步、MCP 等）与服务端脚本统一发送开发状态与报错报告。
- * <p>默认仅发送给发起操作的玩家本人的对话框；当服务端核心设置开启「开发观测模式（{@code gdynworld:dev.observeMode}）」时，
- * 对话框报告会同步抄送给所有在线 OP（仅限聊天栏/对话框消息，日志仍归各自个人）。
+ * <p>默认仅发送给发起操作的玩家本人；当服务端核心设置开启「开发观测模式（{@code gdynworld:dev.observeMode}）」时，
+ * 报告会同步抄送给所有在线 OP（显示在右上角小窗里，日志仍归各自个人）。
  */
 public final class DevReports {
     private static final int MAX_DETAIL_LINES = 8;
@@ -30,8 +30,15 @@ public final class DevReports {
     /** 向发起者发送一条开发报告；观测模式开启时同步抄送给其他所有在线 OP。 */
     public static void send(ServerPlayer actor, Component message, boolean overlay) {
         if (actor == null || message == null) return;
-        actor.sendSystemMessage(message, overlay);
+        tell(actor, message, overlay);
         notifyObservers(actor, message, overlay);
+    }
+
+    private static void tell(ServerPlayer to, Component message, boolean overlay) { tell(to, message, overlay, Notices.level(message)); }
+
+    private static void tell(ServerPlayer to, Component message, boolean overlay, Notices.Level level) {
+        if (overlay) to.sendSystemMessage(message, true);
+        else Notices.send(to, Notices.REPORTS, level, message);
     }
 
     /** 向发起者发送多行开发报告；观测模式开启时逐行抄送给其他所有在线 OP。 */
@@ -64,7 +71,7 @@ public final class DevReports {
 
     /**
      * 仅向其他在线 OP 抄送一条观测消息（观测模式关闭时什么也不做）。
-     * 适合发起者本人已通过客户端专用回包收到完整报告、但其他 OP 仍需在对话框看到详情的场景。
+     * 适合发起者本人已通过客户端专用回包收到完整报告、但其他 OP 仍需看到详情的场景。
      */
     public static void notifyObservers(ServerPlayer actor, Component message, boolean overlay) {
         if (actor == null || message == null || !observeEnabled()) return;
@@ -75,7 +82,7 @@ public final class DevReports {
         Component copy = prefix.copy().append(message);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p != actor && p.hasPermissions(2)) {
-                p.sendSystemMessage(copy, overlay);
+                tell(p, copy, overlay, Notices.level(message));
             }
         }
     }

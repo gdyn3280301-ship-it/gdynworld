@@ -1,10 +1,10 @@
-// 天穹光影各通道共用的约定。线性亮度 2.0 = 白天晒着太阳的白方块；中间图按 (亮度/2)^(1/2.2) 存进 8 位颜色，
+// 天穹光影各通道共用的约定。线性亮度 2.0 = 白天晒着太阳的白方块；中间图按 (亮度/2)^(1/2.2) 存（浮点图，亮过 2 的不丢），
 // 所以原版着色器画的东西（粒子、玻璃、没认出来的物体）按原版颜色直接写进来，解出来正好是同一个亮度范围。
 #ifndef CELESTIAL
 #define CELESTIAL
 
 vec3 cel_decode(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)) * 2.0; }
-vec3 cel_encode(vec3 l) { return pow(clamp(l * 0.5, 0.0, 1.0), vec3(1.0 / 2.2)); }
+vec3 cel_encode(vec3 l) { return pow(max(l * 0.5, 0.0), vec3(1.0 / 2.2)); }
 vec3 cel_albedo(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
 float cel_luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -59,13 +59,15 @@ vec3 cel_block(float level) {
     return mix(vec3(1.25, 0.52, 0.17), vec3(1.55, 1.08, 0.66), l) * l * 1.35;
 }
 
+vec3 cel_tint = vec3(1.0);     // 太阳光穿过染色玻璃剩下的颜色
+
 // 一个不透明点的受光：albedo 线性底色；sky、block 是 0～1 的光照等级；shade 是太阳的可见度；plant 是透光的叶子
 // traced 是光线追踪算出来的环境光和灯光，w 是用它几成
 vec3 cel_light_traced(vec3 albedo, vec3 n, float block, float sky, float shade, float ao, float plant, float sunHeight, float least, vec3 toEye, vec4 traced) {
     float ndl = dot(n, LightDir.xyz);
     float lit = mix(clamp(ndl, 0.0, 1.0), 0.45 + 0.2 * clamp(ndl, 0.0, 1.0), plant);
     float through = plant * pow(clamp(dot(-toEye, LightDir.xyz), 0.0, 1.0), 5.0) * 0.8;
-    vec3 direct = cel_direct(sunHeight) * (lit + through) * shade;
+    vec3 direct = cel_direct(sunHeight) * (lit + through) * shade * cel_tint;
     // 天光：朝上最亮，朝下靠地面反上来的一点
     float open = sky * sky * (0.25 + 0.75 * sky);
     vec3 ambient = cel_ambient(sunHeight) * open * (0.62 + 0.38 * n.y);

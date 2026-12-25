@@ -49,6 +49,11 @@ public final class Building {
 
         Pose pose();
 
+        /** 有一半在传送门那边是怎么过去的，没有是 null。 */
+        default @Nullable com.gaodynasty.gdynworld.internal.portal.Fold fold() {
+            return null;
+        }
+
         /** 钉着不动的。 */
         default boolean still() {
             return false;

@@ -1,6 +1,7 @@
 package com.gaodynasty.lordera.creation.mcp;
 
 import com.gaodynasty.gdynworld.api.script.ScriptImport;
+import com.gaodynasty.gdynworld.api.script.ScriptValidation;
 import com.google.gson.*;
 
 import java.io.IOException;
@@ -296,7 +297,7 @@ final class McpFiles {
         String pack = optionalString(args,"pack", null);
         if (pack != null && !path.startsWith(pack + "/")) path = pack + "/" + path;
         kind(root, path);
-        require(!path.endsWith(".png") && !path.endsWith(".ogg") && !path.endsWith(".glb"));
+        require(!path.endsWith(".png") && !path.endsWith(".ogg") && !path.endsWith(".wav") && !path.endsWith(".glb"));
         Path file = null;
         int slash = path.indexOf('/');
         if (slash > 0) {
@@ -314,6 +315,25 @@ final class McpFiles {
             if (bytes.length > READ_LIMIT) throw new McpTools.Failure("size");
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         }
+    }
+
+    /** 只检查脚本，不写文件、不重载。路径是 {@code 包/server_scripts|client_scripts|tests/相对路径.java}，没给 text 就查磁盘上的。 */
+    JsonObject check(JsonObject args) throws IOException {
+        var files = args.getAsJsonArray("files");
+        require(files != null && !files.isEmpty() && files.size() <= 128);
+        var sources = new LinkedHashMap<String, String>();
+        for (var item : files) {
+            var f = item.getAsJsonObject();
+            String path = string(f,"path"), text = optionalString(f,"text",null);
+            String[] part = path.split("/",3);
+            require(part.length == 3 && path.endsWith(".java"));
+            kind(part[1].equals("tests") ? "server_scripts" : part[1], part[0] + "/" + part[2]);
+            Path file = checked(game.resolve("gdynworld").resolve("packs").resolve(path));
+            long size = text != null ? text.getBytes(StandardCharsets.UTF_8).length : Files.isRegularFile(file, NOFOLLOW_LINKS) ? Files.size(file) : 0;
+            if (size > READ_LIMIT) throw new McpTools.Failure("size");
+            sources.put(path, text);
+        }
+        return ScriptValidation.check(sources).json();
     }
 
     static List<ScriptImport.Entry> entries(JsonObject args) {
@@ -336,7 +356,7 @@ final class McpFiles {
             byte[] data = null;
             if (!delete) {
                 String content = string(f,"content");
-                if (path.endsWith(".png") || path.endsWith(".ogg") || path.endsWith(".glb")) {
+                if (path.endsWith(".png") || path.endsWith(".ogg") || path.endsWith(".wav") || path.endsWith(".glb")) {
                     require(content.startsWith("base64:"));
                     data = Base64.getDecoder().decode(content.substring(7));
                 } else data = content.getBytes(StandardCharsets.UTF_8);
@@ -355,6 +375,9 @@ final class McpFiles {
         String filter = optionalString(args,"filter", "").toLowerCase(Locale.ROOT);
         require(filter.length() <= 256);
         Path log = checked(game.resolve("logs/latest.log"));
+        boolean digest = optionalBoolean(args, "digest", false);
+        var kinds = new java.util.LinkedHashMap<String, String[]>();
+        var counts = new java.util.HashMap<String, Integer>();
         var tail = new ArrayDeque<String>();
         try (FileChannel channel = FileChannel.open(log, StandardOpenOption.READ, NOFOLLOW_LINKS)) {
             long start = Math.max(0, channel.size() - 2L * 1024 * 1024);
@@ -364,12 +387,29 @@ final class McpFiles {
             byte[] bytes = java.nio.channels.Channels.newInputStream(channel).readNBytes(2 * 1024 * 1024);
             var input = new java.io.BufferedReader(new java.io.StringReader(new String(bytes,StandardCharsets.UTF_8)));
             if (partial) input.readLine();
+            String[] current = null;
             for (String line; (line = input.readLine()) != null;) {
                 if (!filter.isEmpty() && !line.toLowerCase(Locale.ROOT).contains(filter)) continue;
+                if (digest) {
+                    // 只留警告和报错，数字不同的算同一种，后面跟的那几行（异常、出处）带着第一处的
+                    boolean head = line.matches("\\[.*?].*");
+                    if (head && !line.contains("/WARN]") && !line.contains("/ERROR]") && !line.contains("/FATAL]")) current = null;
+                    else if (head) {
+                        String kind = line.replaceFirst("^\\[[^]]*]\\s*", "").replaceAll("[0-9a-f]{8}-[0-9a-f-]{27}|\\d+", "#");
+                        current = counts.merge(kind, 1, Integer::sum) == 1 ? new String[]{line, "0"} : null;
+                        if (current != null) kinds.put(kind, current);
+                    } else if (current != null && Integer.parseInt(current[1]) < 6) {
+                        current[0] += "\n" + line;
+                        current[1] = String.valueOf(Integer.parseInt(current[1]) + 1);
+                    }
+                    continue;
+                }
                 if (tail.size() == lines) tail.removeFirst();
                 tail.addLast(line);
             }
         }
+        if (digest) return kinds.entrySet().stream().sorted(java.util.Comparator.comparingInt(e -> -counts.get(e.getKey()))).limit(lines)
+                .map(e -> "x" + counts.get(e.getKey()) + "  " + e.getValue()[0]).toList();
         return List.copyOf(tail);
     }
 }

@@ -4,6 +4,11 @@ package com.gaodynasty.gdynworld.internal.physics.solver;
 public abstract class Joint {
     /** 修正错位的速度上限。力臂很长又被卡住时，不封顶会越修越歪直到炸开。 */
     static final float PULL = 5F;
+    /**
+     * 错开超过一格、歪过一弧度，说明有别的东西跟它对着干，怎么拉都拉不回去。这时攒着的冲量只会越攒越多，
+     * 等方向一转就全变成速度，轻的那头会被甩飞；所以每小步漏掉一些。
+     */
+    static final float TORN = 1, LEAK = 0.7F;
     final int a, b;
     final float[] la = new float[3], lb = new float[3], fa = new float[4], fb = new float[4];
     boolean collide, removed;

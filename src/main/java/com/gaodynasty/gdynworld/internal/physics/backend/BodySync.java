@@ -28,7 +28,16 @@ import java.util.Map;
  * 只发姿态和外观，力和速度留在服务端。
  */
 public final class BodySync {
-    private static final double RANGE = 160;
+    /** 大的多远都看得见，小碎块走近了才发。一格的方块 96 格，在屏幕上还剩八个像素左右。 */
+    private static final double NEAREST = 48, FARTHEST = 512, PER_RADIUS = 110;
+    /** 这么大的不管视距：开着远景时，地形外面的船也看得见。 */
+    private static final double BIG = 6;
+
+    /** 离多远以内要发，{@code view} 是服务器视距（格）。 */
+    static double reach(double radius, double view) {
+        double r = Math.clamp(radius * PER_RADIUS, NEAREST, FARTHEST);
+        return (radius >= BIG ? r : Math.min(r, Math.max(view, 64))) + radius;
+    }
 
     /** 玩家手上有哪些：编号 → 上次发的服务器刻。 */
     private final Map<ServerPlayer, Int2IntOpenHashMap> views = new HashMap<>();
@@ -47,6 +56,8 @@ public final class BodySync {
         for (int i = 0; i < deltas.length; i++) deltas[i] = all.get(i).body().visible() ? all.get(i).delta() : null;
         var bends = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Bend[all.size()];
         for (int i = 0; i < bends.length; i++) bends[i] = all.get(i).body().visible() ? all.get(i).bending() : null;
+        var worn = new com.gaodynasty.gdynworld.internal.physics.damage.WearPayload[all.size()];
+        for (int i = 0; i < worn.length; i++) worn[i] = all.get(i).body().visible() ? all.get(i).worn(false) : null;
         var airs = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Air[all.size()];
         if (level.getServer().getTickCount() % 4 == 0) for (int i = 0; i < airs.length; i++) airs[i] = all.get(i).body().visible() ? all.get(i).air.delta() : null;
         for (var e : views.entrySet()) {
@@ -60,6 +71,8 @@ public final class BodySync {
                 else if (deltas[i] != null) PacketDistributor.sendToPlayer(e.getKey(), deltas[i]);
                 var bend = had.contains(p.net) ? bends[i] : p.bentAlready();
                 if (bend != null) PacketDistributor.sendToPlayer(e.getKey(), bend);
+                var wear = had.contains(p.net) ? worn[i] : p.worn(true);
+                if (wear != null) PacketDistributor.sendToPlayer(e.getKey(), wear);
                 var air = had.contains(p.net) ? airs[i] : p.air.now();
                 if (air != null) PacketDistributor.sendToPlayer(e.getKey(), air);
             }
@@ -78,7 +91,7 @@ public final class BodySync {
     private void send(ServerLevel level, Collection<? extends Shown> bodies) {
         int now = level.getServer().getTickCount();
         views.keySet().removeIf(p -> p.level() != level || p.isRemoved() || p.hasDisconnected());
-        double range = Math.min(RANGE, level.getServer().getPlayerList().getViewDistance() * 16);
+        double view = level.getServer().getPlayerList().getViewDistance() * 16;
         for (ServerPlayer p : level.players()) {
             var known = views.get(p);
             if (known == null) {
@@ -92,12 +105,12 @@ public final class BodySync {
             int seen = 0;
             for (Shown b : bodies) {
                 boolean had = known.containsKey(b.net);
-                double dx = b.x - p.getX(), dz = b.z - p.getZ(), d = dx * dx + dz * dz, far = range + b.radius + (had ? 16 : 0);
+                double dx = b.x - p.getX(), dz = b.z - p.getZ(), d = dx * dx + dz * dz, far = reach(b.radius, view) + (had ? 16 : 0);
                 if (!b.visible() || d > far * far) continue;
                 seen++;
                 int last = had ? known.get(b.net) : -1;
                 if (!had || b.dressed > last) {
-                    adds.add(new Add(b.net, b.shape, b.block, b.model, b.pose(), b.solid(), b.looks, b.looked, b.digList, b.digged, b.cells(), b.rules(), b.dents, b.still()));
+                    adds.add(new Add(b.net, b.shape, b.block, b.model, b.pose(), b.solid(), b.looks, b.looked, b.digList, b.digged, b.cells(), b.rules(), b.dents, b.still(), b.loose()));
                 } else {
                     if (b.dented == now) (dents == null ? dents = new ArrayList<>() : dents).add(new Dented(b.net, b.dents));
                     int every = d < 48 * 48 ? 1 : d < 96 * 96 ? 2 : 4;
@@ -111,7 +124,7 @@ public final class BodySync {
             if (seen < known.size()) {
                 var keep = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
                 for (Shown b : bodies) {
-                    double dx = b.x - p.getX(), dz = b.z - p.getZ(), far = range + b.radius + 16;
+                    double dx = b.x - p.getX(), dz = b.z - p.getZ(), far = reach(b.radius, view) + 16;
                     if (b.visible() && dx * dx + dz * dz <= far * far) keep.add(b.net);
                 }
                 gone = known.keySet().intStream().filter(i -> !keep.contains(i)).toArray();
@@ -129,7 +142,7 @@ public final class BodySync {
     }
 
     public record Add(int id, Colliders.Shape shape, @Nullable BlockState block, @Nullable ScriptModel model, Colliders.Pose pose, boolean solid,
-                      List<PartLook> looks, byte[] looked, List<PartDig> digs, byte[] digged, int[] cells, BuildRules rules, float[] dents, boolean still) {}
+                      List<PartLook> looks, byte[] looked, List<PartDig> digs, byte[] digged, int[] cells, BuildRules rules, float[] dents, boolean still, float loose) {}
 
     /** 撞出了新的坑：整份换掉。 */
     public record Dented(int id, float[] dents) {}
@@ -173,6 +186,7 @@ public final class BodySync {
                 b.writeVarIntArray(a.cells);
                 a.rules.write(b);
                 Dents.write(b, a.dents);
+                b.writeFloat(a.loose);
             }
             b.writeVarInt(dents.size());
             for (Dented d : dents) {
@@ -245,7 +259,7 @@ public final class BodySync {
                 for (int k = b.readVarInt(); k > 0; k--) digs.add(PartDig.read(b));
                 byte[] digged = digs.isEmpty() ? new byte[boxes.size()] : b.readByteArray();
                 int[] cells = b.readVarIntArray();
-                adds.add(new Add(id, new Colliders.Shape(boxes, List.of()), block, model, pose, (flags & 4) != 0, looks, looked, digs, digged, cells, BuildRules.read(b), Dents.read(b), (flags & 8) != 0));
+                adds.add(new Add(id, new Colliders.Shape(boxes, List.of()), block, model, pose, (flags & 4) != 0, looks, looked, digs, digged, cells, BuildRules.read(b), Dents.read(b), (flags & 8) != 0, b.readFloat()));
             }
             List<Dented> dents = new ArrayList<>(0);
             for (int k = b.readVarInt(); k > 0; k--) dents.add(new Dented(b.readVarInt(), Dents.read(b)));

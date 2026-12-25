@@ -200,9 +200,11 @@ public final class TerrainViews {
             glUseProgram(program);
             glBindTexture(GL_TEXTURE_2D,atlas);
             glUniformMatrix4fv(glGetUniformLocation(program,"transform"),false,matrix.get(new float[16]));
-            int offset=glGetUniformLocation(program,"offset");
+            final int offset=glGetUniformLocation(program,"offset");
             var frustum=new FrustumIntersection(matrix);
             target.blocks.clear();
+            boolean batched=com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.on();
+            if(batched) com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.begin();
             for(var section:area.sections) {
                 if(section==null) continue;
                 var p=section.getOrigin();
@@ -211,6 +213,7 @@ public final class TerrainViews {
                 var compiled=section.getCompiled();
                 for(var block:compiled.getRenderableBlockEntities())
                     if(ViewActors.sheet(block)!=null) target.blocks.add(block);
+                if(batched) { com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.add(section); continue; }
                 for(var layer:Vanilla.layers) {
                     if(compiled.isEmpty(layer)) continue;
                     var buffer=section.getBuffer(layer);
@@ -221,6 +224,8 @@ public final class TerrainViews {
                     RenderProfile.draw();
                 }
             }
+            if(batched) for(var layer:Vanilla.layers)
+                com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.draw(layer,origin,sun,(x,y,z)->glUniform3f(offset,x,y,z));
             target.cache.store(area,now,origin.x,origin.y,origin.z,matrix,sun);
             return true;
         } catch(RuntimeException error) {

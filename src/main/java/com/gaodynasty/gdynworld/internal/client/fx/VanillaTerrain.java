@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client.fx;
 
+import com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -72,6 +73,8 @@ final class VanillaTerrain implements TerrainAccess {
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getId());
         }
+        boolean batched = Regions.on();
+        if (geometry && batched) Regions.begin();
         for (var section : area.sections) {
             if (section == null) continue;
             var p = section.getOrigin();
@@ -81,6 +84,10 @@ final class VanillaTerrain implements TerrainAccess {
             if (blocks != null) for (var block : compiled.getRenderableBlockEntities())
                 if (ViewActors.sheet(block) != null) blocks.add(block);
             if (!geometry) continue;
+            if (batched) {
+                Regions.add(section);
+                continue;
+            }
             for (var layer : TerrainViews.Vanilla.layers) {
                 if (compiled.isEmpty(layer)) continue;
                 var buffer = section.getBuffer(layer);
@@ -93,6 +100,14 @@ final class VanillaTerrain implements TerrainAccess {
             }
         }
         if (!geometry) return;
+        if (batched) {
+            var to = chunk;
+            int at = offset;
+            for (var layer : TerrainViews.Vanilla.layers) Regions.draw(layer, origin, orthoDir, (x, y, z) -> {
+                if (to != null) { to.set(x, y, z); to.upload(); }
+                else if (at >= 0) glUniform3f(at, x, y, z);
+            });
+        }
         com.mojang.blaze3d.vertex.VertexBuffer.unbind();
         if (script != null) {
             var u = script.getUniform("ViewPass");

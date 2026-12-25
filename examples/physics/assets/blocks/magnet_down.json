@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "down": "minecraft:block/red_concrete",
+    "up": "minecraft:block/blue_concrete",
+    "north": "minecraft:block/iron_block",
+    "south": "minecraft:block/iron_block",
+    "west": "minecraft:block/iron_block",
+    "east": "minecraft:block/iron_block",
+    "particle": "minecraft:block/iron_block"
+  }
+}

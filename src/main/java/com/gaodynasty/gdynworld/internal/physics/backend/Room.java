@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.physics.backend;
 
+import com.gaodynasty.gdynworld.internal.portal.Fold;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
@@ -68,7 +69,7 @@ public final class Room {
 
     private static boolean overlap(Pose a, Colliders.Box x, Pose b, Colliders.Box y) {
         Pose p = a.then(x.local()), q = b.then(y.local());
-        return overlap(p, x.size(), q, y.size()) && (x.form() == null && y.form() == null || Probe.depth(a, x, b, y) > SLACK);
+        return overlap(p, x.size(), q, y.size()) && (com.gaodynasty.gdynworld.internal.physics.Forms.form(x) == null && com.gaodynasty.gdynworld.internal.physics.Forms.form(y) == null || Probe.depth(a, x, b, y) > SLACK);
     }
 
     private static boolean hits(Pose at, Colliders.Box box, Pose body, List<Colliders.Box> boxes) {
@@ -79,23 +80,30 @@ public final class Room {
     private static boolean hits(Pose at, Vec3 size, Pose body, List<Colliders.Box> boxes, double slack) {
         Pose local = new Pose(body.local(at.position()), body.rotation().conjugate().mul(at.rotation()));   // 只换算一次，盒子不用动
         Colliders.Box me = new Colliders.Box(ORIGIN, size);
-        for (var b : boxes) if (overlap(local, size, b.local(), b.size(), slack) && (b.form() == null || Probe.depth(local, me, ORIGIN, b) > SLACK)) return true;
+        for (var b : boxes) if (overlap(local, size, b.local(), b.size(), slack) && (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) == null || Probe.depth(local, me, ORIGIN, b) > SLACK)) return true;
         return false;
     }
 
     /** 世界里的这个盒子有没有插进别的刚体。{@code own} 是正往哪一片上放：那一片自己的格子原版管。{@code still} 是它自己不会动。 */
     private static boolean inBodies(Level level, Pose at, Vec3 size, @Nullable Building.Patch own, boolean still) {
         for (Building.Site b : FarZone.bodies(level)) {
-            double r = b.radius() + size.length() / 2;
-            if (!there(b) || b.pose().position().distanceToSqr(at.position()) > r * r) continue;
-            double slack = still && b.still() ? TIGHT : SLACK;
-            if (hits(at, size, b.pose(), b.shape().boxes(), slack)) return true;
-            for (Building.Patch p : b.pieces()) {
-                if (p == own) continue;
-                var boxes = new ArrayList<Colliders.Box>();
-                p.solid().boxes(x -> boxes.add(new Colliders.Box(new Pose(x.getCenter()), new Vec3(x.getXsize(), x.getYsize(), x.getZsize()))));
-                if (hits(at, size, p.pose(), boxes, slack)) return true;
-            }
+            if (!there(b)) continue;
+            Fold f = b.fold();
+            if (inBody(b, f == null ? at : f.near(at, false), size, own, still) || f != null && inBody(b, f.near(at, true), size, own, still)) return true;
+        }
+        return false;
+    }
+
+    private static boolean inBody(Building.Site b, @Nullable Pose at, Vec3 size, @Nullable Building.Patch own, boolean still) {
+        double r = b.radius() + size.length() / 2;
+        if (at == null || b.pose().position().distanceToSqr(at.position()) > r * r) return false;
+        double slack = still && b.still() ? TIGHT : SLACK;
+        if (hits(at, size, b.pose(), b.shape().boxes(), slack)) return true;
+        for (Building.Patch p : b.pieces()) {
+            if (p == own) continue;
+            var boxes = new ArrayList<Colliders.Box>();
+            p.solid().boxes(x -> boxes.add(new Colliders.Box(new Pose(x.getCenter()), new Vec3(x.getXsize(), x.getYsize(), x.getZsize()))));
+            if (hits(at, size, p.pose(), boxes, slack)) return true;
         }
         return false;
     }
@@ -115,7 +123,7 @@ public final class Room {
     public static boolean free(ServerLevel level, List<Colliders.Box> boxes, Pose at) {
         for (var b : boxes) {
             Pose p = at.then(b.local());
-            if (b.form() != null) {
+            if (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) != null) {
                 if (tight(level, at, b)) return false;
                 continue;
             }
@@ -154,6 +162,8 @@ public final class Room {
         boolean still = still(level, piece);
         for (AABB b : shape.toAabbs()) {
             Pose p = new Pose(piece.real(b.getCenter()), grid.rotation());
+            Fold f = piece.fold();
+            if (f != null && f.in().front(p.position()) < 0) p = f.way().rigid(p);   // 放在露出门的那截上，看的是门那边有没有地方
             if (inWorld(real, p, size(b), still) || inBodies(real, p, size(b), piece, still)) return false;
         }
         // 船斜着时换算有一点误差，脚踩着的那一格不算挡

@@ -11,3 +11,11 @@ g++ -O3 -march=haswell -ffast-math test/physics-bench/bench.cpp -o build/physics
 ```
 
 「成批算」的小批量数据是把 `Bench.java` 里的 `LB` 从 256 改成 64 得到的。
+
+## native/：和 C++ 比
+
+把游戏里真正的求解器和一份同样算法的 C++ 放在一起比整刻耗时，约 10 分钟，要插电、装了 g++。结论见 [NATIVE-SOLVER-BENCH-PLAN](../../docs/NATIVE-SOLVER-BENCH-PLAN.md) 第六节。
+
+```powershell
+python test/physics-bench/native/run.py 3
+```

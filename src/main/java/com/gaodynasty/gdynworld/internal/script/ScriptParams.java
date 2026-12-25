@@ -54,11 +54,8 @@ public final class ScriptParams {
         List<Param<?>> handles = new ArrayList<>();
         java.util.Set<String> ids = new java.util.HashSet<>();
         for (Field f : ScriptInherit.fieldsBaseFirst(cls)) {
-            if (!Param.class.isAssignableFrom(f.getType())) {
+            if (!isHandle(f)) {
                 continue;
-            }
-            if (!Modifier.isStatic(f.getModifiers()) || !Modifier.isFinal(f.getModifiers())) {
-                throw new IllegalArgumentException("Param " + f.getName() + " must be a static final handle (Param.integer(...) …)");
             }
             f.setAccessible(true);
             Param<?> p = (Param<?>) f.get(null);
@@ -72,6 +69,7 @@ public final class ScriptParams {
             handles.add(p);
             String script = f.getDeclaringClass().getSimpleName();
             p.bindStoreKey(script);
+            p.declaredIn(f.getDeclaringClass());
             out.add(new Def(p.id(), p.kind(), p, null, label(p.label(), script, p.id()), p.min(), p.max(), p.stepSize(), p.sortOrder()));
         }
         if (!handles.isEmpty()) {
@@ -87,14 +85,27 @@ public final class ScriptParams {
         }
         for (Method m : ScriptInherit.methods(cls, mm -> mm.isAnnotationPresent(Button.class))) {
             Button b = m.getAnnotation(Button.class);
-            if (m.getParameterCount() != 1 || !m.getParameterTypes()[0].isAssignableFrom(owner)) {
-                throw new IllegalArgumentException("@Button method " + m.getName() + " must take one " + owner.getSimpleName());
-            }
+            checkButton(m, owner);
             m.setAccessible(true);
             out.add(new Def(m.getName(), 3, null, m, label(b.label(), m.getDeclaringClass().getSimpleName(), m.getName()), 0, 0, 1, b.order()));
         }
         out.sort(Comparator.comparingInt(Def::order).thenComparing(Def::name));
         return List.copyOf(out);
+    }
+
+    /** 这个字段是不是参数句柄；是但写得不对就报错。 */
+    static boolean isHandle(Field f) {
+        if (!Param.class.isAssignableFrom(f.getType())) return false;
+        if (!Modifier.isStatic(f.getModifiers()) || !Modifier.isFinal(f.getModifiers())) {
+            throw new IllegalArgumentException("Param " + f.getName() + " must be a static final handle (Param.integer(...) …)");
+        }
+        return true;
+    }
+
+    static void checkButton(Method m, Class<?> owner) {
+        if (m.getParameterCount() != 1 || !m.getParameterTypes()[0].isAssignableFrom(owner)) {
+            throw new IllegalArgumentException("@Button method " + m.getName() + " must take one " + owner.getSimpleName());
+        }
     }
 
     static List<Def> defined(String id, List<Param<?>> params) {

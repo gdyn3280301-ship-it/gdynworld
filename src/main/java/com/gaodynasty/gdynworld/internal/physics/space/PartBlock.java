@@ -102,7 +102,7 @@ public final class PartBlock extends Block {
         if (c == null || !c.feels()) return InteractionResult.PASS;
         if (player instanceof ServerPlayer p && c instanceof PartCells.Cell own) {
             Vec3 to = hit.getLocation();
-            own.body.touch(new RigidBody.Touch(own.body, own.body.partName(own.index), p, FarZone.far(to.x, to.z) ? c.real(to) : to, false));
+            own.body.touch(new RigidBody.Touch(own.body, own.body.partName(own.index), p, FarZone.far(to.x, to.z) ? c.shown(to) : to, false));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

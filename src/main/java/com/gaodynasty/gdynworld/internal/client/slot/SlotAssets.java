@@ -2,6 +2,8 @@ package com.gaodynasty.gdynworld.internal.client.slot;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.asset.ClientAssets;
+import com.gaodynasty.gdynworld.internal.client.reload.HotSprites;
+import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
 import com.gaodynasty.gdynworld.internal.slot.content.ContentSlots;
 import com.gaodynasty.gdynworld.internal.slot.content.ContentSpec;
 import com.gaodynasty.gdynworld.internal.slot.content.SlotBlock;
@@ -18,19 +20,13 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
-import net.minecraft.client.renderer.texture.MipmapGenerator;
-import net.minecraft.client.renderer.texture.SpriteContents;
-import net.minecraft.client.renderer.texture.TextureAtlas;
-import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.inventory.InventoryMenu;
 import net.neoforged.fml.loading.FMLPaths;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -42,18 +38,17 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 按绑定生成内存资源包（{@code MemoryPack}）的内容，变了就让它生效：
  * <ol>
  *   <li>外置文件（{@code local:} 引用）先下齐（{@link ClientAssets}，按哈希缓存在本机）；最多等 10 秒，没到的先用透明贴图顶上，到了再来一次。</li>
- *   <li>和现在的内容比：完全一样什么都不做；只有贴图像素变了（尺寸、透明轮廓、是不是动画都没变）就<b>原地改图集</b>
- *       （新贴图连同各级 mipmap 直接写进方块图集里那一格，不重载、不卡）；其余（新绑定、换模型、换尺寸……）重载一次资源。</li>
+ *   <li>和现在的内容比：完全一样什么都不做，变了的交给 {@link HotSlots} 在后台准备好、再单独换上去。图集里给新贴图留的地方用完了才重载一次资源。</li>
  * </ol>
- * 物品平面贴图的厚度边是原版烘焙时按透明轮廓生成的，所以轮廓变了也得重载。3D 几何体物品和着色器特效不进图集，贴图直接换（不重载）。
  * <p>包里的东西按<b>内容 ID 和外置文件路径</b>命名，不按空位：空位的模型和方块状态是固定占位，画的时候由 {@link SlotModels}
- * 按绑定转发。所以换世界、空位重新分配只换转发目标，不重载。生成的内容和上次的取并集（上限 {@value #UNION_LIMIT} 条），
- * 回到去过的世界也不用重载；只有出现没见过的 ID、贴图或模型改了才重载一次。
+ * 按绑定转发。所以换世界、空位重新分配只换转发目标。生成的内容和上次的取并集（上限 {@value #UNION_LIMIT} 条），
+ * 回到去过的世界什么都不用做。
  */
 public final class SlotAssets {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -64,7 +59,7 @@ public final class SlotAssets {
     private static final int WAIT_LIMIT = 200;
 
     private static final int CACHE_MAGIC = 0x4C455343; // "LESC"
-    private static final int CACHE_VERSION = 2;
+    private static final int CACHE_VERSION = 3;
     /** 并集最多留这么多条，超了只留这次的。 */
     private static final int UNION_LIMIT = 4096;
     private static volatile Map<ResourceLocation, byte[]> content;
@@ -80,8 +75,8 @@ public final class SlotAssets {
     private static boolean stale;
     private static final int STALE_INTERVAL = 40, STALE_RETRIES = 30;
     private static int staleRetries;
-    /** 上次画区块时方块空位的绑定（ID 和朝向）；变了要重建区块网格。 */
-    private static String blockSignature = "";
+    /** 每个方块空位上次画的是什么（ID、朝向、几个状态）。 */
+    private static final Map<SlotBlock, String> drawn = new java.util.IdentityHashMap<>();
 
     private SlotAssets() {}
 
@@ -115,8 +110,52 @@ public final class SlotAssets {
         }
     }
 
+    private static boolean reloading() {
+        return Minecraft.getInstance().getOverlay() instanceof LoadingOverlay || com.gaodynasty.gdynworld.internal.client.reload.QuietReload.running();
+    }
+
+    /** 后台正在准备的那次，和开始时图集重拼到第几次了。同时只有一次，做完之前不看新的变化。 */
+    private record Job(java.util.concurrent.CompletableFuture<HotSlots> ready, int stitches) {}
+    @Nullable
+    private static Job job;
+
+    /** 准备好了，换上去。内容在开始准备时就进了资源包，所以这一次不能扔；只有中间整个重载过，图集和模型都已经是新的，才不用换。 */
+    private static void finish(Job j) {
+        HotSlots ready = j.ready.isCompletedExceptionally() ? null : j.ready.join();
+        if (j.stitches != HotSprites.stitches()) {
+            if (ready != null) ready.close();
+            settle(null);
+            return;
+        }
+        Set<String> baked = ready == null ? null : ready.commit();
+        if (baked == null) reloadAll();
+        settle(baked);
+    }
+
+    private static void reloadAll() {
+        LOGGER.info("New script item / block resources: reloading resources");
+        Minecraft.getInstance().reloadResourcePacks();
+    }
+
+    /** 新样子已经有了：转发目标作废，样子变了的方块重画。{@code baked} 是单独重新烘焙的模型，整个重载的是 null（会全部重画）。 */
+    private static void settle(@Nullable Set<String> baked) {
+        SlotModels.invalidate();
+        Set<SlotBlock> changed = changedBlocks(baked);
+        if (baked != null && !changed.isEmpty()) {
+            HotSlots.redraw(state -> state.getBlock() instanceof SlotBlock b && changed.contains(b));
+        }
+    }
+
     /** 每个客户端刻。 */
     static void tick() {
+        if (job != null) {
+            if (job.ready.isDone() && !reloading()) {
+                Job j = job;
+                job = null;
+                finish(j);
+            }
+            return;
+        }
         if (!dirty || ++quietTicks < DEBOUNCE) {
             return;
         }
@@ -125,7 +164,7 @@ public final class SlotAssets {
             dirty = false;
             return;   // 不在世界里（主菜单/退服清空阶段）：保留现有已烘焙模型与缓存，避免退服白重载一次
         }
-        if (mc.getOverlay() instanceof LoadingOverlay) {
+        if (reloading()) {
             return;   // 正在重载资源：等它完
         }
         boolean[] missing = new boolean[2];   // [0] 新文件还没到（要等）；[1] 沿用了上次的内容
@@ -143,15 +182,21 @@ public final class SlotAssets {
         } else if (!stale) {
             staleRetries = 0;
         }
-        boolean reloaded = apply(merge(content(), next));
-        SlotModels.invalidate();
-        String signature = blockSignature();
-        if (!signature.equals(blockSignature)) {
-            blockSignature = signature;
-            if (!reloaded) {
-                mc.levelRenderer.allChanged();   // 区块网格里是旧绑定的面
-            }
+        apply(merge(content(), next));
+    }
+
+    /** 样子变了的方块：绑定换了，或者用的模型重新烘焙过。顺便记下现在的绑定。 */
+    private static Set<SlotBlock> changedBlocks(@Nullable Set<String> baked) {
+        Set<SlotBlock> out = new java.util.HashSet<>();
+        for (SlotBlock b : ContentSlots.blocks()) {
+            int stages = b.spec == null ? 0 : Math.max(1, b.spec.stages().size());
+            String now = b.boundId == null ? "" : b.boundId + (b.spec != null && b.spec.facing() ? "^" : "") + stages;
+            String was = drawn.put(b, now);
+            if (!now.equals(was == null ? "" : was)) out.add(b);
+            String p = SlotModels.idPath(b.boundId);
+            for (int i = 0; p != null && baked != null && i < stages; i++) if (baked.contains(SlotModels.blockModel(p, i))) out.add(b);
         }
+        return out;
     }
 
     /** 这次生成的盖在上次的上面；太多了只留这次的。 */
@@ -161,37 +206,25 @@ public final class SlotAssets {
         return m.size() > UNION_LIMIT ? next : Map.copyOf(m);
     }
 
-    private static String blockSignature() {
-        StringBuilder sb = new StringBuilder();
-        for (SlotBlock b : ContentSlots.blocks()) {
-            if (b.boundId != null) {
-                sb.append(b.pool.prefix()).append(b.index).append('=').append(b.boundId)
-                        .append(b.spec != null && b.spec.facing() ? "^" : "")
-                        .append(b.spec != null ? b.spec.stages().size() : 0).append(';');
-            }
-        }
-        return sb.toString();
-    }
-
     // ---- 生效 ----
 
-    /** 让 {@code next} 生效；重载了资源返回 true。 */
-    private static boolean apply(Map<ResourceLocation, byte[]> next) {
+    /** 让 {@code next} 生效：先进资源包，画面这边后台准备好再换（{@link #finish}）。 */
+    private static void apply(Map<ResourceLocation, byte[]> next) {
         Map<ResourceLocation, byte[]> now = content();
         if (sameContent(now, next)) {
-            return false;
+            settle(Set.of());
+            return;
         }
-        boolean patched = tryPatchAtlas(now, next);
         content = next;
         if (!incomplete && !stale) {
             saveCache(next);
         }
-        if (patched) {
-            return false;
+        if (GdynClientConfig.hotContent()) {
+            job = new Job(HotSlots.prepare(now, next), HotSprites.stitches());
+        } else {
+            reloadAll();
+            settle(null);
         }
-        LOGGER.info("New script item / block resources: reloading resources");
-        Minecraft.getInstance().reloadResourcePacks();
-        return true;
     }
 
     private static Path cacheFile() {
@@ -244,7 +277,23 @@ public final class SlotAssets {
         }
     }
 
+    private record Save(String signature, Map<ResourceLocation, byte[]> data) {}
+    /** 等着写盘的，只留最新一份。 */
+    private static final java.util.concurrent.atomic.AtomicReference<Save> SAVE = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final Object WRITING = new Object();
+
+    /** 后台写盘。拿到锁才取要写的那份，先后两次怎么排都是新的留下。 */
     private static void saveCache(Map<ResourceLocation, byte[]> data) {
+        SAVE.set(new Save(poolSignature(), data));
+        com.gaodynasty.gdynworld.internal.concurrent.Workers.background().execute(() -> {
+            synchronized (WRITING) {
+                Save s = SAVE.getAndSet(null);
+                if (s != null) write(s.signature, s.data);
+            }
+        });
+    }
+
+    private static void write(String signature, Map<ResourceLocation, byte[]> data) {
         Path file = cacheFile();
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         try {
@@ -252,7 +301,7 @@ public final class SlotAssets {
             try (var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
                 out.writeInt(CACHE_MAGIC);
                 out.writeInt(CACHE_VERSION);
-                out.writeUTF(poolSignature());
+                out.writeUTF(signature);
                 out.writeInt(data.size());
                 for (var e : data.entrySet()) {
                     out.writeUTF(e.getKey().toString());
@@ -283,97 +332,13 @@ public final class SlotAssets {
         return true;
     }
 
-    /** 只有贴图像素变了时原地写进图集；做不到返回 false（一张都不改）。 */
-    private static boolean tryPatchAtlas(Map<ResourceLocation, byte[]> now, Map<ResourceLocation, byte[]> next) {
-        if (!now.keySet().equals(next.keySet())) {
-            return false;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        TextureAtlas atlas;
-        try {
-            atlas = mc.getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS);
-        } catch (Throwable t) {
-            return false;
-        }
-        Map<TextureAtlasSprite, NativeImage> uploads = new HashMap<>();
-        List<ResourceLocation> released = new java.util.ArrayList<>();
-        try {
-            for (var e : next.entrySet()) {
-                ResourceLocation key = e.getKey();
-                byte[] old = now.get(key);
-                if (Arrays.equals(old, e.getValue())) {
-                    continue;
-                }
-                String path = key.getPath();
-                if (path.startsWith("textures/models/armor/") && path.endsWith(".png")) {
-                    released.add(key);   // 不进图集：放掉，下次画时重读
-                    continue;
-                }
-                if (!path.startsWith("textures/") || !path.endsWith(".png")) {
-                    return false;   // 模型、方块状态、动画描述变了
-                }
-                if (now.containsKey(key.withPath(path + ".mcmeta"))) {
-                    return false;   // 动画贴图：帧数可能变了
-                }
-                ResourceLocation spriteId = key.withPath(path.substring("textures/".length(), path.length() - ".png".length()));
-                TextureAtlasSprite sprite = atlas.getSprite(spriteId);
-                SpriteContents sc = sprite.contents();
-                if (!sc.name().equals(spriteId)) {
-                    return false;   // 图集里没有（没被用到）
-                }
-                NativeImage img = NativeImage.read(new ByteArrayInputStream(e.getValue()));
-                uploads.put(sprite, img);
-                if (img.getWidth() != sc.width() || img.getHeight() != sc.height()
-                        || path.startsWith("textures/item/") && !sameAlphaMask(old, img)) {
-                    return false;
-                }
-            }
-            atlas.bind();
-            for (var u : uploads.entrySet()) {
-                SpriteContents sc = u.getKey().contents();
-                NativeImage[] oldMips = sc.byMipLevel;
-                sc.byMipLevel = MipmapGenerator.generateMipLevels(new NativeImage[] {u.getValue()}, oldMips.length - 1);
-                u.getKey().uploadFirstFrame();
-                for (NativeImage m : oldMips) {
-                    m.close();
-                }
-            }
-            released.forEach(mc.getTextureManager()::release);
-            LOGGER.info("Script textures patched in place: {}", uploads.size() + released.size());
-            uploads.clear();
-            return true;
-        } catch (IOException ex) {
-            return false;
-        } finally {
-            uploads.values().forEach(NativeImage::close);   // 没用上的（失败时）
-        }
-    }
-
-    /** 透明轮廓一样吗（平面物品的厚度边按它烘焙）。 */
-    private static boolean sameAlphaMask(byte[] oldPng, NativeImage now) {
-        try (NativeImage old = NativeImage.read(new ByteArrayInputStream(oldPng))) {
-            if (old.getWidth() != now.getWidth() || old.getHeight() != now.getHeight()) {
-                return false;
-            }
-            for (int y = 0; y < now.getHeight(); y++) {
-                for (int x = 0; x < now.getWidth(); x++) {
-                    if ((old.getPixelRGBA(x, y) >>> 24 == 0) != (now.getPixelRGBA(x, y) >>> 24 == 0)) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
     // ---- 生成 ----
 
     private static Map<ResourceLocation, byte[]> build(boolean[] missing, Map<ResourceLocation, byte[]> previous) {
         Map<ResourceLocation, byte[]> out = new HashMap<>();
         Builder b = new Builder(out, missing, previous);
         out.put(rl("textures/item/slot_empty.png"), EMPTY_PNG);
+        out.put(HotSprites.PAGE.withPath(p -> "textures/" + p + ".png"), PAGE_PNG);
         for (SlotItem item : ContentSlots.items()) {
             b.item(item);
         }
@@ -407,7 +372,7 @@ public final class SlotAssets {
         return o.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static final byte[] EMPTY_PNG;
+    private static final byte[] EMPTY_PNG, PAGE_PNG = HotSprites.page();
     /** 空位物品自己的模型：没绑定或 ID 的模型还没烘焙时画这个。 */
     private static final String PLACEHOLDER_ITEM = """
             {"parent":"minecraft:item/generated","textures":{"layer0":"gdynworld:item/slot_empty"}}""";

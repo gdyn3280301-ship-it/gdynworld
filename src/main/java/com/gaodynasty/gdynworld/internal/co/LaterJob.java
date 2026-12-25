@@ -32,6 +32,8 @@ public final class LaterJob implements Job {
     private final Class<?> owner;
     private boolean done;
     @Nullable
+    private TimeWheel.Item timer;
+    @Nullable
     private Signal<Job> finished;
 
     private LaterJob(Runnable action, @Nullable Class<?> owner) {
@@ -42,7 +44,7 @@ public final class LaterJob implements Job {
     public static Job schedule(ServerLevel level, int ticks, Runnable action) {
         LaterJob j = new LaterJob(action, ScriptClasses.caller());
         PENDING.add(j);
-        TimeWheel.schedule(level, level.getGameTime() + Math.max(1, ticks), j::fire);
+        j.timer = TimeWheel.schedule(level, level.getGameTime() + Math.max(1, ticks), j::fire);
         return j;
     }
 
@@ -60,6 +62,7 @@ public final class LaterJob implements Job {
     private void finish() {
         done = true;
         action = null;
+        if (timer != null) timer.cancel();
         PENDING.remove(this);
         if (finished != null) finished.emit(this);
     }

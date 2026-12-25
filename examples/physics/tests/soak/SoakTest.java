@@ -61,10 +61,10 @@ public class SoakTest extends ScriptTest {
                 if (!Double.isFinite(p.x + p.y + p.z + v.x + v.y + v.z)) fail(t, "not finite", did);
                 if (v.length() > fastest) {
                     fastest = v.length();
-                    quick = String.format("%.0f m=%.2f at %.0f after %s, joints %d, parts %d", fastest, b.mass(), p.y, String.join(" | ", did), Joints.of(b).size(), b.parts().size());
+                    quick = String.format("%.0f m=%.2f at %.0f after %s, joints %d, parts %d", fastest, b.mass(), p.y, String.join(" | ", did), Joints.of(b).size(), b.parts().size()) + (Joints.of(b).isEmpty() ? "" : who(b));
                 }
-                if (v.length() > 3000) fail(t, "speed " + v.length(), did);
-                if (p.y > t.at(0, 400, 0).y) fail(t, "flew away", did);
+                if (v.length() > 1000) fail(t, "speed " + v.length(), did, b);
+                if (p.y > t.at(0, 400, 0).y) fail(t, "flew away", did, b);
                 if (b.mass() <= 0 || !Double.isFinite(b.mass())) fail(t, "mass " + b.mass(), did);
             }
             if (!Bodies.available(t.level())) fail(t, "physics off", did);
@@ -80,6 +80,18 @@ public class SoakTest extends ScriptTest {
         sleep(3);
         t.expect("nothing left", mine(t).size()).is(0);
         t.expect("no joints left", Joints.all(t.level()).size()).is(0);
+    }
+
+    private static String who(RigidBody b) {
+        var out = new StringBuilder(String.format("m=%.2f v=%s blocks=%d parts=%s", b.mass(), b.velocity(), b.pieces().size(), b.parts()));
+        for (var j : Joints.of(b)) out.append(String.format(" [%s to %s, apart %.1f, force %.0f]", j.kind(), j.second() == null ? "world" : "m=" + (j.first() == b ? j.second() : j.first()).mass(), j.at().distanceTo(j.atSecond()), j.force()));
+        return out.toString();
+    }
+
+    private static void fail(TestSite t, String what, List<String> did, RigidBody b) {
+        t.note("who", who(b));
+        for (RigidBody x : mine(t)) x.close();   // 别留给下一项
+        fail(t, what, did);
     }
 
     private static void fail(TestSite t, String what, List<String> did) {

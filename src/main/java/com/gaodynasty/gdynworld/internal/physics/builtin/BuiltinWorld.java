@@ -77,6 +77,14 @@ final class BuiltinWorld {
         stale = true;
     }
 
+    final Halves halves = new Halves(this);
+
+    /** 上面坐着人。 */
+    boolean ridden(BuiltinBody b) {
+        for (var p : level.players()) if (com.gaodynasty.gdynworld.api.physics.Seats.of(p) == b) return true;
+        return false;
+    }
+
     void thread() {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Rigid bodies require the server thread");
     }
@@ -172,10 +180,18 @@ final class BuiltinWorld {
         if (job != null) {
             finish();
             for (Impact i : job.impacts) {
-                BuiltinBody b = at(i.body), o = at(i.other);
+                BuiltinBody mine = at(i.body), hit = at(i.other), b = mine != null ? mine : halves.owner(i.body), o = hit != null ? hit : halves.owner(i.other);
                 if (b != null) events.add(() -> {
                     if (b.active()) b.report(new RigidBody.Hit(b, o != null && o.active() ? o : null, new Vec3(i.x, i.y, i.z), new Vec3(i.nx, i.ny, i.nz), i.impulse));
                 });
+            }
+            if (com.gaodynasty.gdynworld.api.physics.PhysicsRule.IMPACT.on()) crash(events);
+            boolean warm = com.gaodynasty.gdynworld.api.physics.PhysicsRule.HEAT.on(), told = com.gaodynasty.gdynworld.api.physics.Bodies.RUB.listened();
+            for (Hot h : job.rubs) {
+                BuiltinBody a = at(h.a), b = at(h.b);
+                if (told && (a != null || b != null)) events.add(() -> com.gaodynasty.gdynworld.api.physics.Bodies.RUB.emit(new com.gaodynasty.gdynworld.api.physics.Bodies.Rub(level, a, b, new Vec3(h.x, h.y, h.z), new Vec3(h.nx, h.ny, h.nz), h.energy * 20)));
+                if (!warm) continue;
+                if ((h.a == 0 || a != null) && (h.b == 0 || b != null)) events.add(() -> com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.rub(level, a, b, new Vec3(h.x, h.y, h.z), new Vec3(h.nx, h.ny, h.nz), h.energy));
             }
             if (job.error != null) fail(job.error);
             job = null;
@@ -226,6 +242,14 @@ final class BuiltinWorld {
             }
             var br = b.strain.broken;
             b.strain.broken = null;
+            var w = b.strain.wound;
+            b.strain.wound = null;
+            if (w != null && !w.piece().closed() && w.piece().shape.version == w.version()) for (long c : w.cells()) {
+                BlockPos at = w.piece().at(BlockPos.of(c));
+                // 断开以后断口还留着大半的伤，不会接着自己碎
+                if (br != null) com.gaodynasty.gdynworld.internal.physics.damage.DamageStore.set(w.piece().level(), at, 0.6);
+                else com.gaodynasty.gdynworld.internal.physics.damage.DamageStore.add(w.piece().level(), at, w.much(), 0.98, false);
+            }
             if (br != null) events.add(() -> b.snap(br));
             else if (b.strain.straining() && b.index != 0) solver.wake(b.index);
         }
@@ -260,11 +284,31 @@ final class BuiltinWorld {
                 break;
             }
         }
+        halves.settle();
         for (BuiltinBody b : all()) for (int i = 0; i < b.wheels.size(); i++) b.wheels.get(i).sample();
         // 熔炉、漏斗里的东西变了不会另外说，有方块的就当变了，真写盘只在自动存档时
         if (dirty || tick % 20 == 0 && softs.stream().anyMatch(s -> !s.tag().isEmpty() && s.busy()) || tick % 20 == 0 && all().stream().anyMatch(b -> !b.frozen && !b.pieces().isEmpty())) saves.setDirty();
         if (tick % 10 == 0) thaw();
         for (Runnable r : events) r.run();
+    }
+
+    /** 同一对东西这一刻撞的合成一次，两边都报了的只算一边。 */
+    private void crash(List<Runnable> events) {
+        var once = new java.util.LinkedHashMap<Long, Impact>();
+        for (Impact i : job.impacts) {
+            BuiltinBody o = at(i.other);
+            boolean pair = o != null;
+            long key = pair && i.other < i.body ? (long) i.other << 32 | i.body : (long) i.body << 32 | (pair ? i.other : 0);
+            Impact was = once.get(key);
+            if (was != null && was.body != i.body) continue;
+            once.put(key, was == null ? i : new Impact(i.body, i.other, was.x, was.y, was.z, was.nx, was.ny, was.nz, was.impulse + i.impulse, Math.max(was.closing, i.closing)));
+        }
+        for (Impact i : once.values()) {
+            BuiltinBody b = at(i.body), o = at(i.other);
+            if (b != null) events.add(() -> {
+                if (b.active() && (o == null || o.active())) com.gaodynasty.gdynworld.internal.physics.damage.Crash.hit(b, o, new Vec3(i.x, i.y, i.z), new Vec3(i.nx, i.ny, i.nz), i.impulse, i.closing);
+            });
+        }
     }
 
     void end() {
@@ -287,6 +331,7 @@ final class BuiltinWorld {
             if (key == b.ground && tick % 100 != 0) continue;
             b.ground = terrain.need(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r) ? key : Long.MIN_VALUE;
         }
+        halves.update();
         for (BuiltinSoft s : softs) {
             if (!s.busy() && tick % 100 != 0) continue;
             var b = s.solver.bounds;
@@ -323,7 +368,12 @@ final class BuiltinWorld {
 
     /** 身上有方块、醒着、会断的，记下它受的力。 */
     private void watch(BuiltinBody b, Job next) {
-        boolean on = (!b.sleeping || b.knocked) && b.strength() > 0 && (!b.pieces().isEmpty() || !b.holds.isEmpty()) && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.physicsStress();
+        boolean on = (!b.sleeping || b.knocked) && b.strength() > 0 && (!b.pieces().isEmpty() || !b.holds.isEmpty()) && com.gaodynasty.gdynworld.api.physics.PhysicsRule.STRESS.on();
+        if (b.half != null) {   // 门那边受的力记不全，过门的时候不算
+            if (b.strain != null && b.strain.watching) solver.watch(b.index, null);
+            if (b.strain != null) b.strain.watching = false;
+            return;
+        }
         boolean only = !on && b.probing > 0 && !b.sleeping;
         on |= only;
         if (on && b.strain == null) b.strain = new Strain();
@@ -370,6 +420,7 @@ final class BuiltinWorld {
         queue.clear();
         for (BuiltinBody b : all()) {
             b.index = 0;
+            b.half = null;
             b.frozen = true;   // 存档的留着，重启还在
             for (var j : b.joints) j.joint = null;
             for (var w : b.wheels) w.lost();
@@ -487,7 +538,9 @@ final class BuiltinWorld {
         return out.toString();
     }
 
-    private record Impact(int body, int other, double x, double y, double z, double nx, double ny, double nz, double impulse) {}
+    private record Impact(int body, int other, double x, double y, double z, double nx, double ny, double nz, double impulse, double closing) {}
+
+    private record Hot(int a, int b, double x, double y, double z, float nx, float ny, float nz, double energy) {}
 
     /** 一刻的活。谁先抢到谁带头：正常是计算线程，来不及就是主线程。 */
     private final class Job {
@@ -496,6 +549,8 @@ final class BuiltinWorld {
         final CountDownLatch done = new CountDownLatch(1);
         private final AtomicBoolean claimed = new AtomicBoolean();
         final List<Impact> impacts = new ArrayList<>(0);
+        final List<Hot> rubs = new ArrayList<>(0);
+        final boolean heat = com.gaodynasty.gdynworld.api.physics.PhysicsRule.HEAT.on() || com.gaodynasty.gdynworld.api.physics.Bodies.RUB.listened();
         final List<Strain> strained = new ArrayList<>(0);
         final it.unimi.dsi.fastutil.ints.IntArrayList strainedIndex = new it.unimi.dsi.fastutil.ints.IntArrayList(0);
         Throwable error;
@@ -539,7 +594,7 @@ final class BuiltinWorld {
                 b.ltz = b.tz;
             }
             double listen = b.listen;
-            if (com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT.listened()) {
+            if (com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT.listened() || com.gaodynasty.gdynworld.api.physics.PhysicsRule.IMPACT.on()) {
                 double all = b.mass() * com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT_SPEED;
                 listen = listen > 0 ? Math.min(listen, all) : all;
             }
@@ -554,11 +609,24 @@ final class BuiltinWorld {
             }
         }
 
+        /** 撞之前接触点沿法线走多快。 */
+        private double toward(int body, int slot, float[] before, double[] c) {
+            if (slot < 0) return 0;
+            double[] p = new double[3];
+            solver.position(body, p);
+            double x = c[0] - p[0], y = c[1] - p[1], z = c[2] - p[2];
+            int o = slot * 6;
+            return (before[o] + before[o + 4] * z - before[o + 5] * y) * c[3] + (before[o + 1] + before[o + 5] * x - before[o + 3] * z) * c[4] + (before[o + 2] + before[o + 3] * y - before[o + 4] * x) * c[5];
+        }
+
         void lead() {
             if (!claimed.compareAndSet(false, true)) return;
             long t = System.nanoTime();
             try {
-                float[] v = new float[6], before = new float[hears * 3];
+                float[] v = new float[6], before = new float[hears * 6];
+                var slot = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(hears);
+                slot.defaultReturnValue(-1);
+                for (int i = 0; i < hears; i++) slot.put(heard[i], i);
                 double[] c = new double[6];
                 for (int s = 0; s < steps; s++) {
                     for (int i = 0; i < pushes; i++) {
@@ -568,7 +636,7 @@ final class BuiltinWorld {
                     }
                     for (int i = 0; i < hears; i++) {
                         solver.velocity(heard[i], v);
-                        System.arraycopy(v, 0, before, i * 3, 3);
+                        System.arraycopy(v, 0, before, i * 6, 6);
                     }
                     solver.step(DT, crew);
                     for (int k = 0; k < 5; k++) phase[k] += solver.nanos[k];
@@ -576,14 +644,15 @@ final class BuiltinWorld {
                         if (solver.asleep(heard[i])) continue;
                         solver.velocity(heard[i], v);
                         int o = i * 5;
-                        double x = v[0] - before[i * 3] - info[o + 2], y = v[1] - before[i * 3 + 1] - info[o + 3], z = v[2] - before[i * 3 + 2] - info[o + 4];
+                        double x = v[0] - before[i * 6] - info[o + 2], y = v[1] - before[i * 6 + 1] - info[o + 3], z = v[2] - before[i * 6 + 2] - info[o + 4];
                         double j = Math.sqrt(x * x + y * y + z * z) * info[o];
                         if (j < info[o + 1]) continue;
                         int other = solver.strongest(heard[i], c);
-                        if (other >= 0) impacts.add(new Impact(heard[i], other, c[0], c[1], c[2], c[3], c[4], c[5], j));
+                        if (other >= 0) impacts.add(new Impact(heard[i], other, c[0], c[1], c[2], c[3], c[4], c[5], j, toward(other, slot.get(other), before, c) - toward(heard[i], i, before, c)));
                     }
                 }
                 stepped = System.nanoTime() - t;
+                if (heat) solver.rubbing(2, DT, (a, b, x, y, z, nx, ny, nz, power) -> rubs.add(new Hot(a, b, x, y, z, nx, ny, nz, power * 0.05)));
                 for (int i = 0; i < strained.size(); i++) strained.get(i).solve(solver, strainedIndex.getInt(i));
                 phase[5] = System.nanoTime() - t - stepped;
             } catch (Throwable e) {

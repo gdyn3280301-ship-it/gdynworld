@@ -1,0 +1,7 @@
+{
+  "id": "demo-arena",
+  "version": "0.1.0",
+  "apiVersion": "0.3",
+  "name": "Demo arena",
+  "depends": { "demo-lib": "^1.0.0" }
+}

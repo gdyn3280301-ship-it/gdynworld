@@ -647,6 +647,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         overlay = null;
     }
 
+    public @org.jetbrains.annotations.Nullable net.minecraft.client.gui.screens.Screen overlay() { return overlay; }
+
     public boolean hasOverlay() {
         return overlay != null;
     }
@@ -721,9 +723,15 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             float avg = com.gaodynasty.gdynworld.internal.network.TickTimePayload.clientAverage;
             if (avg >= 0) {
                 float worst = com.gaodynasty.gdynworld.internal.network.TickTimePayload.clientWorst;
-                int color = worst >= 50 ? 0xFFFF7070 : avg >= 40 ? 0xFFFFD060 : 0xFFB0FFB0;   // 一刻 50 毫秒是原版的上限
+                var load = com.gaodynasty.gdynworld.api.script.ServerLoad.level();
+                int color = switch (load) {
+                    case IDLE, NORMAL -> 0xFFB0FFB0;
+                    case BUSY -> 0xFFFFD060;
+                    case OVERLOADED -> 0xFFFF9050;
+                    case CRITICAL -> 0xFFFF5050;
+                };
                 g.drawString(font, net.minecraft.network.chat.Component.translatable("hud.gdynworld.tick_time",
-                        String.format("%.1f", avg), String.format("%.1f", worst)), 3 + font.width(fps) + 8, 3, color, true);
+                        String.format("%.1f", avg), String.format("%.1f", worst), net.minecraft.network.chat.Component.translatable(load.key())), 3 + font.width(fps) + 8, 3, color, true);
             }
             g.pose().popPose();
         }

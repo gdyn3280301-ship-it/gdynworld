@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>Lord Era profile</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f7f8;--fg:#1d1d1f;--dim:#6e6e73;--line:#d9d9de;--hit:#0a66d0}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1c20;--fg:#ececf0;--dim:#9a9aa3;--line:#34353b;--hit:#6cb0ff}}
+body{margin:0;font:13px/1.5 system-ui,"Microsoft YaHei",sans-serif;background:var(--bg);color:var(--fg)}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;z-index:2}
+button,input{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:3px 10px}
+button{cursor:pointer}button.on{border-color:var(--hit);color:var(--hit)}
+#info{color:var(--dim)}#say{min-height:20px;padding:6px 16px;font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
+canvas{display:block;width:100%;cursor:pointer}section{padding:0 16px 16px;overflow-x:auto}
+table{border-collapse:collapse;margin:8px 32px 8px 0;display:inline-table;vertical-align:top}td,th{padding:2px 12px 2px 0;text-align:left;font-weight:400}th{color:var(--dim)}td.r{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<header><span id="tabs"></span><button id="flip"></button><button id="back"></button><input id="find"><span id="info"></span></header>
+<div id="say"></div><canvas id="c"></canvas><section id="t"></section>
+<script>
+const D=/*DATA*/null, zh=navigator.language.startsWith('zh'), T=(a,b)=>zh?a:b, $=i=>document.getElementById(i);
+let kind=Object.keys(D.trees)[0], flip=false, root, zoom, word='', boxes=[];
+const threads={server:T('服务端','Server'),render:T('渲染','Render'),workers:T('后台','Workers')};
+$('back').textContent=T('回到全部','Reset zoom');$('find').placeholder=T('找方法或脚本','Search');
+function inverted(tree){ // 反过来：最里面的方法在下，谁调用它的往上长
+  const out={n:tree.n,c:tree.c,m:new Map()};
+  (function go(n,up){let kids=0;for(const k of n.k||[]){kids+=k.c;go(k,[k.n,...up])}
+    const own=n.c-kids;if(own>0&&up.length){let at=out;for(const name of up){let x=at.m.get(name);if(!x)at.m.set(name,x={n:name,c:0,m:new Map()});x.c+=own;at=x}}})(tree,[]);
+  return (function fix(n){n.k=[...n.m.values()].filter(x=>x.c*2000>tree.c).sort((a,b)=>b.c-a.c).map(fix);return n})(out)}
+function link(n,p){n.p=p;for(const k of n.k||[])link(k,n);return n}
+function load(){root=link(flip?inverted(D.trees[kind]):D.trees[kind],null);zoom=root;
+  $('tabs').innerHTML='';for(const k in D.trees){const b=document.createElement('button');b.textContent=threads[k]||k;b.className=k==kind?'on':'';b.onclick=()=>{kind=k;load()};$('tabs').append(b,' ')}
+  $('flip').textContent=flip?T('看：最里面的方法','View: callees first'):T('看：从外到里','View: callers first');
+  const s=D[kind];$('info').textContent=`${D.seconds} s · ${s.samples} ${T('个样本','samples')} · ${T('忙','busy')} ${s.busyPercent}%`;tables();draw()}
+function colour(n){let h=0;const p=n.split('.').slice(0,-2).join('.');for(const c of p)h=(h*31+c.charCodeAt(0))%360;
+  const s=n[0]=='~'?'hsl(28 85%':/^(net|com\.mojang)/.test(n)?`hsl(${200+h%30} 45%`:/^(java|jdk|sun|org|it|io|com)\b/.test(n)?'hsl(0 0%':'hsl(140 50%';
+  return s+(matchMedia('(prefers-color-scheme:dark)').matches?` ${34+h%8}%)`:` ${70+h%10}%)`)}
+const short=n=>{const p=n.split('.');return p.slice(-2).join('.')};
+function draw(){const c=$('c'),w=c.clientWidth,H=18,r=devicePixelRatio||1;boxes=[];
+  const chain=[];for(let n=zoom.p;n;n=n.p)chain.unshift(n);
+  chain.forEach((n,i)=>boxes.push([0,i,w,n]));
+  (function go(n,x,y,wd){boxes.push([x,y,wd,n]);let at=x;for(const k of n.k||[]){const kw=wd*k.c/n.c;if(kw>=.6)go(k,at,y+1,kw);at+=kw}})(zoom,0,chain.length,w);
+  const h=(Math.max(...boxes.map(b=>b[1]))+1)*H;c.style.height=h+'px';c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);g.font='11px ui-monospace,Consolas,monospace';g.textBaseline='middle';
+  const fg=getComputedStyle(document.body).color;let hit=0;
+  for(const[x,y,wd,n]of boxes){const on=word&&n.n.toLowerCase().includes(word);g.globalAlpha=y<chain.length?.45:word&&!on?.25:1;g.fillStyle=on?'#e8a200':colour(n.n);g.fillRect(x,y*H,Math.max(.5,wd-1),H-1);
+    if(wd>30){g.globalAlpha=1;g.fillStyle=fg;let s=short(n.n);const m=Math.floor((wd-6)/6.05);if(s.length>m)s=s.slice(0,Math.max(0,m-1))+'…';g.fillText(s,x+3,y*H+H/2)}}
+  g.globalAlpha=1}
+const at=e=>{const b=$('c').getBoundingClientRect(),x=e.clientX-b.left,y=Math.floor((e.clientY-b.top)/18);return boxes.find(q=>q[1]==y&&x>=q[0]&&x<q[0]+q[2])?.[3]};
+$('c').onmousemove=e=>{const n=at(e);$('say').textContent=n?`${n.n.replace('~','com.gaodynasty.gdynworld.')}   ${(100*n.c/root.c).toFixed(1)}%   ${n.c}`:''};
+$('c').onclick=e=>{const n=at(e);if(n){zoom=n;draw()}};$('back').onclick=()=>{zoom=root;draw()};$('flip').onclick=()=>{flip=!flip;load()};$('find').oninput=e=>{word=e.target.value.trim().toLowerCase();draw()};onresize=draw;
+function table(title,rows){if(!rows?.length)return;const t=document.createElement('table');t.innerHTML='<tr><th></th><th></th></tr>';t.rows[0].cells[0].textContent=title;for(const r of rows){const tr=t.insertRow();r.forEach((v,i)=>{const d=tr.insertCell();d.textContent=v;if(i)d.className='r'})}$('t').append(t)}
+function tables(){$('t').innerHTML='';const s=D[kind],p=a=>a?.map(x=>[x.name.replace('~',''),x.percent+'%']);
+  table(T('脚本','Scripts'),p(s.scripts));table(T('我们的模块','Subsystems'),p(s.parts));table(T('自己最费时的方法','Hottest by self time'),p(s.self));
+  for(const[k,n]of[['frames',T('每帧（毫秒）','Frame ms')],['ticks',T('每刻（毫秒）','Tick ms')]])if(D[k]?.count)table(n,Object.entries(D[k]));
+  table(T('最占流量的包','Traffic'),D.traffic?.packets.map(x=>[`${x.name}  ${x.side=='server'?T('服务端','server'):T('客户端','client')} ${x.way=='sent'?T('发','sent'):T('收','received')}`,(x.bytesPerSecond/1024).toFixed(1)+' KB/s',x.perSecond+'/s']));
+  table(T('卡住的那几下','Hitches'),D.spikes.map(x=>[`${x.kind} −${x.secondsAgo}s  ${short(x.path.at(-1)||'')}`,x.ms+' ms',x.gcMs?'GC '+x.gcMs:'']))}
+load();
+</script>

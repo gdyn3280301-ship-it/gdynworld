@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.asset;
 
+import com.gaodynasty.gdynworld.api.script.Notices;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.google.gson.JsonParser;
@@ -155,7 +156,7 @@ public final class AssetCommands {
             src.sendFailure(Component.translatable("message.gdynworld.asset.bad_url"));
             return 0;
         }
-        src.sendSystemMessage(Component.translatable("message.gdynworld.asset.downloading", uri.toString()));
+        tell(src, Notices.Level.BUSY, Component.translatable("message.gdynworld.asset.downloading", uri.toString()));
         MinecraftServer server = src.getServer();
         download(uri,kind).thenApply(bytes -> save(kind, name, bytes)).whenComplete((id, err) -> server.execute(() -> report(src, id, err)));
         return 1;
@@ -170,7 +171,7 @@ public final class AssetCommands {
             return 0;
         }
         MinecraftServer server = src.getServer();
-        src.sendSystemMessage(Component.translatable("message.gdynworld.asset.downloading", player));
+        tell(src, Notices.Level.BUSY, Component.translatable("message.gdynworld.asset.downloading", player));
         // 原版取玩家头颅皮肤的同一条路：按名字查档案（带缓存），再从档案里拆出皮肤、披风的地址
         SkullBlockEntity.fetchGameProfile(player).thenCompose(profile -> {
             if (profile.isEmpty()) {
@@ -307,16 +308,23 @@ public final class AssetCommands {
         return kind == Kind.MODEL_TEXTURE ? Kind.MODEL.id(name) : kind.id(name);
     }
 
+    /** 玩家看右上角小窗，控制台照旧。 */
+    private static void tell(CommandSourceStack src, Notices.Level level, Component text) {
+        if (src.getPlayer() != null) Notices.send(src.getPlayer(), Notices.ASSETS, level, text);
+        else if (level == Notices.Level.BAD) src.sendFailure(text);
+        else src.sendSystemMessage(text);
+    }
+
     private static void report(CommandSourceStack src, String id, Throwable err) {
         if (err == null) {
-            src.sendSuccess(() -> Component.translatable("message.gdynworld.asset.saved", id), true);
+            tell(src, Notices.Level.GOOD, Component.translatable("message.gdynworld.asset.saved", id));
             return;
         }
         Throwable t = err;
         while (t instanceof java.util.concurrent.CompletionException && t.getCause() != null) {
             t = t.getCause();
         }
-        src.sendFailure(t instanceof Failure f ? Component.translatable(f.key, f.args)
+        tell(src, Notices.Level.BAD, t instanceof Failure f ? Component.translatable(f.key, f.args)
                 : Component.translatable("message.gdynworld.asset.failed", String.valueOf(t.getMessage())));
     }
 
@@ -328,7 +336,7 @@ public final class AssetCommands {
         try (var walk = Files.walk(root)) {
             return walk.filter(Files::isRegularFile)
                     .map(p -> root.relativize(p).toString().replace('\\', '/'))
-                    .filter(s -> s.endsWith(".png") || s.endsWith(".geo.json") || s.endsWith(".ogg"))
+                    .filter(s -> s.endsWith(".png") || s.endsWith(".geo.json") || s.endsWith(".ogg") || s.endsWith(".wav") || s.endsWith(".sound.json"))
                     .sorted().toList();
         } catch (IOException e) {
             return java.util.List.of();

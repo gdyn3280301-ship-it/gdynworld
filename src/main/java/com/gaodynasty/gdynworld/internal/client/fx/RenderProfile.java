@@ -23,7 +23,18 @@ public final class RenderProfile {
     private record Row(String label,String value,int color) {}
     private static final int GOLD=0xffefc77f, WHITE=0xffe2e8ef, MUTED=0xffaab7c8;
 
+    /** 跑分时把每一帧的数交出去。 */
+    public interface Tap {
+        void time(String name, double ms);
+        /** 前面报的都是同一帧的。 */
+        void frame();
+    }
+    private static Tap tap;
+
     private RenderProfile() {}
+
+    /** 开始或（给 null）结束交出每一帧的数。只在渲染线程。 */
+    public static void capture(Tap to) { tap=to; if(timers!=null) timers.tap=to; }
 
     private static Map<String,RenderMetrics.Timing> timings = Map.of();
 
@@ -44,13 +55,13 @@ public final class RenderProfile {
     public static int lodDistance(int normal) { return budget.lod(normal); }
 
     static void next() {
-        boolean profile=GdynClientConfig.renderProfile();
+        boolean profile=GdynClientConfig.renderProfile() || tap!=null;
         boolean auto=GdynClientConfig.autoBudget() && com.gaodynasty.gdynworld.internal.client.RenderMode.custom();
         if(!profile && !auto) {
             if(timers!=null) release();
             return;
         }
-        if(timers==null) timers=new RenderTimers(RenderTimers.supported());
+        if(timers==null) { timers=new RenderTimers(RenderTimers.supported()); timers.tap=tap; }
         long now=System.nanoTime();
         var mc=Minecraft.getInstance();
         int current=System.identityHashCode(mc.level);
@@ -123,10 +134,14 @@ public final class RenderProfile {
         var results = new HashMap<String,RenderMetrics.Timing>();
         timers.passes.forEach((name, v) -> results.put(name,
                 new RenderMetrics.Timing(v[0]/1e6/v[2], v[1]/1e6, (int)v[2])));
+        if(timers.samples>0) for(var stage:RenderTimers.STAGES) {
+            int i=stage.ordinal();
+            if(timers.peak[i]!=0) results.put("stage:"+stage.name().toLowerCase(Locale.ROOT),new RenderMetrics.Timing(timers.sum[i]/1e6/timers.samples,timers.peak[i]/1e6,timers.samples));
+        }
         timings = Map.copyOf(results);
         if (!timings.isEmpty()) {
             rows.add(new Row(tr("passes"), tr("columns"), GOLD));
-            timings.entrySet().stream().sorted((a,b) -> Double.compare(b.getValue().averageMs(), a.getValue().averageMs()))
+            timings.entrySet().stream().filter(e->!e.getKey().startsWith("stage:")).sorted((a,b) -> Double.compare(b.getValue().averageMs(), a.getValue().averageMs()))
                     .limit(3).forEach(e -> rows.add(new Row(e.getKey(),
                             fmt("%.2f / %.2f", e.getValue().averageMs(), e.getValue().peakMs()), WHITE)));
         }

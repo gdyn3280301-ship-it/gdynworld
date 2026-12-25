@@ -33,7 +33,7 @@ import java.util.Map;
  * 客户端：模型效果（{@link ModelFx}）。记着每个实体身上正在生效的效果，画 NPC 时多画一层（叠加、描边）或者换掉皮肤（替换）。
  * <ul>
  *   <li>每个效果的进度和参数写进顶点的 UV1（原版受击叠色那一项），颜色写进顶点颜色，所以同一种效果的所有 NPC 走同一个
- *       {@link RenderType}，在 {@link NpcBatch} 里一次提交。</li>
+ *       {@link RenderType}，在 {@link com.gaodynasty.gdynworld.internal.client.fx.EntityBatch} 里一次提交。</li>
  *   <li>远处（渲染降档的）NPC 不画叠加层和描边；替换类（溶解、幽灵）照常，免得远处的「已经消失」的又冒出来。</li>
  * </ul>
  */

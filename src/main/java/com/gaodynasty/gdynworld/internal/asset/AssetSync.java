@@ -66,14 +66,14 @@ public final class AssetSync {
     public static final int MAX_PNG = 4 * 1024 * 1024;
     /** Chunk size stays below the packet limit, even for larger files. */
     public static final int MAX_BYTES = 960 * 1024;
-    /** 音效文件最多多大（一个包装得下）。 */
-    public static final int MAX_SOUND_BYTES = 960 * 1024;
+    /** 音效文件最多多大。 */
+    public static final int MAX_SOUND_BYTES = 8 * 1024 * 1024;
     private static final int WATCH_INTERVAL = 20;
 
     public static int limit(String path) {
         if (path.endsWith(".glb")) return MAX_GLB;
         if (path.endsWith(".png")) return MAX_PNG;
-        return path.endsWith(".ogg") ? MAX_SOUND_BYTES : MAX_BYTES;
+        return path.endsWith(".ogg") || path.endsWith(".wav") ? MAX_SOUND_BYTES : MAX_BYTES;
     }
 
     /** Validate dimensions before passing any server-supplied image to a native decoder. */
@@ -126,7 +126,7 @@ public final class AssetSync {
     }
 
     private static boolean wanted(String file) {
-        return file.endsWith(".png") || file.endsWith(".json") || file.endsWith(".ogg") || file.endsWith(".mcmeta")
+        return file.endsWith(".png") || file.endsWith(".json") || file.endsWith(".ogg") || file.endsWith(".wav") || file.endsWith(".mcmeta")
                 || file.endsWith(".obj") || file.endsWith(".mtl") || file.endsWith(".glb");
     }
 
@@ -374,7 +374,7 @@ public final class AssetSync {
         }
         for (ServerPlayer pl : to) {
             for (var line : lines) {
-                pl.sendSystemMessage(line.copy().withStyle(net.minecraft.ChatFormatting.RED));
+                com.gaodynasty.gdynworld.api.script.Notices.send(pl, com.gaodynasty.gdynworld.api.script.Notices.ASSETS, line.copy().withStyle(net.minecraft.ChatFormatting.RED));
             }
         }
     }

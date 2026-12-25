@@ -45,6 +45,28 @@ public abstract class CameraMixin {
     @Shadow
     protected abstract void setRotation(float yRot, float xRot, float roll);
 
+    /** 人已经过了门、镜头还在门这边：退回去画，过门那一下就看不出来。 */
+    @org.spongepowered.asm.mixin.Unique
+    private void gdynworld$portal(Entity entity, float partialTick) {
+        if (entity == null || com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.all().isEmpty()) return;
+        var self = (Camera) (Object) this;
+        var slide = com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.slide();
+        float lean = com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.roll();
+        var from = entity.getEyePosition().add(slide);
+        if (slide != Vec3.ZERO) this.setPosition(this.position.add(slide));
+        if (lean != 0) this.setRotation(self.getYRot(), self.getXRot(), self.getRoll() + lean);
+        for (int i = 0; i < com.gaodynasty.gdynworld.internal.portal.Doors.CHAIN; i++) {
+            var door = com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.behind(from, this.position);
+            var out = door == null ? null : com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.exit(com.gaodynasty.gdynworld.internal.client.portal.ClientDoors.shown(), door);
+            if (out == null) return;
+            var way = new com.gaodynasty.gdynworld.internal.portal.Way(door, out);
+            from = way.point(door.hit(door, from, this.position));
+            float[] look = way.look(self.getYRot(), self.getXRot(), self.getRoll());
+            this.setRotation(look[0], look[1], look[2]);
+            this.setPosition(way.point(this.position));
+        }
+    }
+
     @Inject(method = "setup", at = @At("TAIL"))
     private void gdynworld$applyControlCamera(BlockGetter level, Entity entity, boolean detached,
                                               boolean thirdPersonReverse, float partialTick, CallbackInfo ci) {
@@ -56,6 +78,13 @@ public abstract class CameraMixin {
             this.detached = ControlCamera.shouldRenderBody();
             return;
         }
+        var vehicle = detached && entity != null ? com.gaodynasty.gdynworld.internal.client.physics.VehicleCamera.view(entity, ((Camera) (Object) this).getYRot(), entity.getViewXRot(partialTick), partialTick) : null;
+        if (vehicle != null) {
+            this.setRotation(vehicle.yaw(), vehicle.pitch(), 0.0F);
+            this.setPosition(vehicle.at());
+        }
+        gdynworld$portal(entity, partialTick);
+        if (vehicle != null) return;
         // 第三人称背视角局部相机偏移（PUBG 过肩瞄准等）
         if (!detached || thirdPersonReverse || entity == null || level == null) {
             return;

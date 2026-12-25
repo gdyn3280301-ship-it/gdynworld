@@ -113,7 +113,7 @@ public final class HubView extends View {
     protected void build(Build ui) {
         ui.window(tr("gui.lordera_creation.hub.title")).width(900).height(540).build(() ->
                 ui.row().widthPercent(100).grow().gap(10).style(s -> s.alignItems(Style.Align.STRETCH)).build(() -> {
-                    ui.scroll().width(132).gap(2).style(s -> s.shrink(0f)).build(() -> {
+                    ui.scroll().width(150).gap(2).style(s -> s.shrink(0f)).build(() -> {
                         rev.get();
                         for (Hub.Entry e : Hub.entries()) {
                             var row = ui.row().key(e.id()).id("hub-" + e.id()).cls("tree-row").widthPercent(100).height(28).gap(7).center().padding(8, 2)

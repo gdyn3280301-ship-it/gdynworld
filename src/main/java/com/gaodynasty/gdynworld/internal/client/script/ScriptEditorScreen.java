@@ -8,6 +8,7 @@ import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
 import com.gaodynasty.gdynworld.internal.script.ScriptNet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import com.gaodynasty.gdynworld.internal.text.Pinyin;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -178,7 +179,7 @@ public class ScriptEditorScreen extends Screen {
     }
 
     private List<ScriptNet.CatalogEntry> available() {
-        String q = search.getValue().trim().toLowerCase(Locale.ROOT);
+        String q = search.getValue();
         List<ScriptNet.CatalogEntry> out = new ArrayList<>();
         for (ScriptNet.CatalogEntry e : data.catalog()) {
             boolean broken = !e.error().isEmpty();
@@ -189,8 +190,7 @@ public class ScriptEditorScreen extends Screen {
                     || sub != null && !sub.equals(ScriptGroups.sub(e.group()))) {
                 continue;   // 不是这个分类、这个分组的
             }
-            String shown = ScriptText.scriptName(e.name()).getString().toLowerCase(Locale.ROOT);
-            if (q.isEmpty() || e.name().toLowerCase(Locale.ROOT).contains(q) || shown.contains(q)) {
+            if (Pinyin.matches(e.name(), q) || Pinyin.matches(ScriptText.scriptName(e.name()).getString(), q)) {
                 out.add(e);
             }
         }

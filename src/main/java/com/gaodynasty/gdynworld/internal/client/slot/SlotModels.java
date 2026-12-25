@@ -63,6 +63,23 @@ public final class SlotModels {
         generation++;
     }
 
+    /** 上次重载以后单独烘焙的，盖在原版那份表上面。整个重载一次就清空。 */
+    private static final Map<String, BakedModel> HOT = new ConcurrentHashMap<>();
+
+    static void hot(Map<String, BakedModel> models) {
+        HOT.putAll(models);
+        invalidate();
+    }
+
+    /** 资源包里的这份文件是哪个按内容 ID 的模型，不是返回 null。 */
+    @Nullable
+    static String standaloneName(ResourceLocation key) {
+        String path = key.getPath();
+        if (key.getNamespace().equals(NS) && path.endsWith(".json"))
+            for (String prefix : STANDALONE) if (path.startsWith(prefix)) return path.substring("models/".length(), path.length() - ".json".length());
+        return null;
+    }
+
     // ---- 按内容 ID 的模型名（资源包和转发层共用） ----
 
     /** {@code 命名空间/路径}；不是合法 ID 返回 null。 */
@@ -96,6 +113,8 @@ public final class SlotModels {
     @Nullable
     static BakedModel baked(@Nullable String path) {
         if (path == null) return null;
+        BakedModel hot = HOT.get(path);
+        if (hot != null) return hot;
         var manager = Minecraft.getInstance().getModelManager();
         BakedModel m = manager.getModel(standalone(path));
         return m == manager.getMissingModel() ? null : m;
@@ -116,14 +135,8 @@ public final class SlotModels {
     @SubscribeEvent
     static void onAdditional(ModelEvent.RegisterAdditional event) {
         for (ResourceLocation key : SlotAssets.content().keySet()) {
-            String path = key.getPath();
-            if (!key.getNamespace().equals(NS) || !path.endsWith(".json")) continue;
-            for (String prefix : STANDALONE) {
-                if (path.startsWith(prefix)) {
-                    event.register(standalone(path.substring("models/".length(), path.length() - ".json".length())));
-                    break;
-                }
-            }
+            String name = standaloneName(key);
+            if (name != null) event.register(standalone(name));
         }
     }
 
@@ -149,6 +162,12 @@ public final class SlotModels {
                 models.put(mrl, delegate);
             }
         }
+    }
+
+    /** 新的表换上去了（主线程）。 */
+    @SubscribeEvent
+    static void onDone(ModelEvent.BakingCompleted event) {
+        HOT.clear();
         invalidate();
     }
 

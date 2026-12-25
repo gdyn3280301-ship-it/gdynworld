@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.ToIntFunction;
 
 /**
  * 脚本之间的编译期改写（{@code @Before / @After / @Around / @Replace / @Remove("脚本ID#方法", at = ...)}）。
@@ -51,9 +52,9 @@ import java.util.TreeSet;
  * 找不到锚点、有歧义、或者接收者太复杂（只支持类型名、变量名、this）时报给改写方脚本，这个改写不生效，目标照常编译。
  */
 final class ScriptRewriter {
-    /** 一个改写方声明的锚点。 */
+    /** 一个改写方声明的锚点，{@code line} 是注解在它源码里的行。 */
     record Anchor(String patchScript, String target, String method, @Nullable List<String> methodParams,
-                  String call, String step, int ordinal, boolean remove) {
+                  String call, String step, int ordinal, boolean remove, int line) {
         String key() {
             return keyOf(target + "#" + method, call, step, ordinal, remove);
         }
@@ -79,7 +80,8 @@ final class ScriptRewriter {
     /** 一个目标上次改写的结果：源码和要改的位置都没变就直接用。{@code out} 为 null 表示和原文一样。 */
     record Rewrite(String text, List<Anchor> anchors, @Nullable String out, Map<String, List<String>> problems) {}
 
-    static Result run(Map<String, ScriptSource> sources, Map<String, Rewrite> cache) {
+    /** @param slots 改写点的键 → 编号（{@link Patches#slot}；只检查时给假的，不占号） */
+    static Result run(Map<String, ScriptSource> sources, Map<String, Rewrite> cache, ToIntFunction<String> slots) {
         Map<String, List<Anchor>> byTarget = new LinkedHashMap<>();
         Map<String, List<String>> problems = new HashMap<>();
         for (ScriptSource s : sources.values()) {
@@ -102,7 +104,7 @@ final class ScriptRewriter {
             Rewrite rw = cache.get(target);
             if (rw == null || !rw.text.equals(source.text) || !rw.anchors.equals(e.getValue())) {
                 Map<String, List<String>> bad = new HashMap<>();
-                String out = rewrite(source.text, parse(target, source.text), e.getValue(), bad);
+                String out = rewrite(source.text, parse(target, source.text), e.getValue(), bad, slots);
                 rw = new Rewrite(source.text, List.copyOf(e.getValue()), out.equals(source.text) ? null : out, bad);
                 cache.put(target, rw);
             }
@@ -175,16 +177,49 @@ final class ScriptRewriter {
                     String method = value.substring(hash + 1);
                     List<String> params = null;
                     if (method.contains("(")) {
-                        String inside = method.substring(method.indexOf('(') + 1, method.lastIndexOf(')')).trim();
+                        String inside = method.substring(method.indexOf('(') + 1, method.lastIndexOf(')') < 0 ? method.length() : method.lastIndexOf(')')).trim();
                         params = inside.isEmpty() ? List.of() : List.of(inside.replace(" ", "").split(","));
                         method = method.substring(0, method.indexOf('('));
                     }
-                    out.add(new Anchor(patchScript, target, method, params, call, step, ordinal, remove));
+                    out.add(new Anchor(patchScript, target, method, params, call, step, ordinal, remove,
+                            1 + newlines(text, 0, an.sourceStart)));
                 }
                 return true;
             }
         }, (CompilationUnitScope) null);
         return List.copyOf(out);
+    }
+
+    private static int newlines(String text, int from, int to) {
+        int n = 0;
+        for (int i = from; i < to; i++) if (text.charAt(i) == '\n') n++;
+        return n;
+    }
+
+    /** 反射拿到的类、方法、字段写在源码的哪一行（钩子方法给注解那行）。不在这份源码里、找不到返回 0。 */
+    static int lineOf(String text, java.lang.reflect.AnnotatedElement where) {
+        Class<?> cls = where instanceof Class<?> c ? c : ((java.lang.reflect.Member) where).getDeclaringClass();
+        TypeDeclaration[] types = parse("line", text).types;
+        TypeDeclaration at = null;
+        for (String name : cls.getName().substring(cls.getName().lastIndexOf('.') + 1).split("\\$")) {
+            at = null;
+            if (types != null) for (TypeDeclaration t : types) if (name.contentEquals(new String(t.name))) at = t;
+            if (at == null) return 0;
+            types = at.memberTypes;
+        }
+        int pos = at.sourceStart;
+        if (where instanceof java.lang.reflect.Field f && at.fields != null) {
+            for (var d : at.fields) if (d.name != null && f.getName().contentEquals(new String(d.name))) pos = d.sourceStart;
+        } else if (where instanceof java.lang.reflect.Method m && at.methods != null) {
+            List<String> params = java.util.Arrays.stream(m.getParameterTypes()).map(Class::getSimpleName).toList();
+            MethodDeclaration best = null;
+            for (var d : at.methods) {
+                if (!(d instanceof MethodDeclaration md) || !m.getName().contentEquals(new String(md.selector))) continue;
+                if (best == null || paramsMatch(md, params)) best = md;
+            }
+            if (best != null) pos = Hooks.annotated(m) && best.annotations != null ? best.annotations[0].sourceStart : best.sourceStart;
+        }
+        return 1 + newlines(text, 0, pos);
     }
 
     private static int intOf(Expression e) {
@@ -201,16 +236,19 @@ final class ScriptRewriter {
 
     private record Edit(int start, int end, String with) {}
 
-    private static String rewrite(String text, CompilationUnitDeclaration cud, List<Anchor> anchors, Map<String, List<String>> problems) {
+    private static String rewrite(String text, CompilationUnitDeclaration cud, List<Anchor> anchors, Map<String, List<String>> problems,
+                                  ToIntFunction<String> slots) {
         // 按方法分组：同一个方法里的点一起改，整个方法的包装最后做
         Map<AbstractMethodDeclaration, List<Anchor>> perMethod = new LinkedHashMap<>();
         for (Anchor a : anchors) {
-            MethodDeclaration md = findMethod(cud, a);
-            if (md == null) {
-                problem(problems, a, "no method " + a.method + (a.methodParams != null ? a.methodParams : "") + " in " + a.target);
+            List<MethodDeclaration> found = findMethods(cud, a);
+            if (found.size() != 1) {
+                String name = a.method + (a.methodParams != null ? a.methodParams : "");
+                problem(problems, a, found.isEmpty() ? "no method " + name + " in " + a.target
+                        : found.size() + " methods called " + name + " in " + a.target + ", give the parameter types: " + a.method + "(Type, ...)");
                 continue;
             }
-            perMethod.computeIfAbsent(md, k -> new ArrayList<>()).add(a);
+            perMethod.computeIfAbsent(found.get(0), k -> new ArrayList<>()).add(a);
         }
         List<Edit> edits = new ArrayList<>();
         for (var e : perMethod.entrySet()) {
@@ -234,6 +272,10 @@ final class ScriptRewriter {
                     problem(problems, a, "suspension calls (Co.await / sleep / waitUntil / nextTick) cannot be anchors; anchor a named step instead");
                     continue;
                 }
+                if (a.step.isEmpty() && !a.call.matches("[^()]+\\(.*\\)")) {
+                    problem(problems, a, "at.call must look like Type.method(ParamType, ...)");
+                    continue;
+                }
                 List<MessageSend> hits = findCalls(md, a, text);
                 if (hits.isEmpty()) {
                     problem(problems, a, "anchor not found");
@@ -252,12 +294,15 @@ final class ScriptRewriter {
                 } else {
                     ms = hits.get(0);
                 }
-                Edit ed = siteEdit(text, ms, a, self);
-                if (ed == null) {
+                Edit site = siteEdit(text, ms, a, self, slots);
+                if (site == null) {
                     problem(problems, a, a.remove ? "the call is not a standalone statement (use @Replace)"
                             : "receiver must be a type name, a variable or this");
                     continue;
                 }
+                // 调用原来占几行，改完还占几行：后面代码的行号不变
+                long lines = newlines(text, site.start, site.end) - newlines(site.with, 0, site.with.length());
+                Edit ed = new Edit(site.start, site.end, site.with + "\n".repeat((int) Math.max(0, lines)));
                 boolean overlaps = inner.stream().anyMatch(o -> ed.start < o.end && o.start < ed.end);
                 if (overlaps) {
                     problem(problems, a, "nested anchors are not supported yet; anchor the outer call instead");
@@ -277,12 +322,7 @@ final class ScriptRewriter {
                         }
                     }
                 }
-                Edit me = methodEdit(text, md, inner, methodKey, self, isStatic);
-                if (co != null) {
-                    String with = me.with.replace("\n    private ", "\n    " + qualify(co) + "\n    private ");
-                    me = new Edit(me.start, me.end, with);
-                }
-                edits.add(me);
+                edits.add(methodEdit(text, md, inner, slots.applyAsInt(methodKey), self, isStatic, co));
             } else {
                 edits.addAll(inner);
             }
@@ -295,11 +335,10 @@ final class ScriptRewriter {
         return sb.toString();
     }
 
-    @Nullable
-    private static MethodDeclaration findMethod(CompilationUnitDeclaration cud, Anchor a) {
+    private static List<MethodDeclaration> findMethods(CompilationUnitDeclaration cud, Anchor a) {
         List<MethodDeclaration> found = new ArrayList<>();
         if (cud.types == null) {
-            return null;
+            return found;
         }
         for (TypeDeclaration t : cud.types) {
             if (t.methods == null) {
@@ -311,7 +350,7 @@ final class ScriptRewriter {
                 }
             }
         }
-        return found.size() == 1 ? found.get(0) : null;
+        return found;
     }
 
     private static boolean paramsMatch(MethodDeclaration md, @Nullable List<String> params) {
@@ -409,7 +448,7 @@ final class ScriptRewriter {
     private static final String PATCHES = "com.gaodynasty.gdynworld.internal.script.Patches";
 
     @Nullable
-    private static Edit siteEdit(String text, MessageSend ms, Anchor a, String self) {
+    private static Edit siteEdit(String text, MessageSend ms, Anchor a, String self, ToIntFunction<String> slots) {
         int start = start(ms), end = ms.sourceEnd + 1;
         String recv = "";
         if (ms.receiver != null && !ms.receiver.isImplicitThis()) {
@@ -432,7 +471,7 @@ final class ScriptRewriter {
             call.append("(").append(spec[i + 2]).append(") __a[").append(i).append("]");
         }
         arr.append("}");
-        String key = String.valueOf(Patches.slot(a.key()));   // 编号直接写进代码
+        String key = String.valueOf(slots.applyAsInt(a.key()));   // 编号直接写进代码
         boolean statement = isStatement(text, start, end);
         if (a.remove) {
             if (!statement) {
@@ -473,7 +512,8 @@ final class ScriptRewriter {
                 ? "@com.gaodynasty.gdynworld.api.script.Coroutine" + annotation.substring("@Coroutine".length()) : annotation;
     }
 
-    private static Edit methodEdit(String text, MethodDeclaration md, List<Edit> inner, String key, String self, boolean isStatic) {
+    private static Edit methodEdit(String text, MethodDeclaration md, List<Edit> inner, int slot, String self, boolean isStatic,
+                                   @Nullable String co) {
         int bodyStart = md.bodyStart;                    // '{' 之后
         int bodyEnd = text.lastIndexOf('}', md.declarationSourceEnd);   // 最后的 '}'
         StringBuilder body = new StringBuilder(text.substring(bodyStart, bodyEnd));
@@ -499,11 +539,11 @@ final class ScriptRewriter {
             call.append("(").append(type).append(") __a[").append(i).append("]");
         }
         arr.append("}");
-        String k = String.valueOf(Patches.slot(key));
         String forward = isVoid
-                ? PATCHES + ".siteVoid(" + self + ", " + k + ", " + arr + ", __a -> { " + name + "$lordera(" + call + "); });"
-                : "return " + PATCHES + ".site(" + self + ", " + k + ", " + arr + ", __a -> " + name + "$lordera(" + call + "));";
-        String extra = "\n    private " + (isStatic ? "static " : "") + ret + " " + name + "$lordera(" + params + ") {" + body + "}\n";
+                ? PATCHES + ".siteVoid(" + self + ", " + slot + ", " + arr + ", __a -> { " + name + "$lordera(" + call + "); });"
+                : "return " + PATCHES + ".site(" + self + ", " + slot + ", " + arr + ", __a -> " + name + "$lordera(" + call + "));";
+        // 不加换行：后面的代码还在原来的行上，报错和堆栈的行号才对得上
+        String extra = " " + (co != null ? qualify(co) + " " : "") + "private " + (isStatic ? "static " : "") + ret + " " + name + "$lordera(" + params + ") {" + body + "}";
         // 换掉原方法体，并在原方法后面加上搬出来的方法
         return new Edit(bodyStart, md.declarationSourceEnd + 1, " " + forward + " }" + extra);
     }

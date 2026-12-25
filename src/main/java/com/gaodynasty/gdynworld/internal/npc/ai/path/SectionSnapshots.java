@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.npc.ai.path;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -16,7 +17,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 区块段（16×16×16）的只读拷贝，给后台寻路读（{@link SnapshotRegion}）。只在服务端主线程上拷、查、作废：
@@ -37,7 +37,7 @@ public final class SectionSnapshots {
 
     private record Copy(@Nullable PalettedContainer<BlockState> states, long at) {}
 
-    private static final Map<ServerLevel, LinkedHashMap<Long, Copy>> CACHES = new WeakHashMap<>();
+    private static final Map<ServerLevel, LinkedHashMap<Long, Copy>> CACHES = PerLevel.map();
 
     private SectionSnapshots() {}
 

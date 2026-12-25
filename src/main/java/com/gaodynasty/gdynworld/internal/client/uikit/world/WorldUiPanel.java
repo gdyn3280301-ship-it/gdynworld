@@ -30,8 +30,7 @@ import java.util.function.Supplier;
  *   <li>默认 12 格外不响应交互，32 格外不渲染（可按面板自定义）；支持脚本热重载按 {@code owner} 清理。</li>
  * </ul>
  */
-public final class WorldUiPanel {
-    public record Pose(double x, double y, double z, Quaternionf rotation) {}
+public final class WorldUiPanel implements com.gaodynasty.gdynworld.api.ui.WorldPanel {
     public record RayHit(double distance, float u, float v, float localX, float localY) {}
 
     private static final List<WorldUiPanel> ACTIVE = new CopyOnWriteArrayList<>();
@@ -86,7 +85,7 @@ public final class WorldUiPanel {
         for (WorldUiPanel p : ACTIVE) p.close();
     }
 
-    public WorldUiPanel setRanges(double interactBlocks, double renderBlocks) {
+    @Override public WorldUiPanel setRanges(double interactBlocks, double renderBlocks) {
         this.interactRange = Math.max(1.0, interactBlocks);
         this.renderRange = Math.max(this.interactRange, renderBlocks);
         return this;
@@ -98,7 +97,7 @@ public final class WorldUiPanel {
     public float heightBlocks() { return heightBlocks; }
     public int pixelWidth() { return pixelWidth; }
     public int pixelHeight() { return pixelHeight; }
-    public boolean isClosed() { return closed; }
+    @Override public boolean isClosed() { return closed; }
     UiHost host() { return host; }
     String viewName() { return view.getClass().getName(); }
 
@@ -190,7 +189,7 @@ public final class WorldUiPanel {
         return true;
     }
 
-    public void close() {
+    @Override public void close() {
         if (closed) return;
         closed = true;
         ACTIVE.remove(this);

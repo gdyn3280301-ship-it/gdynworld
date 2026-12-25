@@ -1,0 +1,81 @@
+{
+  "bus": "ambient",
+  "distance": [
+    1.5,
+    14
+  ],
+  "limit": 5,
+  "priority": -10,
+  "jitter": {
+    "volume": 0.3,
+    "pitch": 0.2
+  },
+  "samples": [
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 0.035,
+          "cutoff": 1500,
+          "low": 250,
+          "attack": 0.001,
+          "curve": 5,
+          "volume": 0.5,
+          "seed": 1
+        },
+        {
+          "wave": "sine",
+          "freq": 370,
+          "to": 240,
+          "seconds": 0.045,
+          "curve": 5,
+          "volume": 0.22
+        }
+      ]
+    },
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 0.035,
+          "cutoff": 1500,
+          "low": 250,
+          "attack": 0.001,
+          "curve": 5,
+          "volume": 0.5,
+          "seed": 2
+        },
+        {
+          "wave": "sine",
+          "freq": 410,
+          "to": 240,
+          "seconds": 0.045,
+          "curve": 5,
+          "volume": 0.22
+        }
+      ]
+    },
+    {
+      "synth": [
+        {
+          "wave": "noise",
+          "seconds": 0.035,
+          "cutoff": 1500,
+          "low": 250,
+          "attack": 0.001,
+          "curve": 5,
+          "volume": 0.5,
+          "seed": 3
+        },
+        {
+          "wave": "sine",
+          "freq": 450,
+          "to": 240,
+          "seconds": 0.045,
+          "curve": 5,
+          "volume": 0.22
+        }
+      ]
+    }
+  ]
+}

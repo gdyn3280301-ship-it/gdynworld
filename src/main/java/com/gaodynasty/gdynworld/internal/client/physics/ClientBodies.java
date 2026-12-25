@@ -57,6 +57,8 @@ public final class ClientBodies {
         Vec3 low = Vec3.ZERO, high = Vec3.ZERO;
         final Vec3[] tips = new Vec3[6];
         final boolean solid, still;
+        /** 单独一个、没连着别的，多重；连着的是 0。 */
+        final float loose;
         /** 零件自己的外观，和每个盒子用第几个（从 1 数）。 */
         final List<com.gaodynasty.gdynworld.internal.physics.backend.PartLook> looks;
         final byte[] looked;
@@ -94,6 +96,7 @@ public final class ClientBodies {
             model = a.model();
             solid = a.solid();
             still = a.still();
+            loose = a.loose();
             looks = a.looks();
             looked = a.looked();
             digs = a.digs();
@@ -101,6 +104,7 @@ public final class ClientBodies {
             cells = a.cells();
             rules = a.rules();
             dents = a.dents();
+            sort();
             measure();
             last = now = a.pose();
             put(t, now.position().x, now.position().y, now.position().z, now.x(), now.y(), now.z(), now.w());
@@ -154,8 +158,17 @@ public final class ClientBodies {
             if (surface != null) surface.reshape(all);
         }
 
+        @Override public com.gaodynasty.gdynworld.internal.portal.Fold fold() {
+            return ClientHalves.fold(this, ClientPieces.frame);
+        }
+
+        /** 正按这个姿态画（{@link ClientHalves}）。 */
+        Colliders.@Nullable Pose as;
+        /** 刚从哪扇传送门里出来。 */
+        int back;
+
         Colliders.Pose shown(float partial) {
-            return last == now ? now : last.interpolate(now, partial);
+            return as != null ? as : last == now ? now : last.interpolate(now, partial);
         }
 
         void put(double t, double... p) {
@@ -169,6 +182,11 @@ public final class ClientBodies {
             int prev = (head + RING - 1) % RING;
             double wait = t - time[prev];
             if (wait <= 0) return;
+            // 过了门、被传送走：从头记，不滑过去
+            if (new Vec3(pose[prev * 7], pose[prev * 7 + 1], pose[prev * 7 + 2]).distanceToSqr(from[o], from[o + 1], from[o + 2]) > 36 * Math.max(1, wait * wait)) {
+                count = 0;
+                wait = gap;
+            }
             // 停了一阵又动：从刚才那一刻起动，不把停着的时间也拉成慢动作
             if (wait > 5) {
                 double[] p = new double[7];
@@ -186,8 +204,8 @@ public final class ClientBodies {
         Colliders.Pose sample(double t) {
             int b = (head + RING - 1) % RING;
             if (t >= time[b]) {
-                // 包晚到一点就照刚才的速度往前推，再不来就收回到最后收到的地方
-                double late = t - time[b], k = late <= 1 ? late : 2 - late;
+                // 包晚到就照刚才的速度往前推，越推越慢，停在一格半刻的地方等，不往回收
+                double late = t - time[b], over = Math.clamp(late - 1, 0, 1), k = Math.min(late, 1) + over - over * over / 2;
                 if (k < 0.01 || count < 2 || !moving) return at(b);
                 int a = (b + RING - 1) % RING;
                 return at(a).interpolate(at(b), 1 + k / (time[b] - time[a]));
@@ -205,8 +223,192 @@ public final class ClientBodies {
             return new Colliders.Pose(new Vec3(pose[o], pose[o + 1], pose[o + 2]), pose[o + 3], pose[o + 4], pose[o + 5], pose[o + 6]);
         }
 
+        /** 往前推着的时候包来了，和真位置差的这一点：慢慢还掉，不跳。 */
+        private Vec3 off = Vec3.ZERO;
+        private org.joml.Quaterniond twist;
+        private boolean guessed;
+        /** 上次画的是什么时候，和当时收到了哪。 */
+        private double played, base;
+
+        /** 走到播放时间 t。 */
+        void play(double t) {
+            var real = sample(t);
+            if (guessed && newest() > base) {   // 拿新到的重算上一刻该在哪，和当时画的比
+                var should = sample(played);
+                off = now.position().subtract(should.position());
+                twist = now.rotation().mul(should.rotation().conjugate(), new org.joml.Quaterniond());
+                if (off.lengthSqr() > 16) settle();
+            }
+            guessed = t > newest() + 1e-6;
+            base = newest();
+            played = t;
+            if (guessed && t > newest() + 3) {   // 睡着了不再发：差得很小，直接归位；差得多就是断线，停着等
+                if (real.position().distanceToSqr(at((head + RING - 1) % RING).position()) < 0.01) real = at((head + RING - 1) % RING);
+            }
+            if (twist != null) {
+                off = off.scale(0.75);
+                twist.slerp(new org.joml.Quaterniond(), 0.25);
+                if (off.lengthSqr() < 1e-6 && Math.abs(twist.w) > 1 - 1e-7) settle();
+                else {
+                    var q = twist.mul(real.rotation(), new org.joml.Quaterniond()).normalize();
+                    real = new Colliders.Pose(real.position().add(off), q.x, q.y, q.z, q.w);
+                }
+            }
+            now = real;
+        }
+
+        // ---- 自己正在推它 ----
+
+        /** 比别的物体早放多少刻：正碰着的不等那两刻。 */
+        double lead;
+        private int touched;
+        /** 本机先推出去的：每刻走多少，已经走了多少，从收到哪个包开始的。 */
+        private @Nullable Vec3 guess;
+        private Vec3 ahead = Vec3.ZERO, from = Vec3.ZERO, bare = Vec3.ZERO;
+        private double since;
+        private int age;
+
+        /** 本机玩家以每刻 {@code speed} 顶着它往 {@code way} 走。 */
+        void shove(Vec3 way, double speed, double mass) {
+            touched = 6;
+            if (loose <= 0) return;
+            if (guess == null) {
+                if (ahead != Vec3.ZERO || !resting()) return;   // 已经在动了，听服务端的
+                double v = speed * mass / (mass + loose) - DRAG;
+                // 前面有东西挡着就不猜
+                if (v < 0.01 || surface == null || !level.noCollision(surface.bounds().deflate(0.06).move(way.scale(v * 4)))) return;
+                guess = way.scale(v);
+                from = now.position();
+                since = newest();
+                age = 0;
+            } else guess = way.scale(Math.min(0.2, guess.length() + Math.max(0, mass * 0.06 / loose - DRAG)));
+        }
+
+        /** 这一刻该放哪。 */
+        void show(double wait) {
+            lead = touched > 0 ? resting() ? wait : Math.min(wait, lead + 0.5) : Math.max(0, lead - 0.1);
+            if (touched > 0) touched--;
+            // 稀疏发的要多等几刻才有下一个
+            at = clock + lead - Math.max(0, gap - 1);
+            if (ahead != Vec3.ZERO) now = new Colliders.Pose(bare, now.x(), now.y(), now.z(), now.w());
+            if (moving) play(at);
+            bare = now.position();
+            if (guess != null) {
+                ahead = from.add(ahead).add(guess).subtract(bare);
+                if (touched < 5) guess = guess.length() < DRAG * 1.5 ? Vec3.ZERO : guess.scale(1 - DRAG / guess.length());
+                from = bare;
+                // 服务端推动的结果到了，或者等了半秒根本没推动：剩下的差慢慢还
+                if (++age > 10 || newest() > since && moving && sample(at).position().distanceToSqr(sample(since).position()) > 1e-3) guess = null;
+            } else ahead = ahead.lengthSqr() < 1e-5 || ahead.lengthSqr() > 4 ? Vec3.ZERO : ahead.scale(0.88);
+            if (ahead != Vec3.ZERO) now = new Colliders.Pose(bare.add(ahead), now.x(), now.y(), now.z(), now.w());
+        }
+
+        private boolean resting() {
+            return last.position().distanceToSqr(now.position()) < 1e-6;
+        }
+
+        boolean quiet() {
+            return !moving && guess == null && ahead == Vec3.ZERO && lead == 0 && touched == 0;
+        }
+
+        // ---- 停稳了合起来画 ----
+
+        private int calm;
+        private RestMeshes.@Nullable Bit rest;
+
+        /** 有什么变了：马上回到自己画，身上的方块也是。 */
+        void stir() {
+            calm = 0;
+            RestMeshes.remove(rest);
+            rest = null;
+            for (var p : pieces()) p.stir();
+        }
+
+        private void rest() {
+            if (!RestMeshes.on()) {
+                if (rest != null) stir();
+                return;
+            }
+            if (rest != null || !cubes || ++calm != 20 || fold() != null) return;
+            var at = now;
+            rest = RestMeshes.add(at.position(), new RestMeshes.Source() {
+                private int light;
+
+                @Override public void put(Vec3 origin, RestMeshes.Sink to) {
+                    light = WorldLight.at(level, at.position(), radius);
+                    var stack = new PoseStack();
+                    Vec3 p = at.position().subtract(origin);
+                    stack.translate(p.x, p.y, p.z);
+                    stack.mulPose(new Quaternionf(at.rotation()));
+                    cubes(Entry.this, stack, to, light);
+                }
+
+                @Override public boolean relit() {
+                    return WorldLight.at(level, at.position(), radius) != light;
+                }
+            });
+        }
+
+        /** 外观里有整块的普通方块，全都不透明。 */
+        private boolean cubes;
+
+        private void sort() {
+            cubes = block != null;
+            boolean plain = block == null || plain(block);
+            for (var l : looks) if (l.block() != null) {
+                cubes = true;
+                plain &= plain(l.block());
+            }
+            cubes &= plain;
+        }
+
+        private static boolean plain(BlockState s) {
+            return s.getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL && net.minecraft.client.renderer.ItemBlockRenderTypes.getChunkRenderType(s) != net.minecraft.client.renderer.RenderType.translucent();
+        }
+
+        private void settle() {
+            off = Vec3.ZERO;
+            twist = null;
+        }
+
+        void through(com.gaodynasty.gdynworld.internal.portal.Way way) {
+            stir();
+            for (int i = 0; i < count; i++) {
+                int k = (head + RING - 1 - i) % RING;
+                var p = way.rigid(at(k));
+                System.arraycopy(new double[]{p.position().x, p.position().y, p.position().z, p.x(), p.y(), p.z(), p.w()}, 0, pose, k * 7, 7);
+            }
+            last = way.rigid(last);
+            now = way.rigid(now);
+            bare = way.rigid(bare);
+            from = way.rigid(from);
+            if (ahead != Vec3.ZERO) ahead = way.rotate(ahead);
+            if (guess != null) guess = way.rotate(guess);
+            off = way.rotate(off);
+            if (twist != null) twist = new Quaterniond(way.turn).mul(twist).mul(new Quaterniond(way.turn).conjugate());
+        }
+
+        /** 放完了，画面也还清了。 */
+        boolean done() {
+            return twist == null && at >= newest() + 4;
+        }
+
         double newest() {
             return time[(head + RING - 1) % RING];
+        }
+    }
+
+    /** 普通地面每刻磨掉多少速度（格/刻）。 */
+    private static final double DRAG = 0.6 * 32 / 400;
+
+    /** 本机玩家顶着刚体走：服务端的结果要过几刻才到，先自己推出去。 */
+    public static void shoved(net.minecraft.world.entity.player.Player p, Vec3 way, Vec3 speed) {
+        way = new Vec3(way.x, 0, way.z).normalize();
+        for (double h : new double[]{0.6, 0.35, 0.1, 0.9}) {
+            var hit = ray(p.position().add(0, p.getBbHeight() * h, 0), way, p.getBbWidth() / 2 + 0.7);
+            if (hit == null) continue;
+            BODIES.get(hit.syncId()).shove(way, speed.dot(way), com.gaodynasty.gdynworld.api.physics.Physics.mass(p));
+            return;
         }
     }
 
@@ -275,8 +477,8 @@ public final class ClientBodies {
                 stack.mulPose(new Quaternionf(l.rotation()));
                 // 裂纹的疏密按真实大小算，不跟着盒子拉伸
                 var to = new com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator(buffers.getBuffer(net.minecraft.client.resources.model.ModelBakery.DESTROY_TYPES.get(stage)), stack.last().copy(), 1);
-                if (b.form() != null) {
-                    FormMesh.of(b.form()).draw(stack, to, block, 0xF000F0);
+                if (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) != null) {
+                    FormMesh.of(com.gaodynasty.gdynworld.internal.physics.Forms.form(b)).draw(stack, to, block, 0xF000F0);
                     stack.popPose();
                     continue;
                 }
@@ -318,12 +520,8 @@ public final class ClientBodies {
         for (Entry e : BODIES.values()) {
             if (!e.solid || e.id == except || e.cells.length == 0) continue;
             var pose = ClientPieces.frame < 0 ? e.now : e.shown(ClientPieces.frame);
-            if (!FarZone.passes(pose.position(), e.radius, from, way, reach.length)) continue;
-            var h = BodyRay.hit(e.shape.boxes(), pose, from, way, reach.length);
-            if (h == null) continue;
-            reach.length = h.distance();
-            reach.normal = h.normal();
-            out = PARTS.get(e.cells[h.box()]);
+            int h = FarZone.hit(e.shape.boxes(), pose, e.radius, e.fold(), from, way, reach);
+            if (h >= 0) out = PARTS.get(e.cells[h]);
         }
         return out;
     }
@@ -377,6 +575,12 @@ public final class ClientBodies {
     }
 
     /** 这一点在不在这个刚体里面，或者离它不到 {@code grow} 格。 */
+    /** 包住它的盒子，自己的坐标。 */
+    static net.minecraft.world.phys.@Nullable AABB bounds(int id) {
+        var e = BODIES.get(id);
+        return e == null ? null : new net.minecraft.world.phys.AABB(e.low, e.high);
+    }
+
     public static boolean near(int id, Vec3 at, double grow) {
         Entry e = BODIES.get(id);
         if (e == null) return false;
@@ -392,11 +596,12 @@ public final class ClientBodies {
     public static com.gaodynasty.gdynworld.api.script.client.ClientPhysics.@Nullable Hit ray(Vec3 from, Vec3 way, double reach) {
         com.gaodynasty.gdynworld.api.script.client.ClientPhysics.Hit best = null;
         for (Entry e : BODIES.values()) {
-            if (!e.solid || !FarZone.passes(e.now.position(), e.radius, from, way, reach)) continue;
-            var h = BodyRay.hit(e.boxes(), e.now, from, way, reach);
-            if (h == null) continue;
-            reach = h.distance();
-            best = new com.gaodynasty.gdynworld.api.script.client.ClientPhysics.Hit(e.id, h.point(), h.normal(), h.distance());
+            if (!e.solid) continue;
+            var most = new FarZone.Reach();
+            most.length = reach;
+            if (FarZone.hit(e.boxes(), e.now, e.radius, e.fold(), from, way, most) < 0) continue;
+            reach = most.length;
+            best = new com.gaodynasty.gdynworld.api.script.client.ClientPhysics.Hit(e.id, from.add(way.scale(reach)), most.fold == null ? most.normal : most.fold.way().rotate(most.normal), reach);
         }
         return best;
     }
@@ -409,6 +614,7 @@ public final class ClientBodies {
         ClientPieces.use(next);
         level = next;
         latest = clock = 0;
+        java.util.Arrays.fill(ARRIVED, Double.MAX_VALUE);
     }
 
     public static void receive(BodySync.Payload p) {
@@ -441,7 +647,18 @@ public final class ClientBodies {
         }
     }
 
+    /** 重心刚穿过传送门：记着的旧位置都换到那边的坐标，接着放，不断开。 */
+    public static void crossed(int id, com.gaodynasty.gdynworld.internal.portal.Way way) {
+        Entry e = BODIES.get(id);
+        if (e == null) return;
+        e.through(way);
+        e.back = way.out.id();
+        if (e.surface != null) e.surface.close();
+        e.surface = null;
+    }
+
     private static void drop(Entry e) {
+        if (e != null) e.stir();
         if (e != null) unplace(e);
         if (e != null && e.surface != null) e.surface.close();
     }
@@ -509,6 +726,11 @@ public final class ClientBodies {
     }
 
     private static boolean stepped;
+    /** 最近两秒每刻最新那个包比本机刻数快多少：最小的那次就是最晚的一次。 */
+    private static final double[] ARRIVED = new double[40];
+    private static final double[] SORTED = new double[ARRIVED.length];
+    private static int steps, silent;
+    private static double heard;
 
     /** 每刻一次，在第一个用到位置的生物之前：所有刚体放到这一刻的画面位置。 */
     static void step() {
@@ -516,73 +738,91 @@ public final class ClientBodies {
         stepped = true;
         // 播放时间跟着服务器走：差得多就跳，差一点就慢慢追
         clock += 1;
-        // 开着车就不攒那两刻了，按下去马上看得到车动；东西都用同一个时间，不会错开
+        // 开着车只攒刚好够的：看最近两秒里包最晚晚到多少，网络稳就几乎不攒。东西都用同一个时间，不会错开
         var me = Minecraft.getInstance().player;
-        double off = latest - (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity ? 0 : DELAY) - clock;
-        clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));
+        steps++;
+        silent = latest == heard ? silent + 1 : 0;
+        heard = latest;
+        ARRIVED[steps % ARRIVED.length] = silent < 3 ? latest - steps : ARRIVED[(steps + ARRIVED.length - 1) % ARRIVED.length];
+        // 都睡着了服务端就不发了，不是包晚到：刚才那两下不算
+        if (silent == 3) for (int i = 0; i < 3; i++) ARRIVED[Math.floorMod(steps - i, ARRIVED.length)] = ARRIVED[Math.floorMod(steps - 3, ARRIVED.length)];
+        // 最晚的三次不算：偶尔卡一下由往前推和慢慢还来盖住，不值得一直多等。晚一刻以内往前推得很准，也不用等
+        System.arraycopy(ARRIVED, 0, SORTED, 0, SORTED.length);
+        java.util.Arrays.sort(SORTED);
+        double wait = DELAY, least = Math.clamp(SORTED[SORTED.length / 2] - SORTED[3] - 1, 0, DELAY);
+        if (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity) wait = least;
+        double off = latest - wait - clock;
+        // 没有包来就照自己的钟走，不停下来等，不然再动起来要追好几刻
+        if (silent < 5) clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));
         for (Entry e : BODIES.values()) {
             e.last = e.now;
-            if (!e.moving) continue;
-            // 稀疏发的要多等几刻才有下一个
-            e.at = clock - Math.max(0, e.gap - 1);
-            e.now = e.sample(e.at);
+            if (e.quiet()) {
+                e.rest();
+                continue;
+            }
+            e.stir();
+            e.show(wait - least);
+            if (e.last.position().distanceToSqr(e.now.position()) > 36) e.last = e.now;
             e.fresh = true;
-            if (e.at >= e.newest() + 2) e.moving = false;
+            if (e.done()) e.moving = false;
         }
     }
 
     /** 主画面和阴影都从这里画，见 {@link BodyScene}。 */
     static void draw(BodyScene.Frame f) {
+        var cuts = ClientHalves.all(f.partial);
+        paint(f, cuts.isEmpty() ? BODIES.values() : BODIES.values().stream().filter(e -> !cuts.containsKey(e)).toList());
+        // 隔着门的：阴影里不用切，多出来的一截在墙里；主画面由 BodyScene 切着画
+        if (f.shadow) cuts.forEach((e, views) -> {
+            for (var v : views) as(e, v, () -> paint(f, List.of(e)));
+        });
+    }
+
+    static void as(Entry e, ClientHalves.View v, Runnable draw) {
+        e.as = v.pose();
+        try {
+            draw.run();
+        } finally {
+            e.as = null;
+        }
+    }
+
+    static void paint(BodyScene.Frame f, java.util.Collection<Entry> bodies) {
         var mc = Minecraft.getInstance();
         if (BODIES.isEmpty() || mc.level != level || level == null) return;
         Vec3 cam = f.cam;
         float partial = f.partial;
         PoseStack pose = f.stack;
         var buffers = f.buffers;
-        var blocks = mc.getBlockRenderer();
         List<Entry> models = null;
-        for (Entry e : BODIES.values()) {
+        for (Entry e : bodies) {
             if (e.block == null && e.model == null && e.looks.isEmpty()) continue;
-            Vec3 p = e.last == e.now ? e.now.position() : e.last.position().lerp(e.now.position(), partial);
-            if (p.distanceToSqr(cam) > SIGHT * SIGHT || e.surface != null && !f.sees(e.surface.bounds().inflate(0.5))) continue;
+            var at = e.shown(partial);
+            Vec3 p = at.position();
+            if (p.distanceToSqr(cam) > SIGHT * SIGHT || e.as == null && e.surface != null && (!f.sees(e.surface.bounds().inflate(0.5))
+                    || !f.shadow && com.gaodynasty.gdynworld.internal.client.fx.terrain.Unseen.hides(~e.id, e.surface.bounds(), cam))) continue;
             boolean any = e.model != null, cubes = e.block != null;
             for (var l : e.looks) {
                 any |= l.model() != null;
                 cubes |= l.block() != null;
             }
             if (any) (models == null ? models = new ArrayList<>() : models).add(e);
-            if (!cubes) continue;
-            var q = e.last == e.now ? e.now.rotation() : e.last.rotation().slerp(e.now.rotation(), partial);
+            if (!cubes || f.merged && e.as == null && e.rest != null && e.rest.in) continue;
+            var q = at.rotation();
             int light = WorldLight.at(level, p, e.radius);
             pose.pushPose();
             pose.translate(p.x - cam.x, p.y - cam.y, p.z - cam.z);
             pose.mulPose(new Quaternionf(q));
-            for (int i = 0; i < e.shape.boxes().size(); i++) {
-                var b = e.shape.boxes().get(i);
-                BlockState state = e.looked[i] == 0 ? e.block : e.looks.get(e.looked[i] - 1).block();
-                if (state == null) continue;
-                var l = b.local();
-                pose.pushPose();
-                pose.translate(l.position().x, l.position().y, l.position().z);
-                pose.mulPose(new Quaternionf((float) l.x(), (float) l.y(), (float) l.z(), (float) l.w()));
-                if (b.form() != null) {
-                    FormMesh.of(b.form()).draw(pose, buffers.getBuffer(net.minecraft.client.renderer.Sheets.cutoutBlockSheet()), state, light);
-                    pose.popPose();
-                    continue;
-                }
-                pose.scale((float) b.size().x, (float) b.size().y, (float) b.size().z);
-                pose.translate(-0.5, -0.5, -0.5);
-                blocks.renderSingleBlock(state, pose, buffers, light, OverlayTexture.NO_OVERLAY);
-                pose.popPose();
-            }
+            cubes(e, pose, buffers, light);
             pose.popPose();
         }
         if (models != null) {
             var draw = f.models();
             var copies = new GlbCopies();
             for (Entry e : models) {
-                Quaterniond q = e.last == e.now ? e.now.rotation() : e.last.rotation().slerp(e.now.rotation(), partial);
-                Vec3 p = e.last.position().lerp(e.now.position(), partial);
+                var at = e.shown(partial);
+                Quaterniond q = new Quaterniond(at.rotation());
+                Vec3 p = at.position();
                 if (e.model != null) glb(draw, copies, e.model, e.carve(0, e.model, null), p, q);
                 int n = 0;
                 for (var l : e.looks) if (++n > 0 && l.model() != null) {
@@ -590,6 +830,29 @@ public final class ClientBodies {
                 }
             }
             copies.draw(draw);
+        }
+    }
+
+    /** 整块当外观的那些，坐标系已经在物体上。 */
+    private static void cubes(Entry e, PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers, int light) {
+        var blocks = Minecraft.getInstance().getBlockRenderer();
+        for (int i = 0; i < e.shape.boxes().size(); i++) {
+            var b = e.shape.boxes().get(i);
+            BlockState state = e.looked[i] == 0 ? e.block : e.looks.get(e.looked[i] - 1).block();
+            if (state == null) continue;
+            var l = b.local();
+            pose.pushPose();
+            pose.translate(l.position().x, l.position().y, l.position().z);
+            pose.mulPose(new Quaternionf((float) l.x(), (float) l.y(), (float) l.z(), (float) l.w()));
+            if (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) != null) {
+                FormMesh.of(com.gaodynasty.gdynworld.internal.physics.Forms.form(b)).draw(pose, buffers.getBuffer(net.minecraft.client.renderer.Sheets.cutoutBlockSheet()), state, light);
+                pose.popPose();
+                continue;
+            }
+            pose.scale((float) b.size().x, (float) b.size().y, (float) b.size().z);
+            pose.translate(-0.5, -0.5, -0.5);
+            blocks.renderSingleBlock(state, pose, buffers, light, OverlayTexture.NO_OVERLAY);
+            pose.popPose();
         }
     }
 
