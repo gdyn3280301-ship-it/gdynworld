@@ -8,8 +8,8 @@ class Kernel {
     static final int W = 8;
     // 每块的字段（每个占 8 格）
     static final int N = 0, T1 = 3, T2 = 6, MA = 9, MB = 10, MU = 11, RATE = 12, MS = 13, IS = 14;
-    /** 每点 15 个字段：rA×n rB×n IA(rA×n) IB(rB×n) 间距 有效质量 冲量。 */
-    static final int P = 15, PS = 15, S0 = 12, EM = 13, JN = 14;
+    /** 每点 16 个字段：rA×n rB×n IA(rA×n) IB(rB×n) 间距 有效质量 冲量 上限。 */
+    static final int P = 15, PS = 16, S0 = 12, EM = 13, JN = 14, LIMIT = 15;
     /** 两个切向各 14 个字段。 */
     static final int F = P + 4 * PS, FS = 14, EMT = 12, JT = 13;
     /** 绕法线的扭转摩擦：IA·n IB·n 有效质量 冲量 四个力臂。 */
@@ -138,7 +138,7 @@ class Kernel {
                 else if (bias) { bi = Math.max(rate * s, -PUSH); m = ms; i = is; }
                 else { bi = 0; m = 1; i = 0; }
                 float vn = (vbx - vax) * nx + (vby - vay) * ny + (vbz - vaz) * nz + (wbx * x2 + wby * y2 + wbz * z2) - (wax * x1 + way * y1 + waz * z1);
-                float old = c[q + JN * W], j = Math.max(old - c[q + EM * W] * m * (vn + bi) - i * old, 0F), d = j - old;
+                float old = c[q + JN * W], j = Math.min(c[q + LIMIT * W], Math.max(old - c[q + EM * W] * m * (vn + bi) - i * old, 0F)), d = j - old;
                 c[q + JN * W] = j;
                 float da = d * ma, db = d * mb;
                 vax -= da * nx; vay -= da * ny; vaz -= da * nz;

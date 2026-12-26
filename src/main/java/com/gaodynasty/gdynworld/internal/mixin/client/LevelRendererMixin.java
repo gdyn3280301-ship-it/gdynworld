@@ -7,6 +7,8 @@ import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import com.mojang.blaze3d.vertex.VertexBuffer;
+import net.minecraft.client.CloudStatus;
 import org.spongepowered.asm.mixin.Unique;
 import com.gaodynasty.gdynworld.internal.client.fx.WorldPass;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -132,16 +134,65 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
         stack.popPose();
     }
 
-    @WrapMethod(method = "renderClouds")
-    private void gdynworld$cloudFog(PoseStack stack, Matrix4f view, Matrix4f projection, float partial, double x, double y, double z, Operation<Void> original) {
-        com.gaodynasty.gdynworld.internal.client.far.FarTerrain.clouds(() -> original.call(stack, view, projection, partial, x, y, z));
+    @Shadow private VertexBuffer cloudBuffer;
+    @Shadow private boolean generateClouds;
+    @Shadow private int prevCloudX;
+    @Shadow private int prevCloudY;
+    @Shadow private int prevCloudZ;
+    @Shadow private Vec3 prevCloudColor;
+    @Shadow private CloudStatus prevCloudsType;
+
+    @Unique private VertexBuffer gdynworld$otherClouds;
+    @Unique private int gdynworld$otherX, gdynworld$otherY, gdynworld$otherZ;
+    @Unique private Vec3 gdynworld$otherColor = Vec3.ZERO;
+    @Unique private CloudStatus gdynworld$otherType;
+    @Unique private boolean gdynworld$cloudPass;
+
+    @Inject(method = {"close", "allChanged"}, at = @At("HEAD"))
+    private void gdynworld$releaseClouds(CallbackInfo ci) {
+        if (gdynworld$otherClouds != null) gdynworld$otherClouds.close();
+        gdynworld$otherClouds = null;
     }
 
-    @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
-    private void gdynworld$hideCloudsInControlMode(CallbackInfo ci) {
-        // 另一个机位先不画云：两个机位的云网格会每帧互相顶掉重做
-        if (ControlCamera.isActive() || com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing()) {
-            ci.cancel();
+    @WrapMethod(method = "renderClouds")
+    private void gdynworld$cloudFog(PoseStack stack, Matrix4f view, Matrix4f projection, float partial, double x, double y, double z, Operation<Void> original) {
+        if (ControlCamera.isActive()) return;
+        boolean secondary = com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing();
+        if (!secondary) {
+            com.gaodynasty.gdynworld.internal.client.far.FarTerrain.clouds(() -> original.call(stack, view, projection, partial, x, y, z));
+            return;
+        }
+        if (gdynworld$cloudPass || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.secondaryClouds()) return;
+        VertexBuffer primary = cloudBuffer;
+        int px = prevCloudX, py = prevCloudY, pz = prevCloudZ;
+        Vec3 color = prevCloudColor;
+        CloudStatus type = prevCloudsType;
+        boolean dirty = generateClouds;
+        gdynworld$cloudPass = true;
+        cloudBuffer = gdynworld$otherClouds;
+        generateClouds = cloudBuffer == null;
+        prevCloudX = gdynworld$otherX;
+        prevCloudY = gdynworld$otherY;
+        prevCloudZ = gdynworld$otherZ;
+        prevCloudColor = gdynworld$otherColor;
+        prevCloudsType = gdynworld$otherType;
+        try {
+            com.gaodynasty.gdynworld.internal.client.far.FarTerrain.clouds(() -> original.call(stack, view, projection, partial, x, y, z));
+        } finally {
+            gdynworld$otherClouds = cloudBuffer;
+            gdynworld$otherX = prevCloudX;
+            gdynworld$otherY = prevCloudY;
+            gdynworld$otherZ = prevCloudZ;
+            gdynworld$otherColor = prevCloudColor;
+            gdynworld$otherType = prevCloudsType;
+            cloudBuffer = primary;
+            generateClouds = dirty;
+            prevCloudX = px;
+            prevCloudY = py;
+            prevCloudZ = pz;
+            prevCloudColor = color;
+            prevCloudsType = type;
+            gdynworld$cloudPass = false;
         }
     }
 

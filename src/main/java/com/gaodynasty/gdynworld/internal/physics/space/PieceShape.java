@@ -41,6 +41,7 @@ public final class PieceShape {
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet rock = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /** 形状变一次加一。 */
+    public java.util.Set<net.minecraft.world.level.block.Block> decorative = java.util.Set.of();
     public int version;
 
     public double mass(BlockPos c) {
@@ -56,6 +57,8 @@ public final class PieceShape {
             int x = BlockPos.getX(c), y = BlockPos.getY(c), z = BlockPos.getZ(c);
             at.setWithOffset(base, x, y, z);
             BlockState s = level.getBlockState(at);
+            if (!decorative.isEmpty() && decorative.contains(s.getBlock()))
+                s = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
             Loose old = loose.remove(c), next = null;
             double full = 0;
             Skin skin = s.isAir() ? null : Surfaces.skin(s);

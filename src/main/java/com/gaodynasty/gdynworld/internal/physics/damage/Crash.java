@@ -89,7 +89,10 @@ public final class Crash {
                 : o.velocityAt(point).subtract(b.velocityAt(point)).dot(normal);
         if (current >= remaining) return;
         Vec3 back = normal.scale(-Math.min(impulse, mass * (remaining - current)));
-        b.pushAt(point, back);
+        // Terrain penetration restores translation only. An offset refund would add
+        // angular energy a second time after the solver already integrated the hit.
+        if (o == null) b.push(back);
+        else b.pushAt(point, back);
         if (o != null && !o.still()) o.pushAt(point, back.scale(-1));
     }
 

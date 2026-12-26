@@ -14,6 +14,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
@@ -109,6 +114,14 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     public static Piece load(BodyBase body, Pose local, CompoundTag t) {
         var p = new Piece(body, local, t.getString("on"), SpaceBlocks.load(t, body.level().registryAccess().registryOrThrow(Registries.BIOME)));
+        if (t.contains("decorative")) {
+            var types = new java.util.HashSet<Block>();
+            for (Tag tag : t.getList("decorative", Tag.TAG_STRING)) {
+                var id = ResourceLocation.tryParse(tag.getAsString());
+                if (id != null) BuiltInRegistries.BLOCK.getOptional(id).ifPresent(types::add);
+            }
+            p.shape.decorative = java.util.Set.copyOf(types);
+        }
         p.air.load(t);
         p.wear.load(t, "worn");
         if (t.contains("skin")) p.skin = BlockPos.of(t.getLong("skin"));
@@ -121,6 +134,11 @@ public final class Piece implements BlockPiece, Building.Patch {
     public CompoundTag save() {
         CompoundTag t = blocks.save();
         if (!on.isEmpty()) t.putString("on", on);
+        if (!shape.decorative.isEmpty()) {
+            ListTag types = new ListTag();
+            for (Block block : shape.decorative) types.add(StringTag.valueOf(BuiltInRegistries.BLOCK.getKey(block).toString()));
+            t.put("decorative", types);
+        }
         air.save(t);
         wear.save(t, "worn");
         if (skin != null) t.putLong("skin", skin.asLong());
@@ -394,7 +412,7 @@ public final class Piece implements BlockPiece, Building.Patch {
         for (long c : going) states.put(BlockPos.of(c).subtract(o), blocks.get(BlockPos.of(c)));
         BodyBase made;
         try {
-            made = (BodyBase) spec.blocks(new Pose(Vec3.ZERO), states).spawn();
+            made = (BodyBase) spec.decorative(shape.decorative).blocks(new Pose(Vec3.ZERO), states).spawn();
         } catch (IllegalArgumentException e) {
             made = null;
         }
@@ -525,7 +543,7 @@ public final class Piece implements BlockPiece, Building.Patch {
             BlockState s = blocks.get(BlockPos.of(c));
             if (s.hasBlockEntity()) PieceSync.data(space, at(BlockPos.of(c)), c, data);
         }
-        return new PieceSync.Full(body.net, net, blocks.land, local, on, skin, list, data);
+        return new PieceSync.Full(body.net, net, blocks.land, local, on, skin, shape.decorative, list, data);
     }
 
     // ---- 拆开 ----
@@ -582,6 +600,7 @@ public final class Piece implements BlockPiece, Building.Patch {
         }
         if (leaving.isEmpty()) return;
         var next = new Piece(to, local, on);
+        next.shape.decorative = shape.decorative;
         next.dents = dents;
         var tags = new ArrayList<CompoundTag>();
         for (var part : leaving) for (long c : part) {

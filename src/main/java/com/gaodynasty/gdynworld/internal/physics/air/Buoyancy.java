@@ -29,6 +29,10 @@ public final class Buoyancy {
     private double cx, cy, cz, vx, vy, vz, wx, wy, wz, g;
 
     private final Aero aero;
+    private boolean immersed, touching;
+    private double slam, tension, area, entry, px, py, pz;
+    public double waterImpulse;
+    public Vec3 waterPoint = Vec3.ZERO;
 
     /** 一份力算完了还没加上去，外面可以改。{@code which} 0 是水，1 是空气；{@code v} 是合力和合力矩。 */
     public interface Edit {
@@ -75,7 +79,12 @@ public final class Buoyancy {
         double weight = GdynServerConfig.waterWeight();
         g = body.gravity();
         waters = weight > 0 ? Waters.of(body.level(), body.bounds()) : null;
+        waterImpulse = area = entry = px = py = pz = 0;
+        touching = false;
+        slam = waters == null ? 0 : GdynServerConfig.waterSlam();
+        tension = waters == null ? 0 : GdynServerConfig.surfaceTension();
         boolean calm = waters == null;
+        if (calm) immersed = false;
         if (calm && !busy() && body.pieces().stream().noneMatch(p -> p.air.map != null && holds(p.air))) {
             for (Piece p : body.pieces()) p.air.wet(false);
             return aero(press);
@@ -102,6 +111,24 @@ public final class Buoyancy {
             for (int r = 0; r < a.water.length; r++) room(a, r, pose, rho, press);
             a.wet(wet && !a.map.rooms.isEmpty());
         }
+        if (area > 0) {
+            double down = -vy;
+            double surface = tension * 4 * Math.sqrt(area) * Math.clamp(1 - Math.abs(vy)/4,0,1);
+            surface = Math.min(surface, body.mass() * (g + Math.max(0, down)*20));
+            if (!immersed && down > 10 && entry > 0) {
+                // A shallow impact can redirect part of the horizontal momentum.
+                double shallow = Math.clamp(Math.hypot(vx,vz) / down - 2,0,3) / 3;
+                double cap = body.mass() * down * (.9 + .35 * shallow);
+                waterImpulse = Math.max(0, Math.min(cap - Math.max(0,fy)*.05, entry * .05));
+            }
+            if (surface > 0 || waterImpulse > 0) {
+                waterPoint = new Vec3(px/area,py/area,pz/area);
+                double force = surface + waterImpulse*20;
+                add(waterPoint.x,waterPoint.y,waterPoint.z,0,force,0);
+                if (press != null) press.at(waterPoint, new Vec3(0,force,0));
+            }
+        }
+        immersed = touching;
         if (edit != null && (fx != 0 || fy != 0 || fz != 0)) {
             double[] f = {fx, fy, fz, tx, ty, tz};
             edit.edit(0, f);
@@ -112,6 +139,11 @@ public final class Buoyancy {
 
     private boolean aero(@Nullable Press press) {
         aero.compute(waters, press);
+        if (edit == null) {
+            fx += aero.fx; fy += aero.fy; fz += aero.fz;
+            tx += aero.tx; ty += aero.ty; tz += aero.tz;
+            return fx != 0 || fy != 0 || fz != 0 || tx != 0 || ty != 0 || tz != 0;
+        }
         double[] f = {aero.fx, aero.fy, aero.fz, aero.tx, aero.ty, aero.tz};
         if (edit != null && (f[0] != 0 || f[1] != 0 || f[2] != 0 || f[3] != 0 || f[4] != 0 || f[5] != 0)) edit.edit(1, f);
         fx += f[0];
@@ -151,6 +183,16 @@ public final class Buoyancy {
             any = true;
             double m = rho * l.volume() * Math.min(1, in);
             double ax = vx + wy * (z - cz) - wz * (y - cy), ay = vy + wz * (x - cx) - wx * (z - cz), az = vz + wx * (y - cy) - wy * (x - cx);
+            if ((slam > 0 || tension > 0) && waters.water(x,z)) {
+                touching = true;
+                double thickness = 2*l.half(), depth = in*thickness;
+                if (in < 1 || !immersed && depth <= Math.max(0,-ay)*.05 + .05) {
+                    double patch = l.volume()/thickness;
+                    area += patch;
+                    px += x*patch; py += h*patch; pz += z*patch;
+                    if (ay < -10) entry += .5 * slam * rho * patch * ay * ay;
+                }
+            }
             double fast = Math.min(6, 0.12 * Math.sqrt(ax * ax + ay * ay + az * az));
             double a = -m * (0.25 + fast) * ax, b = m * (g - (2.5 + fast) * ay), c = -m * (0.25 + fast) * az;
             add(x, y, z, a, b, c);

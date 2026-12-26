@@ -65,7 +65,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue AUTO_SCALE;
     private static final ModConfigSpec.IntValue FAR_DISTANCE, FAR_DISK;
     private static final ModConfigSpec.EnumValue<FarQuality> FAR_QUALITY;
-    private static final ModConfigSpec.BooleanValue FAR_GENERATE, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
+    private static final ModConfigSpec.BooleanValue FAR_GENERATE, SECONDARY_CLOUDS, DEBRIS_BUDGET, ASYNC_PIECE_MESH, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
     private static final ModConfigSpec.BooleanValue ITEM_PHYSICS;
     private static final ModConfigSpec.BooleanValue IME_CONTROL, PINYIN_SEARCH, PINYIN_FUZZY;
 
@@ -129,6 +129,9 @@ public final class GdynClientConfig {
         HUD_BATCH = b.define("hudBatch", false);
         LIGHT_QUIT = b.define("lightQuit", false);
         NPC_VERTEX_BATCH = b.define("npcVertexBatch", true);
+        ASYNC_PIECE_MESH = b.define("asyncPieceMesh", true);
+        DEBRIS_BUDGET = b.define("debrisBudget", true);
+        SECONDARY_CLOUDS = b.define("secondaryClouds", true);
         SKY_SAMPLES = b.define("cacheSkySamples", true);
         IDLE_FPS = b.comment("At most 30 fps while the window is in the background, 5 while minimised").define("idleFps", true);
         RENDER_SCALE = b.comment("Draw the world at this percentage of the window size and sharpen it back up; the hand, HUD and screens stay at full size").defineInRange("renderScale", 100, 50, 100);
@@ -212,6 +215,12 @@ public final class GdynClientConfig {
     public static void setLightQuit(boolean value) { set(LIGHT_QUIT, value); }
     public static boolean npcVertexBatch() { return get(NPC_VERTEX_BATCH, true); }
     public static void setNpcVertexBatch(boolean value) { set(NPC_VERTEX_BATCH, value); }
+    public static boolean asyncPieceMesh() { return get(ASYNC_PIECE_MESH, true); }
+    public static void setAsyncPieceMesh(boolean value) { set(ASYNC_PIECE_MESH, value); }
+    public static boolean debrisBudget() { return get(DEBRIS_BUDGET, true); }
+    public static void setDebrisBudget(boolean value) { set(DEBRIS_BUDGET, value); }
+    public static boolean secondaryClouds() { return get(SECONDARY_CLOUDS, true); }
+    public static void setSecondaryClouds(boolean value) { set(SECONDARY_CLOUDS, value); }
     public static boolean cacheSkySamples() { return get(SKY_SAMPLES, true); }
     public static void setCacheSkySamples(boolean value) { set(SKY_SAMPLES, value); }
     public static void setCullHidden(boolean value) { set(CULL_HIDDEN, value); }

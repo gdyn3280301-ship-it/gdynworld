@@ -226,7 +226,7 @@ final class WideKernel extends Kernel {
         FloatVector bi = g(t, BI), m = g(t, BI + W), i = g(t, BI + 2 * W);
         FloatVector vn = vbx.sub(vax).mul(nx).add(vby.sub(vay).mul(ny)).add(vbz.sub(vaz).mul(nz))
                 .add(wbx.mul(x2).add(wby.mul(y2)).add(wbz.mul(z2))).sub(wax.mul(x1).add(way.mul(y1)).add(waz.mul(z1)));
-        FloatVector old = g(c, q + JN * W), j = old.sub(g(c, q + EM * W).mul(m).mul(vn.add(bi))).sub(i.mul(old)).max(ZERO);
+        FloatVector old = g(c, q + JN * W), j = old.sub(g(c, q + EM * W).mul(m).mul(vn.add(bi))).sub(i.mul(old)).max(ZERO).min(g(c, q + LIMIT * W));
         j.sub(old).intoArray(t, DT);
         j.intoArray(c, q + JN * W);
     }

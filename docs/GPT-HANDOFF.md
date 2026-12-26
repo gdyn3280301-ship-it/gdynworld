@@ -1,148 +1,251 @@
-# 给 GPT 的接力任务单（2026-12-25）
+# 给 GPT / Claude 的当前施工单（2026-12-26 · 基于 `0.5.2`）
 
-> **背景**：Claude 已触发 5 小时限额，最后一次改动在 `22:53:01`、`22:53:11` 已完整编译通过（工作区现有 ~588 个未提交改动均为 Claude 的最新成果）。本单汇总了全部实测未通过项、性能回退告警、用户实机反馈与下一步优化清单，按 **P0 → P1 → P2 → P3** 顺序接力即可。
+> **全项目文档总索引（解决项 / 正在处理 / 已否决）**：先看 **[INDEX.md](INDEX.md)**。  
+> **分工约定**：GPT / Claude 负责核心 Java 与 `compileJava`（不跑重测试，节省额度）；Gemini 负责全部实机/自动化测试、火焰图分析、视觉验收、脚本/着色器层与文档整理。
 >
 > **完整数据与设计依据**：
-> - 全部测试记录、火焰图前 10 与结果目录：[TEST-RESULTS.md](TEST-RESULTS.md)
-> - 天穹光影 8 项修复 + 5080 4K 极致档规格：[CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md)
-> - 引擎级 Mixin 大改与 68 模组增量精华：[ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md)
+> - 全项目文档总索引（必看）：[INDEX.md](INDEX.md)
+> - 全部测试记录与历史基线：[TEST-RESULTS.md](TEST-RESULTS.md)
+> - Lord Era vs Sable 2.0.6 对比 & 自定义 NPC 长时压测：[SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md)
+> - 天穹光影修复 + 5080 4K 极致档规格：[CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md)
+> - 引擎级 Mixin 大改与 68 模组路线：[ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md)
 > - 物理化渲染与 6 条逻辑 LOD：[PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md)
-> - Lord Era vs Sable 对比 & 自定义 NPC 长时压测报告：[SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md)
 > - 真电流网络与电磁耦合（脚本公共层）：[CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md)
-> - 服务器自动清理机器人（可配置 + 可见无人机彩蛋）：[AUTO-CLEANUP-BOT.md](AUTO-CLEANUP-BOT.md)
+> - 服务器自动清理机器人（✅ `0.5.1` 已实现）：[AUTO-CLEANUP-BOT.md](AUTO-CLEANUP-BOT.md)
 
 ---
 
 ## 零、开工前必守红线
 
-1. **严禁 `git checkout` / `git reset` 回滚未提交文件**：工作区里的改动都是 Claude 刚做完的新特性。
-2. **不要提交 git**，不要动用户的存档和正在开的游戏。
-3. **不要为了过测试去放宽断言阈值**（除非确认是测试本身写错并写明理由）。
-4. 16 GB 笔记本内存紧张，**一次只跑一条 `python test/run.py ... --close` 命令**，不要用 `--stop --force`。
-5. 每修完一项，先跑对应测试（含 `--times 5` 验稳），再做下一项。
+1. **严禁 `git checkout` / `git reset` 回滚未提交文件**，也**不要擅自 `git commit` / `git push`**。
+2. **不要为了过测试去放宽断言阈值**（除非确认是测试本身写错并写明理由）。
+3. **不要重复做已解决项或已否决项**（见 [INDEX.md](INDEX.md) 第二、三节）。
+4. 16 GB 笔记本测试规则（Gemini 执行）：**一次只跑一条 `python test/run.py ... --close`**，不用 `--stop --force`。
 
 ---
 
-## 一、P0：立刻要修的 5 个失败测试（含精准线索）
+## 一、P0：立刻要修（来自 `0.5.1` 实机反馈与火焰图）
 
-### P0-1. `local/world/IdleTest.stutter` 超时失败（新引入）
-- **现象**：`Still waiting (SLEEP) after 400 ticks`（Claude 22:49–22:50 刚写完 `ServerPaceMixin` 和 `IdleTest`，还没来得及跑测就撞限额）。
-- **复现命令**：`python test/run.py IdleTest.stutter --close`
-- **排查文件**：`internal/mixin/ServerPaceMixin.java`、`run/gdynworld/packs/local/tests/world/IdleTest.java`
+### P0-A. 载具撞墙到处抽搐 & 撞进土墙后镜头持续左右抖动（`World.java` + 座位相机）
+- **实机与视频实证（`WallCrashVideoTest.planeDirtWall --view --world normal --record`，双翼机 `32 格/秒` 撞进厚土墙）**：
+  - 第三人称 `plane_dirt_3p.mp4`：撞击瞬间 `maxCamJump = 4.60 格/刻`，机翼与机身一卡一卡啃进土墙；
+  - 第一人称 `plane_dirt_1p.mp4`：撞进土墙卡住后（`00:01.3 ~ 00:03.8`），即使飞机已基本停住，**机身和镜头仍在洞里持续左右高频抽搐抖动**，甚至把周围泥土裂纹反复越震越深（证明每刻都在触发微撞击回弹）。
+- **已查明 3 个精确代码根因（`318a694` 中 `World.java` 改动）**：
+  1. `separateGround(b, h)` 放错了时机——放在 `hardPass`/`move()` **之前**直接修改了 `dlt` 和 `q`，但没有刷新 `invI`，导致后续接触求解与位置积分互相打架；当飞机卡在土洞里左右都有方块时，每步被左墙推出又撞右墙、被右墙推出又撞左墙，形成**永动左右抽搐**；
+  2. 静态地形把 `IS=0, MS=1` 直接清掉了软约束阻尼（原本只想去掉位置推力 `RATE`），导致接触求解欠阻尼震荡；
+  3. 单步推出预算 `budget = 1.5F * h`（约 `0.012` 格/子步）过小，深穿时推不出来只能来回抽搐。
+- **建议修复**：
+  - 恢复静态地形的 `MS` / `IS`（仅置 `RATE = 0` 保留阻尼、去掉速度弹射）；
+  - 将 `separateGround` 移到整个子步 `move()` + `bias=false` 结束后再执行（或改用真 Split-Impulse 伪速度）；
+  - 放宽单步推出预算到 `0.15~0.25` 格（slop `0.005~0.01`，松弛系数 `0.35~0.4`）并对角位移做限幅；
+  - 座位相机端补一层极轻的高频微震滤波（且第三人称防穿墙拉近加平滑过渡，避免单刻跳 `4.6` 格）；
+  - 顺带检查 `Wheel.java` 悬挂阻尼比（目前 `stiffness=20, damping=2` 偏欠阻尼，撞台阶/着陆易弹跳）。
+- **验收标准（Gemini 验收）**：
+  1. `python test/run.py CrashTest --times 5 --close` 50/50 全过；
+  2. 重跑 `WallCrashVideoTest.planeDirtWallFlat`（12/24/40 格/秒）与 `carWallFlat`（20/35/50 格/秒）`--view --record`：撞击停稳后 1p/3p 视频**无持续左右抽搐**（停稳后 `yawFlips == 0`、`jitterTicks <= 1`、周围泥土裂纹不再继续加深），第三人称镜头单刻跳变 `maxCamJump < 0.8 格`（原 2.4~7.96 格），12 格/秒低速撞土墙不再整机弹性倒退。
 
-### P0-2. `local/npc/VanillaLoadTest.autosave` 必现失败（0/5 过）
-- **现象**：`block in the file = false, expected true`（5 次全不过；日志显示 `All chunks are saved`，但测试从落盘文件读回目标方块仍为 `false`）。
-- **复现命令**：`python test/run.py VanillaLoadTest.autosave --times 5 --close`
-- **排查文件**：`internal/mixin/ChunkSaveMixin.java`、`internal/mixin/EntitySaveMixin.java`、`internal/save/SaveSpread.java`、`run/gdynworld/packs/local/tests/npc/VanillaLoadTest.java`（重点查分帧保存是否未及时 flush 到 `.mca` 或跳过了目标脏区块）。
-
-### P0-3. `local/bench/ChunkTest.flight` 压测 600s 超时卡死
-- **现象**：启动后立刻报 `Can't keep up! Running 4904ms behind`，跑满 600 秒未完成且超时停服时未及时退出。
-- **复现命令**：`python test/run.py ChunkTest.flight --bench --close`
-- **排查文件**：`internal/chunk/ChunkSteps.java`、`ChunkFocus.java`、`ChunkMapMixin.java`、`run/gdynworld/packs/local/tests/bench/ChunkTest.java`。
-
-### P0-4. `creation-ui/creationui/CreationUiTest.files` Windows 首次建 `rev_0` 失败（4/5 过）
-- **现象**：首次同步创建 `.op_sync_history/rev_0` 时 `OpSyncNetwork` 抛出：
-  `java.nio.file.AccessDeniedException: ...\.op_sync_history\.snapshot-... -> ...\.op_sync_history\rev_0`（`Files.move`）。
-- **复现命令**：`python test/run.py CreationUiTest.files --view --addon --packs creation-expansion/test/packs --times 5 --close`
-- **建议修复**：对 Windows 目录重命名 `Files.move` 增加短重试（5~10 次 × 30ms）及拷贝+删除回退。
-
-### P0-5. `local/render/BatchTest.same` 像素差略超阈值
-- **现象**：`fewer draws = 45 < 116` 已通过，但 `pixels that differ = 0.01154`（要求 `< 0.01032`）。
-- **复现命令**：`python test/run.py BatchTest.same --view --close`
-- **排查文件**：`internal/mixin/client/BufferSourceMixin.java`、`VertexBufferMixin.java`（检查批处理渲染状态/混合或透明排序差异）。
-
-> **附带 2 个已知偶发项（顺手看一眼）**：
-> - `MultiTest.builds`：偶发 `placed another = 66, expected = 67`（或 GC 尖峰下 `65/66`）；
-> - `HeatTest.smothers`：10 次过 9 次，第 3 次 `flashed over = 1`（要 `> 1`）。
-
----
-
-## 二、P1：性能回退核查 & 火焰图最高收益靶点
-
-### P1-1. 【优先核查】E4 跑分相比 2 小时前 B1 出现明显回退
-- **实测对比（`BenchTest --bench --view --close`）**：
-  - `BenchTest.scene`：每帧中位 **`1.59 → 3.08 ms`（+91%）**、渲染线程 **`1.36 → 2.62 ms`（+91%）**、显卡世界 **`0.74 → 1.29 ms`（+43%）**、每刻中位 **`1.83 → 4.05 ms`（+117%）**；
-  - `BenchTest.bodies`：每刻中位 **`1.68 → 2.67 ms`（+66%）**，显卡世界通道较 `base` 仍 `+75%`（`0.32 → 0.55 ms`）；
-  - `BenchTest.celestial`：开光影每帧 **`10.52 → 23.82 ms`**。
-- **动作**：在机器空闲不发烫时跑 `python test/run.py BenchTest --bench --profile --view --close`，确认是 Claude 21:24–22:53 新增的 `AmbientScene`/`AmbientSounds`/`BufferSourceMixin`/连接材质引入的常驻开销，还是笔记本过热降频；若是真实回退，立刻压回 B1 水平（`scene` ≤ 1.6ms/帧、≤ 1.9ms/刻）。
-
-### P1-2. 火焰图已实证的 4 个高收益靶点
-1. **【新增・用户实机反馈】物理方块撞击地面瞬间单刻尖峰（9800X3D 平时 2ms → 撞地 9ms；笔记本 `CrashTest.ground[1]` 预热后最慢单刻 21ms）**
-   - **复现命令**：`python test/run.py CrashTest.ground --profile --close`
-   - **实测火焰图根因（`CrashTest.ground[0]/[1]`）**：
-     1. **`Crash.hit` → `DamageStore.smash` 同步批量碎方块（主线程最大头，冷态 36%、热态占物理热点 ~45%）**：前 10 格走完整 `level.destroyBlock`（`BlockDropsEvent` + LootTable + 粒子 + 光照 + 邻接更新），第 11 格起仍逐格 `setBlock(..., 3)` + `gameEvent(BLOCK_DESTROY)` + `Block.dropResources`；大量掉落物随后让 `ItemEntity.tick` 飙到 **10.9%～20.1%**。
-        - *优化方向*：撞击批量碎方块分帧限额（或静默批量 `setBlock(pos, air, 2)` 延后统一刷新光照/邻接 + 合并同类掉落物成堆而非逐格生成 `ItemEntity` + 限制单刻 `gameEvent` 次数）。
-     2. **`Crash.front` 高频体素扫描**：`deep` 最多 6 层 × `REACH=3.5`（343 格）× 4 角 × `deep` 步，单次撞击最多做数千次 `getBlockState` / `getCollisionShape`，且每格都新建 `BlockPos` / `Vec3` / `Side`。
-        - *优化方向*：先用局部 AABB 裁剪到真正与碰撞点接触的薄层、复用 `MutableBlockPos`、缓存 `DamageStore.cost(BlockState)`（当前每次都算 `Math.pow`）。
-     3. **断块与碰撞体同步重建（`Piece.sever` + `BuiltinWorld.end` → `PieceShape.refresh` + `Terrain.load`）**：撞断瞬间同步 `setBlock` 触发 `ChunkSkyLightSources.update`，撞地瞬间新进入的区块段在主线程现场跑 `Terrain.load`（4096 格遍历）。
-        - *优化方向*：高速刚体沿速度方向提前 1~2 刻预热 `Terrain.load`（或每刻限加载 1~2 个段）；断块清理改用静默写块+延迟重算光照。
-     4. **`Followers.update` / `BodyEvents.surfaces` 扫大量 `ItemEntity`（14.6%）+ 撞地瞬间多接触点求解**：撞地喷出几十个掉落物后，`EntitySectionStorage.getEntities` 被反复扫到。
-        - *优化方向*：撞击掉落物合并减少实体数、`Followers`/`surfaces` 跳过刚生成的掉落物或限频查询。
-2. **客户端渲染**：每帧 `glGetUniformLocation` 竟占渲染线程 **1.9%～2.5%**（缓存 uniform location）；`nglBufferData` + `nglDeleteBuffers` 占 **3.8%**（改缓冲池）；核查天穹首开 `glLinkProgram` 4118ms 尖峰是否已被 `ProgramLinkMixin` 压下来。
-3. **服务端物理线程等待**：`Crew.help` + `Thread.yield0` 在 `bodies` 占 **29.2%**、在 `SoakTest` 最高占 **48.4%**，优化任务粒度/减少每步同步栅栏。
-4. **碰撞零分配（直击 B3 第 3 名）**：`BlockCollisions.computeNext`（4.4%）+ `Movement.advance`（3.7%）+ `Solid.<init>`（3.6%~5.6%）+ 384~444ms GC 尖峰。
+### P0-B. 碰撞瞬间客户端帧数暴跌（实测单帧 125~225ms，纯 CPU 渲染线程卡死）
+- **复现命令**：`python test/run.py CrashTest.ground --view --profile --close`
+- **实测火焰图 3 大根因（服务端 `CrashTest.ground` 已压到 6~8ms，但客户端渲染线程仍瞬间卡死 125~225ms）**：
+  1. **`ClientPieces.paint` → `PieceMesh.build` / `upload`**：载具撞坏方块后，客户端渲染线程**同步全量重编整片网格并立刻上传 VBO**；
+     - *修法*：把 `PieceMesh.build`（`tesselate`）移到后台工作线程异步构建，渲染线程每帧只按预算上传 `1~2` 片成品网格（并复用 VBO/缓冲池，避免瞬时 `nglBufferData`/`nglDeleteBuffers` 抖动）。
+  2. **`PieceSync.handle` → `ClientPieces.receive`**：收到断块/碎块同步包后，在主渲染线程**同步逐格 `setBlock` + `BlockLightEngine.runLightUpdates` + `PieceShape.refresh`**；
+     - *修法*：同一批同步变更先批量写入底层方块数组，写完后再统一标脏、合并刷新碰撞形状与客户端光照（限帧预算）。
+  3. **`DecorWorld.draw`**：撞击飞溅几十个碎块时，每帧逐块调用 `BlockRenderDispatcher.renderSingleBlock`；
+     - *修法*：对基础方块碎块缓存顶点/合批提交（`BufferBuilder` 一次性绘制），并对同时存在的装饰碎块按距离与数量限流。
+- **验收标准（Gemini 验收）**：
+  1. 重跑 `python test/run.py CrashTest.ground --view --profile --close`：客户端最慢单帧从 `125~225 ms` 压到 **`< 35 ms`**（不再出现 > 50ms 的渲染卡死帧）；
+  2. 火焰图中 `PieceMesh.build`/`upload`、`PieceSync.handle` 与 `DecorWorld.draw` 退出渲染线程主热点，且 `CrashTest.ground` 服务端最慢单刻保持 `<= 10 ms`。
 
 ---
 
-## 三、P2：用户实机视觉与音效需求（高体验价值）
+### P0-C. 玩家踏上物理化方块平台瞬间第一人称手突然下沉抽动（视频实锤）
+- **视频实证**：`WallCrashVideoTest.handTwitchOnPiece --view --record`（`hand_twitch.mp4` `00:01.400 → 00:01.500 → 00:01.600`，刚好是踏上物理化木板 `z = 3.35 → 4.43` 的瞬间）：右手铁剑突然明显向下猛抽一大截（约 60~80 像素），随后 `00:01.600` 又弹回原位；另顺带抓到倒退离开木板回到静态石头接缝时（`t50~t60`, `z = 3.30`）会卡住且 `onGround` 掉成 `0`。
+- **排查线索**：
+  1. `ClientTilt.java:63-66` 调整 `p.xRot`/`p.xRotO`/`p.yRot`/`p.yRotO` 时漏了同步更新 `p.xBob`/`p.xBobO`/`p.yBob`/`p.yBobO`（对比 `ClientDoors.java:168-171` 有同步）；
+  2. 核查踏上物理化平台瞬间（`Riding.Local.step` / `Movement` / `ItemInHandRenderer`）为何导致手部高度或 `mainHandHeight` 瞬时下沉 1~2 刻，以及齐平接缝倒退卡边。
+- **验收标准（Gemini 验收）**：
+  - `WallCrashVideoTest.handTwitchOnPiece --view --record` 录屏验收：第一人称踏上与离开物理化木板平台全程右手/手持物无下沉抽动，且倒退走回静态地面不卡在接缝处（`onGround` 保持稳定）。
 
-1. **天穹光影 8 项瑕疵修复 + 新增 `3 极致（Ultra）` 档位（面向 5080 4K OLED）**
-   - 完整规格见 **[CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md)**：
-     - 8 项修复：走近才出光/阴影（Pop-in）、局部光抖动（Texel Snapping）、水方块近远硬切换、水反噪点、水面太蓝假塑料（改 Beer-Lambert 深浅吸收 + 高清菲涅尔镜面反射，对标 IterationRP）、近远交界突然变浅色、选择框变透明、方块间偶发白缝；
-     - 4 项氛围/选项：水下阳光光柱 & 海底焦散与水下氛围、草木按实时 `Aero` 风向摆动、飘落树叶粒子（复用现有 `leaves` 预设）、动态模糊独立开关；
-     - **`3 极致（Ultra）` 档位**：核心补齐 **Rethinking Voxels 风格亚体素（Sub-Voxel）方块光真阴影**（活版门围住海晶灯只从孔洞漏光投影）+ 100% 原生分辨率 + 4096 长距 PCSS 阴影 + 多弹射彩色 GI。
-2. **核验 `Acoustics.java` 出水发闷修复**
-   - Claude 在 `22:07` 已改过 `Acoustics.java`，请核对是否已彻底解决：出水瞬间声源在脚下水格被误判跨介质扣 `1.6F` 导致发闷、`wet` 翻转当刻立即刷滤波、以及强化「水下深闷 ↔ 出水清亮通透」的强烈听觉反差。
-3. **无边框全屏（Borderless Fullscreen）选项（保住 Windows 杜比视界 / HDR）**
-   - 现状：原版 Minecraft `F11` 全屏调用 `glfwSetWindowMonitor` 进入 OpenGL 独占全屏（8-bit SDR），会绕过 Windows DWM 导致 OLED 显示器的杜比视界 / Auto HDR 立即掉出。
-   - 需求：在 `GdynClientConfig` 增加 `borderlessFullscreen` 选项（`WindowMixin`），开启后 `F11` / 全屏改为无边框铺满屏幕，保留 DWM 合成（杜比视界/HDR 不掉、Alt+Tab 秒切不黑屏）。
-4. **【用户实机手感反馈】载具撞方块总是回弹，体感很不舒服（即使 `Surfaces.bounce = 0`）**
-   - **已查明 3 个精确代码根因**：
-     1. **`World.java:1765` `hard()` 多遍迭代阈值太高（`12 格/秒`）**：汽车/小飞机平时撞墙/擦地多在 `2~11 格/秒`，此时 `extra = 0`，每个子步只跑 **1 遍**接触求解；载具底部/车头同时产生 4~20 个接触流形，1 遍遍历冲量叠加过冲，直接把车弹开。
-     2. **`World.java:1623` + `Kernel.java:18` 穿透修正向速度注入高达 `PUSH = 3.0 格/秒` 的弹射速度**：对静态地形用 `stiff(60Hz)` 强推穿透，只要前几个流形或车身转动把接触点推出表面（`s > 0`），后面的 `bias=false` 松弛遍因为接触约束是单向的（`j >= 0`，只能推不能拉），**完全消不掉已注入的向外反弹速度**。
-     3. **缺少非弹性贴壁吸收**：`restitution == 0` 的碰撞没有在 `finish()` 阶段对残留的虚假向外法向速度做抑制/阻尼（或使用真正的 Split-Impulse 位置修正，把穿透修正与速度彻底解耦）。
-   - **建议修复**：
-     - 对有多个地形接触流形的刚体降低 `hard()` 阈值（如 `2~3 格/秒` 或接触流形数 `>= 3` 即启用额外 2~3 遍迭代）；
-     - 降低 `Kernel.PUSH`（如 `3.0 → 1.0~1.5`）或将静态地形穿透修正改用 **Split-Impulse（伪速度只改 `dlt` 位置，不污染 `vel` 速度）**——这是从根源彻底消灭「0 弹性刚体撞墙回弹」的工业标准做法；
-     - 顺便检查 `Wheel.java` 悬挂阻尼比（目前 `stiffness=20, damping=2` 欠阻尼，撞台阶/着陆容易弹跳），调高到接近临界阻尼（`damping` 随质量/刚度自适应或提高默认阻尼）。
-5. **【用户实机手感反馈】撞地不是顺滑「陷进去」，而是「卡着卡着一步步进去」+ 碰撞破坏必须加 LOD**
-   - **和回弹是连环问题，核心根因（`BuiltinWorld.java` + `Crash.java` + `Terrain.java`）**：
-     1. **「先完全刹死 → 下一刻才碎块 → 再还速度」的 1~2 刻延迟循环**：第 $N$ 刻后台求解器把地面当绝对刚体把载具**直接刹停（甚至弹回）**；第 $N+1$ 刻主线程 `Crash.hit` 才碎掉表层并调用 `pushAt` 把剩余速度还回去；`Terrain.apply()` 到第 $N+1$ 刻末尾才从求解器里挖掉这些格子。结果每钻一层都要经历「撞墙卡死 1 刻 → 碎块 → 猛抽一下进一格 → 又撞下一层卡死」，叠加每次碎块 9~21ms 卡顿，手感极其顿挫。
-     2. **单刻钻深上限偏浅且缺少连续穿刺**：高速砸地时 `deep` 在单刻内被卡在浅层，没一次性按总动能挖出完整冲击坑深度，导致分多刻反复“啃”地面。
-   - **建议修复**：
-     - **一次按总动能沿速度方向挖穿/砸出连续凹坑 + 立即同步更新 `Terrain` 位图 + 当刻平滑衰减剩余速度**（不是刹死→下刻突兀反推，而是像陷入泥沙/砸穿土层一样按阻力连续减速进入，配合车头 `Dents` 凹陷和碎块飞溅）；
-     - **碰撞破坏与撞击 LOD（按最近玩家距离 + `ServerLoad` 分 3 档）**：
-       - **近距（< 32 格）**：完整精准破坏 + `Dents` 凹陷 + 火花/装饰碎块 + 声学。
-       - **中距（32～96 格）**：`Crash.front` 从 4 角降为 1 中心采样、禁用装饰小碎片、批量静默写块 + 掉落物合并。
-       - **远距（> 96 格）或高负载**：按冲击能量做粗粒度一次性坑洞/折损结算，不逐格 `destroyBlock`、不生掉落物、不裂小残骸、不做精细应力。
-6. **核心原生支持高速旋转体气动（让螺旋桨 / 直升机旋翼 / 风车 / 明轮全部涌现）**
-   - 现状：`Aero.model()` 把 `Colliders.Box` 压成 6 个轴对齐面会丢掉斜桨叶攻角，且 `Aero` 不沿径向切段积分，导致 `PropellerPart` 不得不关掉 `rotor.drag(0)` 自己手写叶素法。
-   - 需求：
-     1. `Aero.model()` 识别薄板形 `Colliders.Box`，保留其真实旋转法线直接走 `surface()` + `foil()`；
-     2. 当刚体叶尖速度 $|\omega| R$ 显著高于平动速度时，自动沿径向切 3～4 段积分（通用叶素法）并做好 20 Hz 隐式角阻尼防抖；
-     3. 旋转体产生持续强轴向气动力时，自动在反方向生成滑流风场（复用 `Aero.WAKES`），使手搭旋翼、风力发电机、明轮全部零专用代码涌现。
-7. **【用户实机反馈・统一涌现原则】车内过载伤 & 通用「生物高速擦地摩擦伤」（不写死跳车特判）**
-   - **核心设计原则**：不单独写「跳车惩罚」特判——空中跳车本身只继承速度不伤人；真正伤人的是**生物与固体表面的高速相对摩擦/撞击**，所有同类场景（跳车落地、爆炸甩飞擦地、大炮/传送门横飞贴地）共用同一条物理规则：
-     - **通用生物切向擦地摩擦（`BasicImpacts` + 极薄触地钩子，可开关）**：任何生物触地/擦过固体表面时，若切向相对速度 $v_t$ 超过阈值（如 > `10 格/秒`），按**方块表面摩擦系数 $\mu$ × 超出速度**结算擦伤并触发**瘫晕状态**（滚地瘫倒几秒爬起）。由此自然涌现：高速跳车落石头/草地会滚地摔伤瘫晕，落**冰面**只滑行几乎不伤，落**水/空中开伞**无事；被爆炸或投石机横着甩出去也会自动生效。
-     - **座位过载传递（唯一需要座位逻辑的部分）**：`Bodies.IMPACT` 中载具瞬时骤减速度 $\Delta v$ 超过阈值（如 `8 格/秒`）时，将过载传递给座位上的乘客（`Seats.of(e) == b`）扣血 + `Hud.shake`；极大过载（如 > `15~18 格/秒`）直接甩出座位并进入**瘫晕状态**。
-     - **布娃娃按真实受力部位牵动（非罐头动画）**：触发瘫晕生成多关节布娃娃（头/躯干/四肢用 `Joints` 连接，继承角色当前姿态与速度）时，把撞击冲量或切向摩擦力**精准施加在最先接触/摩擦的那条肢体上**（例如手臂高速擦墙/擦地时，先给手臂施加反向摩擦冲量，躯干和双腿仍保留原惯性），通过肩/髋关节自然呈现「手臂先被拽住 → 带动肩膀拧转 → 整个人被牵倒翻滚」的真实物理连锁效果。
-8. **【用户实机反馈】物理刚体高速撞水产生「水击冲击」+「表面张力」可选项（保留玩家跳水特色）**
-   - **原则**：玩家和生物保留 MC 经典的「落水无伤」特色，只对**物理刚体（飞机、载具、船、方块体、轻小物体）**生效，并在服务端设置提供**「表面张力 / 水击强度」可选项**（支持开关与倍率调节）。
-   - **机制（`Buoyancy` / `Aero` / `Crash`）**：
-     - **高速水击**：刚体首次入水且竖直入水速度超过阈值（如 $> 10\text{～}12\text{ 格/秒}$）时，按不可压缩流体水击公式（$F_{\text{slam}} \propto \rho_{\text{water}} A v_n^2$）施加瞬时强反向冲量，触发 `Bodies.IMPACT`（拍水巨响 + 巨大水花）、外壳凹陷 `Dents` 与机身/船体结构破坏；小入射角高速掠水时自然涌现**打水漂 / 水上迫降滑行**。
-     - **表面张力**：开启后轻小物体（按接触周长 $\gamma L$ 抗重力）可浮于水面不沉，入水破膜时增加表面阻力，与水击协同增强水面真实感。
+### ✅ P0-D. 方块物理化（`lift`）或放回世界（`land`）时裂纹（`Damages`）丢失（已修，待顺带跑测验稳）
+- **已修**：[Moving.java](Moving.java) 的 `Cell` 已补上 `double damage`，`read()` 读 `Damages.get(level, at)`，`fill()` 恢复 `Damages.add(level, at, Math.min(c.damage, 0.999), false)`，已编译通过。
+
+---
+
+## 二、P1：火焰图已实证的性能热点 & 待核验项
+
+1. **`BenchTest` 服务端每刻中位仍高于 `base`**
+   - `0.5.1` 验收中 `scene` 客户端帧时间已降到 `1.59 ms`、GPU 降 11%、tick P99 降 61%，但**服务端每刻中位** `scene = 2.77ms`、`bodies = 2.22ms`（对比 `base` `1.87ms` / `1.60ms` 仍高 `+39%` / `+48%`），需对照火焰图核查常驻每刻开销。
+2. **自定义 NPC 压测暴露的 2 个明确热点（详见 [SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md)）**
+   - **客户端 100 名 NPC 渲染（纯 CPU 瓶颈）**：`8.24 ms/帧` 中 CPU 渲染线程占 `7.22 ms`、GPU 仅 `0.88 ms`。火焰图前 4：`NpcRenderer` 34.2%、`putBulkData` 10.4%、`ModelPart.compile` 7.4%、`nglTexSubImage2D` 5.3%。
+     - *优化方向*：排查 `nglTexSubImage2D` 为何在渲染期高频上传、缓存未变姿态/装备的模型编译结果、按距离做 NPC 骨骼/渲染 LOD 或 GPU 实例化。
+   - **服务端战斗偶发单刻尖峰**：120 名 NPC 混战中 `TargetWatch.tick` 偶发 `183 ms` 单刻尖峰（需核查目标扫描与实体列表遍历是否存在 O(N²) 或无缓存重算）；`BlockCollisions` / `Movement.advance` 仍有剩余分配。
+3. **`ChunkTest.flight` 后台生成与主线程等待热点**
+   - `ChunkTest.flight` 已提速到 `43.3~44.3` 区块/秒（原版 `29.2~32.7`），火焰图显示后台线程 `PerlinNoise` 占 `24.5%`、主线程 `Unsafe.park` 占 `63.2%`；后续若继续冲击更高区块吞吐，可优先优化噪声计算与主线程派发粒度。
+4. **`CreationUiTest.files` Windows 首次建 `rev_0` 5x 核验**
+   - 此前 `OpSyncNetwork` `Files.move` 偶发 `AccessDeniedException`（4/5 过），需确认是否已加 Windows 短重试并在 `creation-expansion` 跑满 `--times 5` 验稳。
+5. **正式启动器 / 服务端 JVM 参数建议（GC 停顿根因说明）**
+   - 测试中偶尔出现的 `377~404 ms` 停顿是测试槽位默认 `-XX:+UseSerialGC` 导致的，并非 Java 本身或物理引擎内存泄漏（2400 刻长测堆内存完全持平）。正式服与客户端启动器（Java 21）应默认使用 **`-XX:+UseZGC -XX:+ZGenerational`**（停顿 `< 0.5 ms`）或 G1GC。
+- **P1 验收标准（Gemini 验收）**：
+  - `BenchTest --bench --view`：`scene` / `bodies` 服务端每刻中位压回 `<= 2.0 ms` / `<= 1.75 ms`（距 `base` 差距 `< 10%`）；
+  - `NpcStressTest.render100 --bench --profile --view`：客户端 100 NPC 渲染线程 CPU 耗时从 `7.22 ms` 显著下降（目标 `< 4.5 ms`），120 NPC 混战无 `TargetWatch.tick > 30 ms` 尖峰；
+  - `CreationUiTest.files --view --addon --times 5`：5/5 全过（零 `AccessDeniedException`）。
+
+---
+
+## 三、P2：实机手感、物理涌现、光影剩余项与功能规划
+
+### 1. 地形接触「有限支持力上限」+ 撞地平滑陷落 + 碰撞 3 档 LOD + 接触研磨（与 P0-A/B 联动）
+- **核心统一原理（用 1 条物理规律同时解决：车撞树叶 180° 甩尾、飞机/车撞土墙“一卡一卡”而非平滑陷落、重车压塌脆性玻璃）**：
+  - 目前 PGS 静态地形接触约束是 $0 \le j_n \le +\infty$（把树叶、玻璃、泥土都当成能提供无穷大支持力的黑曜石墙）。
+  - **统一 2 参数物理法则（高/低 $j_{\max}$、陷入/不陷入完全同一套公式，无材质特判分支）**：
+    - 每个方块统一查表给 2 个参数：**① 屈服支持力上限 $j_{\max}$**（叠加 1 格悬空支撑系数：底下实心 `×1.0`、悬空 `×0.15`），**② 压入/塌陷后的颗粒粘滞阻力 $c_{\text{drag}}$**（配合 `Wheel` 查表摩擦系数 $\mu$）；
+    - 求解器内层循环只有同一行 `j_n = Math.clamp(j_n, 0, jMax)`（零额外复杂度；关闭 `PhysicsRule.TERRAIN` 时 $j_{\max}=+\infty$），超出上限的冲量 $(j_{\text{未钳位}} - j_{\max})$ 统一扣耐久 `Damages`/压碎：
+    - **雪 / 树叶 / 沙子（极低～低 $j_{\max}$，极易顺滑陷进去）**：
+      - **雪（`SNOW_BLOCK` / `SNOW` / `POWDER_SNOW`）**：极低屈服支持力，载具/飞机/重物压上或冲入雪堆极易深陷并爆发大量扬雪粒子与深雪辙；
+      - **树叶（`LEAVES`）**：极低屈服支持力，车/飞机撞入树冠直接顺滑陷穿碎叶（绝不再挂死树梢或 180° 甩尾）并爆大量碎叶粒子；
+      - **沙子/沙砾/灵魂沙（`SAND` / `RED_SAND` / `GRAVEL` / `SOUL_SAND`）**：低屈服支持力，重车冲入沙丘或飞机迫降沙漠时顺滑陷进沙堆并扬起浓沙尘与深沙辙；
+    - **玻璃等低强脆性方块（极小 $j_{\max}$）**：人走上去 $< j_{\max}$ 正常阻挡/承重；重车冲过瞬间顶满 $j_{\max}$ 只受微小阻力冲量，触顶屈服当刻碎裂并顺滑穿过；
+    - **泥土/木板等中强方块（中等 $j_{\max}$）**：高速飞机/车辆撞入时不再第 $N$ 刻被无限力刹死，而是每格按有限阻力 $j_{\max}$ 连续减速并当刻压碎、同步更新 `Terrain` 位图，自然呈现“顺滑陷进去”的手感；
+    - **石头/铁/黑曜石（极大 $j_{\max}$）**：仍表现得像坚固墙体，除非承受超大动量/爆破；
+    - **悬空无下撑承重折减（静态玻璃桥 / 薄冰被重车压塌）**：把刚体接触力 $j_n$ 与车轮悬挂力 $F_{\text{wheel}}$ 汇总到脚下地形格，仅查其下方 1 格是否悬空（空气/水）——悬空玻璃/薄冰/树叶棚承重上限大幅折减（人走稳稳撑住，重车压上先裂纹咔嚓预警或当刻屈服连锁崩塌并爆玻璃渣/冰屑粒子；铺在实心石头上的玻璃不受影响）。
+  - **拔出 / 撕裂 / 碾碎方块的强粒子表现（性能可控）**：
+    - 当方块被物理结构拔出、扯碎或碾压陷入时，在接缝与面心按材质喷发强层次感复合粒子（原方块纹理碎屑 + 扬雪/尘雾/木屑/金属火星 + 少量合批抛物线碎块），随冲击/拔出速度放大强度；
+    - 性能闸门：走统一粒子池与合批绘制、按单刻粒子预算与最近玩家距离做 LOD 衰减，近看震撼、远看自动减量，严禁像原版那样无限爆粒子拖垮帧率。
+  - **3 档碰撞 LOD**（按最近玩家距离 + `ServerLoad`）：
+    - 近距（`< 32` 格）：完整破坏 + `Dents` 凹陷 + 火花/碎块 + 声学；
+    - 中距（`32~96` 格）：`Crash.front` 4 角降 1 中心采样、禁用装饰碎块、批量静默写块 + 掉落物合并；
+    - 远距（`> 96` 格）或高负载：按冲击能量一次性粗粒度结算，不逐格 `destroyBlock`、不生掉落物、不裂小残骸。
+- **通用接触研磨 / 切削磨损（涌现挖地机 / 盾构机 / 圆锯 / 碎石机，前置依赖 P0-A）**：
+  - 在物理接触结束处对高法向力 $F_n$ × 高切向滑速 $v_t$ 的接触点按阿查德磨损公式 $\Delta\text{Damage} \propto \frac{F_n \cdot v_t \cdot \Delta t}{H_{\text{目标}}}$ 结算耐久（叠加硬度比门槛与 `Heat` 摩擦产热）：正常滚动车轮 $v_t \approx 0$ 不伤路面、橡胶胎打滑只磨软土/草皮、硬刀盘高速旋转顶推山体则自然涌现盾构机挖隧道。
+- **树木受重击/被砍物理化倾倒（可选项开关，带性能硬闸门）**：
+  - 开关控制（如 `PhysicsRule` 独立开关 + 同屏最多同时活跃倾倒树数上限 `maxFallingTrees = 4`），默认可由玩家/服主按配置开关；
+  - 仅在树干（`LOGS`）被重撞、炸断、锯断或**玩家砍断**（底部/承重木被破坏）时向上做有上限 BFS（树干 `<= 32` 格、仅附着在树干 `2~3` 格半径内的树叶 `<= 96` 格，**并顺带连同附着在树上的蜂巢 `BEE_NEST`/`BEEHIVE`、藤蔓及树上附属柱子/支柱结构一起带走**，受总方块上限保护，防止把整片连绵森林或整栋建筑连成一体）；倾倒方向顺着撞击/砍伐方向自然砸落；
+  - **性能保底**：碰撞体仅由 `LOGS` 树干及主体硬块生成（树叶只渲染不逐格生成复杂碰撞箱，省 85% 窄相耗时），配合 P0-B 异步 `PieceMesh` 建网；倒地休眠几秒后可配置自动解体成木头掉落物 + 落叶粒子（或交给 `AutoCleanup` 清理），避免物理残骸堆积。
+- **车轮/刚体碾压脆弱生态方块（零额外物理求解开销）**：
+  - 仅在活跃刚体/车轮掠过的底部少数几格检测：重车碾过**耕地（`FARMLAND`）**直接压回泥土并踩毁上方农作物；车辆/刚体撞过**甘蔗（`SUGAR_CANE`）、农作物、高草/花丛**等无碰撞箱植物时直接撞碎并爆对应碎叶粒子与掉落物。
+- **验收标准（Gemini 验收）**：
+  1. **树叶陷穿不甩尾**：超平坦建一排树叶，小车 `20 格/秒` 偏心擦撞穿过树叶，`yaw` 偏转 `< 15°`（绝不 180° 甩尾），飞机俯冲森林直接陷穿树冠不挂树梢；
+  2. **雪 / 沙子极易陷落**：小车/重块 `10~15 格/秒` 冲入雪堆或沙堆，视频可见顺滑深陷进去并爆发明显扬雪/扬沙粒子；
+  3. **土墙平滑陷落 + 粒子 + 性能**：`WallCrashVideoTest.planeDirtWallFlat` / `carWallFlat`（`--view --record --profile`）视频可见连续钻入与强碎屑尘雾粒子，且客户端最慢单帧 `< 35 ms`、服务端单刻 `< 10 ms`；
+  4. **挖地机涌现**：马达带铁块刀盘贴着土墙/石墙顶推旋转 5 秒能稳定挖出隧道，同时普通小车在石/草地上正常行驶 100 格不磨损地面；
+  5. **静态玻璃桥 / 薄冰承重压塌**：人在悬空玻璃桥/湖面薄冰上行走完好无损，重车慢速开上去（`vy ≈ 0`）触发裂纹与连锁碎裂砸穿掉落；铺在石头上的同款玻璃不被压碎；
+  6. **树木倾倒可选项**：开启时高速撞断树干或玩家砍断树干都能把整棵树（含附着的蜂巢/藤蔓/附属柱子）物理化向受力/砍伐方向自然砸倒（视频可见），且单树倒塌客户端最慢帧 `< 35 ms`、不会把整片森林连带拖走；关闭时严格保持原版静态行为；
+  7. **脆弱生态碾压**：小车开过耕地和甘蔗丛，耕地压回泥土、甘蔗被撞碎喷粒子掉落，服务端耗时增幅 `< 0.05 ms`；
+  8. **3 档 LOD**：120 格远距离撞击开销 `< 32` 格近距的 1/3 且不生成掉落物与装饰碎片。
+
+### 2. 车内过载伤 + 通用「生物高速擦地摩擦」+ 部位牵动布娃娃瘫晕（统一涌现原则）
+- **严禁写死“跳车惩罚”特判**——空中跳车本身不伤人，由统一物理规则自然涌现：
+  1. **通用生物高速切向擦地摩擦（`BasicImpacts` + 极薄触地钩子，可开关）**：任何生物触地/擦过固体表面且切向相对速度 $v_t > 10\text{ 格/秒}$ 时，按**方块摩擦系数 $\mu \times$ 超出速度**结算擦伤并触发**瘫晕状态**（滚地几秒爬起）。自然涌现：跳车落石头/草地摔伤瘫晕，落**冰面**滑行几乎不伤，落水/开伞无事，被爆炸/投石机横甩出去也自动生效。
+  2. **座位过载传递（唯一需要座位逻辑的部分）**：`Bodies.IMPACT` 中载具瞬时骤减速度 $\Delta v > 8\text{ 格/秒}$ 时传递给乘客（`Seats.of(e) == b`）扣血 + `Hud.shake`；极大过载（`> 15~18 格/秒`）直接甩出座位并进入瘫晕。
+  3. **按真实受力部位牵动的布娃娃**：触发瘫晕生成多关节布娃娃（头/躯干/四肢用 `Joints` 连接，继承姿态与速度）时，将撞击冲量或切向摩擦力**精准施加在最先接触/摩擦的肢体上**（如手臂擦墙/擦地先拽住手臂 → 带动肩膀拧转 → 牵倒全身翻滚），不做罐头动画。
+- **验收标准（Gemini 验收）**：
+  1. 生存模式坐车以 `20 格/秒` 撞墙：乘客扣血 + 视角震动；`35 格/秒` 撞墙：甩出座位并进入瘫晕布娃娃；
+  2. 生存模式 `20 格/秒` 跳车：落石/草地触发擦伤 + 瘫晕翻滚，落冰面滑行基本不伤，落水无伤；
+  3. 录屏（`--view --record`）可见手臂/腿部先受力牵动全身翻倒的真实物理过程，而非罐头动画。
+
+### 3. 物理刚体高速撞水「水击冲击」+「表面张力」可选项
+- **原则**：玩家和生物保留 MC 经典「跳水无伤」特色，仅作用于**物理刚体**，服务端提供「表面张力 / 水击强度」开关与倍率。
+- **机制（`Buoyancy` / `Aero` / `Crash`）**：
+  - 刚体首次入水且竖直入水速度 $> 10\text{～}12\text{ 格/秒}$ 时，按 $F_{\text{slam}} \propto \rho_{\text{water}} A v_n^2$ 施加瞬时反向冲量，触发 `Bodies.IMPACT`（拍水巨响 + 水花）、外壳 `Dents` 凹陷与结构破坏；小入射角掠水自然涌现**打水漂 / 水上迫降滑行**；
+  - 开启表面张力后，轻小物体按接触周长 $\gamma L$ 抗重力可浮于水面，破膜时产生表面阻力。
+- **验收标准（Gemini 验收）**：
+  1. 生存玩家从 30 格高跳入水仍 **0 伤害**；
+  2. 物理刚体/双翼机以 `25 格/秒` 垂直砸水产生明显水击减速度、巨型水花、外壳凹陷/断裂；以 `10°` 小仰角高速掠水能打水漂滑行；
+  3. 开关表面张力选项时，轻小物理块浮面/沉入行为与参数严格对应。
+
+### 4. 天穹光影剩余项 & `Acoustics` 核验（详见 [CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md)）
+- **核心补齐**：`3 极致 (Ultra)` 档的**亚体素（Sub-Voxel）方块光真阴影**（活版门围住海晶灯只从孔洞漏光并投出锐利光影，对标 Rethinking Voxels）；
+- **问题修复**：
+  - 方块选择框偶发变透明、近远水体/光照过渡细节、飘落树叶粒子（复用现有 `leaves` 预设）；
+  - **【新实机实锤】透过传送门看不到云层**：[LevelRendererMixin.java](LevelRendererMixin.java) L140–145 在 `WorldView.drawing()` 时直接 `ci.cancel()` 跳过了 `renderClouds`（原注释为了避免主镜头与传送门镜头互相顶掉原版单一 `cloudBuffer` 重建）。**修法**：在 `LevelRendererMixin` 为 `WorldView.drawing()` 维护一份独立的备用云缓存/VBO 状态切换（不污染主镜头 `prevCloudX/Y/Z` 与 `cloudBuffer`），既不每帧互相重编，又能透过传送门正常看到云层（同时检查天穹体积云在传送门视图内是否一并生效）。
+- **植被动态交互升级（`terrain.vsh` + 轻量实体压弯 UBO）**：
+  - 将**甘蔗（`SUGAR_CANE`）**加入风摆白名单（根部锚定、上部随风自然摇摆）；
+  - 新增**实体/载具压弯草木（Foliage Bending）**：客户端每帧传离镜头最近的 `8~16` 个活跃载具/刚体/生物位置与半径进 `terrain.vsh`，草丛、花、农作物、甘蔗在车子驶近时自动朝外侧平滑压弯让开、驶过后回弹（GPU 耗时 `< 0.05 ms`）；
+- **音效核验与林间回音修复（`Acoustics.java`）**：
+  - ✅ **林间回音已修**（`Acoustics.java` `look()` 与 `block()`：`BlockTags.LEAVES` 按多孔穿透不计入密闭反射天花板，遮挡衰减降至 `0.15F`）；
+  - 仍需实机核验 `Acoustics.java` 出水瞬间不再误判在水下发闷，且水下深闷 ↔ 出水清亮反差明显。
+- **验收标准（Gemini 验收）**：
+  1. `CelestialTest --view` 全过；
+  2. 极致档下用活版门围住海晶灯截图验收：光只从孔洞透出并投出清晰孔洞光影；选择框在天穹开启时 100% 不透明可见；
+  3. 录屏（`--view --record`）验收：甘蔗随风摇摆清晰可见，小车开过草地/麦田/甘蔗旁时两侧草木平滑朝外压弯、无穿模撕裂，帧时间增幅 `< 0.1 ms`；
+  4. 传送门视觉验收（`PortalTest --view`）：透过传送门能正常看到云层且不引发每帧云网格重建卡顿；
+  5. 实测入水/出水音频滤波切换（出水清亮不发闷），且站在茂密森林树冠下无室内/山洞回音（`Acoustics` 不把树叶当反射天花板）。
+
+### 5. 协程框架实用升级（`api/script/Co.java` + `internal/co/` + `internal/script/CoChecks.java`）
+- 按实机写脚本与测试痛点补齐 5 项高频能力（详见 [COROUTINE-DESIGN.md](COROUTINE-DESIGN.md)）：
+  1. **`waitUntil` 超时版本**：新增 `boolean waitUntil(BooleanSupplier cond, int timeout)` 与 `T waitUntil(Cell<T> cell, Predicate<? super T> pred, int timeout)`（超时返回 `false`/`null`，防永久挂死）；
+  2. **`awaitAny`（竞态）与块级超时**：支持等待多个 `Signal` / 定时（谁先到先返回）及对一段挂起流程统一限时；
+  3. **同类 `@Coroutine` 挂起辅助方法（带返回值）**：允许在协程内直接调用带返回值的 `@Coroutine` 辅助方法（不再被迫复制代码或绕 `launch` + `Job`）；
+  4. **结构化并发 `Co.launchChild(...)`**：子协程绑定到父协程生命周期，父协程取消/结束时自动连坐取消子协程；
+  5. **活跃协程诊断入口**：接入内置 Profiler / 命令，输出当前挂起协程的「脚本 + 方法 + 状态点 + 已挂刻数」，方便排查泄漏和死等。
+- **验收标准（Gemini 验收）**：
+  1. 写专项协程脚本测试覆盖：`waitUntil(cond, 10)` 超时返回 `false` 不挂死、`awaitAny` 先到即醒、带返回值 `@Coroutine` 辅助方法直接调用、父协程取消时 `launchChild` 同步触发 `finally` 退出、诊断命令列出活跃挂起协程；
+  2. 原有全套协程/NPC/任务测试零回退。
+
+### 6. 真电流网络（节点电压法 MNA）+ 轻量软体管道/电缆 + 电磁耦合（脚本公共层）
+- 详见 **[CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md)**：
+  - **电学元件**：节点电压 $V$、支路电阻 $R$、电容 $C$（SPICE 后向欧拉伴随模型 $G_C = C/\Delta t$ 并联 $I_{\text{eq}}$，纯线性免解微分方程）、储电电池（电量 $Q$ + 随电量变化的电动势 $E(SoC)$ + 内阻 $r_{\text{int}}$，负电流自动充电）；按连通岛拆分 + 无串联冗余边收缩 + 稳态脏标休眠（静置 0 求解）。
+  - **轻量软体管道/电缆（1 节点设计）**：静态两端 0 物理节点（解析悬链线/二次贝塞尔纯渲染），动态两端仅 1~3 个 Verlet 质点（无自碰撞、单根 < 0.5 µs，客户端实例化合批 1 DrawCall）；电路层只抽象为 1 条等效边，拉断/过流烧断时触发断路与电弧。
+- **验收标准（Gemini 验收）**：
+  1. 串联/并联/电容充放电/电池充放电数值与理论值误差 `< 2%`，过流熔断与车辆拉断电缆能实时触发断路与软管垂落；
+  2. 压测 500 根静态电缆 + 200 根动态软管 + 50 个独立电路岛：稳态电路服务端 `< 0.1 ms/刻`，动态软管 `< 0.5 ms/刻`，客户端帧时间增幅 `< 0.5 ms`。
+
+### 7. 柱状导槽装填 + GPU 局部压力波定向爆炸 + 三层动态撞击音效
+1. **通用「柱状导槽 / 滑轨」与微公差装填（不写死大炮）**：
+   - 解决 `10cm` 球塞进 `10cm` 内径口子卡死/穿模抽搐：物理碰撞留微公差 + 管口倒角，并提供通用柱状导槽约束（进入同轴内腔后切为沿轴 1 自由度低摩擦滑动 + 径向自对中），高速出膛开 CCD 防穿模。同一机制同时涌现火炮装填、气缸活塞、液压杆、枪械弹膛。
+   - **验收标准（Gemini 验收）**：炮弹推入同口径炮管顺滑滑到底不卡管不抽搐；发射后高速击中 1 格薄铁板不穿模跳检。
+2. **GPU 加速局部 `32³`/`48³` 压力波定向爆炸（随环境变化，告别死圆圈）**：
+   - 爆炸瞬间在局部 `32³`（或 `48³`）体素网格上用 GPU Compute Shader（或 SIMD）跑 `10~16` 步轻量可压缩超压波扩散（读地图方块 + 物理刚体占格），遇到实心壁反射叠加并转化成定向冲量/破坏力，开口方向高速喷射气流；粒子直接采样 3D 速度场，0.3~0.5 秒衰减完即释放（平时 0 占用）。
+   - **验收标准（Gemini 验收）**：炮管内起爆能靠前后压差 $\Delta p \cdot A$ 把炮弹高速推出且炮尾有真实后坐力；L 形走廊爆炸冲击波与烟火能绕过拐角伤及拐角后目标；单次爆炸 GPU 耗时 `< 0.25 ms`。
+3. **三层动态撞击音效升级（消除“塑料感”，复用 32 声道与 `Acoustics`）**：
+   - 拆成三层动态混音：底层 Sub-Thud（50~100 Hz，按冲量强度增益）+ 中层厚实材质共振（按金属/石/木/土/雪分库，按刚体质量压低 pitch + ±5% 随机微扰）+ 顶层延迟 30~80ms 碎屑/摩擦余韵，叠加 `Acoustics` 空间混响。
+   - **验收标准（Gemini 验收）**：录带音频的撞击测试视频（重车撞石墙、飞机撞土墙、小块掉落），低频厚重、轻重质感分明、无重复塑料敲击感。
+
+### 8. 工程综合检测仪（空气 / 热量 / 力学 / 电能多合一可视化工具，脚本层优先）
+- **定位**：给玩家一个手持万用检测仪（或可切档模式），准星指哪看哪，直观看到隐藏物理场状态（中英文语言文件齐全）：
+  1. **空气/气动档（`Aero`）**：风速（格/秒）、风向矢量、密闭气室状态/压差、气动升力与阻力；
+  2. **热量/热力档（`Heat`）**：目标方块/刚体实时温度（°C）、热流方向、着火点/过热预警条；
+  3. **结构/力学档（`Bodies`/`Joints`/`Damages`）**：刚体质量/速度、关节受力与断裂余量百分比、方块当前裂纹与悬空承重上限 $F_{\max}$；
+  4. **电能/电磁档（随电路系统启用）**：节点电压 $V$、支路电流 $I$、功率 $P$、电池电量 $Q$、磁场 $\vec{B}$ 与过载/击穿预警。
+- **验收标准（Gemini 验收）**：手持检测仪在实机（`--view`）指向风场、热源、受力关节、受压玻璃桥时，HUD 实时显示准确数值、切换模式流畅、帧时间增幅 `< 0.2 ms`，中英文无漏键。
+
+### 9. 类机械动力「1D 旋转传动网」（齿轮 / 传动轴 / 皮带 / 变速箱 / 离合器 / 飞轮）
+- **定位**：高性能无咬合抖动的旋转机械传动，同时支持静态建筑与移动物理载具（`Piece`）：
+  - 同一啮合传动网抽象为 1 个旋转自由度，各齿轮/轴记录相对传动比 $r_i$，每刻只解 1 条标量动力学方程 $I_{\text{等效}}\dot{\omega} = \sum \tau_{\text{动力}} - \sum \tau_{\text{负载}} - c\omega$（能量守恒 $P = \tau\omega$，小带大降速增扭、大带小升速减扭）；
+  - 客户端按 $\theta_i = r_i\theta_{\text{网}}$ GPU 实例化批量旋转绘制，零锯齿碰撞抽搐；
+  - 双向耦合真实物理：动力端接风车/水轮/真电动机/引擎，输出端接车轮（真换挡变速箱 + 离合器 + 差速器）、螺旋桨、盾构机刀盘、飞轮储能；超载真实憋停，超材质抗剪极限时崩齿断轴并喷粒子。
+- **验收标准（Gemini 验收）**：
+  1. 1:4 减速齿轮组输出转速为 1/4、输出扭矩为 4 倍（误差 `< 2%`），挂飞轮后断动力可惯性续转；
+  2. 压测 1000 个运行齿轮：服务端传动计算 `< 0.05 ms/刻`，客户端帧时间增幅 `< 0.3 ms`；
+  3. 装在移动车辆上的变速箱能正常换挡爬坡与高速巡航，不抖动不穿模。
+
+### 10. 服务器实用插件化功能待选池（等用户拍板优先级）
+- 用户已问过“类似服务器插件的好用功能”并表示先想想，以下作为候选池记录（暂不擅自开工）：
+  1. **防矿透（Anti-Xray）**：区块发包层对被不透明方块完全包裹的矿石替换为假石头（仅服务端网络层混淆，不改存档）；
+  2. **轻量级操作审计与回滚（类 CoreProtect）**：异步 SQLite/日志记录玩家放置/破坏/箱子存取，支持按坐标/时间/玩家一键回滚熊孩子破坏；
+  3. **`/lagtop` 实时卡顿诊断命令**：直接复用内置 Profiler，一键输出当前最耗时的实体/方块实体/脚本/物理体；
+  4. **动态视距与模拟距离自适应**：联动 `ServerLoad`，负载高时平滑收缩模拟距离/视距，空闲时自动恢复；
+  5. **死亡墓碑 / 领地防爆保护**（可按脚本配置开关）。
 
 ---
 
 ## 四、P3：测试工具修补 & 剩余引擎优化路线
 
-### 1. 测试工具 3 个小修补（`test/run.py` 与 `--view` 测试夹具）
-1. **`test/run.py` 600 秒硬超时**：全量服务端已 399 条（需 ~670s），建议按条数动态放大超时或默认 1200s；
-2. **Windows `WinError 32` 重试**：`alone(pick.lock)` 的 `path.unlink`（L91）和 `clear()` 删 `debug.log` 在多 Agent 并发下偶发 `PermissionError`，加短重试循环；
-3. **5 处 `--view` 首帧纯天空坏图**：`LightTest.torch`、`DropTest.land`、`CrashTest.ground[0]`、`PortalTest.fallThrough`、`DecorTest.aboard` 刚切新场地拍的第 1 张图都是纯天空（后续帧全正常），需在拍第一张图前等客户端区块网格真正就绪。
+1. **测试工具 3 个小修补（`test/run.py` 与 `--view` 夹具）**：
+   - `test/run.py` 600s 硬超时按条数动态放大（全量 399 条需 ~670s，建议默认 1200s）；
+   - Windows `WinError 32` 重试（`alone(pick.lock)` 删锁与 `clear()` 删 `debug.log`）；
+   - 5 处 `--view` 首帧纯天空坏图（`LightTest.torch`、`DropTest.land`、`CrashTest.ground[0]`、`PortalTest.fallThrough`、`DecorTest.aboard` 拍第一张图前等客户端区块网格就绪）。
+2. **2 个偶发测试项顺手核查**：`MultiTest.builds`（偶发少 1 格）、`HeatTest.smothers`（10 过 9）。
+3. **剩余引擎优化（按 [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) & [PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md)）**：
+   - FerriteCore `StateHolder` / `BlockState` 邻接表与 `VoxelShape` 进一步压缩；
+   - `PieceMesh` 光照插值搬进 GPU + 释放 Java 侧 `byte[]` 副本、休眠物理片自动并入 `StillMeshes` 合批；
+   - 刚体/近战服务端延迟补偿、四元数自由俯仰相机。
 
-### 2. 剩余引擎优化（按 [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) & [PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md) 推进）
-- **FerriteCore 路线**：`StateHolder` / `BlockState` 邻接表与 `BakedQuad` / `VoxelShape` 去重（省 30%~45% 内存与 GC）；
-- **EntityCulling 补全**：`Unseen` 补 `BlockEntity`（箱子/告示牌）遮挡剔除并移后台异步线程；
-- **物理化渲染瘦身**：`PieceMesh` 光照插值搬进 GPU 并释放 Java 侧 `byte[]` 副本、休眠物理片自动并入 `StillMeshes` 合批；
-- **GPUBooster / Ixeris / Gnetum / Krypton / Ksyxis / FastQuit**：按火焰图收益逐项推进。
+---
+
+## 五、`0.5.1` 已解决归档（请勿重复施工）
+
+- ✅ **原 5 项 P0 失败测试全部清零**：`IdleTest.stutter`（5/5）、`VanillaLoadTest.autosave`（5/5）、`ChunkTest.flight`（1/1，43~44 区块/秒）、`BatchTest.same`（4/4）、`CrashTest`（50/50，撞地最慢单刻 `21 → 6~8 ms`）、`SoakTest`（4/4，消除 `BasicImpacts` NPE 且 `Crew.help` 消失）。
+- ✅ **引擎 Mixin 大批落地**：无边框全屏（`WindowMixin` 保住杜比视界/HDR）、`BlockCollisions`/`QueryShapes` 零分配、`BakedQuadMixin` 去重、`Unseen` 方块实体与 `OcclusionQueue` 异步、`HudSprites` 合批、`Aero` 原生旋转气动、`glGetUniformLocation` 缓存、`CraftingMenuMixin`、`EarlySpawnMixin`、`ExitWaitMixin`、`CompressionEncoderMixin`。
+- ✅ **脚本/着色器层落地**：天穹光影 `3 极致 (Ultra)` 档 + 深色写实水/降噪 SSR/水下光柱/风向摆动/动态模糊开关（`CelestialTest` 13/13）；`AutoCleanup.java` 自动清理机器人（含地图方块裂纹清理，`CleanupTest` 1/1）；`Biplane.java` 双翼机俯仰阻尼调稳（`AirTest` 18/18）。

@@ -77,7 +77,7 @@ public final class PieceSync {
         return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, id));
     }
 
-    public record Full(int body, int piece, int land, Pose local, String on, @org.jetbrains.annotations.Nullable BlockPos skin, List<Section> sections, List<Data> data) implements CustomPacketPayload {
+    public record Full(int body, int piece, int land, Pose local, String on, @org.jetbrains.annotations.Nullable BlockPos skin, java.util.Set<Block> decorative, List<Section> sections, List<Data> data) implements CustomPacketPayload {
         public static final Type<Full> TYPE = PieceSync.type("piece_full");
         public static final StreamCodec<RegistryFriendlyByteBuf, Full> CODEC = StreamCodec.of((b, p) -> {
             b.writeVarInt(p.body);
@@ -87,6 +87,8 @@ public final class PieceSync {
             b.writeDouble(p.local.x()).writeDouble(p.local.y()).writeDouble(p.local.z()).writeDouble(p.local.w());
             b.writeUtf(p.on);
             b.writeNullable(p.skin, (x, v) -> x.writeBlockPos(v));
+            b.writeVarInt(p.decorative.size());
+            for (Block block : p.decorative) b.writeVarInt(BuiltInRegistries.BLOCK.getId(block));
             b.writeVarInt(p.sections.size());
             for (Section s : p.sections) {
                 b.writeLong(s.at);
@@ -98,6 +100,10 @@ public final class PieceSync {
             var local = new Pose(b.readVec3(), b.readDouble(), b.readDouble(), b.readDouble(), b.readDouble());
             String on = b.readUtf();
             BlockPos skin = b.readNullable(x -> x.readBlockPos());
+            int count = b.readVarInt();
+            if (count < 0 || count > BuiltInRegistries.BLOCK.size()) throw new IllegalArgumentException("Invalid decorative block count");
+            var decorative = new java.util.HashSet<Block>();
+            for (int i = 0; i < count; i++) decorative.add(BuiltInRegistries.BLOCK.byId(b.readVarInt()));
             List<Section> list = new ArrayList<>();
             for (int n = b.readVarInt(); n > 0; n--) {
                 long at = b.readLong();
@@ -105,7 +111,7 @@ public final class PieceSync {
                 states.read(b);
                 list.add(new Section(at, states));
             }
-            return new Full(body, piece, land, local, on, skin, list, PieceSync.data(b));
+            return new Full(body, piece, land, local, on, skin, java.util.Set.copyOf(decorative), list, PieceSync.data(b));
         });
 
         @Override public Type<Full> type() {

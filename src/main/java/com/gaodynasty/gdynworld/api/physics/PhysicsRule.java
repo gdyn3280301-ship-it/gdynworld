@@ -41,7 +41,11 @@ public enum PhysicsRule {
     /** 磁铁互相推拉、吸铁，见 {@link Magnets}。 */
     MAGNETS(2),
     /** 引力源：小行星、斥力罩、人工重力、失重舱，见 {@link Gravity}。 */
-    GRAVITY(2);
+    GRAVITY(2),
+    /** 受压面持续相对滑动时磨损较软的一侧。地图还需 TERRAIN。 */
+    WEAR(9),
+    /** 允许内置规则脚本在天然树干断开后提起上部树冠。 */
+    FALLING_TREES(9);
 
     /** 从第几档预设开始打开，9 = 不跟预设。 */
     public final int tier;

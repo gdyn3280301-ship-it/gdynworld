@@ -189,6 +189,7 @@ final class BuiltinBody extends BodyBase {
         body.state(b.position.x, b.position.y, b.position.z, q.x, q.y, q.z, q.w, b.velocity, b.spin);
         for (var e : b.blocks) {
             var piece = body.piece(e.local(), e.on());
+            piece.shape.decorative = b.decorative;
             // 先摆好再通知邻居，不然火把会因为墙还没放而掉
             e.cells().forEach((c, state) -> piece.level().setBlock(piece.at(c), state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE));
             for (var c : e.cells().keySet()) piece.support(c);
@@ -246,6 +247,8 @@ final class BuiltinBody extends BodyBase {
             air.edit = Bodies.AIR_FORCE.listened() || Bodies.WATER_FORCE.listened() ? this::edit : null;
             edited = presses.size();
             floats = air.compute(shows ? this::press : null);
+            if (air.waterImpulse > 0)
+                world.waterHits.add(new Hit(this, null, air.waterPoint, new Vec3(0,1,0), air.waterImpulse));
             double want = (mass + air.ballast) / mass;
             if (Math.abs(want / heavier - 1) > 0.003 || want == 1 && heavier != 1) {
                 world.solver.ballast(index, want / heavier);

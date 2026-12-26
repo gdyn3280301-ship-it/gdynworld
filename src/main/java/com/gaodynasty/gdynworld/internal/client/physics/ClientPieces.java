@@ -102,6 +102,7 @@ public final class ClientPieces {
             local = p.local();
             on = p.on();
             skin = p.skin();
+            shape.decorative = p.decorative();
             this.base = base;
             var e = entry();
             still = e != null && e.still;
@@ -171,7 +172,7 @@ public final class ClientPieces {
             stir();
             home = false;
             for (long c : cells) shade(c, false);
-            for (PieceMesh m : sections.values()) m.dirty = m.leaving = true;
+            for (PieceMesh m : sections.values()) { m.invalidate(); m.leaving = true; }
         }
 
         /** 不透明的全在合起来的那份里了。 */
@@ -389,8 +390,37 @@ public final class ClientPieces {
             return to == null ? cell : cell.add(to.at(c).scale(along));
         }
 
+        private LongOpenHashSet batch;
+        private void beginBatch() {
+            if (!still && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.asyncPieceMesh())
+                batch = new LongOpenHashSet();
+        }
+        private void finishBatch() {
+            if (batch == null) return;
+            var dirtySections = batch;
+            batch = null;
+            var it = dirtySections.iterator();
+            while (it.hasNext()) {
+                PieceMesh m = sections.get(it.nextLong());
+                if (m != null) m.invalidate();
+            }
+        }
+
         void changed(BlockPos cell) {
-            for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) dirty(cell.offset(x, y, z), x == 0 && y == 0 && z == 0);
+            if (still) {
+                for (int x=-1;x<=1;x++) for (int y=-1;y<=1;y++) for (int z=-1;z<=1;z++)
+                    dirty(cell.offset(x,y,z),x==0 && y==0 && z==0);
+                return;
+            }
+            // 动态网格按整段重建。邻居在同一段时无需重复标记，边角最多触及 8 段。
+            int x=cell.getX(), y=cell.getY(), z=cell.getZ();
+            int cx=x>>4, cy=y>>4, cz=z>>4;
+            for (int a=(x-1)>>4;a<=((x+1)>>4);a++)
+                for (int b=(y-1)>>4;b<=((y+1)>>4);b++)
+                    for (int c=(z-1)>>4;c<=((z+1)>>4);c++) {
+                        boolean own=a==cx && b==cy && c==cz;
+                        dirty(own ? cell : new BlockPos(a<<4,b<<4,c<<4),own);
+                    }
         }
 
         private void dirty(BlockPos cell, boolean create) {
@@ -405,7 +435,10 @@ public final class ClientPieces {
                 sections.put(k, m = new PieceMesh(base.offset(BlockPos.of(k))));
                 m.bend(from, to, along, BlockPos.of(k));
             }
-            if (m != null) m.dirty = true;
+            if (m != null) {
+                if (batch != null) batch.add(k);
+                else m.invalidate();
+            }
         }
 
         void close() {
@@ -505,7 +538,7 @@ public final class ClientPieces {
 
     static Piece draft(int body, Colliders.Pose local, String on) {
         undraft();
-        draft = new Piece(new PieceSync.Full(body, -1, PartCell.DRAFT, local, on, null, List.of(), List.of()), PieceSync.base(space, PartCell.DRAFT));
+        draft = new Piece(new PieceSync.Full(body, -1, PartCell.DRAFT, local, on, null, java.util.Set.of(), List.of(), List.of()), PieceSync.base(space, PartCell.DRAFT));
         draftLeft = 40;
         PIECES.put(draft.id, draft);
         ON.computeIfAbsent(body, k -> new ArrayList<>(1)).add(draft);
@@ -575,13 +608,29 @@ public final class ClientPieces {
         LANDS.put(p.land, p);
         SHIPS.add(p);
         if (!p.still) MOVING.add(p);
-        for (var s : f.sections()) {
-            BlockPos o = SectionPos.of(s.at()).origin();
-            for (int i = 0; i < 4096; i++) {
-                BlockState state = s.states().get(i & 15, i >> 8, i >> 4 & 15);
-                if (!state.isAir()) space.setBlock(p.base.offset(o.offset(i & 15, i >> 8, i >> 4 & 15)), state, FLAGS);
+        p.beginBatch();
+        try {
+            for (var s : f.sections()) {
+                BlockPos o = SectionPos.of(s.at()).origin();
+                boolean populated = false;
+                for (int i = 0; i < 4096; i++) {
+                    BlockState state = s.states().get(i & 15, i >> 8, i >> 4 & 15);
+                    if (state.isAir()) continue;
+                    BlockPos cell = o.offset(i & 15, i >> 8, i >> 4 & 15);
+                    BlockPos at = p.base.offset(cell);
+                    // 只在全量包刚新建的隐藏空间走快路径。区块仍维护高度与光照。
+                    if (p.batch != null && !state.hasBlockEntity() && state.getFluidState().isEmpty()
+                            && state.getBlock().getClass().getName().startsWith("net.minecraft.world.level.block.")
+                            && !space.isOutsideBuildHeight(at)) {
+                        if (space.getChunkAt(at).setBlockState(at, state, false) != null) {
+                            p.put(cell,state);
+                            populated = true;
+                        }
+                    } else space.setBlock(at, state, FLAGS);
+                }
+                if (populated) p.dirty(o, true);
             }
-        }
+        } finally { p.finishBatch(); }
         for (var d : f.data()) data(p, d);
         p.settle();
         p.arrive();
@@ -591,7 +640,11 @@ public final class ClientPieces {
     public static void receive(PieceSync.Delta d) {
         Piece p = PIECES.get(d.piece());
         if (p == null) return;
-        for (int i = 0; i < d.cells().length; i++) space.real.setServerVerifiedBlockState(p.base.offset(BlockPos.of(d.cells()[i])), Block.stateById(d.states()[i]), FLAGS);
+        if (d.cells().length > 1) p.beginBatch();
+        try {
+            for (int i = 0; i < d.cells().length; i++)
+                space.real.setServerVerifiedBlockState(p.base.offset(BlockPos.of(d.cells()[i])), Block.stateById(d.states()[i]), FLAGS);
+        } finally { p.finishBatch(); }
         for (var x : d.data()) data(p, x);
         for (var e : d.events()) {
             BlockPos at = p.base.offset(BlockPos.of(e.cell()));
@@ -686,19 +739,31 @@ public final class ClientPieces {
     private static void cracks(PoseStack stack, Vec3 cam) {
         var mc = Minecraft.getInstance();
         var buffers = mc.renderBuffers().crumblingBufferSource();
+        if (space == null || mc.levelRenderer.destructionProgress.isEmpty()) return;
         boolean any = false;
+        long deadline = System.nanoTime() + 750_000L;
+        int drawn = 0;
+        float partial = mc.getTimer().getGameTimeDeltaPartialTick(true);
         for (var e : mc.levelRenderer.destructionProgress.long2ObjectEntrySet()) {
-            BlockPos at = BlockPos.of(e.getLongKey());
+            if (drawn >= 32 || (drawn > 0 && System.nanoTime() >= deadline)) break;
             if (e.getValue().isEmpty()) continue;
+            long key = e.getLongKey();
+            if (!FarZone.far(BlockPos.getX(key) >> 4, BlockPos.getZ(key) >> 4)) continue;
+            BlockPos at = BlockPos.of(key);
             if (ClientBodies.part(PartCell.index(space, at)) instanceof ClientBodies.Part p) {
+                drawn++;
+                any = true;
                 int much = e.getValue().last().getProgress();
-                ClientHalves.each(ClientBodies.BODIES.get(p.owner()), cam, mc.getTimer().getGameTimeDeltaPartialTick(true), () -> p.crack(stack, cam, much), buffers::endBatch);
+                ClientHalves.each(ClientBodies.BODIES.get(p.owner()), cam, partial, () -> p.crack(stack, cam, much), buffers::endBatch);
                 continue;
             }
             Piece on = in(PieceSync.land(at));
             if (on == null) continue;
+            var pose = on.shown(partial);
+            if (pose == null || pose.world(Vec3.atCenterOf(at.subtract(on.base))).distanceToSqr(cam) > 48*48) continue;
+            drawn++;
             BlockState state = space.getBlockState(at);
-            ClientHalves.each(on.entry(), cam, mc.getTimer().getGameTimeDeltaPartialTick(true), () -> {
+            ClientHalves.each(on.entry(), cam, partial, () -> {
             if (!enter(stack, at, cam)) return;
             var to = new com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator(buffers.getBuffer(net.minecraft.client.resources.model.ModelBakery.DESTROY_TYPES.get(e.getValue().last().getProgress())), stack.last(), 1);
             mc.getBlockRenderer().renderBreakingTexture(state, at, space, stack, to, space.getModelData(at));
@@ -757,14 +822,14 @@ public final class ClientPieces {
             atlas = stitched;
             for (Piece p : PIECES.values()) {
                 p.stir();
-                for (PieceMesh m : p.sections.values()) m.dirty = true;
+                for (PieceMesh m : p.sections.values()) m.invalidate();
             }
             for (var s : StillMeshes.ALL.values()) s.mesh.dirty = true;
         }
         long until = System.nanoTime() + BUDGET;
         var cuts = ClientHalves.all(partial);
         cuts.keySet().forEach(ClientBodies.Entry::stir);
-        if (solid) RestMeshes.refresh(until);
+        if (solid) { PieceMesh.frameBudget(); RestMeshes.refresh(until); }
         paint(event, solid, partial, until, cuts.isEmpty() ? MOVING : MOVING.stream().filter(p -> !cuts.containsKey(p.entry())).toList(), true, true);
         // 隔着传送门的：两处各画一次，在门面切开
         cuts.forEach((e, views) -> {
@@ -815,7 +880,7 @@ public final class ClientPieces {
                 PieceMesh m = s.getValue();
                 if (solid && m.rest != null && m.rest.in) continue;
                 Vec3 origin = Vec3.atLowerCornerOf(BlockPos.of(s.getLongKey()));
-                if (solid && m.dirty && System.nanoTime() < until) m.build(space, eye.subtract(origin), p.look());
+                if (solid && m.dirty && System.nanoTime() < until) m.rebuild(space, p, BlockPos.of(s.getLongKey()), eye.subtract(origin), pose, origin);
                 if (solid && m.fading()) m.fade(System.nanoTime());
                 Vec3 middle = pose.world(origin.add(m.middle())), at = pose.world(origin).subtract(cam);
                 double wide = 2 * m.radius() + 2;   // 多一格：压弯了会超出去一点
@@ -875,7 +940,7 @@ public final class ClientPieces {
         for (Piece p : MOVING) if (p.home && p.age > 3) for (var s : p.sections.long2ObjectEntrySet()) {
             BlockPos o = BlockPos.of(s.getLongKey()).offset(p.skin);
             if (o.getX() - 1 >> 4 <= x && o.getX() + 16 >> 4 >= x && o.getY() - 1 >> 4 <= y && o.getY() + 16 >> 4 >= y && o.getZ() - 1 >> 4 <= z && o.getZ() + 16 >> 4 >= z) {
-                s.getValue().dirty = true;
+                s.getValue().invalidate();
                 p.stir();
             }
         }

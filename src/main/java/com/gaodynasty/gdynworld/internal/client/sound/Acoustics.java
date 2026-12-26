@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
@@ -285,6 +286,7 @@ public final class Acoustics {
     }
 
     private static float block(BlockState b) {
+        if (b.is(BlockTags.LEAVES)) return 0.15F;
         return b.is(SOFT) ? 1.3F : b.is(HARD) ? 1 : 0.7F;
     }
 
@@ -300,9 +302,15 @@ public final class Acoustics {
                 REACH[n] = (float) SIGHT;
                 SOAK[n] = 1;
             } else {
-                REACH[n] = (float) hit.getLocation().distanceTo(ear);
                 BlockState b = level.getBlockState(hit.getBlockPos());
-                SOAK[n] = b.is(SOFT) ? 0.55F : b.is(HARD) ? 0.05F : 0.16F;
+                if (b.is(BlockTags.LEAVES)) {
+                    // 树叶是多孔植被，不算密闭天花板，也不产生山洞反射回音
+                    REACH[n] = (float) SIGHT;
+                    SOAK[n] = 1;
+                } else {
+                    REACH[n] = (float) hit.getLocation().distanceTo(ear);
+                    SOAK[n] = b.is(SOFT) ? 0.55F : b.is(HARD) ? 0.05F : 0.16F;
+                }
             }
         }
     }

@@ -27,6 +27,25 @@ public final class World {
     private static final int COLORS = 60;
     private static final float ROLLING = 0.02F;
 
+    // Body coordinates are relative to the centre of mass. Body 0 uses world coordinates.
+    public interface Wear {
+        void contact(int a, int b, double ax, double ay, double az, double bx, double by, double bz,
+                     double work, float friction, boolean wheel);
+    }
+    public Wear wear;
+    static final double MIN_SLIP = 2;
+    private double[] slipWork = new double[0];
+    private float[] wearRotation = new float[0];
+
+    public boolean yielding;
+    public interface Overload { void accept(int x, int y, int z, Object token, double amount); }
+    public Overload overload;
+    private final Pressure pressure = new Pressure();
+    private final java.util.BitSet yieldingParts = new java.util.BitSet();
+
+    public void yieldingPart(int id, boolean enabled) { yieldingParts.set(id,enabled); }
+    public void restoreTerrain() { pressure.restore(); }
+
     public final Grid terrain = new Grid(false);
     public double gravity = -9.81 * 2;
     public int substeps = 4;
@@ -44,6 +63,8 @@ public final class World {
     private int freeCount;
     Shape[] shape = new Shape[64];
     double[] pos = new double[64 * 3];
+    // 每个动态刚体每子步共用一份限额，接触面越碎也不会叠加推出距离。
+    private float[] groundShift = new float[64], groundTurn = new float[64];
     float[] q = new float[64 * 4], vel = new float[64 * 8], dlt = new float[64 * 8], invM = new float[64], invI = new float[64 * 6];
     /** 物体坐标里的惯性张量和它的逆。 */
     private float[] inertia = new float[64 * 6], invLocal = new float[64 * 6];
@@ -158,6 +179,7 @@ public final class World {
     }
 
     public void remove(int i) {
+        yieldingParts.clear(i);
         wake(i);
         wakeTouching(box[i * 6], box[i * 6 + 1], box[i * 6 + 2], box[i * 6 + 3], box[i * 6 + 4], box[i * 6 + 5]);
         for (Joint j : List.copyOf(joints)) if (j.a == i || j.b == i) remove(j);
@@ -189,6 +211,8 @@ public final class World {
         q = Arrays.copyOf(q, c * 4);
         vel = Arrays.copyOf(vel, c * 8);
         dlt = Arrays.copyOf(dlt, c * 8);
+        groundShift = Arrays.copyOf(groundShift, c);
+        groundTurn = Arrays.copyOf(groundTurn, c);
         invM = Arrays.copyOf(invM, c);
         invI = Arrays.copyOf(invI, c * 6);
         inertia = Arrays.copyOf(inertia, c * 6);
@@ -379,26 +403,71 @@ public final class World {
         return broad.query(box, x0, y0, z0, x1, y1, z1, out);
     }
 
+    private boolean indexedImpacts;
+    private int[] bestContact = new int[0], impactStamp = new int[0];
+    private float[] bestImpulse = new float[0];
+    private int impactEpoch;
+    private final float[] contactCenter = new float[3], contactRotated = new float[3];
+
+    // Build once on demand, rather than scanning every manifold once per impacted body.
+    private void indexImpacts() {
+        if (bestContact.length < size) {
+            bestContact = new int[alive.length];
+            impactStamp = new int[alive.length];
+            bestImpulse = new float[alive.length];
+        }
+        if (++impactEpoch == 0) {
+            Arrays.fill(impactStamp,0);
+            impactEpoch = 1;
+        }
+        for (int k = 0; k < manifolds; k++) {
+            float sum = 0;
+            for (int j = 0; j < mn[k]; j++) sum += normalImpulse(k,j);
+            rememberImpact(ma[k],k,sum);
+            rememberImpact(mb[k],k,sum);
+        }
+        indexedImpacts = true;
+    }
+
+    // Preserve the last substep for warm starting. Use the mean for reaction forces.
+    private float normalImpulse(int k, int j) {
+        float integrated = yielding ? pressure.impulse(k,j) : -1;
+        return integrated >= 0 ? integrated / substeps : mf[k*REC + IMPULSE + j];
+    }
+
+    /** Actual normal impulse of the strongest fully limited contact, or -1 for ordinary contacts. */
+    public double limitedImpulse(int body) {
+        if (!yielding || !indexedImpacts || impactStamp[body] != impactEpoch) return -1;
+        int k = bestContact[body];
+        if (!pressure.yielded(k)) return -1;
+        double sum = 0;
+        for (int j = 0; j < mn[k]; j++) {
+            float impulse = pressure.impulse(k,j);
+            if (impulse < 0) return -1;
+            sum += impulse;
+        }
+        return sum;
+    }
+
+    private void rememberImpact(int body, int k, float value) {
+        if (impactStamp[body] == impactEpoch && value <= bestImpulse[body]) return;
+        impactStamp[body] = impactEpoch;
+        bestContact[body] = k;
+        bestImpulse[body] = value;
+    }
+
     /**
      * 上一步里压 {@code i} 最重的那处接触。{@code out}：接触点 3、指向 {@code i} 的法线 3。
      * 返回对方的编号（0 = 地形），没有接触是 -1。
      */
     public int strongest(int i, double[] out) {
-        int best = -1;
-        float most = -1;   // 已经弹开的冲量可能是 0，也算
-        for (int k = 0; k < manifolds; k++) {
-            if (ma[k] != i && mb[k] != i) continue;
-            float sum = 0;
-            for (int p = 0; p < mn[k]; p++) sum += mf[k * REC + IMPULSE + p];
-            if (sum > most) {
-                most = sum;
-                best = k;
-            }
-        }
+        if (!indexedImpacts) indexImpacts();
+        int best = i >= 0 && i < size && impactStamp[i] == impactEpoch ? bestContact[i] : -1;
         if (best < 0) return -1;
         int w = best * REC, a = ma[best];
         // 点存的是 A 物体坐标，睡和醒都不影响
-        float[] c = new float[3], r = new float[3];
+        float[] c = contactCenter, r = contactRotated;
+        Arrays.fill(c,0);
         for (int p = 0; p < mn[best]; p++) for (int d = 0; d < 3; d++) c[d] += mf[w + LOCAL + p * 3 + d] / mn[best];
         rotate(q, a * 4, c, r);
         float s = a == i ? -1 : 1;   // 法线从 A 指向 B
@@ -434,11 +503,60 @@ public final class World {
         }
     }
 
+    /** Integrate normal impulse times slip once per substep, never per PGS iteration.
+     * A spinning face can be stationary at its centroid, so sample the individual points. */
+    private void sliding(boolean first, boolean last) {
+        if (slipWork.length < manifolds * 4) slipWork = new double[ma.length * 4];
+        final int W = Kernel.W;
+        for (int k = 0; k < manifolds; k++) {
+            int a = ma[k], b = mb[k], w = k * REC;
+            if (ghost[a] || ghost[b] || group[a] == LIVING || group[b] == LIVING) continue;
+            int c = color[k];
+            int o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
+                    : (colorStart[c] + lane[k] / W) * Kernel.SIZE + lane[k] % W;
+            float nx = mf[w], ny = mf[w+1], nz = mf[w+2];
+            for (int j = 0; j < mn[k]; j++) {
+                int slot = k * 4 + j, v = w + POINT + j * 4;
+                if (first) slipWork[slot] = 0;
+                float impulse = blocks[o + (Kernel.P + j * Kernel.PS + Kernel.JN) * W];
+                if (impulse <= 0 && (!last || slipWork[slot] <= 0)) continue;
+                double x = pos[a*3] + mf[v], y = pos[a*3+1] + mf[v+1], z = pos[a*3+2] + mf[v+2];
+                double vx = speed(b,0,x,y,z) - speed(a,0,x,y,z);
+                double vy = speed(b,1,x,y,z) - speed(a,1,x,y,z);
+                double vz = speed(b,2,x,y,z) - speed(a,2,x,y,z);
+                double vn = vx*nx + vy*ny + vz*nz;
+                double slip2 = vx*vx + vy*vy + vz*vz - vn*vn;
+                if (slip2 > MIN_SLIP * MIN_SLIP) slipWork[slot] += impulse * Math.sqrt(slip2);
+                if (!last || slipWork[slot] <= 0) continue;
+                double in = .08 + Math.max(0, mf[v+3]);
+                x += nx*in; y += ny*in; z += nz*in;
+                wear.contact(a, b,
+                        localAxis(a,0,mf[v]-.08*nx,mf[v+1]-.08*ny,mf[v+2]-.08*nz),
+                        localAxis(a,1,mf[v]-.08*nx,mf[v+1]-.08*ny,mf[v+2]-.08*nz),
+                        localAxis(a,2,mf[v]-.08*nx,mf[v+1]-.08*ny,mf[v+2]-.08*nz),
+                        localAxis(b,0,x-pos[b*3],y-pos[b*3+1],z-pos[b*3+2]),
+                        localAxis(b,1,x-pos[b*3],y-pos[b*3+1],z-pos[b*3+2]),
+                        localAxis(b,2,x-pos[b*3],y-pos[b*3+1],z-pos[b*3+2]),
+                        slipWork[slot], mf[w+FRICTION], false);
+            }
+        }
+    }
+
+    private double localAxis(int body, int axis, double x, double y, double z) {
+        int r = body * 9 + axis;
+        float[] axes = jointed[body] && spins[body] && where[body] >= 0 ? wearRotation : rot;
+        return axes[r]*x + axes[r+3]*y + axes[r+6]*z;
+    }
+
     private double speed(int i, int d, double x, double y, double z) {
         if (i == 0) return 0;
-        int o = i * 8, u = (d + 1) % 3, v = (d + 2) % 3;
-        double[] r = {x - pos[i * 3], y - pos[i * 3 + 1], z - pos[i * 3 + 2]};
-        return vel[o + d] + vel[o + 3 + u] * r[v] - vel[o + 3 + v] * r[u];
+        int o = i * 8;
+        x -= pos[i * 3]; y -= pos[i * 3 + 1]; z -= pos[i * 3 + 2];
+        return switch (d) {
+            case 0 -> vel[o] + vel[o+4]*z - vel[o+5]*y;
+            case 1 -> vel[o+1] + vel[o+5]*x - vel[o+3]*z;
+            default -> vel[o+2] + vel[o+3]*y - vel[o+4]*x;
+        };
     }
 
     public boolean asleep(int i) {
@@ -785,8 +903,10 @@ public final class World {
     }
 
     /** 碰到的第一个面的距离，没有是 -1；法线写进 out，物体在 {@link #rayBody}。起点在里面的不算。 */
+    final int[] rayCell = new int[3];
+
     float ray(double x, double y, double z, float dx, float dy, float dz, float len, int count, float[] out) {
-        float best = grid(terrain, x, y, z, dx, dy, dz, len, out);
+        float best = grid(terrain, x, y, z, dx, dy, dz, len, out, rayCell);
         rayBody = best >= 0 ? 0 : -1;
         float[] o = new float[3], d = new float[3], c = new float[4], m = new float[3];
         for (int k = 0; k < count; k++) {
@@ -873,6 +993,10 @@ public final class World {
 
     /** 沿格子一格一格走。 */
     private static float grid(Grid g, double x, double y, double z, float dx, float dy, float dz, float len, float[] out) {
+        return grid(g,x,y,z,dx,dy,dz,len,out,null);
+    }
+
+    private static float grid(Grid g, double x, double y, double z, float dx, float dy, float dz, float len, float[] out, int[] cell) {
         int cx = (int) Math.floor(x), cy = (int) Math.floor(y), cz = (int) Math.floor(z);
         if (g.solid(cx, cy, cz)) return -1;
         int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
@@ -885,7 +1009,10 @@ public final class World {
             if (t == tx) { cx += sx; tx += ix; out[0] = -sx; }
             else if (t == ty) { cy += sy; ty += iy; out[1] = -sy; }
             else { cz += sz; tz += iz; out[2] = -sz; }
-            if (g.solid(cx, cy, cz)) return t;
+            if (g.solid(cx, cy, cz)) {
+                if (cell != null) { cell[0] = cx; cell[1] = cy; cell[2] = cz; }
+                return t;
+            }
         }
     }
 
@@ -1067,6 +1194,7 @@ public final class World {
     // ==================== 一步 ====================
 
     public void step(float dt, Crew crew) {
+        indexedImpacts = false;
         long t0 = System.nanoTime();
         for (Joint h : joints) {
             // 一头醒着，另一头也得醒
@@ -1103,7 +1231,17 @@ public final class World {
         prepare(dt, crew);
         long t2 = System.nanoTime();
         if (watchedCount > 0) watchStart(dt);
+        if (wear != null && manifolds > 0) {
+            // Jointed asymmetric bodies refresh rot during substeps. The contact point
+            // belongs to the transform at narrow phase, before the disc turned.
+            if (wearRotation.length < rot.length) wearRotation = new float[rot.length];
+            for (int i = 0; i < awakeCount; i++) {
+                int body = awake[i];
+                if (jointed[body] && spins[body]) System.arraycopy(rot, body*9, wearRotation, body*9, 9);
+            }
+        }
         solve(dt, crew);
+        if (yielding) pressure.finish(overload);
         long t3 = System.nanoTime();
         finish(dt, crew);
         watchEnd(dt);
@@ -1630,6 +1768,44 @@ public final class World {
             w.prepare(this, h);
             rolling.add(w);
         }
+        if (yielding) {
+            for (int k = 0; k < manifolds; k++) {
+                boolean reverse = mb[k] != 0 && yieldingParts.get(ma[k]);
+                int part = reverse ? ma[k] : mb[k];
+                if (part != 0 && !yieldingParts.get(part)) continue;
+                int a = reverse ? mb[k] : ma[k], w = k * REC, c = color[k];
+                if (ghost[a] || group[a] == LIVING) continue;
+                int o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
+                        : (colorStart[c] + lane[k] / Kernel.W) * Kernel.SIZE + lane[k] % Kernel.W;
+                for (int j = 0; j < mn[k]; j++) {
+                    int v = w + POINT + j * 4;
+                    float in = Math.max(0, mf[v + 3]) + .05F;
+                    int x = (int) Math.floor(pos[a * 3] + mf[v] + mf[w] * in);
+                    int y = (int) Math.floor(pos[a * 3 + 1] + mf[v + 1] + mf[w + 1] * in);
+                    int z = (int) Math.floor(pos[a * 3 + 2] + mf[v + 2] + mf[w + 2] * in);
+                    if (part != 0) {
+                        x = (int)Math.floor(pos[part*3]);
+                        y = (int)Math.floor(pos[part*3+1]);
+                        z = (int)Math.floor(pos[part*3+2]);
+                    } else if (!terrain.solid(x,y,z)) {
+                        // A clipped corner on the exclusive upper edge can round into air.
+                        x = (int)Math.floor(pos[a*3]+mf[v]*.9999+mf[w]*in);
+                        y = (int)Math.floor(pos[a*3+1]+mf[v+1]*.9999+mf[w+1]*in);
+                        z = (int)Math.floor(pos[a*3+2]+mf[v+2]*.9999+mf[w+2]*in);
+                        if (!terrain.solid(x,y,z)) continue;
+                    }
+                    pressure.add(terrain, x, y, z, reverse ? -a : a, o, j, null, k);
+                }
+            }
+            for (Wheel wheel : rolling) {
+                int g = wheel.ground;
+                if (g == 0) pressure.add(terrain, wheel.cell[0], wheel.cell[1], wheel.cell[2], wheel.a, 0, 0, wheel, -1);
+                else if (g > 0 && yieldingParts.get(g))
+                    pressure.add(terrain, (int)Math.floor(pos[g*3]), (int)Math.floor(pos[g*3+1]),
+                            (int)Math.floor(pos[g*3+2]), wheel.a, 0, 0, wheel, -1);
+            }
+            pressure.prepare(this, blocks, vel, h, manifolds);
+        }
     }
 
     private static float[] soft(float hertz, float zeta, float h) {
@@ -1672,8 +1848,8 @@ public final class World {
             float[] s = invM[a] == 0 || invM[b] == 0 ? stiff : soft;
             // 地形的穿透偏差只在位置通道解，标量和 SIMD 共用这份参数。
             c[o + Kernel.RATE * W] = b == 0 ? 0 : s[0];
-            c[o + Kernel.MS * W] = b == 0 ? 1 : s[1];
-            c[o + Kernel.IS * W] = b == 0 ? 0 : s[2];
+            c[o + Kernel.MS * W] = s[1];
+            c[o + Kernel.IS * W] = s[2];
             float mx = 0, my = 0, mz = 0;
             for (int p = 0; p < cnt; p++) {
                 int v = w + POINT + p * 4, t = o + (P + p * PS) * W;
@@ -1682,6 +1858,7 @@ public final class World {
                 float k0 = row(c, t, W, px, py, pz, px + bx, py + by, pz + bz, nx, ny, nz, ia, ib, m, b == 0);
                 c[t + Kernel.S0 * W] = f[v + 3];
                 c[t + Kernel.EM * W] = k0 > 0 ? 1 / k0 : 0;
+                c[t + Kernel.LIMIT * W] = Float.POSITIVE_INFINITY;
                 c[t + Kernel.JN * W] = f[w + IMPULSE + p];
             }
             float inv = 1F / cnt;
@@ -1747,10 +1924,7 @@ public final class World {
             pass(crew, b -> kernel.warm(blocks, blockBody, b, vel));
             for (int n = 0; n < jointPasses; n++) for (Joint[] g : jointColors) joints(crew, g, j -> j.solve(this, inv, true));
             for (int n = 0; n < 2; n++) for (Wheel w : rolling) w.solve(this, inv, true);
-            pass(crew, b -> {
-                kernel.solve(blocks, blockBody, b, vel, dlt, inv, true);
-                separateGround(b, h);
-            });
+            pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
             join();
             crew.run(bodies, c -> {
@@ -1762,6 +1936,15 @@ public final class World {
             for (Wheel w : rolling) w.move(h);
             pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, false));
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, false));
+            // 先完成全部速度约束，再投影，避免同一子步的重复求解把位置修正反馈成速度。
+            for (Wheel w : rolling) w.tallyMotor();
+            if (yielding) pressure.sample(blocks,vel);
+            if (wear != null) {
+                boolean last = s == substeps - 1;
+                sliding(s == 0, last);
+                for (Wheel w : rolling) w.wear(this, last);
+            }
+            pass(crew, this::separateGround);
             join();
         }
     }
@@ -1797,33 +1980,45 @@ public final class World {
     }
 
     /** 每子步一次位置投影。逐点重算剩余穿透，不把伪冲量写入速度、热启动或受力记录。 */
-    private void separateGround(int block, float h) {
+    private void separateGround(int block) {
         final int w = Kernel.W;
         for (int lane = 0; lane < w; lane++) {
             int a = blockBody[block * 16 + lane];
             if (a == 0 || blockBody[block * 16 + w + lane] != 0 || invM[a] == 0) continue;
             int o = block * Kernel.SIZE + lane, i = a * 8;
             float nx = blocks[o], ny = blocks[o + w], nz = blocks[o + 2 * w];
-            float rx = 0, ry = 0, rz = 0, budget = 1.5F * h;
+            float rx = 0, ry = 0, rz = 0, budget = groundShift[a], angle = groundTurn[a];
             for (int p = 0; p < 4 && budget > 0; p++) {
                 int t = o + (Kernel.P + p * Kernel.PS) * w;
                 float mass = blocks[t + Kernel.EM * w];
                 if (mass <= 0) continue;
                 float depth = dlt[i] * nx + dlt[i + 1] * ny + dlt[i + 2] * nz
                         + dlt[i + 3] * blocks[t] + dlt[i + 4] * blocks[t + w] + dlt[i + 5] * blocks[t + 2 * w]
-                        - blocks[t + Kernel.S0 * w] - 0.001F;
+                        - blocks[t + Kernel.S0 * w] - 0.005F;
+                if (blocks[t + Kernel.JN * w] >= blocks[t + Kernel.LIMIT * w]) continue;
                 if (depth <= 0) continue;
-                float correction = Math.min(budget, 0.25F * depth);
+                float correction = Math.min(budget, 0.35F * depth);
                 budget -= correction;
                 float j = -mass * correction, shift = invM[a] * j;
                 dlt[i] += nx * shift;
                 dlt[i + 1] += ny * shift;
                 dlt[i + 2] += nz * shift;
                 float x = j * blocks[t + 6 * w], y = j * blocks[t + 7 * w], z = j * blocks[t + 8 * w];
+                float turnLength = (float)Math.sqrt(x*x + y*y + z*z);
+                if (turnLength > angle) {
+                    float scale = angle / turnLength;
+                    x *= scale; y *= scale; z *= scale;
+                    angle = 0;
+                } else angle -= turnLength;
                 dlt[i + 3] += x; dlt[i + 4] += y; dlt[i + 5] += z;
                 rx += x; ry += y; rz += z;
             }
-            if (rx != 0 || ry != 0 || rz != 0) turn(a, rx, ry, rz, q, a * 4);
+            groundShift[a] = budget;
+            groundTurn[a] = angle;
+            if (rx != 0 || ry != 0 || rz != 0) {
+                turn(a, rx, ry, rz, q, a * 4);
+                pose(a);
+            }
         }
     }
 
@@ -1971,12 +2166,12 @@ public final class World {
             int w = k * REC, m = i * 9;
             if (pass == 0) {
                 for (int p = 0; p < mn[k]; p++) {
-                    l.pressed += mf[w + IMPULSE + p] + 1e-6;
-                    for (int d = 0; d < 3; d++) l.along[d] += mf[w + NORMAL + d] * (side == 0 ? -sub : sub) * mf[w + IMPULSE + p];
+                    if (!yielding || pressure.impulse(k,p) < 0) l.pressed += mf[w + IMPULSE + p] + 1e-6;
+                    for (int d = 0; d < 3; d++) l.along[d] += mf[w + NORMAL + d] * (side == 0 ? -sub : sub) * normalImpulse(k,p);
                 }
                 continue;
             }
-            double t = 1 / l.pressed, inv = 1 / invM[i];
+            double t = l.pressed > 0 ? 1 / l.pressed : 0, inv = 1 / invM[i];
             double[] f = new double[3];
             for (int d = 0; d < 3; d++) f[d] = ((vel[i * 8 + d] - l.start[d]) * inv - l.joints[d]) / dt - l.pushed[d] - l.along[d];
             f[1] -= gravity * gravityScale[i] * inv;
@@ -1984,7 +2179,7 @@ public final class World {
             float to = side == 0 ? -sub : sub;
             double[] g = back(m, mf[w + NORMAL] * to, mf[w + NORMAL + 1] * to, mf[w + NORMAL + 2] * to);
             for (int p = 0; p < mn[k]; p++) {
-                double s = (mf[w + IMPULSE + p] + 1e-6) * t, x = mf[w + LOCAL + p * 3], y = mf[w + LOCAL + p * 3 + 1], z = mf[w + LOCAL + p * 3 + 2];
+                double s = yielding && pressure.impulse(k,p) >= 0 ? 0 : (mf[w + IMPULSE + p] + 1e-6) * t, x = mf[w + LOCAL + p * 3], y = mf[w + LOCAL + p * 3 + 1], z = mf[w + LOCAL + p * 3 + 2];
                 if (side == 1) {   // 点记的是 A 的坐标
                     float[] r = new float[3];
                     rotate(q, ma[k] * 4, new float[]{(float) x, (float) y, (float) z}, r);
@@ -1993,7 +2188,7 @@ public final class World {
                     y = c[1];
                     z = c[2];
                 }
-                double own = mf[w + IMPULSE + p];
+                double own = normalImpulse(k,p);
                 l.add(x, y, z, (f[0] * s + g[0] * own) * l.share, (f[1] * s + g[1] * own) * l.share, (f[2] * s + g[2] * own) * l.share, 0, 0, 0);
             }
         }
@@ -2025,6 +2220,8 @@ public final class World {
     }
 
     private void push(int i, float h) {
+        groundShift[i] = Math.min(0.15F, 18F * h);
+        groundTurn[i] = Math.min(0.025F, 3F * h);
         int o = i * 8, k = i * 6;
         for (int d = 0; d < 3; d++) {
             vel[o + d] = cap(vel[o + d], MAX_SPEED);
@@ -2177,6 +2374,7 @@ public final class World {
             float vn = (vel[vb] - vel[va]) * nx + (vel[vb + 1] - vel[va + 1]) * ny + (vel[vb + 2] - vel[va + 2]) * nz
                     + vel[vb + 3] * blocks[t + 3 * W] + vel[vb + 4] * blocks[t + 4 * W] + vel[vb + 5] * blocks[t + 5 * W]
                     - vel[va + 3] * blocks[t] - vel[va + 4] * blocks[t + W] - vel[va + 5] * blocks[t + 2 * W];
+            if (blocks[t + Kernel.JN * W] >= blocks[t + Kernel.LIMIT * W]) continue;
             if (vn < before * 0.5F) continue;   // 这一步没真撞上
             float j = Math.max(0, -blocks[t + Kernel.EM * W] * (vn + mf[w + REST] * before));
             vel[va] -= j * invM[a] * nx; vel[va + 1] -= j * invM[a] * ny; vel[va + 2] -= j * invM[a] * nz;

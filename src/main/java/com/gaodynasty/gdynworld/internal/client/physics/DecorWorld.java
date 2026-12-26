@@ -453,13 +453,20 @@ public final class DecorWorld {
         PoseStack stack = f.stack;
         var buffers = f.buffers;
         var copies = new GlbCopies();
+        boolean limit = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.debrisBudget();
+        int middle = 0, far = 0;
         for (Piece p : PIECES) {
             var pose = p.pose(partial);
             Vec3 c = pose.world(p.middle);
             double r = p.radius * 1.5;
-            if (c.distanceToSqr(cam) > Decor.SIGHT * Decor.SIGHT || !f.sees(AABB.ofSize(c, r * 2, r * 2, r * 2))) continue;
+            double distance = c.distanceToSqr(cam);
+            if (distance > Decor.SIGHT * Decor.SIGHT || !f.sees(AABB.ofSize(c, r * 2, r * 2, r * 2))) continue;
             float size = p.what.shrink <= 0 ? 1 : Math.clamp((p.left - partial) / p.what.shrink, 0, 1);
             var d = p.what;
+            if (limit && p.painter == null && d.block != null && p.radius < 1 && PIECES.size() > 96) {
+                if (distance > 32*32) { if (far++ >= 24) continue; }
+                else if (distance > 12*12 && middle++ >= 72) continue;
+            }
             if (p.painter == null && d.model != null) {
                 copies.add(d.model, pose.position(), pose.rotation());
                 continue;
@@ -483,7 +490,8 @@ public final class DecorWorld {
                 else {
                     stack.scale((float) b.size().x, (float) b.size().y, (float) b.size().z);
                     stack.translate(-0.5, -0.5, -0.5);
-                    mc.getBlockRenderer().renderSingleBlock(d.block, stack, buffers, light, OverlayTexture.NO_OVERLAY);
+                    if (!limit || !DebrisQuads.draw(mc,d.block,stack,buffers,light))
+                        mc.getBlockRenderer().renderSingleBlock(d.block, stack, buffers, light, OverlayTexture.NO_OVERLAY);
                 }
                 stack.popPose();
             }

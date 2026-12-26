@@ -231,6 +231,9 @@ public final class Joints {
         /** 地面撑着它的力，悬空是 0。 */
         double load();
 
+        /** 上一物理刻驱动轴实际输出的平均扭矩，带符号，不含独立刹车。 */
+        double driveTorque();
+
         double compression();
 
         boolean grounded();

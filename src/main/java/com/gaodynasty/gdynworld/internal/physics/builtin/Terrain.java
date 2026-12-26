@@ -2,6 +2,12 @@ package com.gaodynasty.gdynworld.internal.physics.builtin;
 
 import com.gaodynasty.gdynworld.internal.physics.backend.Surfaces;
 import com.gaodynasty.gdynworld.internal.physics.solver.Shape;
+import com.gaodynasty.gdynworld.internal.physics.solver.Grid;
+import com.gaodynasty.gdynworld.internal.physics.backend.Materials;
+import com.gaodynasty.gdynworld.internal.physics.damage.DamageStore;
+import com.gaodynasty.gdynworld.internal.config.GdynServerConfig;
+import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
+import net.minecraft.server.level.ServerLevel;
 import com.gaodynasty.gdynworld.internal.physics.solver.World;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -36,6 +42,14 @@ public final class Terrain {
     private final Level level;
     private final Long2ObjectOpenHashMap<Section> sections = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet changed = new LongOpenHashSet();
+    private final Map<BlockState, Grid.Bearing> bearings = new IdentityHashMap<>();
+    private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+    private boolean yielding() {
+        return level instanceof ServerLevel && GdynServerConfig.yieldingTerrain()
+                && PhysicsRule.IMPACT.on() && PhysicsRule.TERRAIN.on();
+    }
+
     private int surfaces = Surfaces.version();
     private final Map<BlockState, Object> kinds = new IdentityHashMap<>();
 
@@ -97,12 +111,26 @@ public final class Terrain {
         double[] c = shape.centerOfMass();
         int i = solver.addStatic(shape, x + c[0], y + c[1], z + c[2]);
         solver.material(i, Surfaces.friction(state), Surfaces.bounce(state));
+        if (solver.yielding) solver.yieldingPart(i, bearing(state,x,y,z));
         s.parts.put(index(x, y, z), i);
     }
 
     /** 整格方块的材质，普通的不占地方。 */
+    private boolean bearing(BlockState state, int x, int y, int z) {
+        if (!bearings.containsKey(state)) {
+            Grid.Bearing material = Materials.bearing(state);
+            bearings.put(state, material != null && !state.hasBlockEntity()
+                    && Double.isFinite(DamageStore.cost(state)) ? material : null);
+        }
+        Grid.Bearing material = bearings.get(state);
+        if (material != null && !DamageStore.fair((ServerLevel) level, cursor.set(x, y, z))) material = null;
+        solver.terrain.bearing(x, y, z, material);
+        return material != null;
+    }
+
     private void skin(BlockState state, int x, int y, int z) {
         float f = Surfaces.friction(state), b = Surfaces.bounce(state);
+        if (solver.yielding) bearing(state,x,y,z);
         solver.terrain.surface(x, y, z, f == Surfaces.FRICTION && b == 0 ? -1 : f, b);
     }
 
@@ -117,7 +145,16 @@ public final class Terrain {
             var from = chunk.getSection(i);
             for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                 int bx = (sx << 4) + x, by = (sy << 4) + y, bz = (sz << 4) + z, part = e.getValue().parts.getOrDefault(index(x, y, z), 0);
-                if (part != 0) solver.material(part, Surfaces.friction(from.getBlockState(x, y, z)), Surfaces.bounce(from.getBlockState(x, y, z)));
+                BlockState current = from.getBlockState(x,y,z);
+                if (Materials.snow(current)) {
+                    changed.add(BlockPos.asLong(bx,by,bz));
+                    continue;
+                }
+                if (part != 0) {
+                    BlockState state = from.getBlockState(x,y,z);
+                    solver.material(part, Surfaces.friction(state), Surfaces.bounce(state));
+                    solver.yieldingPart(part, solver.yielding && bearing(state,bx,by,bz));
+                }
                 else if (solver.terrain.solid(bx, by, bz)) skin(from.getBlockState(x, y, z), bx, by, bz);
             }
         }
@@ -129,7 +166,14 @@ public final class Terrain {
 
     private Object kind(BlockState state, BlockPos at) {
         if (state.isAir()) return EMPTY;
-        boolean dynamic = state.getBlock().hasDynamicShape();
+        // Powder and the thinnest snow layer have no ordinary collision shape.
+        // Add the medium only to the rigid-body snapshot when it is actually destructible.
+        if (solver.yielding && Materials.snow(state) && DamageStore.fair((ServerLevel)level,at)) {
+            if (state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)) return FULL;
+            if (state.is(net.minecraft.world.level.block.Blocks.SNOW))
+                return kinds.computeIfAbsent(state, key -> boxes(key.getShape(level,at).toAabbs()));
+        }
+        boolean dynamic = state.getBlock().hasDynamicShape() || Materials.snow(state);
         if (!dynamic) {
             Object k = kinds.get(state);
             if (k != null) return k;
@@ -155,7 +199,13 @@ public final class Terrain {
 
     /** 把这一刻变了的格子改进去，叫醒旁边的。 */
     public void apply() {
-        if (surfaces != Surfaces.version()) reskin();
+        boolean enabled = yielding();
+        if (surfaces != Surfaces.version() || enabled != solver.yielding) {
+            if (enabled != solver.yielding) kinds.clear();
+            solver.yielding = enabled;
+            bearings.clear();
+            reskin();
+        }
         if (changed.isEmpty()) return;
         var at = new BlockPos.MutableBlockPos();
         var it = changed.iterator();

@@ -82,27 +82,57 @@ final class RestMeshes {
             origin = new Vec3((double) (SectionPos.x(key) << SHIFT), SectionPos.y(key) << SHIFT, SectionPos.z(key) << SHIFT);
         }
 
+        private Builder staging;
+        private java.util.Iterator<Bit> cursor;
+
+        private void abandon() {
+            if (staging != null) staging.close();
+            staging = null;
+            cursor = null;
+        }
+
         private void close() {
+            abandon();
             layers.values().forEach(VertexBuffer::close);
             layers = new IdentityHashMap<>();
         }
 
-        private void build() {
-            dirty = false;
-            next = System.nanoTime() + AGAIN;
-            try (var to = new Builder()) {
-                for (Bit b : bits) {
+        // Keep the previous spans live until all bits have been copied and uploaded.
+        private void build(long deadline) {
+            if (staging == null) {
+                staging = new Builder();
+                cursor = bits.iterator();
+            }
+            Builder to = staging;
+            try {
+                int copied = 0;
+                while (cursor.hasNext()) {
+                    Bit b = cursor.next();
                     to.starts.clear();
                     b.source.put(origin, to);
                     to.settle();
-                    b.spans = new ArrayList<>(to.starts.size());
                     to.starts.forEach((t, from) -> to.later.add(new Later(b, t, from, to.sizes.get(t) - from)));
+                    if (++copied >= 16 || System.nanoTime() >= deadline) return;
                 }
-                close();
-                to.upload(layers);
+                Map<RenderType, VertexBuffer> ready = new IdentityHashMap<>();
+                try {
+                    to.upload(ready);
+                } catch (RuntimeException | Error failure) {
+                    ready.values().forEach(VertexBuffer::close);
+                    throw failure;
+                }
+                layers.values().forEach(VertexBuffer::close);
+                layers = ready;
                 bounds = to.bounds();
-                for (Later l : to.later) if (layers.get(l.type) != null) l.bit.spans.add(new Span(layers.get(l.type), l.from, l.bytes));
-                for (Bit b : bits) b.in = true;
+                for (Bit b : bits) { b.spans = new ArrayList<>(); b.in = true; }
+                for (Later l : to.later) if (layers.get(l.type) != null)
+                    l.bit.spans.add(new Span(layers.get(l.type), l.from, l.bytes));
+                dirty = false;
+                next = System.nanoTime() + AGAIN;
+                abandon();
+            } catch (RuntimeException | Error failure) {
+                abandon();
+                throw failure;
             }
         }
     }
@@ -194,6 +224,7 @@ final class RestMeshes {
         long k = key((int) Math.floor(middle.x) >> SHIFT, (int) Math.floor(middle.y) >> SHIFT, (int) Math.floor(middle.z) >> SHIFT);
         Cell c = ALL.computeIfAbsent(k, Cell::new);
         var b = new Bit(source, c);
+        c.abandon();
         c.bits.add(b);
         c.dirty = true;
         return b;
@@ -201,6 +232,7 @@ final class RestMeshes {
 
     static void remove(@Nullable Bit b) {
         if (b == null || !b.cell.bits.remove(b)) return;
+        b.cell.abandon();
         if (b.cell.bits.isEmpty()) {
             ALL.remove(b.cell.key);
             b.cell.close();
@@ -244,19 +276,26 @@ final class RestMeshes {
         if (atlas != TerrainAtlas.generation()) {   // 贴图重排了
             atlas = TerrainAtlas.generation();
             for (Cell c : ALL.values()) {
+                c.abandon();
                 c.dirty = true;
                 c.next = 0;
             }
         }
         long now = System.nanoTime();
+        until = Math.min(until, now + 850_000L);
         for (Cell c : ALL.values()) {
             if (now > until) return;
             if (now >= c.next) {
                 if (c.relook) {
                     c.relook = false;
-                    for (Bit b : c.bits) c.dirty |= b.source.relit();
+                    boolean changed = false;
+                    for (Bit b : c.bits) changed |= b.source.relit();
+                    if (changed) { c.abandon(); c.dirty = true; }
                 }
-                if (c.dirty) c.build();
+                if (c.dirty) {
+                    if (System.nanoTime() < until) c.build(until);
+                    return;
+                }
             }
             now = System.nanoTime();
         }

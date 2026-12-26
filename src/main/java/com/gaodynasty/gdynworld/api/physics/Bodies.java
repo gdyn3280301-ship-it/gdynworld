@@ -5,6 +5,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import com.gaodynasty.gdynworld.internal.physics.backend.Backends;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyRay;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -272,6 +273,15 @@ public final class Bodies {
         return com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.set(owner, block, friction, bounce);
     }
 
+    /**
+     * 内置后端整格地形承载。服务端主线程注册，所有维度生效，后注册者优先，关闭或脚本卸载时恢复。
+     * force 是每格最大静支持力（质量单位·格/秒²，0.01～1e9），drag 是压入阻尼（质量单位/秒，0～1e6）。
+     * 需打开 yieldingTerrain、IMPACT 和 TERRAIN。悬空时静支持力为 15%。
+     */
+    public static Handle bearing(ScriptBase owner, net.minecraft.world.level.block.Block block, double force, double drag) {
+        return com.gaodynasty.gdynworld.internal.physics.backend.Materials.bearing(owner, block, force, drag);
+    }
+
     /** 这种方块放在物体身上一整格多重，石头是 1，所有维度一起改，跟着 {@code owner} 撤掉。没改过的按原版硬度算：硬度的平方根，泥土约 0.6，铁块约 1.8，黑曜石约 5.8。 */
     public static Handle blockWeight(ScriptBase owner, net.minecraft.world.level.block.Block block, double weight) {
         return com.gaodynasty.gdynworld.internal.physics.backend.Materials.weight(owner, block, weight);
@@ -392,6 +402,15 @@ public final class Bodies {
         /** 带一片方块。格子坐标的原点（第 (0,0,0) 格的角）放在物体上的 {@code local}。整格石头重 1，木头 0.5，铁 2.5。 */
         public Builder blocks(Colliders.Pose local, java.util.Map<net.minecraft.core.BlockPos, BlockState> cells) {
             blocks.add(new Blocks("", local, java.util.Map.copyOf(cells)));
+            return this;
+        }
+
+        public java.util.Set<Block> decorative = java.util.Set.of();
+
+        /** 内置刚体的初始方块片中，这些方块类型不贡献质量、结构强度或刚体碰撞。
+         * 仍保留原版方块数据和渲染，后续同片新放的同类方块也生效。至少保留一个承重形状。 */
+        public Builder decorative(java.util.Set<Block> blocks) {
+            decorative = java.util.Set.copyOf(blocks);
             return this;
         }
 

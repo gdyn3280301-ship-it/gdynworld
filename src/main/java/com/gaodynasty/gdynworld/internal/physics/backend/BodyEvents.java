@@ -221,6 +221,7 @@ public final class BodyEvents {
     static void explode(ExplosionEvent.Detonate event) {
         if (event.getLevel() instanceof ServerLevel level) {
             var e = event.getExplosion();
+            if (e instanceof PressureWave) return; // applied once after event filtering
             blast(level, e.center(), e.radius() * 2, BLAST);
             harm(level, e.center(), e.radius(), e.getDirectSourceEntity(), e.interactsWithBlocks());
             if (e.interactsWithBlocks() && com.gaodynasty.gdynworld.api.physics.PhysicsRule.DAMAGE.on()) {

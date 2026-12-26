@@ -25,6 +25,29 @@ public final class Wheel {
     // 状态
     float spin, angle, press;
     int ground = -1;
+    double slipWork;
+    private double motorImpulse, motorTime;
+
+    void tallyMotor() {
+        if (brake <= 0 && torque > 0) motorImpulse += jm;
+        motorTime += h;
+    }
+
+    public double takeMotorTorque() {
+        double value = motorTime > 0 ? motorImpulse / motorTime : 0;
+        motorImpulse = motorTime = 0;
+        return value;
+    }
+    float limit = Float.POSITIVE_INFINITY, excess;
+
+    float approach(World w) { return Math.max(0, -rate(w, 0, n)); }
+
+    void cap(float value) {
+        limit = value;
+        js = Math.min(js, limit);
+        jb = Math.min(jb, limit - js);
+        jf = jt = 0;
+    }
     boolean removed;
     public final int[] cell = new int[3];
     private float x0, cos, h, js, jb, jf, jt, jm, mu, slip, sr, sm, si, br, bm, bi;
@@ -89,6 +112,9 @@ public final class Wheel {
             along = fo;
             nx = hit[0]; ny = hit[1]; nz = hit[2];
             body = w.rayBody;
+            // Preserve the exact voxel hit by the winning ray. Suspension lean moves
+            // the effective contact arm and must not redirect the load to a neighbour.
+            if (body == 0) System.arraycopy(w.rayCell,0,cell,0,3);
         }
         cos = nx * u[0] + ny * u[1] + nz * u[2];
         if (body < 0 || cos < 0.25F) {
@@ -105,7 +131,6 @@ public final class Wheel {
         n[0] = nx; n[1] = ny; n[2] = nz;
         for (int d = 0; d < 3; d++) {
             rb[d] = (float) (ra[d] + w.pos[a * 3 + d] - w.pos[body * 3 + d]);
-            cell[d] = (int) Math.floor(w.pos[a * 3 + d] + ra[d] - n[d] * 0.1);
         }
         float road = body != 0 ? w.friction(body, rb[0], rb[1], rb[2], nx, ny, nz) : w.terrain.surfaced ? w.terrain.friction(cell[0], cell[1], cell[2]) : -1;
         mu = grip * Math.min(1.5F, (road < 0 ? w.terrainFriction : road) / ROAD);
@@ -118,6 +143,9 @@ public final class Wheel {
 
     void prepare(World w, float h) {
         this.h = h;
+        slipWork = 0;
+        limit = Float.POSITIVE_INFINITY;
+        excess = 0;
         if (ground < 0) return;
         row(w, 0, n);
         row(w, 6, f);
@@ -203,6 +231,8 @@ public final class Wheel {
         float x = x0 - moved / cos, k = 1 / s[18], old = js;
         press = x;
         js = x <= 0 ? 0 : Math.max(0, old - sm * k * (rate(w, 0, n) - sr * x / cos) - si * old);
+        excess = Math.max(excess, js - limit);
+        js = Math.min(js, limit);
         push(w, 0, n, js - old);
         // 压到底：硬顶住
         float over = (travel - x) * cos;
@@ -210,6 +240,8 @@ public final class Wheel {
         if (over > 0) jb = Math.max(0, old - k * (rate(w, 0, n) + over * invH));
         else if (bias) jb = Math.max(0, old - bm * k * (rate(w, 0, n) + Math.max(br * over, -Kernel.PUSH)) - bi * old);
         else jb = Math.max(0, old - k * rate(w, 0, n));
+        excess = Math.max(excess, jb + js - limit);
+        jb = Math.min(jb, limit - js);
         push(w, 0, n, jb - old);
 
         // 前后：先当发动机（刹车）撑得住，轮子就是想要的转速；撑不住再按能给的力矩算
@@ -232,6 +264,14 @@ public final class Wheel {
         push(w, 12, t, side - jt);
         jf = f1;
         jt = side;
+    }
+
+    void wear(World w, boolean last) {
+        if (ground != 0) return;
+        float along = rate(w, 6, f) - spin * radius, across = rate(w, 12, t);
+        double slip = Math.sqrt(along * along + across * across);
+        if (slip > World.MIN_SLIP) slipWork += (js + jb) * slip;
+        if (last && slipWork > 0) w.wear.contact(a, 0, 0, 0, 0, cell[0], cell[1], cell[2], slipWork, mu, true);
     }
 
     void move(float h) {

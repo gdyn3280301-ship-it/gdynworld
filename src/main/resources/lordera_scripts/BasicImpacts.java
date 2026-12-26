@@ -95,6 +95,12 @@ public class BasicImpacts extends RuleScript {
         BlockState own = made(b, h.point().add(h.normal().scale(0.2)));
         BlockState hit = h.other() != null ? made(h.other(), h.point().subtract(h.normal().scale(0.2))) : level.getBlockState(BlockPos.containing(h.point().subtract(h.normal().scale(0.2))));
         Vec3 p = h.point();
+        if (h.other() == null && hit.getFluidState().is(net.minecraft.tags.FluidTags.WATER)) {
+            level.sendParticles(ParticleTypes.SPLASH, p.x,p.y,p.z, (int)Math.min(128, 8+speed*5), .8,.25,.8,.35);
+            level.playSound(null,p.x,p.y,p.z,net.minecraft.sounds.SoundEvents.GENERIC_SPLASH,
+                    net.minecraft.sounds.SoundSource.BLOCKS,(float)Math.min(4,VOLUME.get(this)*speed*.2),.75F);
+            return;
+        }
         var a = own.getSoundType();
         Sounds.emit(level, p, "gdynworld:impact/" + family(own)).param("speed", speed).param("mass", b.mass()).volume(VOLUME.get(this));
         if (speed > 6 && (a == SoundType.METAL || hit.getSoundType() == SoundType.METAL)) com.gaodynasty.gdynworld.api.script.Vfx.play("gdynworld:sparks", com.gaodynasty.gdynworld.api.script.Vfx.args(level).at(p));

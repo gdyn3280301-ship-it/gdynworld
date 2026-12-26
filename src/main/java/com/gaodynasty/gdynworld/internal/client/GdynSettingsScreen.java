@@ -429,6 +429,15 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("npc_vertex_batch", Component.translatable(P + "npc_vertex_batch"),
                 Component.translatable(P + "npc_vertex_batch.desc"),
                 GdynClientConfig::npcVertexBatch, GdynClientConfig::setNpcVertexBatch);
+        page.toggle("async_piece_mesh", Component.translatable(P + "async_piece_mesh"),
+                Component.translatable(P + "async_piece_mesh.desc"),
+                GdynClientConfig::asyncPieceMesh, GdynClientConfig::setAsyncPieceMesh);
+        page.toggle("debris_budget", Component.translatable(P + "debris_budget"),
+                Component.translatable(P + "debris_budget.desc"),
+                GdynClientConfig::debrisBudget, GdynClientConfig::setDebrisBudget);
+        page.toggle("secondary_clouds", Component.translatable(P + "secondary_clouds"),
+                Component.translatable(P + "secondary_clouds.desc"),
+                GdynClientConfig::secondaryClouds, GdynClientConfig::setSecondaryClouds);
         page.toggle("cache_sky_samples", Component.translatable(P + "cache_sky_samples"),
                 Component.translatable(P + "cache_sky_samples.desc"),
                 GdynClientConfig::cacheSkySamples, GdynClientConfig::setCacheSkySamples);

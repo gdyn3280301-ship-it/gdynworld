@@ -36,7 +36,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.ConfigValue<String> PHYSICS_BACKEND;
     private static final java.util.Map<PhysicsRule, ModConfigSpec.BooleanValue> RULES = new java.util.EnumMap<>(PhysicsRule.class);
     private static final java.util.List<String> PRESETS = java.util.List.of("leisure", "standard", "realistic", "custom");
-    private static final ModConfigSpec.DoubleValue WATER, AIR;
+    private static final ModConfigSpec.DoubleValue WATER, AIR, SLAM, TENSION;
     private static final ModConfigSpec.DoubleValue PLAYER_MASS;
     private static final ModConfigSpec.DoubleValue FOOT_GRIP;
     /** 瓦尔基里还没接，选它会退回内置并提示。旧配置里没有这一项时会拿 null 来查，不能用 List.of。 */
@@ -88,6 +88,8 @@ public final class GdynServerConfig {
         PLAYER_MASS = b.comment("How heavy a player is for physics; a stone block is 1. Multiplied by the gdynworld:mass attribute.").defineInRange("playerMass", 2.0, 0.1, 100.0);
         FOOT_GRIP = b.comment("How well feet hold on to moving decks. When a deck brakes or turns harder than this, whoever stands on it slides. 0 = always carried along exactly. Remote players need to rejoin after a change.").defineInRange("footGrip", 1.0, 0.0, 10.0);
         AIR = b.comment("How thick air is for physics (drag, lift, wings); a stone block is 1. Real air would be far too thin for block sized planes. 0 = no air drag and no lift.").defineInRange("air", 0.05, 0.0, 2.0);
+        SLAM = b.defineInRange("waterSlam", 0.0, 0.0, 4.0);
+        TENSION = b.defineInRange("surfaceTension", 0.0, 0.0, 5.0);
         WATER = b.comment("How heavy one block of water is for physics; a stone block is 1. Lighter things float, hollow hulls float until they flood. 0 = water does nothing to rigid bodies.").defineInRange("water", 0.95, 0.0, 10.0);
         b.pop();
         b.push("realism");
@@ -108,6 +110,7 @@ public final class GdynServerConfig {
         FAST_COMPRESSION = b.define("fastCompression", false);
         EARLY_SPAWN = b.define("earlySpawn", false);
         LAST_CRAFT = b.define("lastCraft", false);
+        YIELDING_TERRAIN = b.define("yieldingTerrain", true);
         SAVE_SPREAD = b.comment("Spread the periodic autosave over many ticks instead of saving everything in one").define("saveSpread", true);
         FAR_MOBS = b.comment("While the server is busy, vanilla mobs far from players choose what to do next less often").define("farMobs", true);
         FAST_REDSTONE = b.comment("Work out a whole net of redstone wire at once. Same strengths as vanilla, but other blocks may be told in a different order").define("fastRedstone", true);
@@ -129,7 +132,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue PORTALS;
     private static final ModConfigSpec.IntValue PORTALS_MOST;
 
-    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, LAST_CRAFT, EARLY_SPAWN, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
     private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
     private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
     private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
@@ -141,6 +144,7 @@ public final class GdynServerConfig {
     public static boolean fastCompression() { return SPEC.isLoaded() && FAST_COMPRESSION.get(); }
     public static boolean earlySpawn() { return SPEC.isLoaded() && EARLY_SPAWN.get(); }
     public static boolean lastCraft() { return SPEC.isLoaded() && LAST_CRAFT.get(); }
+    public static boolean yieldingTerrain() { return SPEC.isLoaded() && YIELDING_TERRAIN.get(); }
     public static boolean saveSpread() { return SPEC.isLoaded() && SAVE_SPREAD.get(); }
 
     public static boolean farMobs() { return SPEC.isLoaded() && FAR_MOBS.get(); }
@@ -177,7 +181,7 @@ public final class GdynServerConfig {
         page("realism", 0, page -> {
             choice(page, "realism", "realism.preset", PRESETS, false, GdynServerConfig::preset, GdynServerConfig::preset);
             rules(page, "structure", PhysicsRule.STRESS, PhysicsRule.TENSION);
-            rules(page, "impact", PhysicsRule.DAMAGE, PhysicsRule.IMPACT, PhysicsRule.TERRAIN, PhysicsRule.RICOCHET, PhysicsRule.SCARS, PhysicsRule.KNOCKDOWN);
+            rules(page, "impact", PhysicsRule.DAMAGE, PhysicsRule.IMPACT, PhysicsRule.TERRAIN, PhysicsRule.WEAR, PhysicsRule.FALLING_TREES, PhysicsRule.RICOCHET, PhysicsRule.SCARS, PhysicsRule.KNOCKDOWN);
             rules(page, "heat", PhysicsRule.HEAT, PhysicsRule.FIRE);
             rules(page, "air", PhysicsRule.ROOMS, PhysicsRule.SUCTION, PhysicsRule.AERO);
             rules(page, "fields", PhysicsRule.MAGNETS, PhysicsRule.GRAVITY);
@@ -187,6 +191,8 @@ public final class GdynServerConfig {
             decimal(page, "player", "physics.playerMass", PLAYER_MASS, 0.1, 100, 0.5);
             decimal(page, "player", "physics.footGrip", FOOT_GRIP, 0, 10, 0.25);
             decimal(page, "medium", "physics.air", AIR, 0, 2, 0.02);
+            decimal(page, "medium", "physics.waterSlam", SLAM, 0, 4, 0.1);
+            decimal(page, "medium", "physics.surfaceTension", TENSION, 0, 5, 0.05);
             decimal(page, "medium", "physics.water", WATER, 0, 10, 0.05);
             decimal(page, "blast", "balance.tntPower", TNT_POWER, 0, 16, 0.25);
             choice(page, "engine", "physics.backend", PHYSICS_BACKENDS, true, PHYSICS_BACKEND, PHYSICS_BACKEND::set);
@@ -220,7 +226,8 @@ public final class GdynServerConfig {
             bool(page, "vanilla", "vanilla.fastCompression", FAST_COMPRESSION);
             bool(page, "vanilla", "vanilla.earlySpawn", EARLY_SPAWN);
             bool(page, "vanilla", "vanilla.lastCraft", LAST_CRAFT);
-            bool(page, "vanilla", "vanilla.saveSpread", SAVE_SPREAD);
+            bool(page, "vanilla", "vanilla.yieldingTerrain", YIELDING_TERRAIN);
+        bool(page, "vanilla", "vanilla.saveSpread", SAVE_SPREAD);
             bool(page, "vanilla", "vanilla.farMobs", FAR_MOBS);
             bool(page, "vanilla", "vanilla.fastRedstone", FAST_REDSTONE);
             bool(page, "vanilla", "vanilla.mergeHeaps", MERGE_HEAPS);
@@ -325,6 +332,9 @@ public final class GdynServerConfig {
     public static double airWeight() {
         return SPEC.isLoaded() ? AIR.get() : 0.05;
     }
+
+    public static double waterSlam() { return SPEC.isLoaded() ? SLAM.get() : 0; }
+    public static double surfaceTension() { return SPEC.isLoaded() ? TENSION.get() : 0; }
 
     public static double waterWeight() {
         return SPEC.isLoaded() ? WATER.get() : 0.95;

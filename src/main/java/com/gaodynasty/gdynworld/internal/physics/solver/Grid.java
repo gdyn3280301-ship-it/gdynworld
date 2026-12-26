@@ -14,6 +14,8 @@ public final class Grid {
         final int x, y, z;
         final short[] rows = new short[256];
         float[] mass;
+        Bearing[] bearings;
+        Pressure.Cell[] loads;
         int count;
         boolean dirty = true;
         /** 合并后的盒子：每个 6 个数，格子坐标的最小角和最大角。 */
@@ -110,6 +112,32 @@ public final class Grid {
         return s == null || s.bounce == null ? 0 : s.bounce[(y & 15) << 8 | (z & 15) << 4 | x & 15] / 100F;
     }
 
+    /** The token identifies the source state and is never dereferenced on solver threads. */
+    public record Bearing(float force, float drag, Object token, float unsupported, boolean brittle) {
+        public Bearing(float force, float drag, Object token, float unsupported) {
+            this(force,drag,token,unsupported,false);
+        }
+    }
+
+    public void bearing(int x, int y, int z, Bearing value) {
+        Section s = section(x >> 4, y >> 4, z >> 4);
+        if (s == null) {
+            if (value == null) return;
+            store(s = new Section(x >> 4, y >> 4, z >> 4));
+        }
+        if (value == null && s.bearings == null) return;
+        if (s.bearings == null) {
+            s.bearings = new Bearing[4096];
+
+        }
+        s.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15] = value;
+    }
+
+    Section loaded(int x, int y, int z) {
+        Section s = section(x >> 4, y >> 4, z >> 4);
+        return s == null || s.bearings == null ? null : s;
+    }
+
     public int cells() {
         return cells;
     }
@@ -138,6 +166,7 @@ public final class Grid {
             if (massive && now) version++;
             return;
         }
+        if (!now && s.bearings != null) s.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15] = null;
         s.rows[row] ^= (short) bit;
         s.count += now ? 1 : -1;
         cells += now ? 1 : -1;

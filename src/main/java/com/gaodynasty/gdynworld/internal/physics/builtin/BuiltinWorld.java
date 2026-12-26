@@ -7,6 +7,9 @@ import com.gaodynasty.gdynworld.internal.physics.solver.World;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import net.minecraft.core.BlockPos;
+import com.gaodynasty.gdynworld.internal.physics.damage.DamageStore;
+import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
@@ -48,6 +51,7 @@ final class BuiltinWorld {
     final List<BuiltinSoft> softs = new ArrayList<>();
     int joints;
     /** 破了的房间，下一刻开头说。 */
+    final List<RigidBody.Hit> waterHits = new ArrayList<>(0);
     final List<com.gaodynasty.gdynworld.api.physics.Bodies.Leak> leaks = new ArrayList<>(0);
     private double airMs;
     private final BodySaves saves;
@@ -177,6 +181,10 @@ final class BuiltinWorld {
             if (l.body().active()) com.gaodynasty.gdynworld.api.physics.Bodies.ROOM_OPENED.emit(l);
         });
         leaks.clear();
+        for (var hit : waterHits) events.add(() -> {
+            if (hit.body().active()) ((BuiltinBody)hit.body()).report(hit);
+        });
+        waterHits.clear();
         if (job != null) {
             finish();
             for (Impact i : job.impacts) {
@@ -185,12 +193,16 @@ final class BuiltinWorld {
                     if (b.active()) b.report(new RigidBody.Hit(b, o != null && o.active() ? o : null, new Vec3(i.x, i.y, i.z), new Vec3(i.nx, i.ny, i.nz), i.impulse));
                 });
             }
-            if (com.gaodynasty.gdynworld.api.physics.PhysicsRule.IMPACT.on()) crash(events);
+            if (PhysicsRule.IMPACT.on()) crash(events);
+            WearBatch wear = job.wear;
+            if (wear != null && job.error == null && wear.gather(this)) events.add(() -> {
+                if (!dead && wear.apply(level) && idle) terrain.apply();
+            });
             boolean warm = com.gaodynasty.gdynworld.api.physics.PhysicsRule.HEAT.on(), told = com.gaodynasty.gdynworld.api.physics.Bodies.RUB.listened();
             for (Hot h : job.rubs) {
                 BuiltinBody a = at(h.a), b = at(h.b);
                 if (told && (a != null || b != null)) events.add(() -> com.gaodynasty.gdynworld.api.physics.Bodies.RUB.emit(new com.gaodynasty.gdynworld.api.physics.Bodies.Rub(level, a, b, new Vec3(h.x, h.y, h.z), new Vec3(h.nx, h.ny, h.nz), h.energy * 20)));
-                if (!warm) continue;
+                if (!warm || wear != null) continue;
                 if ((h.a == 0 || a != null) && (h.b == 0 || b != null)) events.add(() -> com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.rub(level, a, b, new Vec3(h.x, h.y, h.z), new Vec3(h.nx, h.ny, h.nz), h.energy));
             }
             if (job.error != null) fail(job.error);
@@ -293,24 +305,98 @@ final class BuiltinWorld {
     }
 
     /** 同一对东西这一刻撞的合成一次，两边都报了的只算一边。 */
+    private static final class Crush {
+        final BlockState state;
+        double amount, target;
+        Crush(BlockState state) { this.state = state; }
+    }
+
+    private boolean valid(BlockPos pos, Crush crush) {
+        return level.hasChunkAt(pos) && level.getBlockState(pos) == crush.state
+                && PhysicsRule.TERRAIN.on() && PhysicsRule.IMPACT.on() && DamageStore.fair(level, pos);
+    }
+
+    private int plumeBudget;
+    private void plume(BlockPos pos, BlockState state) {
+        if (plumeBudget <= 0) return;
+        boolean snow = com.gaodynasty.gdynworld.internal.physics.backend.Materials.snow(state);
+        boolean sand = com.gaodynasty.gdynworld.internal.physics.backend.Materials.granular(state);
+        if (!snow && !sand && !state.is(net.minecraft.tags.BlockTags.LEAVES)) return;
+        double x = pos.getX()+.5, y = pos.getY()+.8, z = pos.getZ()+.5;
+        if (level.getNearestPlayer(x,y,z,40,false) == null) return;
+        plumeBudget--;
+        var chips = new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK,state);
+        level.sendParticles(chips,x,y,z,20,.48,.32,.48,.21);
+        if (sand || snow) level.sendParticles(snow ? net.minecraft.core.particles.ParticleTypes.SNOWFLAKE
+                : new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.FALLING_DUST,state),
+                x,y+.4,z,14,.55,.54,.55,.12);
+    }
+
     private void crash(List<Runnable> events) {
+        plumeBudget = 5;
+        var loads = job.loads;
+        // Existing impact damage and overload describe the same contact. Take the larger
+        // damage delta, never sum them or refund the missing support impulse.
+        if (loads != null) events.add(() -> loads.forEach((pos, crush) -> {
+            if (valid(pos, crush)) {
+                crush.target = Math.min(1, DamageStore.get(level, pos) + crush.amount);
+                if (crush.target >= 1) plume(pos,crush.state);
+            }
+        }));
         var once = new java.util.LinkedHashMap<Long, Impact>();
         for (Impact i : job.impacts) {
+            // Pressure already settles this contact by voxel. Do not combine its
+            // speed with a different, rigid terrain impact from the same tick.
+            if (i.limited) continue;
             BuiltinBody o = at(i.other);
             boolean pair = o != null;
             long key = pair && i.other < i.body ? (long) i.other << 32 | i.body : (long) i.body << 32 | (pair ? i.other : 0);
             Impact was = once.get(key);
             if (was != null && was.body != i.body) continue;
-            once.put(key, was == null ? i : new Impact(i.body, i.other, was.x, was.y, was.z, was.nx, was.ny, was.nz, was.impulse + i.impulse, Math.max(was.closing, i.closing)));
+            once.put(key, was == null ? i : new Impact(i.body, i.other, was.x, was.y, was.z, was.nx, was.ny, was.nz, was.impulse + i.impulse, pair ? Math.max(was.closing, i.closing) : was.closing, false));
         }
         for (Impact i : once.values()) {
             BuiltinBody b = at(i.body), o = at(i.other);
             if (b != null) events.add(() -> {
+                // A yielding contact has already spent its actual support impulse. Do not
+                // replay the full incident kinetic energy as a second rigid-wall collision.
+                if (o == null && loads != null && loads.containsKey(BlockPos.containing(
+                        i.x-i.nx*.1, i.y-i.ny*.1, i.z-i.nz*.1))) return;
                 if (b.active() && (o == null || o.active())) com.gaodynasty.gdynworld.internal.physics.damage.Crash.hit(b, o, new Vec3(i.x, i.y, i.z), new Vec3(i.nx, i.ny, i.nz), i.impulse, i.closing);
             });
         }
         // 在本轮撞击全部写完后合并刷新，避免下一次求解仍撞上旧地形。
-        if (!once.isEmpty()) events.add(() -> { if (idle && !dead) terrain.apply(); });
+        if (loads != null) events.add(() -> {
+            if (dead) return;
+            loads.forEach((pos, crush) -> {
+                if (crush.target <= 0 || !valid(pos, crush)) return;
+                double delta = crush.target - DamageStore.get(level, pos);
+                if (delta > 0 && DamageStore.add(level, pos, delta, 1, false) >= 1) {
+                    terrain.blockChanged(pos);
+                    if (crush.amount > 1 && level.getBlockState(pos) != crush.state)
+                        spreadFracture(pos,crush);
+                }
+            });
+        });
+        if (loads != null || !once.isEmpty()) events.add(() -> { if (idle && !dead) terrain.apply(); });
+    }
+
+    // Only the excess beyond the first fracture can reach adjacent unsupported panes.
+    // One ring, no recursion, and no propagation onto a solid backing or a protected build.
+    private void spreadFracture(BlockPos pos, Crush crush) {
+        var material = com.gaodynasty.gdynworld.internal.physics.backend.Materials.bearing(crush.state);
+        if (material == null || !material.brittle() || !unsupported(pos)) return;
+        double share = Math.min(1, (crush.amount-1) * .25);
+        for (var face : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos near = pos.relative(face);
+            if (!valid(near,crush) || !unsupported(near)) continue;
+            if (DamageStore.add(level, near, share, 1, false) >= 1) terrain.blockChanged(near);
+        }
+    }
+
+    private boolean unsupported(BlockPos pos) {
+        BlockState below = level.getBlockState(pos.below());
+        return below.isAir() || below.is(net.minecraft.world.level.block.Blocks.WATER);
     }
 
     void end() {
@@ -550,7 +636,7 @@ final class BuiltinWorld {
         return out.toString();
     }
 
-    private record Impact(int body, int other, double x, double y, double z, double nx, double ny, double nz, double impulse, double closing) {}
+    private record Impact(int body, int other, double x, double y, double z, double nx, double ny, double nz, double impulse, double closing, boolean limited) {}
 
     private record Hot(int a, int b, double x, double y, double z, float nx, float ny, float nz, double energy) {}
 
@@ -560,9 +646,18 @@ final class BuiltinWorld {
         int steps = STEPS;
         final CountDownLatch done = new CountDownLatch(1);
         private final AtomicBoolean claimed = new AtomicBoolean();
+        java.util.Map<BlockPos, Crush> loads;
+
+        private void overload(int x, int y, int z, Object token, double amount) {
+            if (loads == null) loads = new java.util.LinkedHashMap<>();
+            Crush crush = loads.computeIfAbsent(new BlockPos(x, y, z), key -> new Crush((BlockState) token));
+            crush.amount = Math.max(crush.amount, amount);
+        }
+
         final List<Impact> impacts = new ArrayList<>(0);
         final List<Hot> rubs = new ArrayList<>(0);
-        final boolean heat = com.gaodynasty.gdynworld.api.physics.PhysicsRule.HEAT.on() || com.gaodynasty.gdynworld.api.physics.Bodies.RUB.listened();
+        final WearBatch wear = PhysicsRule.WEAR.on() ? new WearBatch() : null;
+        final boolean heat = (wear == null && PhysicsRule.HEAT.on()) || com.gaodynasty.gdynworld.api.physics.Bodies.RUB.listened();
         final List<Strain> strained = new ArrayList<>(0);
         final it.unimi.dsi.fastutil.ints.IntArrayList strainedIndex = new it.unimi.dsi.fastutil.ints.IntArrayList(0);
         Throwable error;
@@ -578,6 +673,8 @@ final class BuiltinWorld {
         private int[] heard = new int[8];
         private double[] info = new double[8 * 5];
         private int hears;
+        private final boolean globalImpact = com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT.listened() || PhysicsRule.IMPACT.on();
+        private final double[] impactPosition = new double[3];
 
         void take(BuiltinBody b) {
             boolean any = b.fx != 0 || b.fy != 0 || b.fz != 0 || b.tx != 0 || b.ty != 0 || b.tz != 0;
@@ -593,8 +690,9 @@ final class BuiltinWorld {
                     force = Arrays.copyOf(force, pushes * 12);
                 }
                 pushed[pushes] = b.index;
-                double[] v = {b.fx, b.fy, b.fz, b.tx, b.ty, b.tz};
-                System.arraycopy(v, 0, force, pushes++ * 6, 6);
+                int o = pushes++ * 6;
+                force[o] = b.fx; force[o+1] = b.fy; force[o+2] = b.fz;
+                force[o+3] = b.tx; force[o+4] = b.ty; force[o+5] = b.tz;
                 if (solver.asleep(b.index)) solver.wake(b.index);
             }
             if (any && !rest || !b.sleeping) {
@@ -606,7 +704,7 @@ final class BuiltinWorld {
                 b.ltz = b.tz;
             }
             double listen = b.listen;
-            if (com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT.listened() || com.gaodynasty.gdynworld.api.physics.PhysicsRule.IMPACT.on()) {
+            if (globalImpact) {
                 double all = b.mass() * com.gaodynasty.gdynworld.api.physics.Bodies.IMPACT_SPEED;
                 listen = listen > 0 ? Math.min(listen, all) : all;
             }
@@ -616,15 +714,19 @@ final class BuiltinWorld {
                     info = Arrays.copyOf(info, hears * 10);
                 }
                 heard[hears] = b.index;
-                double[] v = {b.mass(), listen, b.fx / b.mass() * DT, (b.fy / b.mass() - b.gravity()) * DT, b.fz / b.mass() * DT};
-                System.arraycopy(v, 0, info, hears++ * 5, 5);
+                int o = hears++ * 5;
+                double mass = b.mass();
+                info[o] = mass; info[o+1] = listen;
+                info[o+2] = b.fx / mass * DT;
+                info[o+3] = (b.fy / mass - b.gravity()) * DT;
+                info[o+4] = b.fz / mass * DT;
             }
         }
 
         /** 撞之前接触点沿法线走多快。 */
         private double toward(int body, int slot, float[] before, double[] c) {
             if (slot < 0) return 0;
-            double[] p = new double[3];
+            double[] p = impactPosition;
             solver.position(body, p);
             double x = c[0] - p[0], y = c[1] - p[1], z = c[2] - p[2];
             int o = slot * 6;
@@ -635,6 +737,8 @@ final class BuiltinWorld {
             if (!claimed.compareAndSet(false, true)) return;
             long t = System.nanoTime();
             try {
+                solver.wear = wear;
+                if (solver.yielding) solver.overload = this::overload;
                 float[] v = new float[6], before = new float[hears * 6];
                 var slot = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(hears);
                 slot.defaultReturnValue(-1);
@@ -660,7 +764,23 @@ final class BuiltinWorld {
                         double j = Math.sqrt(x * x + y * y + z * z) * info[o];
                         if (j < info[o + 1]) continue;
                         int other = solver.strongest(heard[i], c);
-                        if (other >= 0) impacts.add(new Impact(heard[i], other, c[0], c[1], c[2], c[3], c[4], c[5], j, toward(other, slot.get(other), before, c) - toward(heard[i], i, before, c)));
+                        if (other >= 0) {
+                            double closing = toward(other, slot.get(other), before, c) - toward(heard[i], i, before, c);
+                            if (other == 0) {
+                                int k = i*6;
+                                double incoming = -(before[k]*c[3]+before[k+1]*c[4]+before[k+2]*c[5]);
+                                closing = Math.min(closing, Math.max(0,incoming));
+                            }
+                            double applied = solver.limitedImpulse(heard[i]);
+                            if (applied >= 0) {
+                                // Delta-v can include other contacts, wheel suspension and joints.
+                                // Use the actual summed normal impulses for this contact alone.
+                                j = applied;
+                                if (j < info[o + 1]) continue;
+                                closing = Math.min(closing, j / info[o]);
+                            }
+                            impacts.add(new Impact(heard[i], other, c[0], c[1], c[2], c[3], c[4], c[5], j, closing, applied >= 0));
+                        }
                     }
                 }
                 stepped = System.nanoTime() - t;
@@ -670,6 +790,9 @@ final class BuiltinWorld {
             } catch (Throwable e) {
                 error = e;
             } finally {
+                solver.restoreTerrain();
+                solver.wear = null;
+                solver.overload = null;
                 nanos = System.nanoTime() - t;
                 crew.close();
                 done.countDown();

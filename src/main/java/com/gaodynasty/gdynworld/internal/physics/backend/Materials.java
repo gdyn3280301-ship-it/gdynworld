@@ -5,6 +5,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptBase;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SoundType;
 import net.neoforged.neoforge.common.Tags;
 import net.minecraft.world.level.block.state.BlockState;
@@ -16,11 +17,50 @@ import java.util.Map;
 
 /** 一格方块多重、多容易弯、弯了回不回得来。默认全从原版属性推出来，模组方块不用配；脚本可以改。 */
 public final class Materials {
-    private record Rule(double value) {}
+    private record Rule(double value, double drag) {}
 
     private static final Map<Block, List<Rule>> WEIGHTS = new IdentityHashMap<>(), BENDS = new IdentityHashMap<>(), GIVES = new IdentityHashMap<>();
 
+    private static final Map<Block, List<Rule>> SUPPORT = new IdentityHashMap<>();
+
     private Materials() {}
+
+    public static Handle bearing(ScriptBase owner, Block block, double force, double drag) {
+        if (!(force >= 0.01 && force <= 1e9 && drag >= 0 && drag <= 1e6))
+            throw new IllegalArgumentException("Invalid terrain bearing");
+        return set(owner, SUPPORT, block, new Rule(force, drag));
+    }
+
+    public static com.gaodynasty.gdynworld.internal.physics.solver.Grid.Bearing bearing(BlockState s) {
+        var custom = rule(SUPPORT, s);
+        double force, drag;
+        float unsupported = .15F;
+        boolean brittle = false;
+        if (custom != null) {
+            force = custom.value;
+            drag = custom.drag;
+        } else {
+            var sound = s.getSoundType();
+            if (s.is(net.minecraft.tags.BlockTags.LEAVES)) { force = .2; drag = .01; }
+            else if (snow(s)) { force = 1.8; drag = 1.2; }
+            else if (granular(s)) { force = 12; drag = 3.5; }
+            else if (sound == SoundType.GLASS || s.is(net.minecraft.tags.BlockTags.ICE)) {
+                force = 360; drag = .5; unsupported = .015F; brittle = true;
+            }
+            else if (s.is(net.minecraft.tags.BlockTags.DIRT)) { force = 600; drag = 60; }
+            else if (s.is(net.minecraft.tags.BlockTags.PLANKS)) { force = 3000; drag = 35; }
+            else return null;
+        }
+        return new com.gaodynasty.gdynworld.internal.physics.solver.Grid.Bearing((float) force, (float) drag, s, unsupported, brittle);
+    }
+
+    public static boolean snow(BlockState state) {
+        return state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.SNOW) || state.is(Blocks.POWDER_SNOW);
+    }
+
+    public static boolean granular(BlockState state) {
+        return state.is(Blocks.SAND) || state.is(Blocks.RED_SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.SOUL_SAND);
+    }
 
     public static Handle weight(ScriptBase owner, Block block, double weight) {
         if (!(weight >= 0.01 && weight <= 1000)) throw new IllegalArgumentException("Invalid block weight");
@@ -38,7 +78,10 @@ public final class Materials {
     }
 
     private static Handle set(ScriptBase owner, Map<Block, List<Rule>> rules, Block block, double value) {
-        var rule = new Rule(value);
+        return set(owner, rules, block, new Rule(value, 0));
+    }
+
+    private static Handle set(ScriptBase owner, Map<Block, List<Rule>> rules, Block block, Rule rule) {
         rules.computeIfAbsent(block, b -> new ArrayList<>()).add(rule);
         Surfaces.touch();
         return owner.own(new Handle() {

@@ -71,6 +71,11 @@ public final class ClientTilt {
             p.xRotO += pitch;
             p.setYRot(p.getYRot() + yaw);
             p.yRotO += yaw;
+            // 原版手部用视线与摆动角的差值，换参考系时四个历史量要一起旋转。
+            p.xBob += pitch;
+            p.xBobO += pitch;
+            p.yBob += yaw;
+            p.yBobO += yaw;
         }
         up = next;
     }

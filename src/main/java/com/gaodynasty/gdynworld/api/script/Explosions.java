@@ -9,6 +9,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import com.gaodynasty.gdynworld.internal.physics.backend.PressureWave;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -91,6 +92,14 @@ public final class Explosions {
         private boolean chainTnt = true;
         private int blocksPerTick = 256;
         private float power = 0;
+        private double waveImpulse = -1;
+
+        /** 可选局部压力波。最大半径 15 格，冲量单位为质量单位·格/秒。0 仍计算遮挡，但不推动刚体。 */
+        public Builder pressureWave(double impulse) {
+            if (!Double.isFinite(impulse) || impulse < 0) throw new IllegalArgumentException("Invalid wave impulse");
+            waveImpulse = impulse;
+            return this;
+        }
         @Nullable private Function<BlockState, @Nullable BlockState> transformSurface;
         @Nullable private BiConsumer<BlockPos, BlockState> onBlockBroken;
 
@@ -168,6 +177,8 @@ public final class Explosions {
 
         public void detonate() {
             float maxR = Math.max(rx, Math.max(ry, rz));
+            if (waveImpulse >= 0 && !(maxR <= 15)) throw new IllegalArgumentException("Wave radius exceeds 15");
+            PressureWave wave = waveImpulse < 0 ? null : new PressureWave(level,source,center,maxR,fire,breaksBlocks);
             if (!silent) {
                 level.playSound(null, center.x, center.y, center.z, sound, SoundSource.BLOCKS, soundVolume, soundPitch);
             }
@@ -176,14 +187,21 @@ public final class Explosions {
                     rx * 0.25, ry * 0.25, rz * 0.25, 0.05);
 
             // 1. 收集受影响方块与实体
-            List<BlockPos> toBreak = breaksBlocks ? power > 0 ? burst() : collectBlocks() : new ArrayList<>();
+            List<BlockPos> toBreak = breaksBlocks ? power > 0 && wave == null ? burst() : collectBlocks() : new ArrayList<>();
             List<Entity> affected = collectEntities();
 
             // 2. 触发 NeoForge ExplosionEvent.Detonate 兼容领地/他模组过滤
-            Explosion dummy = new Explosion(level, source, center.x, center.y, center.z, maxR, fire,
+            if (wave != null) toBreak.removeIf(p -> {
+                float pressure = wave.pressure(p);
+                var state = level.getBlockState(p);
+                return pressure <= .001F || state.getDestroySpeed(level,p) < 0 ||
+                        pressure * (power > 0 ? power : maxR) * 4 < state.getBlock().getExplosionResistance();
+            });
+            Explosion dummy = wave != null ? wave : new Explosion(level, source, center.x, center.y, center.z, maxR, fire,
                     breaksBlocks ? Explosion.BlockInteraction.DESTROY : Explosion.BlockInteraction.KEEP);
             dummy.getToBlow().addAll(toBreak);
             NeoForge.EVENT_BUS.post(new ExplosionEvent.Detonate(level, dummy, affected));
+            if (wave != null && waveImpulse > 0) wave.push(waveImpulse);
             List<BlockPos> finalBlocks = new ArrayList<>(dummy.getToBlow());
 
             // 3. 结算实体伤害、击退与命中回调
@@ -196,7 +214,11 @@ public final class Explosions {
                 }
                 double dist = living.position().add(0, living.getBbHeight() * 0.5, 0).distanceTo(center);
                 float falloff = Mth.clamp(1.0F - (float) (dist / Math.max(0.5, maxR + 0.5)), 0.15F, 1.0F);
-                if (power > 0) falloff *= Math.max(0.05F, Explosion.getSeenPercent(center, living));
+                BlockPos sample = BlockPos.containing(living.getBoundingBox().getCenter());
+                if (wave != null) {
+                    falloff = wave.pressure(sample);
+                    if (falloff <= .001F) continue;
+                } else if (power > 0) falloff *= Math.max(0.05F, Explosion.getSeenPercent(center, living));
                 float dmg = damage * falloff;
                 if (dmg > 0.0F) {
                     living.hurt(ds, dmg);
@@ -204,6 +226,7 @@ public final class Explosions {
                 if (Math.abs(knockback) > 1e-4F) {
                     Vec3 dir = living.position().add(0, living.getBbHeight() * 0.4, 0).subtract(center);
                     Vec3 norm = dir.lengthSqr() > 1e-5 ? dir.normalize() : new Vec3(0, 1, 0);
+                    if (wave != null) norm = wave.flow(sample,norm);
                     double kb = knockback * falloff;
                     living.push(norm.x * kb, Math.max(kb > 0 ? 0.25 : -0.1, norm.y * kb), norm.z * kb);
                     living.hurtMarked = true;
@@ -283,6 +306,7 @@ public final class Explosions {
                         double dz = (z + 0.5) - center.z;
                         if (!inside(dx, dy, dz)) continue;
                         mp.set(x, y, z);
+                        if (waveImpulse >= 0 && !level.hasChunkAt(mp)) continue;
                         BlockState st = level.getBlockState(mp);
                         if (st.isAir() || st.getFluidState().isSource()) continue;
                         float res = st.getBlock().getExplosionResistance();

@@ -17,6 +17,7 @@ public final class Waters {
     private final double x0, z0, dx, dz;
     private final double[] top;
     /** 比水重几倍，岩浆是 3。 */
+    private int waterMask;
     public final double density;
 
     private Waters(int nx, int nz, double x0, double z0, double dx, double dz, double[] top, double density) {
@@ -34,6 +35,7 @@ public final class Waters {
     public static @Nullable Waters of(Level level, AABB box) {
         int nx = Math.clamp((int) (box.getXsize() / 6) + 1, 1, 5), nz = Math.clamp((int) (box.getZsize() / 6) + 1, 1, 5);
         double dx = box.getXsize() / nx, dz = box.getZsize() / nz, density = 1;
+        int mask = 0;
         double[] top = null;
         int low = Math.max(level.getMinBuildHeight(), Mth.floor(box.minY) - 1), high = Mth.floor(box.maxY) + 1;
         var at = new BlockPos.MutableBlockPos();
@@ -47,17 +49,26 @@ public final class Waters {
                 if (f.isEmpty()) continue;
                 if (y == high) for (FluidState up; y < high + ABOVE && !(up = level.getFluidState(at.set(x, y + 1, z))).isEmpty(); f = up) y++;
                 if (top == null) java.util.Arrays.fill(top = new double[nx * nz], Double.NaN);
+                if (f.is(net.minecraft.tags.FluidTags.WATER)) mask |= 1 << (i * nx + k);
                 top[i * nx + k] = y + f.getHeight(level, at.set(x, y, z));
                 density = Math.max(0.1, f.getFluidType().getDensity() / 1000.0);
                 break;
             }
         }
-        return top == null ? null : new Waters(nx, nz, box.minX, box.minZ, dx, dz, top, density);
+        if (top == null) return null;
+        Waters out = new Waters(nx, nz, box.minX, box.minZ, dx, dz, top, density);
+        out.waterMask = mask;
+        return out;
     }
 
     /** 这里的水面多高，没有水是 NaN。 */
     public double at(double x, double z) {
         return top[Math.clamp((int) ((z - z0) / dz), 0, nz - 1) * nx + Math.clamp((int) ((x - x0) / dx), 0, nx - 1)];
+    }
+
+    boolean water(double x, double z) {
+        int i = Math.clamp((int)((z-z0)/dz),0,nz-1)*nx + Math.clamp((int)((x-x0)/dx),0,nx-1);
+        return (waterMask & (1 << i)) != 0;
     }
 
     public boolean differs(@Nullable Waters o) {

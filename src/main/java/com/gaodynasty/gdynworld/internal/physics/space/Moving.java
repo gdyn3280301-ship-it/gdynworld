@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.physics.space;
 
 import com.gaodynasty.gdynworld.api.physics.Bodies;
 import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
+import com.gaodynasty.gdynworld.api.physics.Damages;
 import com.gaodynasty.gdynworld.api.physics.RigidBody;
 import com.gaodynasty.gdynworld.api.script.ScriptBase;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
@@ -33,14 +34,15 @@ import java.util.Set;
 public final class Moving {
     private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
 
-    private record Cell(BlockState state, CompoundTag data, boolean waiting) {}
+    private record Cell(BlockState state, CompoundTag data, boolean waiting, double damage) {}
 
     private Moving() {}
 
     private static Cell read(ServerLevel level, BlockPos at) {
         BlockState s = level.getBlockState(at);
         BlockEntity e = level.getBlockEntity(at);
-        return new Cell(s, e == null ? null : e.saveWithFullMetadata(level.registryAccess()), level.getBlockTicks().hasScheduledTick(at, s.getBlock()));
+        return new Cell(s, e == null ? null : e.saveWithFullMetadata(level.registryAccess()),
+                level.getBlockTicks().hasScheduledTick(at, s.getBlock()), Damages.get(level, at));
     }
 
     /** 先全摆好，再填里面的东西。 */
@@ -51,6 +53,7 @@ public final class Moving {
             e.setChanged();
         }
         if (c.waiting) level.scheduleTick(at, c.state.getBlock(), 2);
+        if (c.damage > 0) Damages.add(level, at, Math.min(c.damage, 0.999), false);
     }
 
     /** 拿掉，不掉东西，也不会把箱子里的撒出来。 */
@@ -160,7 +163,7 @@ public final class Moving {
                     Cell was = read(p.level(), p.at(c));
                     BlockState s = was.state.rotate(level, at, turn);
                     if (s.hasProperty(BlockStateProperties.WATERLOGGED)) s = s.setValue(BlockStateProperties.WATERLOGGED, level.getFluidState(at).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER));
-                    fits &= to.put(at, new Cell(s, was.data, was.waiting)) == null;
+                    fits &= to.put(at, new Cell(s, was.data, was.waiting, was.damage)) == null;
                 }
                 if (!fits) break;
             }

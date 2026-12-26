@@ -70,7 +70,7 @@ final class PieceMesh {
     /** 有方块的范围，段内坐标，含两头。 */
     private final int[] low = {0, 0, 0}, high = {15, 15, 15};
     /** 这个范围八个角上世界的光，顶点里用的是它们之间插出来的。 */
-    private final int[] lamps = new int[8];
+    private final int[] lamps = new int[8], samples = new int[8];
     private boolean lit;
     /** 受力弯成什么样，和这一段在片里的位置。 */
     private @Nullable Bender from, to;
@@ -197,7 +197,77 @@ final class PieceMesh {
         return !java.util.Arrays.equals(was, lamps);
     }
 
+    private java.util.concurrent.CompletableFuture<PieceBake> pending;
+    private boolean synchronous;
+    private static int starts, uploads;
+
+    static void frameBudget() {
+        starts = 2;
+        uploads = 2;
+    }
+
+    void invalidate() {
+        dirty = true;
+        // 旧任务只持有快照，丢弃引用即可。不要取消已提交任务，否则不能归还并发额度。
+        pending = null;
+    }
+
+    void rebuild(ClientSpace space, ClientPieces.Piece piece, BlockPos section, Vec3 eye,
+                 com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 offset) {
+        if (uploads == 0) return;
+        if (!synchronous && !piece.home && !leaving && !fading()
+                && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.asyncPieceMesh()) {
+            if (pending == null) {
+                if (starts == 0 || !PieceBake.available()) return;
+                starts--;
+                pending = PieceBake.start(space,piece,section,eye);
+                if (pending != null) return;
+            } else {
+                if (!pending.isDone()) return;
+                var ready = pending;
+                pending = null;
+                if (!ready.isCompletedExceptionally()) {
+                    uploads--;
+                    install(ready.join(), space.real, pose, offset);
+                    return;
+                }
+                // 需要实时世界或不支持后台调用的模型只回退本段。
+                synchronous = true;
+            }
+        }
+        uploads--;
+        build(space, eye, piece.look());
+    }
+
+    private void install(PieceBake baked, ClientLevel level, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 offset) {
+        System.arraycopy(baked.low,0,low,0,3);
+        System.arraycopy(baked.high,0,high,0,3);
+        if (!baked.layers.isEmpty()) sample(level, pose, offset);
+        var next = new IdentityHashMap<RenderType,Layer>();
+        try {
+            for (var entry : baked.layers.entrySet()) {
+                var raw = entry.getValue();
+                var layer = new Layer(new VertexBuffer(VertexBuffer.Usage.DYNAMIC), raw.vertices(), raw.indices(), raw.draw());
+                next.put(entry.getKey(),layer);
+                aim(layer);
+                upload(layer);
+            }
+        } catch (RuntimeException | Error fail) {
+            next.values().forEach(l -> l.buffer.close());
+            throw fail;
+        } finally {
+            VertexBuffer.unbind();
+        }
+        close();
+        layers.putAll(next);
+        entities.clear();
+        dirty = still = leaving = false;
+        age = 0;
+        fade = 1;
+    }
+
     void close() {
+        pending = null;
         for (Layer l : layers.values()) l.buffer.close();
         layers.clear();
     }
@@ -349,7 +419,7 @@ final class PieceMesh {
         }
     }
 
-    private static byte[] bytes(java.nio.ByteBuffer b) {
+    static byte[] bytes(java.nio.ByteBuffer b) {
         byte[] out = new byte[b.remaining()];
         b.duplicate().get(out);
         return out;
@@ -417,7 +487,16 @@ final class PieceMesh {
     /** 隔几帧看一次世界里的光。只看有方块的地方：一段有 16 格高，薄薄一层甲板的段中间可能在地底下。 */
     void light(ClientLevel level, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 origin) {
         if (still || layers.isEmpty() && entities.isEmpty() || lit && (++age & 7) != 0) return;
-        int[] next = new int[8];
+        if (!sample(level,pose,origin)) return;
+        for (Layer l : layers.values()) {
+            l.lit = null;
+            upload(l);
+        }
+        VertexBuffer.unbind();
+    }
+
+    private boolean sample(ClientLevel level, com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose, Vec3 origin) {
+        int[] next = samples;
         int any = -1;
         boolean gap = false;
         for (int i = 0; i < 8; i++) {
@@ -427,14 +506,10 @@ final class PieceMesh {
         }
         // 陷在实心里的角跟着别的角；全陷进去了就保持刚才的
         if (gap) for (int i = 0; i < 8; i++) if (next[i] == -1) next[i] = any != -1 ? any : lit ? lamps[i] : WorldLight.FULL;
-        if (lit && java.util.Arrays.equals(next, lamps)) return;
+        if (lit && java.util.Arrays.equals(next, lamps)) return false;
         lit = true;
         System.arraycopy(next, 0, lamps, 0, 8);
-        for (Layer l : layers.values()) {
-            l.lit = null;
-            upload(l);
-        }
-        VertexBuffer.unbind();
+        return true;
     }
 
     private static float fogStart, fogEnd;

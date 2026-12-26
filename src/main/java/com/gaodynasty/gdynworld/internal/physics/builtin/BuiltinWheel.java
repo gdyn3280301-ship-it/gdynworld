@@ -29,7 +29,7 @@ final class BuiltinWheel implements Joints.Wheel {
     private double travel = 0.3, stiffness, damping, inertia, grip = 1, steer, speed, force, brake;
     private float[] curve = {1};
     // 状态
-    private double spin, angle, slip, load, press;
+    private double spin, angle, slip, load, press, motorTorque;
     private boolean grounded;
     private BlockPos ground;
 
@@ -104,6 +104,7 @@ final class BuiltinWheel implements Joints.Wheel {
 
     /** 每刻开头抄一次，车身的姿态已经是新的。 */
     void sample() {
+        motorTorque = wheel == null ? 0 : wheel.takeMotorTorque();
         if (wheel != null && !body.sleeping) {
             spin = wheel.spin();
             angle = wheel.angle();
@@ -176,6 +177,7 @@ final class BuiltinWheel implements Joints.Wheel {
 
     @Override public double speed() { return spin * radius; }
     @Override public double slip() { return slip; }
+    @Override public double driveTorque() { return motorTorque; }
     @Override public double load() { return load; }
     @Override public double compression() { return press; }
     @Override public boolean grounded() { return grounded; }
