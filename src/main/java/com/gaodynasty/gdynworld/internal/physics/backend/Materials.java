@@ -41,13 +41,22 @@ public final class Materials {
             drag = custom.drag;
         } else {
             var sound = s.getSoundType();
-            if (s.is(net.minecraft.tags.BlockTags.LEAVES)) { force = .2; drag = .01; }
-            else if (snow(s)) { force = 1.8; drag = 1.2; }
-            else if (granular(s)) { force = 12; drag = 3.5; }
-            else if (sound == SoundType.GLASS || s.is(net.minecraft.tags.BlockTags.ICE)) {
-                force = 360; drag = .5; unsupported = .015F; brittle = true;
+            if (s.is(net.minecraft.tags.BlockTags.LEAVES)) { force = .15; drag = .01; }
+            else if (snow(s)) { force = 12; drag = 4.5; }
+            else if (granular(s)) { force = 35; drag = 8.0; }
+            else if (s.is(net.minecraft.tags.BlockTags.FENCES) || s.is(net.minecraft.tags.BlockTags.FENCE_GATES)
+                    || s.is(net.minecraft.tags.BlockTags.WOODEN_DOORS) || s.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS)
+                    || s.is(Tags.Blocks.GLASS_PANES) || s.is(Blocks.BAMBOO)) {
+                force = 35; drag = 4.0; brittle = true;
             }
-            else if (s.is(net.minecraft.tags.BlockTags.DIRT)) { force = 600; drag = 60; }
+            else if (s.is(Blocks.FARMLAND) || s.is(Blocks.DIRT_PATH)) { force = 260; drag = 22.0; }
+            else if (sound == SoundType.GLASS || s.is(net.minecraft.tags.BlockTags.ICE)) {
+                force = 120; drag = .2; unsupported = .01F; brittle = true;
+            }
+            else if (s.is(net.minecraft.tags.BlockTags.WOOL) || s.is(Blocks.HAY_BLOCK) || s.is(Blocks.MOSS_BLOCK)) {
+                force = 40; drag = 6.0;
+            }
+            else if (s.is(net.minecraft.tags.BlockTags.DIRT)) { force = 480; drag = 36.0; }
             else if (s.is(net.minecraft.tags.BlockTags.PLANKS)) { force = 3000; drag = 35; }
             else return null;
         }

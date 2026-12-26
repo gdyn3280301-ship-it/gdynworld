@@ -8,7 +8,7 @@ import static com.gaodynasty.gdynworld.internal.physics.solver.Kernel.*;
 final class Pressure {
     static final class Cell {
         Grid.Section section;
-        int index, x, y, z, count;
+        int index, x, y, z, count, part;
         float force, speed, limit, excess;
     }
 
@@ -40,7 +40,7 @@ final class Pressure {
         return sampled ? integrated[manifold*4+j] : -1;
     }
 
-    void add(Grid grid, int x, int y, int z, int body, int o, int j, Wheel wheel, int manifold) {
+    void add(Grid grid, int x, int y, int z, int body, int o, int j, Wheel wheel, int manifold, int part) {
         Grid.Section section = grid.loaded(x, y, z);
         if (section == null) return;
         int index = (y & 15) << 8 | (z & 15) << 4 | x & 15;
@@ -58,8 +58,11 @@ final class Pressure {
             cell.y = y;
             cell.z = z;
             cell.count = 0;
+            cell.part = part;
             cell.speed = cell.excess = 0;
             cell.force = material.force() * (grid.solid(x, y - 1, z) ? 1 : material.unsupported());
+        } else if (part != 0) {
+            cell.part = part;
         }
         cell.count++;
         if (count == points.size()) points.add(new Point());
@@ -99,7 +102,8 @@ final class Pressure {
             integrated[p.slot] = 0;
             c[p.t + LIMIT * W] = limit;
             c[p.t + JN * W] = Math.min(limit, c[p.t + JN * W]);
-            // Never carry an old rigid surface's friction across a yielding seam.
+            // Never carry an old rigid surface's friction or stiff Baumgarte kick across a yielding seam.
+            c[p.o + RATE * W] = 0;
             c[p.o + (F + JT) * W] = c[p.o + (F + FS + JT) * W] = c[p.o + JW * W] = 0;
         }
     }
@@ -109,7 +113,11 @@ final class Pressure {
     private final ArrayList<Grid.Section> hidden = new ArrayList<>();
     private int[] indices = new int[16];
 
-    private void hide(Cell cell) {
+    private void hide(World world, Cell cell) {
+        if (cell.part != 0) {
+            world.hidePart(cell.part);
+            return;
+        }
         Grid.Section s = cell.section;
         int i = cell.index;
         if ((s.rows[i >> 4] & (1 << (i & 15))) == 0) return;
@@ -142,7 +150,7 @@ final class Pressure {
         }
     }
 
-    void finish(World.Overload sink) {
+    void finish(World world, World.Overload sink) {
         for (int i = 0; i < count; i++) {
             Point p = points.get(i);
             p.cell.excess += p.wheel == null ? p.peak : p.wheel.excess;
@@ -151,7 +159,7 @@ final class Pressure {
         for (int i = 0; i < used; i++) {
             Cell b = cells.get(i);
             Grid.Bearing material = b.section.bearings[b.index];
-            if (sink != null && b.excess >= b.limit) hide(b);
+            if (sink != null && b.excess >= b.limit) hide(world, b);
             b.section = null;
             if (sink != null && b.excess > 0)
                 sink.accept(b.x, b.y, b.z, material.token(), Math.min(material.brittle() ? 5 : 1, b.excess / b.limit));

@@ -231,7 +231,12 @@ public final class Wheel {
         float x = x0 - moved / cos, k = 1 / s[18], old = js;
         press = x;
         js = x <= 0 ? 0 : Math.max(0, old - sm * k * (rate(w, 0, n) - sr * x / cos) - si * old);
-        excess = Math.max(excess, js - limit);
+        if (js >= limit && x > 0) {
+            float wantSpring = h * Math.max(0, stiffness * x - damping * rate(w, 0, n) / cos) * cos;
+            excess = Math.max(excess, Math.max(js, wantSpring) - limit);
+        } else {
+            excess = Math.max(excess, js - limit);
+        }
         js = Math.min(js, limit);
         push(w, 0, n, js - old);
         // 压到底：硬顶住

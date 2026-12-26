@@ -42,9 +42,11 @@ public final class World {
     public Overload overload;
     private final Pressure pressure = new Pressure();
     private final java.util.BitSet yieldingParts = new java.util.BitSet();
+    private final java.util.BitSet hiddenParts = new java.util.BitSet();
 
     public void yieldingPart(int id, boolean enabled) { yieldingParts.set(id,enabled); }
-    public void restoreTerrain() { pressure.restore(); }
+    void hidePart(int id) { if (id > 0) hiddenParts.set(id); }
+    public void restoreTerrain() { pressure.restore(); hiddenParts.clear(); }
 
     public final Grid terrain = new Grid(false);
     public double gravity = -9.81 * 2;
@@ -180,6 +182,7 @@ public final class World {
 
     public void remove(int i) {
         yieldingParts.clear(i);
+        hiddenParts.clear(i);
         wake(i);
         wakeTouching(box[i * 6], box[i * 6 + 1], box[i * 6 + 2], box[i * 6 + 3], box[i * 6 + 4], box[i * 6 + 5]);
         for (Joint j : List.copyOf(joints)) if (j.a == i || j.b == i) remove(j);
@@ -385,7 +388,7 @@ public final class World {
     }
 
     private boolean skips(int a, int b) {
-        return aside(a, b) || a != 0 && a < twins.length && twins[a] == b || (group[a] & ignore[b] | group[b] & ignore[a]) != 0 || !apart.isEmpty() && apart.contains(key(Math.min(a, b), Math.max(a, b)));
+        return (!hiddenParts.isEmpty() && (hiddenParts.get(a) || hiddenParts.get(b))) || aside(a, b) || a != 0 && a < twins.length && twins[a] == b || (group[a] & ignore[b] | group[b] & ignore[a]) != 0 || !apart.isEmpty() && apart.contains(key(Math.min(a, b), Math.max(a, b)));
     }
 
     /** 生物的替身：不转、不受重力、不碰地形和别的替身，只推开刚体、也被刚体挡。 */
@@ -1241,7 +1244,7 @@ public final class World {
             }
         }
         solve(dt, crew);
-        if (yielding) pressure.finish(overload);
+        if (yielding) pressure.finish(this, overload);
         long t3 = System.nanoTime();
         finish(dt, crew);
         watchEnd(dt);
@@ -1777,35 +1780,81 @@ public final class World {
                 if (ghost[a] || group[a] == LIVING) continue;
                 int o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
                         : (colorStart[c] + lane[k] / Kernel.W) * Kernel.SIZE + lane[k] % Kernel.W;
-                for (int j = 0; j < mn[k]; j++) {
-                    int v = w + POINT + j * 4;
-                    float in = Math.max(0, mf[v + 3]) + .05F;
-                    int x = (int) Math.floor(pos[a * 3] + mf[v] + mf[w] * in);
-                    int y = (int) Math.floor(pos[a * 3 + 1] + mf[v + 1] + mf[w + 1] * in);
-                    int z = (int) Math.floor(pos[a * 3 + 2] + mf[v + 2] + mf[w + 2] * in);
-                    if (part != 0) {
-                        x = (int)Math.floor(pos[part*3]);
-                        y = (int)Math.floor(pos[part*3+1]);
-                        z = (int)Math.floor(pos[part*3+2]);
-                    } else if (!terrain.solid(x,y,z)) {
-                        // A clipped corner on the exclusive upper edge can round into air.
-                        x = (int)Math.floor(pos[a*3]+mf[v]*.9999+mf[w]*in);
-                        y = (int)Math.floor(pos[a*3+1]+mf[v+1]*.9999+mf[w+1]*in);
-                        z = (int)Math.floor(pos[a*3+2]+mf[v+2]*.9999+mf[w+2]*in);
-                        if (!terrain.solid(x,y,z)) continue;
+                int cnt = mn[k];
+                float mx = 0, my = 0, mz = 0;
+                if (part == 0 && cnt > 1) {
+                    for (int j = 0; j < cnt; j++) {
+                        int v = w + POINT + j * 4;
+                        mx += mf[v]; my += mf[v + 1]; mz += mf[v + 2];
                     }
-                    pressure.add(terrain, x, y, z, reverse ? -a : a, o, j, null, k);
+                    float inv = 1F / cnt;
+                    mx *= inv; my *= inv; mz *= inv;
+                }
+                for (int j = 0; j < cnt; j++) {
+                    int v = w + POINT + j * 4;
+                    int x, y, z;
+                    if (part != 0) {
+                        x = (int) Math.floor(pos[part * 3]);
+                        y = (int) Math.floor(pos[part * 3 + 1]);
+                        z = (int) Math.floor(pos[part * 3 + 2]);
+                    } else {
+                        float in = Math.max(0, mf[v + 3]) + .05F;
+                        double px = pos[a * 3] + mf[v] + mf[w] * in;
+                        double py = pos[a * 3 + 1] + mf[v + 1] + mf[w + 1] * in;
+                        double pz = pos[a * 3 + 2] + mf[v + 2] + mf[w + 2] * in;
+                        x = (int) Math.floor(px);
+                        y = (int) Math.floor(py);
+                        z = (int) Math.floor(pz);
+                        if (!hasBearing(x, y, z)) {
+                            boolean found = false;
+                            if (cnt > 1) {
+                                double dx = mx - mf[v], dy = my - mf[v + 1], dz = mz - mf[v + 2];
+                                double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                                if (len > 1e-4) {
+                                    double s = Math.min(0.08, len * 0.5) / len;
+                                    int cx = (int) Math.floor(px + dx * s);
+                                    int cy = (int) Math.floor(py + dy * s);
+                                    int cz = (int) Math.floor(pz + dz * s);
+                                    if (hasBearing(cx, cy, cz)) { x = cx; y = cy; z = cz; found = true; }
+                                }
+                            }
+                            if (!found && Math.abs(mf[w + 1]) < 0.5F && py - y > 0.94 && hasBearing(x, y + 1, z)) {
+                                y += 1;
+                                found = true;
+                            }
+                            if (!found && !terrain.solid(x, y, z)) {
+                                int sx = (int) Math.floor(pos[a * 3] + mf[v] * .9999 + mf[w] * in);
+                                int sy = (int) Math.floor(pos[a * 3 + 1] + mf[v + 1] * .9999 + mf[w + 1] * in);
+                                int sz = (int) Math.floor(pos[a * 3 + 2] + mf[v + 2] * .9999 + mf[w + 2] * in);
+                                if (terrain.solid(sx, sy, sz)) { x = sx; y = sy; z = sz; found = true; }
+                                else if (mf[v + 3] < 0) {
+                                    int bx = (int) Math.floor(pos[a * 3] + mf[v] - mf[w] * .05F);
+                                    int by = (int) Math.floor(pos[a * 3 + 1] + mf[v + 1] - mf[w + 1] * .05F);
+                                    int bz = (int) Math.floor(pos[a * 3 + 2] + mf[v + 2] - mf[w + 2] * .05F);
+                                    if (terrain.solid(bx, by, bz)) { x = bx; y = by; z = bz; found = true; }
+                                }
+                                if (!found) continue;
+                            }
+                        }
+                    }
+                    pressure.add(terrain, x, y, z, reverse ? -a : a, o, j, null, k, part);
                 }
             }
             for (Wheel wheel : rolling) {
                 int g = wheel.ground;
-                if (g == 0) pressure.add(terrain, wheel.cell[0], wheel.cell[1], wheel.cell[2], wheel.a, 0, 0, wheel, -1);
+                if (g == 0) pressure.add(terrain, wheel.cell[0], wheel.cell[1], wheel.cell[2], wheel.a, 0, 0, wheel, -1, 0);
                 else if (g > 0 && yieldingParts.get(g))
                     pressure.add(terrain, (int)Math.floor(pos[g*3]), (int)Math.floor(pos[g*3+1]),
-                            (int)Math.floor(pos[g*3+2]), wheel.a, 0, 0, wheel, -1);
+                            (int)Math.floor(pos[g*3+2]), wheel.a, 0, 0, wheel, -1, g);
             }
             pressure.prepare(this, blocks, vel, h, manifolds);
         }
+    }
+
+    private boolean hasBearing(int x, int y, int z) {
+        if (!terrain.solid(x, y, z)) return false;
+        Grid.Section s = terrain.loaded(x, y, z);
+        return s != null && s.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15] != null;
     }
 
     private static float[] soft(float hertz, float zeta, float h) {
