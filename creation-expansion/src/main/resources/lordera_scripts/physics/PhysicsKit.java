@@ -45,11 +45,52 @@ import java.util.WeakHashMap;
 @Script(defaultOn = true)
 public class PhysicsKit extends RuleScript {
     static final ScriptTabs TAB = tab();
+    static final ScriptTabs BUILTIN_TAB = builtinTab();
+    static final ScriptTabs ELECTRIC_TAB = electricTab();
 
     private static ScriptTabs tab() {
         var t = ScriptTabs.define("lordera_creation:physics").title("itemGroup.lordera_creation.physics").icon(Items.HEART_OF_THE_SEA);
         for (String id : new String[]{"physicalizer", "physics_handle", "physics_adjuster", "physics_bearing", "physics_spring", "physics_damper", "physics_torsion", "physics_rope", "physics_slider", "physics_weld", "physics_balloon", "physics_thruster", "physics_gyro", "physics_portal", "coaster_track", "coaster_cart", "trebuchet", "physics_buggy"})
             t.stack(() -> ScriptItem.stackOf(KitItem.NS + id, 1));
+        return t;
+    }
+
+    private static ScriptTabs builtinTab() {
+        var t = ScriptTabs.define("lordera_creation:physics_builtin").title("itemGroup.lordera_creation.physics_builtin").icon(Items.PISTON);
+        t.stack(() -> BuiltinParts.SEAT.stack(1));
+        t.stack(() -> BuiltinParts.ROTOR.stack(1));
+        t.stack(() -> BuiltinParts.BLADE.stack(1));
+        t.stack(() -> BuiltinParts.THRUSTER.stack(1));
+        t.stack(() -> BuiltinParts.GYRO.stack(1));
+        t.stack(() -> BuiltinParts.ENGINE.stack(1));
+        t.stack(() -> BuiltinParts.ENV_DETECTOR.stack(1));
+        for (String id : new String[]{"demo:machine_kit", "demo:physics_wand", "demo:clear_wand", "demo:pillar"}) {
+            t.stack(() -> ScriptItem.stackOf(id, 1));
+        }
+        for (String id : new String[]{"lab:ruler", "lab:brittle", "lab:slick", "lab:rubber", "lab:airbag", "lab:thermo", "lab:gauge", "lab:magnet", "lab:electromagnet", "lab:gravity_core", "lab:gravity_plate"}) {
+            t.stack(() -> {
+                var blk = com.gaodynasty.gdynworld.api.script.BlockScript.blockOf(id);
+                return blk != null ? new net.minecraft.world.item.ItemStack(blk, 1) : net.minecraft.world.item.ItemStack.EMPTY;
+            });
+        }
+        return t;
+    }
+
+    private static ScriptTabs electricTab() {
+        var t = ScriptTabs.define("lordera_creation:electric").title("itemGroup.lordera_creation.electric").icon(Items.LIGHTNING_ROD);
+        t.stack(() -> ElectricBlocks.WIRE.stack(1));
+        t.stack(() -> ElectricBlocks.BATTERY.stack(1));
+        t.stack(() -> ElectricBlocks.CAPACITOR.stack(1));
+        t.stack(() -> ElectricBlocks.SWITCH.stack(1));
+        t.stack(() -> ElectricBlocks.FUSE.stack(1));
+        t.stack(() -> ElectricBlocks.TRANSFORMER.stack(1));
+        t.stack(() -> ElectricBlocks.LAMP.stack(1));
+        t.stack(() -> ElectricBlocks.HEATER.stack(1));
+        t.stack(() -> ElectricBlocks.COIL.stack(1));
+        t.stack(() -> ElectricBlocks.FAN.stack(1));
+        t.stack(() -> ElectricBlocks.GROUND.stack(1));
+        t.stack(() -> ScriptItem.stackOf(KitItem.NS + "multimeter", 1));
+        t.stack(() -> ScriptItem.stackOf(KitItem.NS + "cable_spool", 1));
         return t;
     }
 

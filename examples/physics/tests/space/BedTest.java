@@ -26,7 +26,7 @@ public class BedTest extends ScriptTest {
     @Test(sizeX = 48, sizeZ = 48)
     @Coroutine
     public void sleepsAndRespawnsAboard(TestSite t) {
-        RigidBody ship = t.machine("local:demo/machines/HoverDeck", 0, 3, 0);
+        RigidBody ship = t.machine("lordera_creation:physics/machines/HoverDeck", 0, 3, 0);
         BlockPiece deck = ship.pieces().get(0);
         TestPlayer p = t.player(1, 3.6, 0);
         ServerPlayer raw = p.raw();

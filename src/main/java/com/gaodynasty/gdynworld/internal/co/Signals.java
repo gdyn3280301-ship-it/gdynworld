@@ -27,6 +27,17 @@ public final class Signals {
 
     private Signals() {}
 
+    public static synchronized java.util.Map<String,Integer> listenerCounts(boolean client) {
+        var counts = new java.util.TreeMap<String,Integer>();
+        var owned = client ? com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned()
+                           : com.gaodynasty.gdynworld.internal.script.ScriptClasses.serverOwned();
+        for (var sub : SCRIPT_SUBS) {
+            var owner = sub.owner();
+            if (owner != null && owned.test(owner)) counts.merge(com.gaodynasty.gdynworld.internal.script.ScriptClasses.sourceOrClass(owner), 1, Integer::sum);
+        }
+        return java.util.Map.copyOf(counts);
+    }
+
     public static synchronized void trackScript(Signal.Sub<?> s) {
         SCRIPT_SUBS.add(s);
     }

@@ -338,6 +338,8 @@ final class ScriptLibrary {
                 cached.putAll(e.classes);
             }
         }
+        if (!units.isEmpty() && ids.size() == entries.size() && parent == ScriptLibrary.class.getClassLoader())
+            return ScriptBytecode.compile(units, parent, server);
         return ScriptCompiler.compile(units, cached, parent);
     }
 
@@ -615,7 +617,11 @@ final class ScriptLibrary {
                 else own.put(n, x.getValue().get(n));   // 没加载过（不该发生）：当新的
             }
         }
-        ScriptClassLoader loader = new ScriptClassLoader(own, others, parent);
+        // Keep only source IDs for this generation. Never retain old entries or their byte arrays.
+        Map<String,String> sources = new HashMap<>();
+        for (var x : now.entrySet())
+            for (String n : x.getValue().keySet()) if (own.containsKey(n)) sources.put(n, x.getKey());
+        ScriptClassLoader loader = new ScriptClassLoader(own, others, sources, parent);
         loader.library = this;
         Map<String, ScriptClassLoader> owners = new HashMap<>(others);
         for (String n : own.keySet()) owners.put(n, loader);

@@ -20,6 +20,7 @@
     "DigStopMixin",
     "FireBurnMixin",
     "PathTypeCacheMixin",
+    "FluidSearchMixin",
     "LivingEntityMixin",
     "BlockCollisionsMixin", "RedstoneWireMixin",
     "EntityWallMixin",

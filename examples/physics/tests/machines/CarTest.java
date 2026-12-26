@@ -18,7 +18,7 @@ import static com.gaodynasty.gdynworld.api.script.Co.waitUntil;
 
 /** 小轿车：停得稳、能开、能刹、门能开、撞墙会掉门。 */
 public class CarTest extends ScriptTest {
-    static final String CAR = "local:demo/machines/DemoCar";
+    static final String CAR = "lordera_creation:physics/machines/DemoCar";
 
     static double sticksOut(RigidBody car, DoorPart door) {
         return Math.abs(car.pose().local(door.leaf().position()).x);

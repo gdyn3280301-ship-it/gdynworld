@@ -44,6 +44,6 @@ def rotor(seconds=2.0, chop=24):
 
 
 for name, wave in (("engine", engine()), ("rotor", rotor())):
-    path = os.path.join(HERE, "assets", "sounds", name + ".ogg")
+    path = os.path.join(HERE, "..", "..", "creation-expansion", "src", "main", "resources", "lordera_assets", "sounds", name + ".ogg")
     sf.write(path, wave.astype(np.float32), RATE, format="OGG", subtype="VORBIS")
     print(path, os.path.getsize(path), "seam", abs(wave[0] - wave[-1]).round(3))

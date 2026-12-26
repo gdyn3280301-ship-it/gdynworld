@@ -25,7 +25,7 @@ public class DeckTest extends ScriptTest {
     @Test(sizeX = 48, sizeZ = 96)
     @Coroutine
     public void flies(TestSite t) {
-        RigidBody deck = t.machine("local:demo/machines/HoverDeck", 0, 3, -30);
+        RigidBody deck = t.machine("lordera_creation:physics/machines/HoverDeck", 0, 3, -30);
         BlockPiece hull = deck.pieces().get(0);
         TestPlayer p = t.player(0, 3.6, -28), hand = t.player(-1, 3.6, -32);
         hand.mode(GameType.CREATIVE);

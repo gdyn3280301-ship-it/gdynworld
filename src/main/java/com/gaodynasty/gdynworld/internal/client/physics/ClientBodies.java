@@ -197,6 +197,28 @@ public final class ClientBodies {
             endSlope = new Vec3(correction(delta.x,after.x),correction(delta.y,after.y),correction(delta.z,after.z));
         }
 
+        void keepMotion(Entry old, int t, Colliders.Pose latestPose) {
+            System.arraycopy(old.time, 0, time, 0, RING);
+            System.arraycopy(old.pose, 0, pose, 0, RING * 7);
+            count = old.count;
+            head = old.head;
+            gap = old.gap;
+            last = old.last;
+            now = old.now;
+            previous = old.previous;
+            startSlope = old.startSlope;
+            endSlope = old.endSlope;
+            moving = true;
+            at = old.at;
+            off = old.off;
+            twist = old.twist;
+            guessed = old.guessed;
+            played = old.played;
+            base = old.base;
+            add(t, new double[]{latestPose.position().x, latestPose.position().y, latestPose.position().z,
+                    latestPose.x(), latestPose.y(), latestPose.z(), latestPose.w()}, 0);
+        }
+
         void put(double t, double... p) {
             time[head] = t;
             System.arraycopy(p, 0, pose, head * 7, 7);
@@ -215,6 +237,7 @@ public final class ClientBodies {
             }
             // 停了一阵又动：从刚才那一刻起动，不把停着的时间也拉成慢动作
             if (wait > 5) {
+                heldInput = 0;
                 double[] p = new double[7];
                 System.arraycopy(pose, prev * 7, p, 0, 7);
                 put(t - Math.min(gap, 4), p);
@@ -256,9 +279,41 @@ public final class ClientBodies {
         /** 上次画的是什么时候，和当时收到了哪。 */
         private double played, base;
 
-        /** 走到播放时间 t。 */
+        private double driveInput, steerInput;
+        private int heldInput;
+
+        // Only extrapolate an established motion while its input stays steady.
+        // Correction uses the original sample history, never a predicted sample.
+        private Colliders.Pose predict(double t, Colliders.Pose fallback) {
+            double late = t-newest();
+            if (heldInput < 2 || count < 3 || late <= 0 || late > 2 || gap > 2 || twist != null) return fallback;
+            int b = (head+RING-1)%RING, a = (b+RING-1)%RING, prev = (a+RING-1)%RING;
+            double dt = time[b]-time[a], prior = time[a]-time[prev];
+            if (dt <= 0 || prior <= 0 || prior > 2) return fallback;
+            Vec3 end = at(b).position();
+            Vec3 v = end.subtract(at(a).position()).scale(1/dt);
+            Vec3 old = at(a).position().subtract(at(prev).position()).scale(1/prior);
+            Vec3 accel = v.subtract(old).scale(2/(dt+prior));
+            if (v.lengthSqr() < 0.0004 || v.dot(old) <= 0 || accel.lengthSqr() > 0.0225) return fallback;
+            double u = Math.min(late, 1) + Math.max(0,late-1)*(1.5-0.5*late);
+            Vec3 correction = accel.scale(0.5*u*(dt+u));
+            if (correction.lengthSqr() > .01) correction = correction.normalize().scale(.1);
+            Vec3 pos = fallback.position().add(correction);
+            if (surface != null && !level.noCollision(surface.bounds().deflate(.05).move(pos.subtract(now.position())))) return fallback;
+            return new Colliders.Pose(pos, fallback.x(), fallback.y(), fallback.z(), fallback.w());
+        }
+
+        void controls(LocalPlayer p) {
+            double forward = p == null ? 0 : p.input.forwardImpulse;
+            double steer = p == null ? 0 : p.input.leftImpulse;
+            if (forward == 0 && steer == 0 || forward != driveInput || steer != steerInput || !moving) heldInput = 0;
+            else heldInput = Math.min(3, heldInput+1);
+            driveInput = forward;
+            steerInput = steer;
+        }
+
         void play(double t) {
-            var real = sample(t);
+            var real = predict(t, sample(t));
             if (guessed && newest() > base) {   // 拿新到的重算上一刻该在哪，和当时画的比
                 var should = sample(played);
                 off = now.position().subtract(should.position());
@@ -404,6 +459,7 @@ public final class ClientBodies {
                 var p = way.rigid(at(k));
                 System.arraycopy(new double[]{p.position().x, p.position().y, p.position().z, p.x(), p.y(), p.z(), p.w()}, 0, pose, k * 7, 7);
             }
+            heldInput = 0;
             previous = startSlope = endSlope = null;
             last = way.rigid(last);
             now = way.rigid(now);
@@ -654,10 +710,8 @@ public final class ClientBodies {
         for (var a : p.adds()) {
             var e = new Entry(a, p.time());
             var old = BODIES.put(a.id(), e);
-            if (old != null) {   // 只换了外观：位置接着放
-                e.last = old.last;
-                e.now = old.now;
-                e.moving = true;
+            if (old != null) {   // 只换了外观/掉零件：完整保留运动与插值历史，不冻结时间
+                e.keepMotion(old, p.time(), a.pose());
             }
             drop(old);
             place(e);
@@ -778,13 +832,17 @@ public final class ClientBodies {
         java.util.Arrays.sort(SORTED);
         double wait = DELAY, least = Math.clamp(SORTED[SORTED.length / 2] - SORTED[3] - 1, 0, DELAY);
         // 自己开载具时至少留 1 刻（50ms）平滑缓冲：消灭单机/低延迟下包晚到 2ms 就“猜→回拽”的 20Hz 抽搐，并让 Hermite 右斜率生效
-        if (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity) {
+        int predictedBody = Integer.MIN_VALUE;
+        if (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity seat) {
+            if (com.gaodynasty.gdynworld.internal.config.GdynClientConfig.predictRide()) predictedBody = seat.net();
             wait = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.smoothBodyMotion() ? Math.max(1.0, least) : least;
         }
         double off = latest - wait - clock;
         // 没有包来就照自己的钟走，不停下来等，不然再动起来要追好几刻
         if (silent < 5) clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));
         for (Entry e : BODIES.values()) {
+            boolean riding = predictedBody == e.id;
+            if (riding || e.heldInput != 0 || e.driveInput != 0 || e.steerInput != 0) e.controls(riding ? me : null);
             e.previous = e.last.position();
             e.startSlope = e.endSlope = null;
             e.last = e.now;

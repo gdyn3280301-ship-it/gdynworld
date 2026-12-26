@@ -9,7 +9,7 @@ final class Pressure {
     static final class Cell {
         Grid.Section section;
         int index, x, y, z, count, part;
-        float force, speed, limit, excess;
+        float force, speed, limit, excess, crush;
     }
 
     private static final class Point {
@@ -30,6 +30,7 @@ final class Pressure {
     private final ArrayList<Cell> cells = new ArrayList<>();
     private final ArrayList<Point> points = new ArrayList<>();
     private int used, count;
+    private float h;
     private float[] integrated = new float[0];
     private boolean sampled;
     private final java.util.BitSet saturated = new java.util.BitSet();
@@ -59,7 +60,7 @@ final class Pressure {
             cell.z = z;
             cell.count = 0;
             cell.part = part;
-            cell.speed = cell.excess = 0;
+            cell.speed = cell.excess = cell.crush = 0;
             cell.force = material.force() * (grid.solid(x, y - 1, z) ? 1 : material.unsupported());
         } else if (part != 0) {
             cell.part = part;
@@ -78,6 +79,7 @@ final class Pressure {
     }
 
     void prepare(World world, float[] c, float[] velocity, float h, int manifolds) {
+        this.h = h;
         saturated.clear();
         sampled = count != 0;
         if (!sampled) return;
@@ -145,7 +147,7 @@ final class Pressure {
             integrated[p.slot] += impulse;
             if (impulse >= c[p.t + LIMIT * W]) {
                 saturated.set(p.slot >> 2);
-                p.peak = Math.max(p.peak,c[p.t + EM * W] * p.speed(c,velocity));
+                p.peak += p.speed(c, velocity) * h;
             }
         }
     }
@@ -153,16 +155,22 @@ final class Pressure {
     void finish(World world, World.Overload sink) {
         for (int i = 0; i < count; i++) {
             Point p = points.get(i);
-            p.cell.excess += p.wheel == null ? p.peak : p.wheel.excess;
-            p.wheel = null;
+            if (p.wheel != null) {
+                p.cell.excess += p.wheel.excess;
+                p.wheel = null;
+            } else {
+                p.cell.crush = Math.max(p.cell.crush, p.peak);
+            }
         }
         for (int i = 0; i < used; i++) {
             Cell b = cells.get(i);
             Grid.Bearing material = b.section.bearings[b.index];
-            if (sink != null && b.excess >= b.limit) hide(world, b);
+            float crushDist = material.brittle() ? 0.025F : 0.08F;
+            float damage = Math.max(b.limit > 0 ? b.excess / b.limit : 0, b.crush / crushDist);
+            if (sink != null && damage >= 1F) hide(world, b);
             b.section = null;
-            if (sink != null && b.excess > 0)
-                sink.accept(b.x, b.y, b.z, material.token(), Math.min(material.brittle() ? 5 : 1, b.excess / b.limit));
+            if (sink != null && damage > 0)
+                sink.accept(b.x, b.y, b.z, material.token(), Math.min(material.brittle() ? 5 : 1, damage));
         }
         used = count = 0;
     }

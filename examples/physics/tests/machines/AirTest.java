@@ -10,8 +10,8 @@ import com.gaodynasty.gdynworld.api.test.ScriptTest;
 import com.gaodynasty.gdynworld.api.test.Test;
 import com.gaodynasty.gdynworld.api.test.TestPlayer;
 import com.gaodynasty.gdynworld.api.test.TestSite;
-import demo.machines.Biplane;
-import demo.machines.HotAirBalloon;
+import creation.physics.machines.Biplane;
+import creation.physics.machines.HotAirBalloon;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -96,7 +96,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 32, sizeZ = 32)
     @Coroutine
     public void balloon(TestSite t) {
-        RigidBody b = t.machine("local:demo/machines/HotAirBalloon", 0, 0.6, 0);
+        RigidBody b = t.machine("lordera_creation:physics/machines/HotAirBalloon", 0, 0.6, 0);
         var burner = t.part(b, HotAirBalloon.class).burner;
         for (int i = 0; i < 100 && burner.room() == null; i++) sleep(1);   // 后台找房间，忙的时候要久一点
         t.expect("finds the envelope", burner.room() != null);
@@ -127,7 +127,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 96, sizeZ = 96, values = {0, 1})
     @Coroutine
     public void plane(TestSite t, double left) {
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 20, -40);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 20, -40);
         var plane = t.part(b, Biplane.class);
         plane.auto = true;
         t.note("mass", b.mass() + " centre " + b.pose().local(b.center()));
@@ -169,7 +169,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 32, sizeZ = 48)
     @Coroutine
     public void stall(TestSite t) {
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 20, 0);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 20, 0);
         var plane = t.part(b, Biplane.class);
         plane.auto = true;
         for (int i = 0; i < 60 && b.lifts().size() < 10; i++) {   // 迎风面在后台算，头几刻还没有
@@ -196,7 +196,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 48, sizeZ = 240)
     @Coroutine
     public void takeoff(TestSite t) {
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 3.6, -105);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 3.6, -105);
         var plane = t.part(b, Biplane.class);
         plane.auto = true;
         sleep(40);
@@ -229,7 +229,7 @@ public class AirTest extends ScriptTest {
             t.level().setBlock(p, (rough > 0 && random.nextInt(4) == 0 ? Blocks.DIRT_PATH : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
             if (bump && Math.floorMod(x + z, 5) < 3) t.level().setBlock(p.above(), (Math.floorMod(z, 2) == 0 ? Blocks.OAK_SLAB : Blocks.GRASS_BLOCK).defaultBlockState(), 2);
         }
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 3.6, -105);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 3.6, -105);
         var plane = t.part(b, Biplane.class);
         var p = t.player(1.3, 0, -102.6);
         sleep(40);
@@ -265,7 +265,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 48, sizeZ = 240, timeout = 700)
     @Coroutine
     public void lands(TestSite t) {
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 14, -105);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 14, -105);
         var plane = t.part(b, Biplane.class);
         plane.auto = true;
         launch(plane, b, 20);
@@ -287,7 +287,7 @@ public class AirTest extends ScriptTest {
     @Test(sizeX = 96, sizeZ = 96)
     @Coroutine
     public void loses(TestSite t) {
-        RigidBody b = t.machine("local:demo/machines/Biplane", 0, 40, -40);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Biplane", 0, 40, -40);
         var plane = t.part(b, Biplane.class);
         plane.auto = true;
         sleep(1);
@@ -323,7 +323,7 @@ public class AirTest extends ScriptTest {
             t.note("blocks", m.size());
             all.add(make(t, t.at(-8, 20, -45), m));
             all.getFirst().strength(1);
-        } else for (int i = 0; i < 10; i++) all.add(t.machine("local:demo/machines/Biplane", (i % 2) * 24 - 12, 14 + i * 5, -40));
+        } else for (int i = 0; i < 10; i++) all.add(t.machine("lordera_creation:physics/machines/Biplane", (i % 2) * 24 - 12, 14 + i * 5, -40));
         sleep(20);
         for (int k = 0; k < 3; k++) {
             for (RigidBody b : all) {

@@ -69,16 +69,16 @@ public class CoBehavior<A> extends CoDriver implements Behavior<A> {
             f.result = null;
         } else if (k == CoFrame.Kind.POLL) {
             try {
-                if (!((java.util.function.BooleanSupplier) f.arg).getAsBoolean()) return Status.RUNNING;
+                if (((java.util.function.BooleanSupplier) f.arg).getAsBoolean()) f.result = true;
+                else if (f.ticks < 0 || --remaining > 0) return Status.RUNNING;
+                else timeout();
             } catch (RuntimeException e) {
                 f.failure = e;
             }
-            f.result = null;
-        } else if (k == CoFrame.Kind.SIGNAL) {
+        } else if (k == CoFrame.Kind.SIGNAL || k == CoFrame.Kind.CELL || k == CoFrame.Kind.ANY) {
             if (!woke) {
                 if (f.ticks < 0 || --remaining > 0) return Status.RUNNING;
-                closeSub();
-                f.result = null;   // 超时
+                timeout();
             }
         } else if (k != CoFrame.Kind.TICK && !woke) {
             return Status.RUNNING;   // 等值、后台结果、另一个协程
@@ -105,7 +105,7 @@ public class CoBehavior<A> extends CoDriver implements Behavior<A> {
                 }
                 remaining = f.ticks;
             }
-            case SIGNAL -> remaining = f.ticks;
+            case SIGNAL, ANY, CELL, POLL -> remaining = f.ticks;
             default -> {}
         }
         return false;

@@ -14,11 +14,30 @@ final class Broad {
     private int root = -1, size, free = -1;
     private int[] leaf = new int[0];
 
+    // A tree revision covers every change to a fat leaf and its traversal order.
+    // During the read-only parallel pass each awake body owns exactly one cache.
+    private static final class Neighbours {
+        long revision;
+        int size;
+        int[] ids = new int[8];
+    }
+    private long revision = 1;
+    private Neighbours[] neighbours = new Neighbours[0];
+
     void ensure(int n) {
         int old = leaf.length;
         if (n <= old) return;
         leaf = Arrays.copyOf(leaf, Math.max(n, old * 2));
+        neighbours = Arrays.copyOf(neighbours, leaf.length);
         Arrays.fill(leaf, old, leaf.length, -1);
+    }
+
+    /** Rebuild the separate CCD tree. Its leaf ids are dense indices valid for this step only. */
+    void rebuild(int count, double[] boxes) {
+        ensure(count);
+        Arrays.fill(leaf, 0, count, -1);
+        root = -1;
+        for (int i = 0; i < count; i++) update(i, boxes);
     }
 
     private int node() {
@@ -64,6 +83,7 @@ final class Broad {
             b[q + d] = box[o + d] - FAT;
             b[q + 3 + d] = box[o + 3 + d] + FAT;
         }
+        revision++;
         left[l] = -1;
         right[l] = i;
         insert(l);
@@ -73,6 +93,8 @@ final class Broad {
         int l = leaf[i];
         if (l < 0) return;
         unlink(l);
+        revision++;
+        neighbours[i] = null;
         release(l);
         leaf[i] = -1;
     }
@@ -162,6 +184,41 @@ final class Broad {
     }
 
     /** 和这个范围相交的物体写进 {@code out[0]}（会扩容），返回数量；{@code out[1]} 当栈用。只读，可以多线程同时查。 */
+    private long previousRevision;
+    private boolean stable;
+    void beginRound() {
+        stable = previousRevision == revision;
+        previousRevision = revision;
+    }
+
+    int candidates(int id, double[] boxes, int[][] out) {
+        int p = id * 6;
+        if (!stable) return query(boxes, boxes[p], boxes[p+1], boxes[p+2], boxes[p+3], boxes[p+4], boxes[p+5], out);
+        Neighbours cache = neighbours[id];
+        if (cache == null) neighbours[id] = cache = new Neighbours();
+        if (cache.revision != revision) {
+            int q = leaf[id] * 6;
+            int n = query(null, b[q], b[q+1], b[q+2], b[q+3], b[q+4], b[q+5], out);
+            cache.revision = revision;
+            cache.size = n;
+            if (n <= 32) {
+                if (cache.ids.length < n) cache.ids = new int[32];
+                System.arraycopy(out[0], 0, cache.ids, 0, n);
+            }
+        }
+        if (cache.size > 32)
+            return query(boxes, boxes[p], boxes[p+1], boxes[p+2], boxes[p+3], boxes[p+4], boxes[p+5], out);
+        int n = 0;
+        if (out[0].length < cache.size) out[0] = new int[32];
+        for (int h = 0; h < cache.size; h++) {
+            int j = cache.ids[h], q = j * 6;
+            if (boxes[q] > boxes[p+3] || boxes[q+3] < boxes[p] || boxes[q+1] > boxes[p+4]
+                    || boxes[q+4] < boxes[p+1] || boxes[q+2] > boxes[p+5] || boxes[q+5] < boxes[p+2]) continue;
+            out[0][n++] = j;
+        }
+        return n;
+    }
+
     int query(double[] boxes, double x0, double y0, double z0, double x1, double y1, double z1, int[][] out) {
         if (root < 0) return 0;
         int n = 0, top = 1;
@@ -179,7 +236,7 @@ final class Broad {
             }
             int j = right[i];
             q = j * 6;
-            if (boxes[q] > x1 || boxes[q + 3] < x0 || boxes[q + 1] > y1 || boxes[q + 4] < y0 || boxes[q + 2] > z1 || boxes[q + 5] < z0) continue;
+            if (boxes != null && (boxes[q] > x1 || boxes[q + 3] < x0 || boxes[q + 1] > y1 || boxes[q + 4] < y0 || boxes[q + 2] > z1 || boxes[q + 5] < z0)) continue;
             if (n == o.length) o = out[0] = Arrays.copyOf(o, n * 2);
             o[n++] = j;
         }

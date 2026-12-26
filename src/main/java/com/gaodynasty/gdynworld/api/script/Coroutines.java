@@ -19,6 +19,56 @@ import org.jetbrains.annotations.Nullable;
 public final class Coroutines {
     private Coroutines() {}
 
+    public record Info(String source, String key, Task.State status, String waiting, long ticks,
+                       java.util.List<String> stack, int children, long resumes, long runNanos, long allocatedBytes) {}
+
+    /** Active scheduler jobs only. Timings are inclusive, not total server thread time. */
+    public record Usage(int jobs, int listeners, long resumes, long runNanos, long allocatedBytes) {}
+
+    public static java.util.Map<String,Usage> usage() {
+        return summarize(active(), listenerCounts());
+    }
+
+    public static java.util.Map<String,Usage> summarize(java.util.List<Info> tasks,
+                                                        java.util.Map<String,Integer> subscriptions) {
+        var out = new java.util.TreeMap<String,Usage>();
+        subscriptions.forEach((id,n) -> out.put(id,new Usage(0,n,0,0,0)));
+        for (Info t : tasks) {
+            Usage prev = out.getOrDefault(t.source(),new Usage(0,0,0,0,0));
+            long bytes = prev.allocatedBytes() < 0 || t.allocatedBytes() < 0
+                    ? -1 : prev.allocatedBytes() + t.allocatedBytes();
+            out.put(t.source(),new Usage(prev.jobs()+1,prev.listeners(),prev.resumes()+t.resumes(),
+                    prev.runNanos()+t.runNanos(),bytes));
+        }
+        return java.util.Collections.unmodifiableMap(out);
+    }
+
+    /** Immutable diagnostics, taken on the server thread. */
+    public static java.util.List<Info> active() { return CoTask.diagnostics(false); }
+
+    public static CoScope scope(Entity owner) {
+        return new CoScope(body -> launch(owner,body));
+    }
+    public static CoScope scope(ServerLevel level) {
+        return new CoScope(body -> start(level,level,null,body));
+    }
+    public static CoScope scope(ScriptBase owner, ServerLevel level) {
+        return new CoScope(body -> launch(owner,level,body));
+    }
+
+    /** Start a transient, typed task. The supplier must invoke one @Coroutine method directly. */
+    public static <T> Task<T> async(ServerLevel level, java.util.function.Supplier<T> body) {
+        return CoTask.async(level, level, body, false);
+    }
+
+    public static <T> Task<T> async(Entity owner, java.util.function.Supplier<T> body) {
+        return CoTask.async(owner, (ServerLevel) owner.level(), body, false);
+    }
+
+    public static <T> Task<T> async(ScriptBase owner, ServerLevel level, java.util.function.Supplier<T> body) {
+        return CoTask.async(owner, level, body, false);
+    }
+
     public static Job launch(ScriptBase owner, ServerLevel level, Runnable starter) {
         return start(owner, level, null, starter);
     }
@@ -50,5 +100,10 @@ public final class Coroutines {
     private static Job start(Object owner, ServerLevel level, @Nullable String key, Runnable starter) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Coroutines.launch must be called on the server thread");
         return CoTask.launch(owner, level, key, starter, false);
+    }
+
+    /** Script-owned Signal subscriptions by source ID, sampled only on request. */
+    public static java.util.Map<String,Integer> listenerCounts() {
+        return com.gaodynasty.gdynworld.internal.co.Signals.listenerCounts(false);
     }
 }

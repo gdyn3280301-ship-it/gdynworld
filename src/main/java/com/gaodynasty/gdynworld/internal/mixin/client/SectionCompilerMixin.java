@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.mixin.client;
 
+import com.gaodynasty.gdynworld.internal.client.fx.MaterialSink;
 import com.gaodynasty.gdynworld.internal.client.fx.TerrainMaterials;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -27,13 +28,19 @@ public abstract class SectionCompilerMixin {
     private static final String COMPILE = "compile(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderChunkRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;Ljava/util/List;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;";
 
     @Inject(method = SectionCompilerMixin.COMPILE, at = @At("HEAD"))
-    private void gdynworld$pinMaterials(CallbackInfoReturnable<?> cir) {
+    private void gdynworld$pinMaterials(net.minecraft.core.SectionPos section, net.minecraft.client.renderer.chunk.RenderChunkRegion region,
+            com.mojang.blaze3d.vertex.VertexSorting sorting, net.minecraft.client.renderer.SectionBufferBuilderPack pack,
+            java.util.List<?> more, CallbackInfoReturnable<SectionCompiler.Results> cir) {
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.beginSection(section);
         TerrainMaterials.pin();
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.LocalMesh.begin(section);
     }
 
     @Inject(method = SectionCompilerMixin.COMPILE, at = @At("RETURN"))
     private void gdynworld$unpinMaterials(net.minecraft.core.SectionPos section, net.minecraft.client.renderer.chunk.RenderChunkRegion region, com.mojang.blaze3d.vertex.VertexSorting sorting,
             net.minecraft.client.renderer.SectionBufferBuilderPack pack, java.util.List<?> more, CallbackInfoReturnable<SectionCompiler.Results> cir) {
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions.endSection();
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.LocalMesh.finish();
         TerrainMaterials.unpin();
         com.gaodynasty.gdynworld.internal.client.fx.terrain.MeshRuns.prepare(section, cir.getReturnValue().renderedLayers);
     }
@@ -44,15 +51,15 @@ public abstract class SectionCompilerMixin {
                                          PoseStack pose, VertexConsumer consumer, boolean cull, RandomSource random,
                                          ModelData data, RenderType type, Operation<Void> original) {
         int id = TerrainMaterials.of(state);
-        if (id < 0 || !(consumer instanceof com.gaodynasty.gdynworld.internal.client.fx.MaterialSink sink)) {
-            original.call(dispatcher, state, pos, level, pose, consumer, cull, random, data, type);
-            return;
-        }
-        sink.gdynworld$material(id);
+        MaterialSink sink = consumer instanceof MaterialSink m && id >= 0 ? m : null;
+        if (sink != null) sink.gdynworld$material(id);
         try {
+            if (cull && com.gaodynasty.gdynworld.internal.client.fx.terrain.LocalMesh.active()
+                    && com.gaodynasty.gdynworld.internal.client.fx.terrain.LocalMesh.render(dispatcher, state, pos,
+                    level, consumer, data, type, id, () -> original.call(dispatcher, state, pos, level, pose, consumer, true, random, data, type))) return;
             original.call(dispatcher, state, pos, level, pose, consumer, cull, random, data, type);
         } finally {
-            sink.gdynworld$material(-1);
+            if (sink != null) sink.gdynworld$material(-1);
         }
     }
 

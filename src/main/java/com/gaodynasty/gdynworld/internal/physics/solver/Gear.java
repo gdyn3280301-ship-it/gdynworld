@@ -64,6 +64,8 @@ public final class Gear extends Joint {
         return r * r * (slide ? w.invM[i] : SixAxis.one(w.invI, i * 6, s, 0, 0));
     }
 
+    @Override void rescale(float r) { j *= r; }
+
     @Override void warm(World w) {
         frame(w);
         phase += h * last;

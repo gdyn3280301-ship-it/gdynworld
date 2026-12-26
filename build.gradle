@@ -18,9 +18,16 @@ java {
 
 sourceSets {
     gameScripts {
-        java.srcDirs = ['run/gdynworld/packs/local/server_scripts', 'run/gdynworld/packs/local/tests', 'run/gdynworld/packs/demo-lib/server_scripts', 'run/gdynworld/packs/demo-arena/server_scripts', 'src/main/resources/lordera_scripts', 'creation-expansion/src/main/resources/lordera_scripts/physics']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
+        java.srcDirs = ['run/gdynworld/packs/local/server_scripts', 'run/gdynworld/packs/local/tests', 'run/gdynworld/packs/demo-lib/server_scripts', 'run/gdynworld/packs/demo-arena/server_scripts', 'src/main/resources/lordera_scripts', 'creation-expansion/src/main/resources/lordera_scripts/physics', 'creation-expansion/src/main/resources/lordera_scripts/visual', 'combat-expansion/src/main/resources/lordera_scripts']   // 外置脚本 + 核心内置脚本（只做编译检查，运行时由脚本库加载源码）
         java.exclude('**/.*/**', '**/out/**', '**/build/**')
         compileClasspath += sourceSets.main.output
+    }
+    // Resource-only fixtures keep script IDs, shader includes and asset paths identical to the shipped add-ons.
+    creationFixture {
+        resources.srcDirs = ['test/addons/creation']
+    }
+    combatFixture {
+        resources.srcDirs = ['test/addons/combat']
     }
     crystalTest {
         java.srcDirs = ['test/crystal-mod/src/main/java']
@@ -197,7 +204,6 @@ neoForge {
             systemProperty 'lordera.test', file('build/test-server').absolutePath
             systemProperty 'lordera.packs', file(providers.gradleProperty('testPacks').getOrElse('run/gdynworld/packs')).absolutePath
             systemProperty 'lordera.physics', 'builtin'
-            systemProperty 'lordera.extraScripts', 'lordera_creation=' + ['physics', 'markup'].collect { file('creation-expansion/src/main/resources/lordera_scripts/' + it).absolutePath }.join(File.pathSeparator)
             jvmArguments.addAll '--add-modules', 'jdk.incubator.vector', '-Xmx2g', '-XX:+UseSerialGC'
         }
 
@@ -207,7 +213,6 @@ neoForge {
             systemProperty 'lordera.test', file('build/test-client').absolutePath
             systemProperty 'lordera.packs', file(providers.gradleProperty('testPacks').getOrElse('run/gdynworld/packs')).absolutePath
             systemProperty 'lordera.physics', 'builtin'
-            systemProperty 'lordera.extraScripts', 'lordera_creation=' + ['physics', 'markup'].collect { file('creation-expansion/src/main/resources/lordera_scripts/' + it).absolutePath }.join(File.pathSeparator)
             systemProperty 'lordera.devTrustAllClientScripts', 'true'
             programArguments.addAll '--width', '1280', '--height', '720', '--username', 'Camera'
             jvmArguments.addAll '--add-modules', 'jdk.incubator.vector', '-Xmx3g'
@@ -229,13 +234,27 @@ neoForge {
         "${mod_id}" {
             sourceSet(sourceSets.main)
         }
+        lordera_creation { sourceSet(sourceSets.creationFixture) }
+        lordera_combat { sourceSet(sourceSets.combatFixture) }
         gdynworld_crystal_test {
             sourceSet(sourceSets.crystalTest)
         }
     }
 }
-// 测试进程只加载本体，不带水晶测试模组和 test/sable 编进去的那些
-['testServer', 'testClient', 'testGuest'].each { neoForge.runs.named(it).configure { loadedMods = [neoForge.mods.named(mod_id).get()] } }
+// 测试进程加载本体和附属的纯资源夹具，不加载附属 Java 或水晶测试模组。
+['testServer', 'testClient', 'testGuest'].each { neoForge.runs.named(it).configure { loadedMods = [mod_id, "lordera_creation", "lordera_combat"].collect { id -> neoForge.mods.named(id).get() } } }
+
+tasks.named('processCreationFixtureResources', ProcessResources) {
+    from('creation-expansion/src/main/resources') {
+        include 'lordera_scripts/physics/**', 'lordera_scripts/markup/**', 'lordera_scripts/visual/**',
+                'lordera_scripts/lang/**', 'lordera_assets/**', 'assets/gdynworld/**', 'assets/lordera_creation/lang/**'
+    }
+}
+tasks.named('processCombatFixtureResources', ProcessResources) {
+    from('combat-expansion/src/main/resources') {
+        include 'lordera_scripts/**', 'assets/**', 'data/**'
+    }
+}
 
 tasks.named('processCrystalTestResources', ProcessResources) {
     // 沿用 test 根目录的手绘碎片图，作为新物品的材质。

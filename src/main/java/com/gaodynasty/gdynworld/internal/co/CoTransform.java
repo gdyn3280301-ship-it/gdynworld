@@ -64,6 +64,7 @@ public final class CoTransform {
     public interface Classes {
         @Nullable
         byte[] bytes(String internalName);
+        default boolean script(String name) { return true; }
     }
 
     private CoTransform() {}
@@ -123,7 +124,34 @@ public final class CoTransform {
     }
 
     private static boolean isSuspend(AbstractInsnNode i) {
-        return i instanceof MethodInsnNode mi && mi.getOpcode() == Opcodes.INVOKESTATIC && CO.equals(mi.owner);
+        return i instanceof MethodInsnNode mi && CO.equals(mi.owner) && switch (mi.name) {
+            case "sleep", "nextTick", "waitUntil", "await", "awaitAny", "awaitAll", "withTimeout" -> true;
+            default -> false;
+        };
+    }
+
+    private static String wrapper(Type t) {
+        return switch (t.getSort()) {
+            case Type.BOOLEAN -> "java/lang/Boolean";
+            case Type.CHAR -> "java/lang/Character";
+            case Type.INT -> "java/lang/Integer";
+            case Type.BYTE -> "java/lang/Byte";
+            case Type.SHORT -> "java/lang/Short";
+            case Type.LONG -> "java/lang/Long";
+            case Type.FLOAT -> "java/lang/Float";
+            case Type.DOUBLE -> "java/lang/Double";
+            default -> null;
+        };
+    }
+
+    private static void unpack(InsnList out, Type t) {
+        String box = wrapper(t);
+        if (t.getSort() == Type.VOID) out.add(new InsnNode(Opcodes.POP));
+        else if (box == null) out.add(new TypeInsnNode(Opcodes.CHECKCAST, t.getInternalName()));
+        else {
+            out.add(new TypeInsnNode(Opcodes.CHECKCAST, box));
+            out.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, box, t.getClassName()+"Value", "()"+t.getDescriptor(), false));
+        }
     }
 
     private static String at(AbstractInsnNode i) {
@@ -175,10 +203,6 @@ public final class CoTransform {
             errors.add(where + "a coroutine cannot be synchronized");
             return false;
         }
-        if (!rk.equals("V") && !rk.equals(NODE) && !rk.equals(BEHAVIOR)) {
-            errors.add(where + "a coroutine must return void, Node or Behavior");
-            return false;
-        }
         if (persist && !isStatic) {
             errors.add(where + "persist = true needs a static method (the instance is not saved)");
             return false;
@@ -227,18 +251,25 @@ public final class CoTransform {
         List<Point> points = new ArrayList<>();
         StringBuilder shapeKey = new StringBuilder(m.desc);
         for (int idx = 0; idx < n; idx++) {
-            if (!isSuspend(insns[idx])) continue;
+            if (!(insns[idx] instanceof MethodInsnNode mi)) continue;
+            boolean helper = !isSuspend(mi) && h.helper(mi);
+            if (!helper && !isSuspend(mi)) continue;
+            if (persist && (helper || mi.name.equals("awaitAny") || mi.name.equals("awaitAll")
+                    || mi.name.equals("withTimeout") || Type.getReturnType(mi.desc).getSort() == Type.BOOLEAN)) {
+                errors.add(at(mi) + "persistent coroutines cannot save a nested call or a composite wait");
+                return false;
+            }
             Frame<BasicValue> fr = frames[idx];
             if (fr == null) continue;   // 走不到的代码
             MethodInsnNode call = (MethodInsnNode) insns[idx];
-            int argc = Type.getArgumentTypes(call.desc).length;
+            int argc = Type.getArgumentTypes(call.desc).length + (call.getOpcode()==Opcodes.INVOKESTATIC ? 0 : 1);
             if (fr.getStackSize() != argc) {
                 errors.add(at(call) + "Co." + call.name + " cannot be used in the middle of an expression: assign it to a variable first "
                         + "(e.g. 'var v = await(x);') and use the variable");
                 return false;
             }
             List<Saved> saved = new ArrayList<>();
-            shapeKey.append('|').append(points.size() + 1);
+            shapeKey.append('|').append(points.size() + 1).append(call.owner).append(call.name).append(call.desc);
             BitSet lv = live[idx];
             for (int s = lv.nextSetBit(0); s >= 0; s = lv.nextSetBit(s + 1)) {
                 if (!isStatic && s == 0) continue;   // this 由 lambda 捕获
@@ -313,15 +344,23 @@ public final class CoTransform {
         m.parameters = null;
         m.maxLocals = locals + 1;
 
-        // 返回值不要了（协程节点的结果是 SUCCESS / FAILURE）
         for (AbstractInsnNode i : insns) {
-            if (i.getOpcode() == Opcodes.ARETURN) {
-                m.instructions.insertBefore(i, new InsnNode(Opcodes.POP));
-                m.instructions.set(i, new InsnNode(Opcodes.RETURN));
+            int op = i.getOpcode();
+            if (op < Opcodes.IRETURN || op > Opcodes.ARETURN) continue;
+            InsnList out = new InsnList();
+            if (rk.equals(NODE) || rk.equals(BEHAVIOR)) out.add(new InsnNode(Opcodes.POP));
+            else {
+                String box = wrapper(ret);
+                if (box != null) out.add(new MethodInsnNode(Opcodes.INVOKESTATIC,box,"valueOf",
+                        "("+ret.getDescriptor()+")L"+box+";",false));
+                out.add(new VarInsnNode(Opcodes.ALOAD, fslot));
+                out.add(new InsnNode(Opcodes.SWAP));
+                out.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "complete", "(Ljava/lang/Object;)V", false));
             }
+            m.instructions.insertBefore(i,out);
+            m.instructions.set(i,new InsnNode(Opcodes.RETURN));
         }
 
-        // 挂起点
         LabelNode[] resume = new LabelNode[points.size()];
         LabelNode[] restoreStart = new LabelNode[points.size()];
         LabelNode[] restoreEnd = new LabelNode[points.size()];
@@ -331,12 +370,20 @@ public final class CoTransform {
             InsnList pre = new InsnList();
             pre.add(new VarInsnNode(Opcodes.ALOAD, fslot));
             pre.add(push(state));
-            pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "arm", "(I)V", false));
+            int sourceLine = 0;
+            for (var ins = p.call.getPrevious(); ins != null; ins = ins.getPrevious()) {
+                if (ins instanceof org.objectweb.asm.tree.LineNumberNode line) {
+                    sourceLine = line.line;
+                    break;
+                }
+            }
+            pre.add(push(sourceLine));
+            pre.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "arm", "(II)V", false));
             m.instructions.insertBefore(p.call, pre);
 
             InsnList post = new InsnList();
             boolean voidCall = Type.getReturnType(p.call.desc).getSort() == Type.VOID;
-            if (!voidCall) post.add(new InsnNode(Opcodes.POP));
+            if (!voidCall) post.add(new InsnNode(Type.getReturnType(p.call.desc).getSize()==2 ? Opcodes.POP2 : Opcodes.POP));
             post.add(new VarInsnNode(Opcodes.ALOAD, fslot));
             post.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "clearRefs", "()V", false));
             for (Saved s : p.saved) save(post, fslot, s.slot, map(s.slot, fslot), s.type);
@@ -352,7 +399,7 @@ public final class CoTransform {
             post.add(restoreEnd[k]);
             post.add(new VarInsnNode(Opcodes.ALOAD, fslot));
             post.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "resume", "()Ljava/lang/Object;", false));
-            if (voidCall) post.add(new InsnNode(Opcodes.POP));
+            unpack(post,Type.getReturnType(p.call.desc));
             m.instructions.insert(p.call, post);
         }
 
@@ -437,9 +484,20 @@ public final class CoTransform {
                 f.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "node", "()L" + NODE + ";", false));
                 f.add(new InsnNode(Opcodes.ARETURN));
             }
-            default -> {
+            case BEHAVIOR -> {
                 f.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "behavior", "()L" + BEHAVIOR + ";", false));
                 f.add(new InsnNode(Opcodes.ARETURN));
+            }
+            default -> {
+                f.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "launch", "()V", false));
+                f.add(new InsnNode(switch(ret.getSort()) {
+                    case Type.OBJECT, Type.ARRAY -> Opcodes.ACONST_NULL;
+                    case Type.LONG -> Opcodes.LCONST_0;
+                    case Type.FLOAT -> Opcodes.FCONST_0;
+                    case Type.DOUBLE -> Opcodes.DCONST_0;
+                    default -> Opcodes.ICONST_0;
+                }));
+                f.add(new InsnNode(ret.getOpcode(Opcodes.IRETURN)));
             }
         }
         factory.maxLocals = tmp + 1;
@@ -596,8 +654,33 @@ public final class CoTransform {
         private final Classes classes;
         private final Map<String, Info> cache = new HashMap<>();
 
+        private final Map<String, ClassNode> scripts = new HashMap<>();
+
+        boolean helper(MethodInsnNode call) {
+            if (call.name.startsWith("<") || call.owner.equals(CO)) return false;
+            Type result = Type.getReturnType(call.desc);
+            if (result.getSort() == Type.OBJECT && (NODE.equals(result.getInternalName())
+                    || BEHAVIOR.equals(result.getInternalName()))) return false;
+            String name = call.owner;
+            while (name != null && (scripts.containsKey(name) || classes.script(name))) {
+                ClassNode node = scripts.get(name);
+                if (node == null) {
+                    byte[] bytes = classes.bytes(name);
+                    if (bytes == null) return false;
+                    node = new ClassNode();
+                    new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                    scripts.put(name,node);
+                }
+                for (MethodNode method : node.methods)
+                    if (method.name.equals(call.name) && method.desc.equals(call.desc)) return annotation(method)!=null;
+                name = node.superName;
+            }
+            return false;
+        }
+
         Hierarchy(Classes classes, ClassNode self) {
             this.classes = classes;
+            scripts.put(self.name,self);
             cache.put(self.name, new Info(self.superName, (self.access & Opcodes.ACC_INTERFACE) != 0,
                     self.interfaces.toArray(new String[0])));
         }

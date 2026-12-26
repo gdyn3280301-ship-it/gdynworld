@@ -14,5 +14,12 @@
   "stat.lordera_combat.xp": "Experience",
   "stat.lordera_combat.comfort": "Comfort",
   "param.ResidentialRest.comfort": "Comfort",
-  "building.lordera_combat.dirt_house": "Dirt House"
+  "building.lordera_combat.dirt_house": "Dirt House",
+  "script.BasicBattle": "Chunk Battles",
+  "script.BasicCombat": "Idle Targeting",
+  "script.BasicTelegraph": "Skill telegraphs",
+  "script.CrystalRegalia": "Crystal Regalia",
+  "script.PlayerHud": "Player skill bar & menu",
+  "script.BasicLifesteal": "Lifesteal",
+  "param.BasicLifesteal.ratio": "Lifesteal ratio (of damage dealt)"
 }

@@ -16,9 +16,23 @@ public class Cell<T> {
     private long version;
 
     public Cell(String name, T initial) {
-        this.raw = new Signal<>(name);
+        this(name,initial,new Signal<>(name));
+    }
+
+    private Cell(String name, T initial, Signal<T> raw) {
+        this.raw = raw;
         this.changes = raw.coalesce();
         this.value = initial;
+    }
+
+    public T update(java.util.function.UnaryOperator<T> change) {
+        T next = change.apply(get());
+        set(next);
+        return next;
+    }
+
+    public <R> Cell<R> map(String name, java.util.function.Function<? super T, ? extends R> fn) {
+        return computed(name, () -> fn.apply(get()), this);
     }
 
     public T get() {
@@ -54,15 +68,47 @@ public class Cell<T> {
         private boolean fresh;
 
         Computed(String name, Supplier<R> compute, Cell<?>[] deps) {
-            super(name, null);
+            this(name,compute,deps,new Observed<>(name));
+        }
+
+        private Computed(String name, Supplier<R> compute, Cell<?>[] deps, Observed<R> raw) {
+            super(name, null, raw);
             this.compute = compute;
             this.deps = deps.clone();
             this.seen = new long[deps.length];
-            // 依赖变了：自己也算变了（重算后通知）
-            for (Cell<?> d : this.deps) {
-                d.changes().on(Integer.MIN_VALUE, v -> {
-                    if (super.changes().listened()) refresh();
-                });
+            raw.cell = this;
+        }
+
+        private static final class Observed<V> extends Signal<V> {
+            private Computed<V> cell;
+            private Subscription[] links;
+
+            Observed(String name) { super(name); }
+
+            @Override void add(Sub<V> sub) {
+                if (!listened()) {
+                    cell.refresh();
+                    links = new Subscription[cell.deps.length];
+                    try {
+                        for (int i = 0; i < links.length; i++)
+                            links[i] = cell.deps[i].changes().subscribe(Integer.MIN_VALUE, v -> cell.refresh(), null);
+                    } catch (RuntimeException | Error e) {
+                        unlink();
+                        throw e;
+                    }
+                }
+                super.add(sub);
+            }
+
+            @Override void remove(Sub<V> sub) {
+                super.remove(sub);
+                if (!listened()) unlink();
+            }
+
+            private void unlink() {
+                if (links == null) return;
+                for (var link : links) if (link != null) link.close();
+                links = null;
             }
         }
 

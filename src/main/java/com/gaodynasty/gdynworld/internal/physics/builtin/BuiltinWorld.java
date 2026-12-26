@@ -443,6 +443,7 @@ final class BuiltinWorld {
         long drift = System.nanoTime();
         for (BuiltinBody b : all()) if (b.index != 0 && !b.still()) b.drift(tick);
         airMs += ((System.nanoTime() - drift) / 1e6 - airMs) * 0.05;
+        solver.adaptive = com.gaodynasty.gdynworld.internal.config.GdynServerConfig.adaptiveSolver();
         Job next = new Job();
         next.steps = com.gaodynasty.gdynworld.internal.testing.TestMode.ON ? STEPS : Math.clamp((int) (BUDGET / Math.max(0.01, perStep)), 1, STEPS);
         for (BuiltinBody b : all()) {
@@ -651,7 +652,7 @@ final class BuiltinWorld {
         private void overload(int x, int y, int z, Object token, double amount) {
             if (loads == null) loads = new java.util.LinkedHashMap<>();
             Crush crush = loads.computeIfAbsent(new BlockPos(x, y, z), key -> new Crush((BlockState) token));
-            crush.amount = Math.max(crush.amount, amount);
+            crush.amount = Math.min(5, crush.amount + amount);
         }
 
         final List<Impact> impacts = new ArrayList<>(0);

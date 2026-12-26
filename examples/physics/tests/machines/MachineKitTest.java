@@ -33,7 +33,7 @@ public class MachineKitTest extends ScriptTest {
         p.give(new ItemStack(ItemScript.itemOf("demo:machine_kit")));
         sleep(5);
         for (int i = 0; i < KINDS.length; i++) {
-            String tag = "local:demo/machines/" + KINDS[i];
+            String tag = "lordera_creation:physics/machines/" + KINDS[i];
             int before = count(t, tag);
             p.teleport(t.at(0, 0, -130 + i * 16));
             p.look(t.at(0, 0, -125 + i * 16));
@@ -55,7 +55,7 @@ public class MachineKitTest extends ScriptTest {
             t.expect(KINDS[i] + " still there", count(t, tag)).is(put);
         }
         // 拆除：点车门，整辆车一起没
-        String car = "local:demo/machines/DemoCar";
+        String car = "lordera_creation:physics/machines/DemoCar";
         RigidBody body = Bodies.kept(t.level(), car).stream().max(java.util.Comparator.comparingDouble(RigidBody::mass)).get();
         RigidBody leaf = t.part(body, DoorPart.class).leaf();
         int before = Bodies.kept(t.level(), car).size();
@@ -68,7 +68,7 @@ public class MachineKitTest extends ScriptTest {
         sleep(8);
         t.expect("bodies removed", before - Bodies.kept(t.level(), car).size()).is(3);
         // 点布也行，架子和布一起没
-        String bed = "local:demo/machines/trampoline";
+        String bed = "lordera_creation:physics/machines/trampoline";
         p.teleport(t.at(0, 0, t.local(Softs.kept(t.level(), bed).get(0).center()).z - 4));
         sleep(1);
         p.look(Softs.kept(t.level(), bed).get(0).center().add(0, -0.1, 0));

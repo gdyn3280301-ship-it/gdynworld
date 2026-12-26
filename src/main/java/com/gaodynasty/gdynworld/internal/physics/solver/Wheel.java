@@ -142,6 +142,10 @@ public final class Wheel {
     }
 
     void prepare(World w, float h) {
+        if (this.h > 0 && this.h != h) {
+            float ratio = h / this.h;
+            js *= ratio; jb *= ratio; jf *= ratio; jt *= ratio; jm *= ratio;
+        }
         this.h = h;
         slipWork = 0;
         limit = Float.POSITIVE_INFINITY;

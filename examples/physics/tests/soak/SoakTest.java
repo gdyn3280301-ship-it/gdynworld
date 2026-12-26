@@ -125,7 +125,7 @@ public class SoakTest extends ScriptTest {
         switch (kind) {
             case 0, 1 -> {
                 String m = MACHINES[r.nextInt(MACHINES.length)];
-                Bodies.assemble(level, "local:demo/machines/" + m, spot(t, r, 1 + r.nextInt(12)), r.nextBoolean() ? new Quaterniond() : turn(r));
+                Bodies.assemble(level, "lordera_creation:physics/machines/" + m, spot(t, r, 1 + r.nextInt(12)), r.nextBoolean() ? new Quaterniond() : turn(r));
                 return "machine " + m;
             }
             case 2, 3 -> {

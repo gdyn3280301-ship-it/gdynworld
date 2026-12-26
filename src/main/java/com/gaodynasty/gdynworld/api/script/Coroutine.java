@@ -10,7 +10,7 @@ import java.lang.annotation.Target;
  * 编译时改写成状态机。调用这个方法不执行方法体，只造出协程：
  * <ul>
  *   <li>返回 {@code Node} / {@code Behavior<A>} 的得到一个行为树节点，交给 {@code Orders.order}、技能的 {@code task}、{@code Co.await} 等；</li>
- *   <li>返回 {@code void} 的只能在 {@link Coroutines#launch} 里调。</li>
+ *   <li>返回 {@code void} 的可作为调度入口。协程内可直接调用另一个有注解的方法并取得返回值，也可用 {@link Co#async} 启动并行等待的子任务。</li>
  * </ul>
  * 挂起调用前面不能有算了一半的表达式：{@code int v = await(x);}、静态方法的实参 {@code Foo.bar(await(x))} 可以；
  * {@code a() + await(x)}、实例方法的实参 {@code obj.foo(await(x))}（{@code obj} 已经算好了）不行，先赋给局部变量。编译时会指出行号。

@@ -17,7 +17,7 @@ import static com.gaodynasty.gdynworld.api.script.Co.sleep;
 
 /** 转盘、齿轮、升降台、秋千、投石机，和不同方块的摩擦。 */
 public class MachinesTest extends ScriptTest {
-    static final String FOLDER = "local:demo/machines/";
+    static final String FOLDER = "lordera_creation:physics/machines/";
 
     /** 机器旁边属于它的另一个刚体。 */
     static RigidBody other(RigidBody base) {

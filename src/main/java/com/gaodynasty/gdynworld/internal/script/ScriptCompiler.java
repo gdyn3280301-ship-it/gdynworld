@@ -156,9 +156,15 @@ public final class ScriptCompiler {
                                    Map<String, byte[]> cached, ClassLoader loader) {
         Map<String, byte[]> batch = new HashMap<>();
         for (Map<String, byte[]> m : classes.values()) batch.putAll(m);
-        com.gaodynasty.gdynworld.internal.co.CoTransform.Classes lookup = internal -> {
-            byte[] b = batch.get(internal.replace('/', '.'));
-            return b != null ? b : readClass(internal + ".class", cached, loader);
+        com.gaodynasty.gdynworld.internal.co.CoTransform.Classes lookup = new com.gaodynasty.gdynworld.internal.co.CoTransform.Classes() {
+            public boolean script(String internal) {
+                String name = internal.replace('/', '.');
+                return batch.containsKey(name) || cached.containsKey(name);
+            }
+            public byte[] bytes(String internal) {
+                byte[] b = batch.get(internal.replace('/', '.'));
+                return b != null ? b : readClass(internal + ".class", cached, loader);
+            }
         };
         for (Map.Entry<String, Map<String, byte[]>> e : classes.entrySet()) {
             List<String> errs = new ArrayList<>();

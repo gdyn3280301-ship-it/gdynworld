@@ -85,6 +85,14 @@ public final class Workers {
         }
     }
 
+    /** Admission limit for optional CPU work. Never block or resize the compute pool
+     * while a physics crew or a pathfinding job may be awaiting a completion. */
+    public static int spareThreads(int cap) {
+        int idle = THREADS - COMPUTE.getActiveThreadCount();
+        if (COMPUTE.hasQueuedSubmissions()) idle = 1;
+        return Math.max(1, Math.min(idle, com.gaodynasty.gdynworld.api.script.ServerLoad.share(cap)));
+    }
+
     public static int threads() {
         return THREADS;
     }

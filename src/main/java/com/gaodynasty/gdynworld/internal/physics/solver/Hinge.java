@@ -57,6 +57,8 @@ public final class Hinge extends Joint {
         apply(w, x, y, z, rby * z - rbz * y, rbz * x - rbx * z, rbx * y - rby * x, ray * z - raz * y, raz * x - rax * z, rax * y - ray * x);
     }
 
+    @Override void rescale(float r) { jx *= r; jy *= r; jz *= r; p1 *= r; p2 *= r; }
+
     @Override void warm(World w) {
         frame(w);
         float[] d = w.dlt;

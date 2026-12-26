@@ -25,7 +25,8 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 tasks.register('compileBuiltinRules', JavaCompile) {
-    source = fileTree('src/main/resources/lordera_scripts') { include '**/*.java' }
+    source = files(fileTree('src/main/resources/lordera_scripts') { include '**/*.java' },
+            fileTree('../src/main/resources/lordera_scripts') { include '**/*.java' })
     classpath = sourceSets.main.compileClasspath
     destinationDirectory = layout.buildDirectory.dir('classes/builtin-rules')
     javaCompiler = tasks.named('compileJava', JavaCompile).flatMap { it.javaCompiler }

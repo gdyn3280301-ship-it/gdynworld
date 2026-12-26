@@ -23,7 +23,7 @@ import static com.gaodynasty.gdynworld.api.script.Co.sleep;
 
 /** 中低速与高速撞击栅栏、农田、原木、泥土、木板的顿挫/CCD 专项诊断测试。 */
 public class YieldStutterTest extends ScriptTest {
-    private static final String CAR = "local:demo/machines/DemoCar";
+    private static final String CAR = "lordera_creation:physics/machines/DemoCar";
 
     private static long sweptCount(ServerLevel level) {
         try {

@@ -47,6 +47,10 @@ public final class FarServer {
     private static final Map<UUID, Viewer> VIEWERS = new HashMap<>();
     private static final Map<ServerLevel, FarGenerator> GENERATORS = com.gaodynasty.gdynworld.api.script.PerLevel.map();
     private static final Map<ServerLevel, LongLinkedOpenHashSet> DIRTY = com.gaodynasty.gdynworld.api.script.PerLevel.map();
+    private record Request(ServerPlayer player, ServerLevel level, Viewer viewer, FarNet.Ask ask,
+                           FarGenerator generator, int queuedAt) {}
+    // Main thread only. No worker parks while waiting for near terrain.
+    private static final java.util.ArrayDeque<Request> pending = new java.util.ArrayDeque<>();
     private static ThreadPoolExecutor pool;
     private static int ticks;
     private static final AtomicLong nanos = new AtomicLong(), made = new AtomicLong(), readBack = new AtomicLong();
@@ -92,28 +96,64 @@ public final class FarServer {
             return;
         }
         v.waiting.incrementAndGet();
-        pool().execute(() -> {
+        pending.addLast(new Request(player, level, v, p, g, ticks));
+    }
+
+    private static void dispatch() {
+        if (pending.isEmpty()) return;
+        var executor = pool();
+        int target = executor.getCorePoolSize();
+        if (ChunkConfig.farWaits()) target = com.gaodynasty.gdynworld.internal.concurrent.Workers.spareThreads(target);
+        int slots = target - executor.getActiveCount() - executor.getQueue().size();
+        // Keep FIFO order within each dimension, rotate past blocked dimensions.
+        int inspect = Math.min(pending.size(), 64);
+        while (slots > 0 && inspect-- > 0) {
+            Request r = pending.removeFirst();
+            if (r.player.hasDisconnected() || r.player.serverLevel() != r.level
+                    || VIEWERS.get(r.player.getUUID()) != r.viewer || !GdynServerConfig.farGenerate()) {
+                r.viewer.waiting.decrementAndGet();
+                if (!r.player.hasDisconnected()) refuse(r.player, r.ask);
+                continue;
+            }
+            if (ChunkConfig.farWaits() && ticks - r.queuedAt < 60 && ChunkSteps.nearBusy(r.level)) {
+                pending.addLast(r);
+                continue;
+            }
+            slots--;
+            submit(executor, r);
+        }
+    }
+
+    private static void submit(ThreadPoolExecutor executor, Request request) {
+        var player = request.player;
+        var level = request.level;
+        var p = request.ask;
+        var g = request.generator;
+        var v = request.viewer;
+        executor.execute(() -> {
             byte[] data = null;
             long start = System.nanoTime();
             try {
-                // 近处的还没好就先让一让，读盘和处理器都是同一份
-                for (int i = 0; i < 60 && ChunkConfig.farWaits() && ChunkSteps.nearBusy(level); i++) java.util.concurrent.locks.LockSupport.parkNanos(50_000_000);
-                if (player.hasDisconnected() || player.serverLevel() != level) return;
+                if (Thread.currentThread().isInterrupted()) return;
                 var out = new FarData();
-                if (fine) fine(level, g, p, out);
+                if (p.level() == 0) fine(level, g, p, out);
                 else g.rough(p.x(), p.z(), p.level(), out);
                 data = out.write();
             } catch (Throwable t) {
                 LogUtils.getLogger().error("Far terrain {} {} level {} could not be generated", p.x(), p.z(), p.level(), t);
             } finally {
                 nanos.addAndGet(System.nanoTime() - start);
-                v.waiting.decrementAndGet();
-                if (!player.hasDisconnected()) {
-                    if (data == null) refuse(player, p);
-                    else PacketDistributor.sendToPlayer(player, new FarNet.Reply(p.dimension(), p.level(), p.x(), p.z(), FarNet.WANTED, data));
-                }
+                byte[] reply = data;
+                level.getServer().execute(() -> {
+                    v.waiting.decrementAndGet();
+                    if (player.hasDisconnected() || VIEWERS.get(player.getUUID()) != v) return;
+                    if (reply == null || player.serverLevel() != level) refuse(player, p);
+                    else {
+                        PacketDistributor.sendToPlayer(player, new FarNet.Reply(p.dimension(), p.level(), p.x(), p.z(), FarNet.WANTED, reply));
+                        v.tiles.incrementAndGet();
+                    }
+                });
             }
-            v.tiles.incrementAndGet();
         });
     }
 
@@ -153,13 +193,15 @@ public final class FarServer {
 
     @SubscribeEvent
     static void tick(ServerTickEvent.Post event) {
-        if (++ticks % FLUSH != 0 || VIEWERS.isEmpty()) return;
+        ticks++;
+        dispatch();
+        if (ticks % FLUSH != 0 || VIEWERS.isEmpty()) return;
         int now = event.getServer().getTickCount();
         VIEWERS.values().removeIf(v -> now - v.last > 20 * 60 * 20);
         for (var e : DIRTY.entrySet()) {
             ServerLevel level = e.getKey();
             var dirty = e.getValue();
-            for (int n = 0; n < PUSHES && !dirty.isEmpty(); ) {
+            for (int n = 0, scanned = 0; n < PUSHES && scanned++ < PUSHES * 8 && !dirty.isEmpty(); ) {
                 long key = dirty.removeFirstLong();
                 int x = ChunkPos.getX(key), z = ChunkPos.getZ(key);
                 var chunk = level.getChunkSource().getChunkNow(x, z);
@@ -190,6 +232,7 @@ public final class FarServer {
     static void stopping(ServerStoppingEvent event) {
         if (pool != null) pool.shutdownNow();
         pool = null;
+        pending.clear();
         VIEWERS.clear();
         GENERATORS.clear();
         DIRTY.clear();
@@ -198,6 +241,6 @@ public final class FarServer {
     public static String stats() {
         var split = new StringBuilder();
         for (var g : GENERATORS.values()) for (int i = 0; i < 4; i++) split.append(i == 0 ? "biomes " : i == 1 ? ", terrain " : i == 2 ? ", decoration " : ", scan ").append(g.spent.get(i) / 100_000_000 / 10.0);
-        return split + " s; generated %d chunks, read %d from the save, %.1f s of thread time, %d waiting".formatted(made.get(), readBack.get(), nanos.get() / 1e9, pool == null ? 0 : pool.getQueue().size() + pool.getActiveCount());
+        return split + " s; generated %d chunks, read %d from the save, %.1f s of thread time, %d waiting".formatted(made.get(), readBack.get(), nanos.get() / 1e9, pool == null ? 0 : pending.size() + pool.getQueue().size() + pool.getActiveCount());
     }
 }

@@ -83,6 +83,7 @@ public final class GdynServerConfig {
                 .define("observeMode", false);
         b.pop();
         b.push("physics");
+        ADAPTIVE_SOLVER = b.define("adaptiveSolver", true);
         PHYSICS_BACKEND = b.comment("Rigid body engine: builtin (default), sable (needs the Sable mod), valkyrienskies (not supported yet). Takes effect after the world restarts; falls back to builtin when missing.")
                 .defineInList("backend", "builtin", PHYSICS_BACKENDS);
         PLAYER_MASS = b.comment("How heavy a player is for physics; a stone block is 1. Multiplied by the gdynworld:mass attribute.").defineInRange("playerMass", 2.0, 0.1, 100.0);
@@ -107,6 +108,8 @@ public final class GdynServerConfig {
         b.push("vanilla");
         LAZY_COLLISION_SHAPES = b.define("lazyCollisionShapes", true);
         ROTOR_AERO = b.define("rotorAero", false);
+        FLUID_SEARCH = b.define("fluidSearch", true);
+        SNAPSHOT_PATHS = b.define("snapshotPaths", true);
         FAST_COMPRESSION = b.define("fastCompression", false);
         EARLY_SPAWN = b.define("earlySpawn", false);
         LAST_CRAFT = b.define("lastCraft", false);
@@ -132,7 +135,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue PORTALS;
     private static final ModConfigSpec.IntValue PORTALS_MOST;
 
-    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, ADAPTIVE_SOLVER, FLUID_SEARCH, SNAPSHOT_PATHS, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
     private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
     private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
     private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
@@ -141,6 +144,9 @@ public final class GdynServerConfig {
 
     public static boolean lazyCollisionShapes() { return SPEC.isLoaded() && LAZY_COLLISION_SHAPES.get(); }
     public static boolean rotorAero() { return SPEC.isLoaded() && ROTOR_AERO.get(); }
+    public static boolean adaptiveSolver() { return SPEC.isLoaded() && ADAPTIVE_SOLVER.get(); }
+    public static boolean fluidSearch() { return SPEC.isLoaded() && FLUID_SEARCH.get(); }
+    public static boolean snapshotPaths() { return SPEC.isLoaded() && SNAPSHOT_PATHS.get(); }
     public static boolean fastCompression() { return SPEC.isLoaded() && FAST_COMPRESSION.get(); }
     public static boolean earlySpawn() { return SPEC.isLoaded() && EARLY_SPAWN.get(); }
     public static boolean lastCraft() { return SPEC.isLoaded() && LAST_CRAFT.get(); }
@@ -188,6 +194,7 @@ public final class GdynServerConfig {
             for (PhysicsRule r : PhysicsRule.values()) if (!page.has("gdynworld:realism." + r.key())) rules(page, "other", r);
         });
         page("physics", 1, page -> {
+            bool(page, "medium", "physics.adaptiveSolver", ADAPTIVE_SOLVER);
             decimal(page, "player", "physics.playerMass", PLAYER_MASS, 0.1, 100, 0.5);
             decimal(page, "player", "physics.footGrip", FOOT_GRIP, 0, 10, 0.25);
             decimal(page, "medium", "physics.air", AIR, 0, 2, 0.02);
@@ -223,6 +230,8 @@ public final class GdynServerConfig {
             integer(page, "portals", "portals.most", PORTALS_MOST, 0, 256, 2);
             bool(page, "vanilla", "vanilla.lazyCollisionShapes", LAZY_COLLISION_SHAPES);
             bool(page, "vanilla", "vanilla.rotorAero", ROTOR_AERO);
+            bool(page, "vanilla", "vanilla.fluidSearch", FLUID_SEARCH);
+            bool(page, "vanilla", "vanilla.snapshotPaths", SNAPSHOT_PATHS);
             bool(page, "vanilla", "vanilla.fastCompression", FAST_COMPRESSION);
             bool(page, "vanilla", "vanilla.earlySpawn", EARLY_SPAWN);
             bool(page, "vanilla", "vanilla.lastCraft", LAST_CRAFT);

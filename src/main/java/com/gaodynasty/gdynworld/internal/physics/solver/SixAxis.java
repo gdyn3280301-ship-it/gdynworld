@@ -178,6 +178,8 @@ public class SixAxis extends Joint {
         for (Drive d : drives) if (d != null) d.prepare(h);
     }
 
+    @Override void rescale(float r) { for (int i = 0; i < p.length; i++) p[i] *= r; }
+
     @Override void warm(World w) {
         frame(w);
         for (int f = 0; f < 6; f += 3) {

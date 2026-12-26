@@ -226,6 +226,7 @@ public class Signal<T> {
         @Nullable
         private T last;
         private boolean queued;
+        private int generation;
 
         Coalesced(Signal<T> source) {
             super(source.name());
@@ -241,7 +242,9 @@ public class Signal<T> {
                     last = v;
                     if (!queued) {
                         queued = true;
+                        int registered = generation;
                         Signals.endOfTick(() -> {
+                            if (registered != generation) return;
                             queued = false;
                             T value = last;
                             last = null;
@@ -256,6 +259,9 @@ public class Signal<T> {
         void remove(Sub<T> s) {
             super.remove(s);
             if (!super.listened() && upstream != null) {
+                generation++;
+                queued = false;
+                last = null;
                 upstream.close();
                 upstream = null;
             }

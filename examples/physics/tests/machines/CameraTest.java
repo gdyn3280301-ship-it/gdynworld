@@ -27,7 +27,7 @@ public class CameraTest extends ScriptTest {
             t.note("skipped", "needs --view");
             return;
         }
-        RigidBody b = t.machine("local:demo/machines/" + WHAT[(int) which], 0, which == 0 ? 1.2 : 3.6, 0);
+        RigidBody b = t.machine("lordera_creation:physics/machines/" + WHAT[(int) which], 0, which == 0 ? 1.2 : 3.6, 0);
         sleep(30);
         me.setGameMode(GameType.CREATIVE);
         Vec3 near = b.position();

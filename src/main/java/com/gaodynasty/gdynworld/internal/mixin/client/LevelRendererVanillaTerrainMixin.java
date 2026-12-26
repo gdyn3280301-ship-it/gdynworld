@@ -18,6 +18,40 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererVanillaTerrainMixin {
+    @Inject(method = "allChanged", at = @At("HEAD"))
+    private void gdynworld$clearTiles(CallbackInfo ci) {
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.LocalMesh.clear();
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.DepthHierarchy.invalidate();
+    }
+
+    @org.spongepowered.asm.mixin.Shadow private net.minecraft.client.renderer.chunk.SectionRenderDispatcher sectionRenderDispatcher;
+    @org.spongepowered.asm.mixin.Unique private int gdynworld$remaining = -1;
+
+    // Apply backpressure before a compile task owns any buffers. Leave deferred sections dirty.
+    @Inject(method = "compileSections", at = @At("HEAD"), require = 0)
+    private void gdynworld$startBudget(CallbackInfo ci) {
+        gdynworld$remaining = -1;
+        if (!Regions.on() || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.terrainBudget()) return;
+        int queued = sectionRenderDispatcher.getToBatchCount() + sectionRenderDispatcher.getToUpload();
+        gdynworld$remaining = queued > 96 ? 4 : queued > 32 ? 12 : 32;
+    }
+
+    @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "compileSections", require = 0,
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;isDirty()Z"))
+    private boolean gdynworld$admit(net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection section,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<Boolean> original,
+            net.minecraft.client.Camera camera) {
+        if (!original.call(section)) return false;
+        if (gdynworld$remaining < 0 || section.isDirtyFromPlayer()
+                || section.getOrigin().distSqr(camera.getBlockPosition()) <= 48 * 48) return true;
+        if (gdynworld$remaining == 0) return false;
+        // Unlit sections must not exhaust the allowance and starve the rest of the list.
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (level != null && level.getLightEngine().lightOnInSection(net.minecraft.core.SectionPos.of(section.getOrigin())))
+            gdynworld$remaining--;
+        return true;
+    }
+
     @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "compileSections", require = 0,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher;rebuildSectionSync(Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;Lnet/minecraft/client/renderer/chunk/RenderRegionCache;)V"))
     private void gdynworld$burst(net.minecraft.client.renderer.chunk.SectionRenderDispatcher dispatcher,

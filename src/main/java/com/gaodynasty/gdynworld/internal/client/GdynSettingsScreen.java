@@ -438,6 +438,18 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("secondary_clouds", Component.translatable(P + "secondary_clouds"),
                 Component.translatable(P + "secondary_clouds.desc"),
                 GdynClientConfig::secondaryClouds, GdynClientConfig::setSecondaryClouds);
+        page.toggle("local_mesh", Component.translatable(P + "local_mesh"),
+                Component.translatable(P + "local_mesh.desc"),
+                GdynClientConfig::localMesh, GdynClientConfig::setLocalMesh);
+        page.toggle("depth_cull", Component.translatable(P + "depth_cull"),
+                Component.translatable(P + "depth_cull.desc"),
+                GdynClientConfig::depthCull, GdynClientConfig::setDepthCull);
+        page.toggle("predict_ride", Component.translatable(P + "predict_ride"),
+                Component.translatable(P + "predict_ride.desc"),
+                GdynClientConfig::predictRide, GdynClientConfig::setPredictRide);
+        page.toggle("terrain_budget", Component.translatable(P + "terrain_budget"),
+                Component.translatable(P + "terrain_budget.desc"),
+                GdynClientConfig::terrainBudget, GdynClientConfig::setTerrainBudget);
         page.toggle("burst_updates", Component.translatable(P + "burst_updates"),
                 Component.translatable(P + "burst_updates.desc"),
                 GdynClientConfig::burstUpdates, GdynClientConfig::setBurstUpdates);

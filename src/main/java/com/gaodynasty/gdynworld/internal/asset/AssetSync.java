@@ -111,6 +111,11 @@ public final class AssetSync {
 
     /** 相对路径（带扩展名）→ 资源（只在主线程读写）。 */
     private static final Map<String, Asset> CURRENT = new LinkedHashMap<>();
+
+    /** Read only on the server thread, after the asset index has been published. */
+    public static boolean indexed(ResourceLocation file) {
+        return CURRENT.containsKey(key(file));
+    }
     /** 增量扫描用：文件 → 上次读的结果（只在扫描线程用，扫描不会并发）。 */
     private static final Map<Path, Asset> SCANNED = new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile Map<Path, Long> lastStamp = Map.of();

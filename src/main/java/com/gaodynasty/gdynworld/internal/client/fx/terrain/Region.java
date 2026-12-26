@@ -41,12 +41,30 @@ final class Region {
             grow(Math.max(room + room / 2, room + n));
             at = take(n);
         }
+        patch(data, at, n);
+        return at;
+    }
+
+    void patch(ByteBuffer data, int at, int n) {
         Regions.stage(data);
         glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
         glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, (long) at * MeshRuns.STRIDE, (long) n * MeshRuns.STRIDE);
         glBindBuffer(GL_COPY_READ_BUFFER, 0);
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-        return at;
+    }
+
+    void patchRanges(ByteBuffer data, int at, int[] spans, int count) {
+        Regions.stage(data);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
+        int source = 0;
+        for (int i = 0; i < count; i += 2) {
+            int length = spans[i+1]-spans[i];
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, source,
+                    (long)at * MeshRuns.STRIDE + spans[i], length);
+            source += length;
+        }
+        glBindBuffer(GL_COPY_READ_BUFFER, 0);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
     }
 
     private int take(int n) {

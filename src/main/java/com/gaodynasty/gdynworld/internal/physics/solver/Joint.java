@@ -70,7 +70,13 @@ public abstract class Joint {
             return jl - ju;
         }
 
+        private float previousH;
         void prepare(float h) {
+            if (previousH > 0 && previousH != h) {
+                float ratio = h / previousH;
+                jm *= ratio; js *= ratio; jl *= ratio; ju *= ratio;
+            }
+            previousH = h;
             if (spring && !direct) {
                 double om = 2 * Math.PI * hertz, a1 = 2 * damping + h * om, a2 = h * om * a1, a3 = 1 / (1 + a2);
                 soft = (float) (om / a1);
@@ -128,7 +134,10 @@ public abstract class Joint {
         }
     }
 
+    void rescale(float ratio) {}
+
     void prepare(World w, float h) {
+        if (this.h > 0 && this.h != h) rescale(h / this.h);
         this.h = h;
         apart(w);
         double om = 2 * Math.PI * 0.5 / h, a1 = 2 * 2 + h * om, a2 = h * om * a1, a3 = 1 / (1 + a2);

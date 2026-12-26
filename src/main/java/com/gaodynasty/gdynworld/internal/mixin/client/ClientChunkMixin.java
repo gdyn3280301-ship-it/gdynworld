@@ -16,6 +16,7 @@ public abstract class ClientChunkMixin {
     private void gdynworld$decor(BlockPos pos, BlockState state, boolean isMoving, CallbackInfoReturnable<BlockState> cir) {
         var level = ((LevelChunk) (Object) this).getLevel();
         if (!level.isClientSide || cir.getReturnValue() == null) return;
+        com.gaodynasty.gdynworld.internal.client.fx.terrain.Unseen.changed(level, pos);
         DecorWorld.blockChanged(level, pos);
         com.gaodynasty.gdynworld.internal.client.far.FarTerrain.blockChanged(level, pos);
     }

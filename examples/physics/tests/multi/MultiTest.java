@@ -145,7 +145,7 @@ public class MultiTest extends ScriptTest {
     public void drives(TestSite t) {
         TestGuest g = t.guest();
         g.lag(80, 30);
-        RigidBody car = t.machine("local:demo/machines/DemoCar", 0, 0.9, -100);
+        RigidBody car = t.machine("lordera_creation:physics/machines/DemoCar", 0, 0.9, -100);
         g.teleport(t.at(1.8, 0, -98.2));
         sleep(60);
         g.click(car, new Vec3(0.3, 0.1, 1.8), 0, 1);

@@ -9,6 +9,18 @@ import java.util.function.Predicate;
  * 没改的脚本不用重新登记。服务端、客户端各一个脚本库，单人游戏两边的类在同一个进程里，撤的时候只看自己库的。
  */
 public final class ScriptClasses {
+    /** Source ID bound to the defining loader, including lambdas and inner classes. */
+    @Nullable
+    public static String source(Class<?> type) {
+        Class<?> host = type.getNestHost();
+        return host.getClassLoader() instanceof ScriptClassLoader loader ? loader.source(host.getName()) : null;
+    }
+
+    public static String sourceOrClass(Class<?> type) {
+        String id = source(type);
+        return id == null ? type.getNestHost().getName() : id;
+    }
+
     private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
     private ScriptClasses() {}

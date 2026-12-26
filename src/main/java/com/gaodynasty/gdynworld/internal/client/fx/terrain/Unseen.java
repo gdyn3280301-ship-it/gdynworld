@@ -27,6 +27,10 @@ public final class Unseen {
     /** 上一刻里少画了多少次。 */
     public static int skipped() { return skipped; }
 
+    public static void changed(net.minecraft.world.level.Level level, BlockPos pos) {
+        if (level == where && Minecraft.getInstance().isSameThread()) { OcclusionQueue.changed(pos); DepthHierarchy.invalidate(); }
+    }
+
     public static void tick() {
         var level = Minecraft.getInstance().level;
         ensureLevel(level);
@@ -53,6 +57,7 @@ public final class Unseen {
 
     private static void ensureLevel(ClientLevel level) {
         if (level != where) {
+            DepthHierarchy.invalidate();
             OcclusionQueue.clear();
             where = level;
             NEXT.clear();
@@ -84,6 +89,7 @@ public final class Unseen {
             blockEye = eye;
         }
         double margin = type == net.minecraft.client.renderer.blockentity.ChestRenderer.class ? 1.05 : 0.55;
+        if (DepthHierarchy.available() && DepthHierarchy.hidden(eye, new AABB(pos).inflate(margin))) { hidden++; return true; }
         if (GdynClientConfig.asyncOcclusion()) {
             boolean hide = OcclusionQueue.hidden(true, pos.asLong(), eye, new AABB(pos).inflate(margin));
             if (hide) hidden++;
@@ -105,6 +111,7 @@ public final class Unseen {
     private static boolean blocked(int key, AABB box, Vec3 eye) {
         var level = Minecraft.getInstance().level;
         ensureLevel(level);
+        if (DepthHierarchy.available() && DepthHierarchy.hidden(eye, box.inflate(.4))) { hidden++; return true; }
         if (GdynClientConfig.asyncOcclusion()) {
             boolean hide = OcclusionQueue.hidden(false, key, eye, box.inflate(0.4));
             if (hide) hidden++;

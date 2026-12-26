@@ -12,6 +12,19 @@ import org.jetbrains.annotations.Nullable;
 public final class ClientCoroutines {
     private ClientCoroutines() {}
 
+    public static java.util.List<com.gaodynasty.gdynworld.api.script.Coroutines.Info> active() {
+        return CoTask.diagnostics(true);
+    }
+    public static com.gaodynasty.gdynworld.api.script.CoScope scope(ClientScript owner) {
+        return new com.gaodynasty.gdynworld.api.script.CoScope(body -> launch(owner,body));
+    }
+
+    /** Invoke on the client thread. The supplier must directly call one @Coroutine method. */
+    public static <T> com.gaodynasty.gdynworld.api.script.Task<T> async(
+            ClientScript owner, java.util.function.Supplier<T> body) {
+        return CoTask.async(owner, null, body, true);
+    }
+
     public static Job launch(ClientScript owner, Runnable starter) {
         return CoTask.launch(owner, null, null, starter, true);
     }
@@ -24,5 +37,13 @@ public final class ClientCoroutines {
     @Nullable
     public static Job running(ClientScript owner, String key) {
         return CoTask.find(owner, key, true);
+    }
+
+    /** Script-owned Signal subscriptions by source ID, sampled only on request. */
+    public static java.util.Map<String,Integer> listenerCounts() {
+        return com.gaodynasty.gdynworld.internal.co.Signals.listenerCounts(true);
+    }
+    public static java.util.Map<String,com.gaodynasty.gdynworld.api.script.Coroutines.Usage> usage() {
+        return com.gaodynasty.gdynworld.api.script.Coroutines.summarize(active(), listenerCounts());
     }
 }

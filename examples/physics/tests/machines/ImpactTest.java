@@ -20,7 +20,7 @@ public class ImpactTest extends ScriptTest {
     @Test(sizeX = 48, sizeZ = 48)
     @Coroutine
     public void ramsAndSparesRiders(TestSite t) {
-        RigidBody ship = t.machine("local:demo/machines/HoverDeck", 0, 1.2, -12);
+        RigidBody ship = t.machine("lordera_creation:physics/machines/HoverDeck", 0, 1.2, -12);
         TestPlayer rider = t.player(0, 1.8, -12);
         var cow = EntityType.COW.create(t.level());
         cow.moveTo(t.at(0.5, 0, 4));

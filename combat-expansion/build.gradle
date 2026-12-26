@@ -11,5 +11,5 @@ tasks.named('jar', Jar) {
 
 tasks.register('stageCombinedMod', Copy) {
     from(tasks.named('jar', Jar).flatMap { it.archiveFile })
-    into(layout.projectDirectory.dir('../vanilla-expansion/run/combined/mods'))
+    into(layout.projectDirectory.dir('../creation-expansion/run/client/mods'))
 }

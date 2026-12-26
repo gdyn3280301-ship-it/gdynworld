@@ -23,15 +23,19 @@ final class ScriptClassLoader extends ClassLoader {
     private final Map<String, ScriptClassLoader> others;
     /** 哪个脚本库建的（服务端、客户端各一个库；单人游戏两边的类在同一个进程里）。 */
     ScriptLibrary library;
+    private final Map<String,String> sources;
+
+    String source(String name) { return sources.get(name); }
 
     ScriptClassLoader(Map<String, byte[]> classes, ClassLoader parent) {
-        this(classes, Map.of(), parent);
+        this(classes, Map.of(), Map.of(), parent);
     }
 
-    ScriptClassLoader(Map<String, byte[]> classes, Map<String, ScriptClassLoader> others, ClassLoader parent) {
+    ScriptClassLoader(Map<String, byte[]> classes, Map<String, ScriptClassLoader> others, Map<String,String> sources, ClassLoader parent) {
         super("gdynworld-scripts", parent);
         this.classes = classes;
         this.others = others;
+        this.sources = Map.copyOf(sources);
         com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.add(this);
     }
 

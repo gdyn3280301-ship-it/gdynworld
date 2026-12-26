@@ -23,7 +23,17 @@ final class OcclusionQueue {
     private static Ray[] rays = new Ray[LIMIT];
     private static int size;
 
+    // Main thread only. A worker sees the frozen palettes, never the live sections.
+    private record Copy(Object source, PalettedContainer<BlockState> states, long expires) {}
+    private static final Long2ObjectOpenHashMap<Copy> copies = new Long2ObjectOpenHashMap<>(32);
+    private static long tick;
+
+    static void changed(BlockPos pos) {
+        if (!copies.isEmpty()) copies.remove(SectionPos.asLong(pos));
+    }
+
     static void clear() {
+        copies.clear();
         pending = null;
         entities.clear();
         blocks.clear();
@@ -48,9 +58,11 @@ final class OcclusionQueue {
 
     static void tick(ClientLevel level, boolean enabled) {
         if (!enabled) {
-            if (size != 0 || pending != null || !entities.isEmpty() || !blocks.isEmpty()) clear();
+            if (!copies.isEmpty() || size != 0 || pending != null || !entities.isEmpty() || !blocks.isEmpty()) clear();
             return;
         }
+        tick++;
+        if (!copies.isEmpty()) copies.values().removeIf(c -> c.expires <= tick);
         if (pending != null) {
             if (!pending.isDone()) return;
             if (!pending.isCompletedExceptionally()) for (Answer a : pending.join()) {
@@ -92,16 +104,40 @@ final class OcclusionQueue {
                     int i = level.getSectionIndexFromSectionY(y);
                     if (i < 0 || i >= chunk.getSectionsCount()) continue;
                     var section = chunk.getSection(i);
-                    if (!section.hasOnlyAir()) sections.put(SectionPos.asLong(x, y, z), section.getStates().copy());
+                    if (section.hasOnlyAir()) continue;
+                    long key = SectionPos.asLong(x,y,z);
+                    Copy copy = copies.get(key);
+                    if (copy == null || copy.source != section.getStates()) {
+                        copy = new Copy(section.getStates(), section.getStates().copy(), tick + 4);
+                        copies.put(key, copy);
+                    }
+                    sections.put(key, copy.states);
                 }
             }
         }
 
+        // A snapshot belongs to one background batch. Cache both hits and empty lookups.
+        private long lastKey;
+        private boolean valid;
+        private PalettedContainer<BlockState> last;
+        private final java.util.IdentityHashMap<BlockState, Boolean> opaque = new java.util.IdentityHashMap<>();
         @Override public boolean solid(int x, int y, int z) {
-            var section = sections.get(SectionPos.asLong(x >> 4, y >> 4, z >> 4));
+            long key = SectionPos.asLong(x >> 4, y >> 4, z >> 4);
+            if (!valid || lastKey != key) {
+                lastKey = key;
+                valid = true;
+                last = sections.get(key);
+            }
+            var section = last;
             if (section == null) return false;
             var state = section.get(x & 15, y & 15, z & 15);
-            return !state.getBlock().hasDynamicShape() && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            if (state.isAir()) return false;
+            Boolean answer = opaque.get(state);
+            if (answer == null) {
+                answer = !state.getBlock().hasDynamicShape() && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                opaque.put(state, answer);
+            }
+            return answer;
         }
     }
 }

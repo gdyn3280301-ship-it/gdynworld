@@ -224,7 +224,10 @@ final class FarRenderer {
                 n.changed = now;
             }
         }
-        int budget = UPLOAD;
+        boolean pace = GdynClientConfig.terrainBudget();
+        long deadline = pace ? System.nanoTime() + 850_000L : Long.MAX_VALUE;
+        int allowance = pace && last != 0 && now - last > 20_000_000L ? UPLOAD / 4 : UPLOAD;
+        int budget = allowance;
         for (; ; ) {
             FarMesh m = waiting != null ? waiting : world.built.poll();
             waiting = null;
@@ -232,7 +235,7 @@ final class FarRenderer {
             Node n = nodes.get(m.key());
             if (n == null) continue;
             int length = m.vertices().length / 3;
-            if (length * VERTEX > budget && budget < UPLOAD) {
+            if (budget < allowance && (length * VERTEX > budget || (pace && System.nanoTime() >= deadline))) {
                 waiting = m;
                 return;
             }

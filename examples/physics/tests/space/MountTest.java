@@ -29,7 +29,7 @@ public class MountTest extends ScriptTest {
     @Test(sizeX = 32, sizeZ = 32)
     @Coroutine
     public void pillarOnShip(TestSite t) {
-        RigidBody ship = t.machine("local:demo/machines/HoverDeck", 0, 3, 0);
+        RigidBody ship = t.machine("lordera_creation:physics/machines/HoverDeck", 0, 3, 0);
         TestPlayer p = t.player(-1, 3.6, -1);
         p.mode(GameType.CREATIVE);
         sleep(20);
@@ -76,7 +76,7 @@ public class MountTest extends ScriptTest {
     @Test(sizeX = 24, sizeZ = 24)
     @Coroutine
     public void noClipping(TestSite t) {
-        RigidBody ship = t.machine("local:demo/machines/HoverDeck", 0, 3, 0);
+        RigidBody ship = t.machine("lordera_creation:physics/machines/HoverDeck", 0, 3, 0);
         TestPlayer p = t.player(-1, 3.6, -1);
         p.mode(GameType.CREATIVE);
         sleep(20);

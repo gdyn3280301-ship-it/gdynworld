@@ -8,7 +8,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
-import java.util.ArrayDeque;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
@@ -27,7 +27,10 @@ public final class ChunkSteps {
     private record Job(int x, int z, int radius, Supplier<CompletableFuture<ChunkAccess>> work, CompletableFuture<ChunkAccess> done) {}
 
     private final LongOpenHashSet held = new LongOpenHashSet();
-    private final ArrayDeque<Job> waiting = new ArrayDeque<>();
+    // Each blocked job waits on exactly one held chunk. Unrelated completions do no work.
+    private record Wait(long order, Job job) {}
+    private long sequence;
+    private final Long2ObjectOpenHashMap<ArrayList<Wait>> waiting = new Long2ObjectOpenHashMap<>();
     private final AtomicInteger busy = new AtomicInteger();
 
     public static synchronized ForkJoinPool pool() {
@@ -68,18 +71,20 @@ public final class ChunkSteps {
         busy.incrementAndGet();
         var job = new Job(pos.x, pos.z, radius, work, new CompletableFuture<>());
         if (radius >= 0) synchronized (this) {
-            if (!free(job)) {
-                waiting.add(job);
-                return job.done;
-            }
-            hold(job);
+            if (!reserve(job, null)) return job.done;
         }
         start(job);
         return job.done;
     }
 
-    private boolean free(Job j) {
-        for (int x = -j.radius; x <= j.radius; x++) for (int z = -j.radius; z <= j.radius; z++) if (held.contains(ChunkPos.asLong(j.x + x, j.z + z))) return false;
+    private boolean reserve(Job j, Wait retry) {
+        for (int x = -j.radius; x <= j.radius; x++) for (int z = -j.radius; z <= j.radius; z++) {
+            long key = ChunkPos.asLong(j.x+x, j.z+z);
+            if (!held.contains(key)) continue;
+            waiting.computeIfAbsent(key, k -> new ArrayList<>()).add(retry == null ? new Wait(sequence++, j) : retry);
+            return false;
+        }
+        hold(j);
         return true;
     }
 
@@ -114,17 +119,20 @@ public final class ChunkSteps {
     }
 
     private void release(Job j) {
-        var next = new ArrayList<Job>();
+        ArrayList<Wait> ready = null;
         synchronized (this) {
-            for (int x = -j.radius; x <= j.radius; x++) for (int z = -j.radius; z <= j.radius; z++) held.remove(ChunkPos.asLong(j.x + x, j.z + z));
-            for (var it = waiting.iterator(); it.hasNext(); ) {
-                Job w = it.next();
-                if (!free(w)) continue;
-                hold(w);
-                it.remove();
-                next.add(w);
+            for (int x = -j.radius; x <= j.radius; x++) for (int z = -j.radius; z <= j.radius; z++) {
+                long key = ChunkPos.asLong(j.x+x, j.z+z);
+                held.remove(key);
+                var bucket = waiting.remove(key);
+                if (bucket == null) continue;
+                if (ready == null) ready = bucket;
+                else ready.addAll(bucket);
             }
+            if (ready == null) return;
+            if (ready.size() > 1) ready.sort(java.util.Comparator.comparingLong(Wait::order));
+            ready.removeIf(w -> !reserve(w.job, w));
         }
-        next.forEach(this::start);
+        for (Wait w : ready) start(w.job);
     }
 }

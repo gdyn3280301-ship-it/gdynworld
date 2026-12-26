@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.co;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.CoFailed;
 import com.gaodynasty.gdynworld.api.script.Job;
+import com.gaodynasty.gdynworld.api.script.Task;
 import com.gaodynasty.gdynworld.api.script.ScriptBase;
 import com.gaodynasty.gdynworld.api.script.Signal;
 import com.gaodynasty.gdynworld.internal.npc.NpcClock;
@@ -38,7 +39,7 @@ import java.util.function.Predicate;
  * {@code onReload} 重来或取消。
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
-public final class CoTask extends CoDriver implements Job, AutoCloseable {
+public final class CoTask extends CoDriver implements Task<Object> {
     private static final class Launch {
         @Nullable
         CoFrame frame;
@@ -99,7 +100,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     static void claim(CoFrame f) {
         Launch l = LAUNCHING.get();
         if (l == null || l.frame != null) {
-            throw new IllegalStateException("a void @Coroutine method can only be called once, directly inside Coroutines.launch");
+            throw new IllegalStateException("Call one @Coroutine method directly in a launch or async starter, or from another @Coroutine method");
         }
         l.frame = f;
     }
@@ -116,6 +117,100 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
         }
         if (l.frame == null) throw new IllegalStateException("Coroutines.launch: the runnable must call a void @Coroutine method");
         return l.frame;
+    }
+
+    private CoTask parent;
+    private Set<CoTask> children;
+    private boolean paused;
+    private boolean typedHandle;
+
+    /** Typed handles must never appear to succeed with a null value when the frame is migrated. */
+    @SuppressWarnings("unchecked")
+    public static <T> Task<T> async(Object owner, @Nullable ServerLevel level,
+                                     java.util.function.Supplier<T> body, boolean client) {
+        if (!client && (level == null || !level.getServer().isSameThread()))
+            throw new IllegalStateException("Coroutines.async must be called on the server thread");
+        CoTask task = (CoTask) launch(owner,level,null,body::get,client);
+        task.typedHandle = true;
+        return (Task<T>)(Task<?>)task;
+    }
+    private int left, pausedTimer = -1;
+
+    public static <T extends AutoCloseable> T own(T resource) {
+        CoDriver driver = CoFrame.currentDriver();
+        if ((driver.f.flags & CoFrame.PERSIST) != 0)
+            throw new IllegalStateException("Persistent jobs cannot own transient resources");
+        if (driver.resources == null) driver.resources = new java.util.ArrayDeque<>();
+        driver.resources.push(resource);
+        return resource;
+    }
+
+    public static CoTask child(Runnable starter) {
+        if (!(CoFrame.currentDriver() instanceof CoTask t))
+            throw new IllegalStateException("launchChild requires a scheduled task");
+        return t.spawn(starter);
+    }
+
+    CoTask spawn(Runnable starter) {
+        if (finished || f.cancelled || (f.flags & CoFrame.PERSIST) != 0)
+            throw new IllegalStateException("Cannot attach a child to a cancelled or persistent job");
+        CoFrame frame = capture(starter);
+        if ((frame.flags & CoFrame.PERSIST) != 0) throw new IllegalStateException("Child tasks cannot persist independently");
+        CoTask t = new CoTask(frame,owner,level,null,client);
+        t.parent = this;
+        if (children == null) children = new java.util.LinkedHashSet<>();
+        children.add(t);
+        t.register();
+        t.advance();
+        return t;
+    }
+
+    private void detach() {
+        if (parent != null) { parent.children.remove(this); parent = null; }
+        if (children != null) for (CoTask child : List.copyOf(children)) child.cancel();
+    }
+
+    @Override public Task.State status() {
+        if (finished) return failed ? Task.State.FAILED : f.cancelled ? Task.State.CANCELLED : Task.State.SUCCEEDED;
+        return paused ? Task.State.PAUSED : f.kind == null ? Task.State.RUNNING : Task.State.WAITING;
+    }
+
+    @Override public Object result() {
+        if (!finished) throw new IllegalStateException("Await the task before reading its result");
+        if (failed || f.cancelled) throw new CoFailed(failReason != null ? failReason : ERROR);
+        return f.returned;
+    }
+
+    @Override public void pause() {
+        if (paused || finished) return;
+        if ((f.flags & CoFrame.PERSIST) != 0) throw new IllegalStateException("Persistent tasks cannot be paused");
+        paused = true;
+        if (stopTimer != null) {
+            pausedTimer = (int)Math.max(1,wakeAt-now());
+            stopTimer();
+        }
+        if (children != null) for (CoTask child : children) child.pause();
+    }
+
+    @Override public void resume() {
+        if (!paused || finished) return;
+        paused = false;
+        if (children != null) for (CoTask child : children) child.resume();
+        if (woke) onWake();
+        else if (pausedTimer >= 0) timer(pausedTimer);
+        pausedTimer = -1;
+    }
+
+    public static List<com.gaodynasty.gdynworld.api.script.Coroutines.Info> diagnostics(boolean client) {
+        var out = new ArrayList<com.gaodynasty.gdynworld.api.script.Coroutines.Info>();
+        for (var task : (client ? CLIENT : SERVER).live) {
+            out.add(new com.gaodynasty.gdynworld.api.script.Coroutines.Info(
+                    com.gaodynasty.gdynworld.internal.script.ScriptClasses.sourceOrClass(CoSaves.home(task.f.body)),
+                    task.key,task.status(),
+                    task.waiting(), Math.max(0,task.now()-task.waitingSince), task.f.stack(),
+                    task.children == null ? 0 : task.children.size(), task.resumes, task.runNanos, task.allocated));
+        }
+        return List.copyOf(out);
     }
 
     public static Job launch(Object owner, @Nullable ServerLevel level, @Nullable String key, Runnable starter, boolean client) {
@@ -206,7 +301,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     // ---- 推进 ----
 
     void resumeNow() {
-        if (!finished) advance();
+        if (!finished && !paused) advance();
     }
 
     long now() {
@@ -217,7 +312,10 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     @Override
     boolean schedule() {
         switch (f.kind) {
-            case TICK, POLL -> (client ? clientTicks : serverTicks).add(new Due(this, waitId));
+            case TICK, POLL -> {
+                left = f.ticks;
+                (client ? clientTicks : serverTicks).add(new Due(this, waitId));
+            }
             case SLEEP -> {
                 if (f.ticks <= 0) {
                     f.result = null;
@@ -225,7 +323,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
                 }
                 timer(f.ticks);
             }
-            case SIGNAL -> {
+            case SIGNAL, CELL, ANY, LIMIT -> {
                 if (f.ticks >= 0) timer(f.ticks);
             }
             case NODE -> {
@@ -242,8 +340,8 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
         wakeAt = now() + ticks;
         Runnable r = () -> {
             if (id != waitId || finished || woke) return;
-            if (f.kind == CoFrame.Kind.SIGNAL) closeSub();
-            f.result = null;
+            stopTimer = null;
+            timeout();
             resumeNow();
         };
         stopTimer();
@@ -266,13 +364,19 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     @Override
     void onWake() {
         stopTimer();
-        if (client) clientTicks.add(new Due(this, waitId));
-        else Signals.endOfTick(this::resumeNow);
+        if (paused || finished) return;
+        int id = waitId;
+        if (client) clientTicks.add(new Due(this, id));
+        else Signals.endOfTick(() -> { if (id == waitId) resumeNow(); });
     }
 
     @Override
-    void onEnd() {
+    void beforeRelease() {
         stopTimer();
+        detach();
+    }
+
+    @Override void onEnd() {
         unregister();
         Signal<Job> s = completion;
         if (s != null) s.emit(this);
@@ -302,6 +406,8 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
         closeSub();
         waitId++;
         finished = true;
+        detach();
+        releaseResources();
         unregister();
     }
 
@@ -316,7 +422,8 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
         for (Due d : now) {
             CoTask t = d.task;
             if (t.finished || d.id != t.waitId) continue;
-            if (t.npcClock && NpcClock.paused()) {
+            if (t.paused && t.woke) continue;
+            if (t.paused || t.npcClock && NpcClock.paused()) {
                 keep.add(d);
                 continue;
             }
@@ -330,12 +437,13 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
                     t.f.failure = new CoFailed(ERROR);
                     ok = true;
                 }
-                if (!ok) {
+                if (!ok && (t.f.ticks < 0 || --t.left > 0)) {
                     keep.add(d);
                     continue;
                 }
+                t.f.result = ok;
             }
-            t.f.result = k == CoFrame.Kind.POLL || k == CoFrame.Kind.TICK ? null : t.f.result;
+            if (k == CoFrame.Kind.TICK) t.f.result = null;
             t.resumeNow();
         }
     }
@@ -386,7 +494,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
 
     @SubscribeEvent
     static void onStopped(ServerStoppedEvent event) {
-        for (CoTask t : List.copyOf(SERVER.live)) t.drop();
+        for (CoTask t : List.copyOf(SERVER.live)) if (!t.finished) { if ((t.f.flags & CoFrame.PERSIST) != 0) t.drop(); else t.cancel(); }
         serverTicks = new ArrayList<>();
         Signals.clearServer();
         store.clear();
@@ -404,7 +512,12 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
     /** 服务端脚本重载后：协程方法所在的类被换掉的，搬到新类上、重来或取消。 */
     public static void afterReload(Predicate<Class<?>> stale) {
         for (CoTask t : List.copyOf(SERVER.live)) {
-            if (t.finished || !stale.test(CoSaves.home(t.f.body))) continue;
+            if (t.finished || !t.f.stale(stale)) continue;
+            if (t.typedHandle || t.parent != null || t.children != null || t.resources != null || t.f.nested() || t.paused
+                    || t.completion != null || t.f.kind != CoFrame.Kind.SLEEP && t.f.kind != CoFrame.Kind.TICK) {
+                t.cancel();
+                continue;
+            }
             CoStore.Target target = (t.f.flags & CoFrame.STATIC) != 0 ? store.target(t.f.method) : null;
             if (target != null && target.shape() == t.f.shape) {
                 CoTask moved = t.copyTo(target, false);
@@ -429,7 +542,7 @@ public final class CoTask extends CoDriver implements Job, AutoCloseable {
 
     /** 客户端脚本重载：被换掉的客户端协程取消（客户端协程不存档，也不搬）。 */
     public static void purgeClient(Predicate<Class<?>> stale) {
-        for (CoTask t : List.copyOf(CLIENT.live)) if (stale.test(CoSaves.home(t.f.body))) t.cancel();
+        for (CoTask t : List.copyOf(CLIENT.live)) if (t.f.stale(stale)) t.cancel();
     }
 
     /** 新类上的同一个协程（{@code fresh}：从头来）。 */

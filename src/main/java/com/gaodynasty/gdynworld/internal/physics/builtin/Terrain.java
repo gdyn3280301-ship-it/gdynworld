@@ -97,7 +97,7 @@ public final class Terrain {
         Object kind = EMPTY;
         for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
             BlockState state = from.getBlockState(x, y, z);
-            if (state != last || state.getBlock().hasDynamicShape()) kind = kind(last = state, at.set(bx + x, by + y, bz + z));
+            if (state != last || state.getBlock().hasDynamicShape() || Materials.snow(state)) kind = kind(last = state, at.set(bx + x, by + y, bz + z));
             if (kind == EMPTY) continue;
             if (kind == FULL) {
                 solver.terrain.set(bx + x, by + y, bz + z, true);
@@ -231,17 +231,15 @@ public final class Terrain {
 
     /** 每 100 刻一次，调之前所有刚体都重新 {@link #need} 过。 */
     public void sweep() {
+        boolean expired = false;
         var it = sections.long2ObjectEntrySet().fastIterator();
         while (it.hasNext()) {
-            var e = it.next();
-            Section s = e.getValue();
+            Section s = it.next().getValue();
             if (++s.idle <= KEEP) continue;
-            long k = e.getLongKey();
-            int bx = SectionPos.x(k) << 4, by = SectionPos.y(k) << 4, bz = SectionPos.z(k) << 4;
-            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
-                if (solver.terrain.solid(bx + x, by + y, bz + z)) solver.terrain.set(bx + x, by + y, bz + z, false);
             for (int b : s.parts.values()) solver.remove(b);
             it.remove();
+            expired = true;
         }
+        if (expired) solver.terrain.retainTerrain((x,y,z) -> sections.containsKey(SectionPos.asLong(x,y,z)));
     }
 }

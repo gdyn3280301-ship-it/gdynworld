@@ -48,19 +48,56 @@ public final class Regions {
     /** 每帧开头：设置变了就整个重建一次。 */
     public static void refresh() {
         boolean want = GdynClientConfig.terrainBatches() && RenderMode.terrainBackend() == RenderMode.TerrainBackend.VANILLA;
-        if (want == on) return;
+        boolean changed = want != on;
         on = want;
+        LocalMesh.refresh();
+        if (!changed) return;
         var mc = net.minecraft.client.Minecraft.getInstance();
         if (mc.level != null) mc.levelRenderer.allChanged();
     }
 
-    private static final ThreadLocal<BlockPos.MutableBlockPos> NEXT = ThreadLocal.withInitial(BlockPos.MutableBlockPos::new);
+    private static final net.minecraft.core.Direction[] SIDES = net.minecraft.core.Direction.values();
+    private static final ThreadLocal<Visibility> VISIBILITY = ThreadLocal.withInitial(Visibility::new);
 
-    /** 区块编译线程：自己是实心的，六面挨着的也都是。 */
+    /** One section plus a one-cell border. Never hold a world or a chunk on the worker. */
+    private static final class Visibility {
+        final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        final byte[] solid = new byte[18 * 18 * 18];
+        int x0, y0, z0;
+        boolean active;
+
+        boolean solid(net.minecraft.world.level.BlockGetter level, BlockPos pos,
+                      net.minecraft.world.level.block.state.BlockState known) {
+            int x = pos.getX()-x0, y = pos.getY()-y0, z = pos.getZ()-z0;
+            int cell = active && (x|y|z) >= 0 && x < 18 && y < 18 && z < 18 ? (y*18+z)*18+x : -1;
+            if (cell >= 0 && solid[cell] != 0) return solid[cell] == 1;
+            var state = known == null ? level.getBlockState(pos) : known;
+            boolean opaque = state.isSolidRender(level, pos);
+            if (cell >= 0 && !state.getBlock().hasDynamicShape()) solid[cell] = (byte)(opaque ? 1 : 2);
+            return opaque;
+        }
+    }
+
+    public static void beginSection(net.minecraft.core.SectionPos section) {
+        if (!on) return;
+        Visibility v = VISIBILITY.get();
+        v.active = GdynClientConfig.terrainBudget();
+        if (!v.active) return;
+        v.x0 = section.minBlockX()-1;
+        v.y0 = section.minBlockY()-1;
+        v.z0 = section.minBlockZ()-1;
+        java.util.Arrays.fill(v.solid, (byte)0);
+    }
+
+    public static void endSection() {
+        if (on) VISIBILITY.get().active = false;
+    }
+
     public static boolean buried(net.minecraft.world.level.BlockGetter level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
-        if (!on || !state.isSolidRender(level, pos)) return false;
-        var at = NEXT.get();
-        for (var way : net.minecraft.core.Direction.values()) if (!level.getBlockState(at.setWithOffset(pos, way)).isSolidRender(level, at)) return false;
+        if (!on) return false;
+        Visibility v = VISIBILITY.get();
+        if (!v.solid(level, pos, state)) return false;
+        for (var way : SIDES) if (!v.solid(level, v.at.setWithOffset(pos, way), null)) return false;
         return true;
     }
 

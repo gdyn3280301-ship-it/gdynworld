@@ -14,10 +14,3 @@ type = "required"
 versionRange = "[0.1.0,)"
 ordering = "AFTER"
 side = "BOTH"
-
-[[dependencies.lordera_combat]]
-modId = "lordera_vanilla"
-type = "required"
-versionRange = "[0.1.0,)"
-ordering = "AFTER"
-side = "BOTH"

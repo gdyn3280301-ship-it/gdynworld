@@ -8,7 +8,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptBase;
  * public class CarTest extends ScriptTest {
  *     @Test @Coroutine
  *     public void drives(TestSite t) {
- *         RigidBody car = t.machine("local:demo/machines/DemoCar", 0, 0.9, 0);
+ *         RigidBody car = t.machine("lordera_creation:physics/machines/DemoCar", 0, 0.9, 0);
  *         TestPlayer p = t.player(2, 0, 0);
  *         t.track("car", car);
  *         sleep(40);

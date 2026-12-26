@@ -65,7 +65,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue AUTO_SCALE;
     private static final ModConfigSpec.IntValue FAR_DISTANCE, FAR_DISK;
     private static final ModConfigSpec.EnumValue<FarQuality> FAR_QUALITY;
-    private static final ModConfigSpec.BooleanValue FAR_GENERATE, SMOOTH_BODY_MOTION, BURST_UPDATES, SECONDARY_CLOUDS, DEBRIS_BUDGET, ASYNC_PIECE_MESH, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
+    private static final ModConfigSpec.BooleanValue FAR_GENERATE, SMOOTH_BODY_MOTION, TERRAIN_BUDGET, LOCAL_MESH, DEPTH_CULL, PREDICT_RIDE, BURST_UPDATES, SECONDARY_CLOUDS, DEBRIS_BUDGET, ASYNC_PIECE_MESH, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
     private static final ModConfigSpec.BooleanValue ITEM_PHYSICS;
     private static final ModConfigSpec.BooleanValue IME_CONTROL, PINYIN_SEARCH, PINYIN_FUZZY;
 
@@ -132,6 +132,10 @@ public final class GdynClientConfig {
         ASYNC_PIECE_MESH = b.define("asyncPieceMesh", true);
         DEBRIS_BUDGET = b.define("debrisBudget", true);
         SECONDARY_CLOUDS = b.define("secondaryClouds", true);
+        LOCAL_MESH = b.define("localMesh", false);
+        DEPTH_CULL = b.define("depthCull", false);
+        PREDICT_RIDE = b.define("predictRide", true);
+        TERRAIN_BUDGET = b.define("terrainBudget", true);
         BURST_UPDATES = b.define("burstUpdates", true);
         SMOOTH_BODY_MOTION = b.define("smoothBodyMotion", true);
         SKY_SAMPLES = b.define("cacheSkySamples", true);
@@ -223,6 +227,14 @@ public final class GdynClientConfig {
     public static void setDebrisBudget(boolean value) { set(DEBRIS_BUDGET, value); }
     public static boolean secondaryClouds() { return get(SECONDARY_CLOUDS, true); }
     public static void setSecondaryClouds(boolean value) { set(SECONDARY_CLOUDS, value); }
+    public static boolean localMesh() { return get(LOCAL_MESH, false); }
+    public static void setLocalMesh(boolean value) { set(LOCAL_MESH, value); }
+    public static boolean depthCull() { return get(DEPTH_CULL, false); }
+    public static void setDepthCull(boolean value) { set(DEPTH_CULL, value); }
+    public static boolean predictRide() { return get(PREDICT_RIDE, true); }
+    public static void setPredictRide(boolean value) { set(PREDICT_RIDE, value); }
+    public static boolean terrainBudget() { return get(TERRAIN_BUDGET, true); }
+    public static void setTerrainBudget(boolean value) { set(TERRAIN_BUDGET, value); }
     public static boolean burstUpdates() { return get(BURST_UPDATES, true); }
     public static void setBurstUpdates(boolean value) { set(BURST_UPDATES, value); }
     public static boolean smoothBodyMotion() { return get(SMOOTH_BODY_MOTION, true); }

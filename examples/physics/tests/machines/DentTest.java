@@ -16,7 +16,7 @@ public class DentTest extends ScriptTest {
     @Coroutine
     public void barrel(TestSite t) {
         for (int x = -3; x <= 3; x++) for (int y = 0; y < 4; y++) t.set(x, y, 8, Blocks.STONE.defaultBlockState());
-        RigidBody b = t.machine("local:demo/machines/Barrel", 0, 0.05, -4);
+        RigidBody b = t.machine("lordera_creation:physics/machines/Barrel", 0, 0.05, -4);
         sleep(20);
         t.expect("set down gently", b.dents()).is(0);
         t.shot("whole", b.position().add(0, 0.6, 0), 3);

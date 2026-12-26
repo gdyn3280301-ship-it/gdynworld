@@ -19,7 +19,10 @@ public abstract class PathTypeCacheMixin {
     @Inject(method = "getOrCompute", at = @At("HEAD"), cancellable = true)
     private void gdynworld$offThread(BlockGetter level, BlockPos pos, CallbackInfoReturnable<PathType> cir) {
         if (Workers.onWorker()) {
-            cir.setReturnValue(WalkNodeEvaluator.getPathTypeFromState(level, pos));
+            if (level instanceof com.gaodynasty.gdynworld.internal.npc.ai.path.SnapshotRegion
+                    && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.snapshotPaths())
+                cir.setReturnValue(com.gaodynasty.gdynworld.internal.concurrent.SnapshotPaths.get(level, pos));
+            else cir.setReturnValue(WalkNodeEvaluator.getPathTypeFromState(level, pos));
         }
     }
 }

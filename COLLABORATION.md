@@ -1,8 +1,10 @@
 # 领主纪元协作约定
 
 > **开工必看（实时状态入口）**：  
-> - 全部 49 份 `docs/` 文档状态看板（正在处理 / 已解决 / 已否决）：**[docs/INDEX.md](docs/INDEX.md)**  
-> - 当前唯一主施工单（基于 `0.5.1`，含 P0~P3 精确根因与修法）：**[docs/GPT-HANDOFF.md](docs/GPT-HANDOFF.md)**
+> - 全部 `docs/` 文档状态看板（正在处理 / 已解决 / 已否决）：**[docs/INDEX.md](docs/INDEX.md)**  
+> - **三层架构归属规范与核心封版前代码调整清单**：**[docs/LAYERING-REFACTOR.md](docs/LAYERING-REFACTOR.md)**  
+> - 当前唯一主施工单（含 P0~P3 精确根因与修法）：**[docs/GPT-HANDOFF.md](docs/GPT-HANDOFF.md)**  
+> - **核心设计原则（方块优先 & 三层分层）**：已取消 `vanilla-expansion`。核心 Java 只放底座与优化（单开可纯享优化）；主模组内置脚本只放必须的基础机制底座（冷热/电/物理规则）；具体呈现、方块/物品与工具放 `creation-expansion`。功能件尽量以**方块 / 方块实体**为主（螺旋桨由「通用转子 + 翼片」涌现），仅少数演出载具（如 `DemoCar`）用非方块模型零件。
 
 这个文件使用 Markdown。扩展名 `.md` 表示它是纯文本说明，`#` 写标题，`-` 写列表，反引号标记文件名和命令。GitHub 和 IntelliJ IDEA 可以预览排版。
 

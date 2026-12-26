@@ -387,7 +387,7 @@ public class KitTest extends ScriptTest {
     public void byHandOnCar(TestSite t) {
         var eye = t.eye();
         if (eye == null) return;
-        RigidBody car = t.machine("local:demo/machines/DemoCar", 0, 0.9, 0);
+        RigidBody car = t.machine("lordera_creation:physics/machines/DemoCar", 0, 0.9, 0);
         eye.setGameMode(GameType.CREATIVE);
         eye.getAbilities().flying = true;
         eye.onUpdateAbilities();

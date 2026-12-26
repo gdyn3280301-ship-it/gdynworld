@@ -32,7 +32,7 @@ public final class Grid {
         }
     }
 
-    /** 段坐标到段的开放寻址表（只增不删，空段留着）。 */
+    /** 段坐标到段的开放寻址表。 */
     private long[] keys = new long[64];
     private Section[] table = new Section[64];
     private final boolean massive;
@@ -44,6 +44,7 @@ public final class Grid {
     boolean surfaced;
     int minX, minY, minZ, maxX = -1, maxY = -1, maxZ = -1;
     private Section[] list = new Section[0];
+    private int used;
 
     public Grid(boolean massive) {
         this.massive = massive;
@@ -64,15 +65,48 @@ public final class Grid {
     }
 
     private void store(Section s) {
-        if ((list.length + 1) * 2 > table.length) {
+        if ((used + 1) * 2 > table.length) {
             keys = new long[table.length * 2];
             table = new Section[table.length * 2];
-            for (Section o : list) put(o);
+            for (int i = 0; i < used; i++) put(list[i]);
         }
         put(s);
-        list = Arrays.copyOf(list, list.length + 1);
-        list[list.length - 1] = s;
+        if (used == list.length) list = Arrays.copyOf(list, massive ? used+1 : Math.max(16, used*2));
+        list[used++] = s;
     }
+
+    /** Drop expired terrain snapshots between jobs, including pressure and surface data.
+     * Rebuild the open-addressed index once for the entire sweep, preserving section order. */
+    public void retainTerrain(SectionFilter filter) {
+        if (massive) throw new IllegalStateException();
+        int n = 0;
+        for (int i = 0; i < used; i++) {
+            Section s = list[i];
+            if (filter.keep(s.x, s.y, s.z)) list[n++] = s;
+            else cells -= s.count;
+        }
+        if (n == used) return;
+        Arrays.fill(list, n, used, null);
+        used = n;
+        if (list.length > Math.max(64, n*4)) list = Arrays.copyOf(list, n*2);
+        int capacity = 64;
+        while (capacity < n * 2) capacity <<= 1;
+        if (capacity < table.length / 2) {
+            keys = new long[capacity];
+            table = new Section[capacity];
+        } else Arrays.fill(table, null);
+        surfaced = false;
+        for (int i = 0; i < used; i++) {
+            Section s = list[i];
+            put(s);
+            surfaced |= s.grip != null || s.bounce != null;
+        }
+        if (cells == 0) { minX = minY = minZ = 0; maxX = maxY = maxZ = -1; }
+        version++;
+    }
+
+    @FunctionalInterface
+    public interface SectionFilter { boolean keep(int x, int y, int z); }
 
     private void put(Section s) {
         long k = key(s.x, s.y, s.z);
@@ -263,7 +297,7 @@ public final class Grid {
     }
 
     Section[] parts() {
-        return list;
+        return list.length == used ? list : Arrays.copyOf(list, used);
     }
 
     public interface Sink {
@@ -273,13 +307,14 @@ public final class Grid {
     /** 合并后的盒子（格子坐标）。求解器闲着的时候才能调。 */
     public void boxes(Sink out) {
         merge();
-        for (Section s : list) for (int i = 0; i < s.boxes.length; i += 6)
+        for (Section s : parts()) for (int i = 0; i < s.boxes.length; i += 6)
             if (s.covered[i / 6] != 63) out.box(s.boxes[i], s.boxes[i + 1], s.boxes[i + 2], s.boxes[i + 3], s.boxes[i + 4], s.boxes[i + 5]);
     }
 
     /** 重算改过的段的合并盒子（求解前在单线程调）。 */
     void merge() {
-        for (Section s : list) {
+        for (int kSection = 0; kSection < used; kSection++) {
+            Section s = list[kSection];
             if (!s.dirty) continue;
             s.dirty = false;
             int x0 = s.x << 4, y0 = s.y << 4, z0 = s.z << 4;

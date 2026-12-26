@@ -28,12 +28,12 @@ public final class Co {
 
     /** 每刻判断一次，成立了再往下走（已经成立就不等）。 */
     public static void waitUntil(BooleanSupplier condition) {
-        CoFrame.armed().request(CoFrame.Kind.POLL, condition, 0);
+        CoFrame.armed().request(CoFrame.Kind.POLL, condition, -1);
     }
 
     /** 值变了才判断（不轮询），成立时返回当时的值（已经成立就不等）。 */
     public static <T> T waitUntil(Cell<T> cell, Predicate<? super T> condition) {
-        CoFrame.armed().request(CoFrame.Kind.CELL, new Object[]{cell, condition}, 0);
+        CoFrame.armed().request(CoFrame.Kind.CELL, new Object[]{cell, condition}, -1);
         return null;
     }
 
@@ -63,5 +63,66 @@ public final class Co {
     /** 等另一个 {@link Coroutines#launch} 的协程（或 {@code Gdyn.later}）结束。 */
     public static void await(Job job) {
         CoFrame.armed().request(CoFrame.Kind.JOB, job, 0);
+    }
+
+    /** The condition is checked immediately, then once per owner tick, including the deadline. */
+    public static boolean waitUntil(BooleanSupplier condition, int timeout) {
+        CoFrame.armed().request(CoFrame.Kind.POLL, condition, Math.max(0, timeout));
+        return false;
+    }
+
+    public static <T> T waitUntil(Cell<T> cell, Predicate<? super T> condition, int timeout) {
+        CoFrame.armed().request(CoFrame.Kind.CELL, new Object[]{cell, condition}, Math.max(0, timeout));
+        return null;
+    }
+
+    /** A signal can carry null. Only a missing source denotes a timeout. */
+    public record First(Signal<?> source, Object value) {
+        public boolean timedOut() { return source == null; }
+        public boolean is(Signal<?> signal) { return signal != null && source == signal; }
+        @SuppressWarnings("unchecked") public <T> T get(Signal<T> signal) {
+            if (!is(signal)) throw new IllegalStateException("A different signal won");
+            return (T)value;
+        }
+    }
+
+    public static First awaitAny(Signal<?>... signals) {
+        CoFrame.armed().request(CoFrame.Kind.ANY, java.util.List.of(signals), -1);
+        return null;
+    }
+
+    public static First awaitAny(int timeout, Signal<?>... signals) {
+        CoFrame.armed().request(CoFrame.Kind.ANY, java.util.List.of(signals), Math.max(0, timeout));
+        return null;
+    }
+
+    public static void awaitAll(Job... jobs) {
+        CoFrame.armed().request(CoFrame.Kind.ALL, java.util.List.of(jobs), -1);
+    }
+
+    public static <T> T await(Task<T> task) {
+        CoFrame.armed().request(CoFrame.Kind.VALUE, task, -1);
+        return null;
+    }
+
+    /** Start one void coroutine under the current scheduled task. */
+    public static Job launchChild(Runnable body) {
+        return com.gaodynasty.gdynworld.internal.co.CoTask.child(body);
+    }
+
+    /** The supplier must directly invoke one value-returning coroutine. */
+    @SuppressWarnings("unchecked")
+    public static <T> Task<T> async(java.util.function.Supplier<T> body) {
+        return (Task<T>)(Task<?>)com.gaodynasty.gdynworld.internal.co.CoTask.child(body::get);
+    }
+
+    /** Run a child within the parent's time budget. Timeout cancels the child including finally. */
+    public static boolean withTimeout(int ticks, Runnable body) {
+        CoFrame.armed().request(CoFrame.Kind.LIMIT, body, Math.max(0, ticks));
+        return false;
+    }
+
+    public static <T extends AutoCloseable> T own(T resource) {
+        return com.gaodynasty.gdynworld.internal.co.CoTask.own(resource);
     }
 }

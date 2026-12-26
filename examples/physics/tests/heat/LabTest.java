@@ -147,7 +147,7 @@ public class LabTest extends ScriptTest {
     @Test(sizeX = 16, sizeZ = 16, values = {0, 1, 2, 3, 4})
     @Coroutine
     public void dynamo(TestSite t, double load) {
-        var m = t.machine("local:demo/machines/Dynamo", 0, 1, 0);
+        var m = t.machine("lordera_creation:physics/machines/Dynamo", 0, 1, 0);
         m.data().putInt("load", (int) load);
         sleep(15);
         RigidBody wheel = null;

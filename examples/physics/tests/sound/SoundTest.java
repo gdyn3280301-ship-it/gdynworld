@@ -171,7 +171,7 @@ public class SoundTest extends ScriptTest {
     public void engine(TestSite t) {
         if (t.eye() == null) return;
         volume(t, 0.004);
-        RigidBody car = t.machine("local:demo/machines/DemoCar", 0, 0.9, -60);
+        RigidBody car = t.machine("lordera_creation:physics/machines/DemoCar", 0, 0.9, -60);
         TestPlayer p = t.player(3, 0, -60);
         t.eye().teleportTo(t.at(4, 2, -60).x, t.at(0, 2, 0).y, t.at(0, 0, -60).z);
         sleep(20);

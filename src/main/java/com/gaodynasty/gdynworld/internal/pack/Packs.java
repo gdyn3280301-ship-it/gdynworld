@@ -164,9 +164,30 @@ public final class Packs {
         return problems;
     }
 
+    // Add-ons may ship the same formats as script packs (including GLB and streamed audio).
+    // Keep these IDs distinct from vanilla resource locations. Discover each jar only once.
+    private static final class Bundled {
+        static final List<Root> ASSETS = discover();
+
+        private static List<Root> discover() {
+            List<Root> roots = new ArrayList<>();
+            for (var file : ModList.get().getModFiles()) {
+                if (file.getMods().isEmpty()) continue;
+                Path dir = file.getFile().findResource("lordera_assets");
+                if (Files.isDirectory(dir)) roots.add(new Root(file.getMods().get(0).getModId()+".builtin",dir));
+            }
+            return List.copyOf(roots);
+        }
+    }
+
+    public static boolean bundled(String namespace) {
+        return namespace.endsWith(".builtin") && Bundled.ASSETS.stream().anyMatch(r -> r.namespace().equals(namespace));
+    }
+
     /** 有效包里所有这一种子目录（存在的），按包顺序。 */
     public static List<Root> roots(String kind, boolean clientSide) {
         List<Root> out = new ArrayList<>();
+        if (ASSETS.equals(kind)) out.addAll(Bundled.ASSETS);
         for (Pack p : active()) {
             if (clientSide && !p.client()) continue;
             Path d = p.dir(kind);
@@ -500,7 +521,7 @@ public final class Packs {
             bad.add(problem(file, "bad id", String.valueOf(id) + " (lowercase letters, digits, _ . -)"));
             return null;
         }
-        if (RESERVED.contains(id) || modIds.contains(id)) {
+        if (RESERVED.contains(id) || modIds.contains(id) || bundled(id)) {
             bad.add(problem(id, "reserved id", "same as a mod or built-in namespace"));
             return null;
         }
@@ -666,7 +687,7 @@ public final class Packs {
     @Nullable
     public static synchronized String checkNewId(String id, boolean world) {
         if (!ID.matcher(id).matches()) return "bad id (lowercase letters, digits, _ . -, at most 48)";
-        if (RESERVED.contains(id) || ModList.get().isLoaded(id)) return "reserved id";
+        if (RESERVED.contains(id) || ModList.get().isLoaded(id) || bundled(id)) return "reserved id";
         if (world && worldRoot == null) return "no world is open";
         Path base = world ? worldRoot : globalRoot();
         if (Files.exists(base.resolve(id)) || Files.exists(base.resolve(id + ".zip"))) return "already exists";

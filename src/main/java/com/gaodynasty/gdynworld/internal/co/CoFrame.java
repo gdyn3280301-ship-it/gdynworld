@@ -13,7 +13,7 @@ import java.util.Arrays;
  * 或 {@link CoTask}（调度器协程）。只在主线程上用。
  */
 public final class CoFrame {
-    public enum Kind { TICK, SLEEP, POLL, CELL, NODE, SIGNAL, FUTURE, JOB }
+    public enum Kind { TICK, SLEEP, POLL, CELL, NODE, SIGNAL, FUTURE, JOB, ANY, ALL, LIMIT, VALUE }
 
     static final int PERSIST = 1;
     static final int RESTART = 2;
@@ -83,7 +83,9 @@ public final class CoFrame {
     }
 
     /** 挂起函数调用前：表示下一个调用是这个协程自己的挂起点（不是协程里调的普通方法里漏写的挂起）。 */
-    public void arm(int state) {
+    private int sourceLine;
+    public void arm(int state, int line) {
+        sourceLine = line;
         if (CURRENT.get() != this) throw new IllegalStateException("coroutine frame " + method + " is not running");
         armed = true;
     }
@@ -145,8 +147,45 @@ public final class CoFrame {
         return new CoBehavior<>(this);
     }
 
+    private CoFrame caller, leaf, pending;
+    private int depth;
+    Object returned;
+    CoDriver driver;
+
+    public void complete(Object value) { returned = value; }
+
     public void launch() {
-        CoTask.claim(this);
+        CoFrame parent = CURRENT.get();
+        if (parent == null || !parent.armed) { CoTask.claim(this); return; }
+        parent.armed = false;
+        if (parent.cancelled) throw CoCancelled.INSTANCE;
+        if (parent.depth >= 128) throw new IllegalStateException("Coroutine nesting exceeds 128 calls");
+        caller = parent;
+        depth = parent.depth+1;
+        driver = parent.driver;
+        parent.pending = this;
+    }
+
+    static CoDriver currentDriver() {
+        CoFrame frame = CURRENT.get();
+        if (frame == null || frame.driver == null || frame.cancelled)
+            throw new IllegalStateException("No running coroutine");
+        return frame.driver;
+    }
+
+    boolean stale(java.util.function.Predicate<Class<?>> stale) {
+        for (CoFrame c = leaf == null ? this : leaf; c != null; c = c.caller)
+            if (stale.test(CoSaves.home(c.body))) return true;
+        return false;
+    }
+
+    boolean nested() { return leaf != null; }
+
+    java.util.List<String> stack() {
+        var result = new java.util.ArrayList<String>();
+        for (CoFrame cur = leaf == null ? this : leaf; cur != null; cur = cur.caller)
+            result.add(cur.method+(cur.sourceLine > 0 ? ":"+cur.sourceLine : "")+" @"+cur.state);
+        return java.util.List.copyOf(result);
     }
 
     // ---- 驱动 ----
@@ -158,24 +197,62 @@ public final class CoFrame {
             initPrims = prims.clone();
         }
         CoFrame prev = CURRENT.get();
-        CURRENT.set(this);
-        suspending = false;
-        armed = false;
+        CoFrame cur = leaf == null ? this : leaf;
+        leaf = null;
+        if (cur != this) {
+            cur.result = result; cur.failure = failure;
+            result = null; failure = null;
+        }
+        int transitions = 0;
         try {
-            body.run(this);
+            for (;;) {
+                CURRENT.set(cur);
+                boolean cancelling = cancelled;
+                cur.cancelled = cancelling;
+                cur.suspending = cur.armed = false;
+                cur.pending = null;
+                Throwable error = null;
+                try { cur.body.run(cur); }
+                catch (Throwable e) { error = e; }
+                cur.armed = false;
+                if (error == null && cur.suspending && cancelled && !cancelling) continue;
+                if (error == null && cur.suspending && !cancelled) {
+                    if (cur.pending != null) {
+                        if (++transitions > 1024) {
+                            cur.failure = new IllegalStateException("Too many immediate coroutine calls");
+                            continue;
+                        }
+                        cur = cur.pending;
+                        cur.caller.pending = null;
+                        continue;
+                    }
+                    if (cur != this) {
+                        leaf = cur;
+                        kind = cur.kind; arg = cur.arg; ticks = cur.ticks;
+                    }
+                    return true;
+                }
+                if (cur == this) {
+                    if (error != null) throw CoFrame.<RuntimeException>sneaky(error);
+                    return false;
+                }
+                cur.caller.result = cur.returned;
+                cur.caller.failure = error;
+                cur = cur.caller;
+            }
         } finally {
             CURRENT.set(prev);
             armed = false;
         }
-        return suspending;
     }
 
-    /** 用最初的参数从头再来（行为树里同一个节点重新开始时）。 */
     void restart() {
         if (initRefs != null) {
             System.arraycopy(initRefs, 0, refs, 0, refs.length);
             System.arraycopy(initPrims, 0, prims, 0, prims.length);
         }
+        leaf = pending = null;
+        returned = null;
         state = 0;
         kind = null;
         arg = null;
