@@ -1,6 +1,0 @@
-{
-  "script.Stomp": "Stomp (example pack)",
-  "effect.Stomp.Slam": "Slam",
-  "effect.Stomp.Slam.desc": "Pushes creatures within 6 blocks away (uses Shockwaves from the demo-lib dependency).",
-  "message.demoarena.stomp": "Pushed away %s creatures"
-}

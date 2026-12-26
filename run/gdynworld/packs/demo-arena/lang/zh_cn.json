@@ -1,6 +1,0 @@
-{
-  "script.Stomp": "震地（示例包）",
-  "effect.Stomp.Slam": "震地",
-  "effect.Stomp.Slam.desc": "把 6 格内的生物推开（用的是依赖包 demo-lib 的 Shockwaves）。",
-  "message.demoarena.stomp": "推开了 %s 个生物"
-}

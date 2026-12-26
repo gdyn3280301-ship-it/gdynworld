@@ -1,8 +1,0 @@
-{
-  "id": "demo-lib",
-  "version": "1.1.0",
-  "apiVersion": "0.3",
-  "name": "Demo library",
-  "side": "server",
-  "exports": ["demolib.Shockwaves", "shaders/common/*"]
-}

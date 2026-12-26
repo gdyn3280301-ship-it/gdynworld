@@ -1,6 +1,0 @@
-{
-  "parent": "minecraft:item/generated",
-  "textures": {
-    "layer0": "gdynworld_crystal_test:item/crystal_shard"
-  }
-}
