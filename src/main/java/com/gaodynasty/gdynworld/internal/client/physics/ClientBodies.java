@@ -777,7 +777,10 @@ public final class ClientBodies {
         System.arraycopy(ARRIVED, 0, SORTED, 0, SORTED.length);
         java.util.Arrays.sort(SORTED);
         double wait = DELAY, least = Math.clamp(SORTED[SORTED.length / 2] - SORTED[3] - 1, 0, DELAY);
-        if (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity) wait = least;
+        // 自己开载具时至少留 1 刻（50ms）平滑缓冲：消灭单机/低延迟下包晚到 2ms 就“猜→回拽”的 20Hz 抽搐，并让 Hermite 右斜率生效
+        if (me != null && me.getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity) {
+            wait = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.smoothBodyMotion() ? Math.max(1.0, least) : least;
+        }
         double off = latest - wait - clock;
         // 没有包来就照自己的钟走，不停下来等，不然再动起来要追好几刻
         if (silent < 5) clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));
