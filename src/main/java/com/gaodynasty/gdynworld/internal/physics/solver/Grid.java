@@ -236,6 +236,32 @@ public final class Grid {
         return out;
     }
 
+    /** Same as {@link #row}, masking out yielding cells whose static bearing force is below {@code maxForce}. */
+    long rowRigid(int x0, int n, int y, int z, float maxForce) {
+        long out = 0;
+        int r = (y & 15) << 4 | z & 15;
+        int base = r << 4;
+        for (int x = x0; x < x0 + n; ) {
+            int in = x & 15, take = Math.min(16 - in, x0 + n - x);
+            Section s = section(x >> 4, y >> 4, z >> 4);
+            if (s != null && s.count > 0) {
+                int bits = (s.rows[r] & 0xFFFF) >>> in & (1 << take) - 1;
+                if (bits != 0 && s.bearings != null) {
+                    int m = bits;
+                    while (m != 0) {
+                        int b = Integer.numberOfTrailingZeros(m);
+                        Bearing mat = s.bearings[base | (in + b)];
+                        if (mat != null && mat.force() < maxForce) bits &= ~(1 << b);
+                        m &= m - 1;
+                    }
+                }
+                out |= (long) bits << x - x0;
+            }
+            x += take;
+        }
+        return out;
+    }
+
     Section[] parts() {
         return list;
     }

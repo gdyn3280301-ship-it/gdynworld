@@ -2361,7 +2361,7 @@ public final class World {
                 outs = Arrays.copyOf(outs, fast.length);
                 for (int i = old; i < fast.length; i++) outs[i] = new Out();
             }
-            crew.run(fast.length, k -> stop[fast[k]] = sweep(fast[k], outs[k]));
+            crew.run(fast.length, k -> stop[fast[k]] = sweep(fast[k], outs[k], dt));
             for (int i : fast) {
                 if (stop[i] >= 1) continue;
                 swept++;
@@ -2498,7 +2498,7 @@ public final class World {
     }
 
     /** 返回能走到的比例，1 = 一路没撞。 */
-    private float sweep(int i, Out o) {
+    private float sweep(int i, Out o, float dt) {
         Shape s = shape[i];
         int b = i * 6, v = i * 8;
         double[] lo = new double[3], hi = new double[3];
@@ -2506,15 +2506,25 @@ public final class World {
             lo[d] = box[b + d] + Math.min(0, dlt[v + d]);
             hi[d] = box[b + 3 + d] + Math.max(0, dlt[v + d]);
         }
-        float best = (ignore[i] & TERRAIN) != 0 || open(lo, hi) ? 1 : sweep(i, 0, s, null, o, 1);
+        float yieldForce = yielding && invM[i] > 0 && dt > 0 ? 0.25F * travel(i) / (invM[i] * dt * dt) : 0;
+        float best = (ignore[i] & TERRAIN) != 0 || open(lo, hi) ? 1 : sweep(i, 0, s, null, o, 1, yieldForce);
         int n = broad.query(box, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], o.found);
         int[] list = Arrays.copyOf(o.found[0], n);
         for (int j : list) {
             if (j == i || skips(i, j)) continue;
+            if (yieldForce > 0 && yieldingParts.get(j) && canYieldPart(j, yieldForce)) continue;
             boolean flip = s.parts.length > 0 && (shape[j].parts.length == 0 || shape[j].n < s.n);
-            best = Math.min(best, flip ? sweep(j, i, shape[j], s, o, best) : sweep(i, j, s, shape[j], o, best));
+            best = Math.min(best, flip ? sweep(j, i, shape[j], s, o, best, 0) : sweep(i, j, s, shape[j], o, best, 0));
         }
         return best;
+    }
+
+    private boolean canYieldPart(int part, float yieldForce) {
+        int x = (int) Math.floor(pos[part * 3]), y = (int) Math.floor(pos[part * 3 + 1]), z = (int) Math.floor(pos[part * 3 + 2]);
+        Grid.Section sec = terrain.loaded(x, y, z);
+        if (sec == null) return false;
+        Grid.Bearing mat = sec.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15];
+        return mat != null && mat.force() < yieldForce;
     }
 
     /** 这一片里一格方块都没有：在天上飞的不用细扫。太大的不看，当作有。 */
@@ -2526,7 +2536,7 @@ public final class World {
         return true;
     }
 
-    private float sweep(int a, int b, Shape s, Shape t, Out o, float end) {
+    private float sweep(int a, int b, Shape s, Shape t, Out o, float end, float yieldForce) {
         int va = a * 8, vb = b * 8;
         float x = dlt[va] - dlt[vb], y = dlt[va + 1] - dlt[vb + 1], z = dlt[va + 2] - dlt[vb + 2];
         float thin = Math.min(s.thin, t == null ? 0.5F : t.thin), far = (float) Math.sqrt(x * x + y * y + z * z);
@@ -2534,14 +2544,14 @@ public final class World {
         if (n < 1) return 1;
         float limit = -Math.max(0.01F, 0.1F * thin);
         // 开头已经陷着的（上一步扫掠停在表面上、转得太快退不回原来的朝向）不许再往里走
-        limit = Math.min(limit, depth(a, b, s, t, o, 0) - 0.1F * thin);
+        limit = Math.min(limit, depth(a, b, s, t, o, 0, yieldForce) - 0.1F * thin);
         for (int k = 1; k <= n; k++) {
             float f = end * k / n;
-            if (depth(a, b, s, t, o, f) >= limit) continue;
+            if (depth(a, b, s, t, o, f, yieldForce) >= limit) continue;
             float lo = end * (k - 1) / n, hi = f;
             for (int c = 0; c < 8; c++) {
                 float m = (lo + hi) * 0.5F;
-                if (depth(a, b, s, t, o, m) < limit) hi = m;
+                if (depth(a, b, s, t, o, m, yieldForce) < limit) hi = m;
                 else lo = m;
             }
             return lo;
@@ -2549,11 +2559,12 @@ public final class World {
         return 1;
     }
 
-    private float depth(int a, int b, Shape s, Shape t, Out o, float f) {
+    private float depth(int a, int b, Shape s, Shape t, Out o, float f, float yieldForce) {
         float[] tmp = o.m;
         at(a, f, o.at, o.ra, tmp);
         at(b, f, o.bt, o.rb, tmp);
         o.c.begin();
+        o.c.skipYieldForce = b == 0 ? yieldForce : 0;
         o.c.cut(cut(a), cut(b), o.at);
         shapes(terrain, o, s, o.at, o.ra, t, o.bt, o.rb, 0);
         return o.c.deepest;

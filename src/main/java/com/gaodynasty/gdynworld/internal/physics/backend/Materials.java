@@ -49,13 +49,14 @@ public final class Materials {
                     || s.is(Tags.Blocks.GLASS_PANES) || s.is(Blocks.BAMBOO)) {
                 force = 35; drag = 4.0; brittle = true;
             }
-            else if (s.is(Blocks.FARMLAND) || s.is(Blocks.DIRT_PATH)) { force = 260; drag = 22.0; }
+            else if (s.is(Blocks.FARMLAND) || s.is(Blocks.DIRT_PATH)) { force = 110; drag = 10.0; }
             else if (sound == SoundType.GLASS || s.is(net.minecraft.tags.BlockTags.ICE)) {
                 force = 120; drag = .2; unsupported = .01F; brittle = true;
             }
             else if (s.is(net.minecraft.tags.BlockTags.WOOL) || s.is(Blocks.HAY_BLOCK) || s.is(Blocks.MOSS_BLOCK)) {
                 force = 40; drag = 6.0;
             }
+            else if (s.is(net.minecraft.tags.BlockTags.LOGS)) { force = 380; drag = 18.0; }
             else if (s.is(net.minecraft.tags.BlockTags.DIRT)) { force = 480; drag = 36.0; }
             else if (s.is(net.minecraft.tags.BlockTags.PLANKS)) { force = 3000; drag = 35; }
             else return null;

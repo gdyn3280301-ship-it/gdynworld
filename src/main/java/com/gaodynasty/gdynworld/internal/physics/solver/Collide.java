@@ -25,12 +25,14 @@ final class Collide {
     private final float[] p = new float[MOST * 4], n = new float[3];
     private boolean faceOfB;
     float deepest;
+    float skipYieldForce;
     private float[] poly = new float[(Form.MAX_POINTS * 2 + 8) * 3], clip = new float[poly.length];
     private final long[] rows = new long[66 * 66];
 
     void begin() {
         groups = 0;
         deepest = Float.MAX_VALUE;
+        skipYieldForce = 0;
     }
 
     /** B 坐标系里的方向 n（A→B）能不能用：两边朝向对方的那几面都得露在外面。 */
@@ -428,7 +430,9 @@ final class Collide {
         if (nx > 64 || ny > 66 || nz > 66) throw new IllegalArgumentException("box too large for grid collision: " + nx + "x" + ny + "x" + nz);
         long any = 0, inner = (1L << nx - 2) - 1 << 1;
         for (int y = 0; y < ny; y++) for (int z = 0; z < nz; z++) {
-            long w = rows[y * 66 + z] = grid.row(x0 - 1, nx, y0 - 1 + y, z0 - 1 + z);
+            long w = rows[y * 66 + z] = skipYieldForce > 0
+                    ? grid.rowRigid(x0 - 1, nx, y0 - 1 + y, z0 - 1 + z, skipYieldForce)
+                    : grid.row(x0 - 1, nx, y0 - 1 + y, z0 - 1 + z);
             if (y > 0 && y < ny - 1 && z > 0 && z < nz - 1) any |= w & inner;
         }
         if (any == 0) return;
