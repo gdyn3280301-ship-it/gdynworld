@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "lordera_creation:cobalt_ore",
+    "lordera_creation:deepslate_cobalt_ore",
+    "lordera_creation:cobalt_block",
+    "lordera_creation:titanium_ore",
+    "lordera_creation:deepslate_titanium_ore",
+    "lordera_creation:titanium_block"
+  ]
+}

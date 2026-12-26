@@ -170,6 +170,26 @@ public final class EngineeringVision extends RuleScript {
             packed[i * 4 + 3] = c[3]; // tenths of °C
         }
         tag.putIntArray("cells", packed);
+
+        // 同时扫描附近物理船体/刚体上的方块（BlockPiece）
+        List<int[]> pcells = new ArrayList<>();
+        for (RigidBody body : Bodies.near(level, Vec3.atCenterOf(center), 16.0)) {
+            for (BlockPiece piece : body.pieces()) {
+                ServerLevel space = piece.level();
+                piece.each((cell, st) -> {
+                    if (st.isAir() || pcells.size() >= 240) return;
+                    double temp = effectiveTemp(space, piece.at(cell), st);
+                    Vec3 wp = piece.world(cell);
+                    pcells.add(new int[]{
+                            (int) Math.round(wp.x * 100), (int) Math.round(wp.y * 100), (int) Math.round(wp.z * 100),
+                            (int) Math.round(temp * 10.0)
+                    });
+                });
+            }
+        }
+        int[] pPacked = new int[pcells.size() * 4];
+        for (int i = 0; i < pcells.size(); i++) System.arraycopy(pcells.get(i), 0, pPacked, i * 4, 4);
+        tag.putIntArray("pcells", pPacked);
     }
 
     private static boolean isExposed(ServerLevel level, BlockPos pos, BlockPos.MutableBlockPos nb) {
@@ -230,6 +250,40 @@ public final class EngineeringVision extends RuleScript {
             System.arraycopy(n, 0, packed, i * 6, 6);
         }
         tag.putIntArray("nodes", packed);
+
+        // 同时扫描附近物理船体/刚体上的电力方块与船体能源
+        List<int[]> pnodes = new ArrayList<>();
+        for (RigidBody body : Bodies.near(level, Vec3.atCenterOf(center), 18.0)) {
+            Energy.Store bodyStore = Energy.storeOn(body);
+            if (bodyStore != null) {
+                Vec3 c = body.center();
+                pnodes.add(new int[]{
+                        (int) Math.round(c.x * 100), (int) Math.round(c.y * 100), (int) Math.round(c.z * 100),
+                        0, 0, (int) Math.round(bodyStore.ratio() * 100.0)
+                });
+            }
+            for (BlockPiece piece : body.pieces()) {
+                ServerLevel space = piece.level();
+                piece.each((cell, st) -> {
+                    if (st.isAir() || pnodes.size() >= 180) return;
+                    BlockPos at = piece.at(cell);
+                    ElectricGrid.Reading rd = ElectricGrid.reading(space, at);
+                    Energy.Store store = Energy.storeAt(space, at);
+                    boolean hasElec = rd != null && (Math.abs(rd.voltage) > 0.05 || Math.abs(rd.current) > 0.005 || !rd.role.isEmpty());
+                    if (!hasElec && store == null) return;
+                    Vec3 wp = piece.world(cell);
+                    pnodes.add(new int[]{
+                            (int) Math.round(wp.x * 100), (int) Math.round(wp.y * 100), (int) Math.round(wp.z * 100),
+                            hasElec ? (int) Math.round(rd.voltage * 10.0) : 0,
+                            hasElec ? (int) Math.round(rd.power * 10.0) : 0,
+                            store != null ? (int) Math.round(store.ratio() * 100.0) : -1
+                    });
+                });
+            }
+        }
+        int[] pPacked = new int[pnodes.size() * 6];
+        for (int i = 0; i < pnodes.size(); i++) System.arraycopy(pnodes.get(i), 0, pPacked, i * 6, 6);
+        tag.putIntArray("pnodes", pPacked);
     }
 
     // ---- 3. 磁场矢量采样（2 格步进 3D 网格） ----
@@ -322,7 +376,9 @@ public final class EngineeringVision extends RuleScript {
     public static final class Client extends ClientScript {
         private Mode mode = Mode.OFF;
         private int[] thermalCells = new int[0];
+        private int[] thermalPhysCells = new int[0];
         private int[] electricNodes = new int[0];
+        private int[] electricPhysNodes = new int[0];
         private int[] magneticVecs = new int[0];
         private int[] aeroBodies = new int[0];
         private int[] aeroRooms = new int[0];
@@ -336,8 +392,14 @@ public final class EngineeringVision extends RuleScript {
                 mode = (ord >= 0 && ord < all.length) ? all[ord] : Mode.OFF;
                 CompoundTag t = data.tag();
                 switch (mode) {
-                    case THERMAL -> thermalCells = t.getIntArray("cells");
-                    case ELECTRIC -> electricNodes = t.getIntArray("nodes");
+                    case THERMAL -> {
+                        thermalCells = t.getIntArray("cells");
+                        thermalPhysCells = t.getIntArray("pcells");
+                    }
+                    case ELECTRIC -> {
+                        electricNodes = t.getIntArray("nodes");
+                        electricPhysNodes = t.getIntArray("pnodes");
+                    }
                     case MAGNETIC -> magneticVecs = t.getIntArray("vecs");
                     case AERO -> {
                         aeroBodies = t.getIntArray("bodies");
@@ -345,7 +407,9 @@ public final class EngineeringVision extends RuleScript {
                     }
                     case OFF -> {
                         thermalCells = new int[0];
+                        thermalPhysCells = new int[0];
                         electricNodes = new int[0];
+                        electricPhysNodes = new int[0];
                         magneticVecs = new int[0];
                         aeroBodies = new int[0];
                         aeroRooms = new int[0];
@@ -392,6 +456,19 @@ public final class EngineeringVision extends RuleScript {
                     draw.xrayLineBox(box.inflate(0.005), (color & 0x00FFFFFF) | 0xD0000000);
                 }
             }
+            int pn = thermalPhysCells.length / 4;
+            for (int i = 0; i < pn; i++) {
+                double wx = thermalPhysCells[i * 4] * 0.01;
+                double wy = thermalPhysCells[i * 4 + 1] * 0.01;
+                double wz = thermalPhysCells[i * 4 + 2] * 0.01;
+                double temp = thermalPhysCells[i * 4 + 3] * 0.1;
+                int color = thermalColor(temp);
+                AABB box = new AABB(wx - 0.51, wy - 0.51, wz - 0.51, wx + 0.51, wy + 0.51, wz + 0.51);
+                draw.fillBox(box, color);
+                if (temp >= 80.0 || temp <= -5.0) {
+                    draw.xrayLineBox(box.inflate(0.01), (color & 0x00FFFFFF) | 0xD8000000);
+                }
+            }
         }
 
         private void drawElectric(WorldDraw draw) {
@@ -419,6 +496,19 @@ public final class EngineeringVision extends RuleScript {
                         draw.line(ci, cj, (col & 0x00FFFFFF) | 0xFF000000);
                     }
                 }
+            }
+            int pn = electricPhysNodes.length / 6;
+            for (int i = 0; i < pn; i++) {
+                double wx = electricPhysNodes[i * 6] * 0.01;
+                double wy = electricPhysNodes[i * 6 + 1] * 0.01;
+                double wz = electricPhysNodes[i * 6 + 2] * 0.01;
+                double v = Math.abs(electricPhysNodes[i * 6 + 3] * 0.1);
+                int pct = electricPhysNodes[i * 6 + 5];
+                int col = pct >= 0 && v < 1.0 ? 0xFF3CE088 : voltageColor(v);
+                int fillAlpha = (int) (0x45 + pulse * 0x25);
+                AABB box = new AABB(wx - 0.52, wy - 0.52, wz - 0.52, wx + 0.52, wy + 0.52, wz + 0.52);
+                draw.fillBox(box, (col & 0x00FFFFFF) | (fillAlpha << 24));
+                draw.xrayLineBox(box, (col & 0x00FFFFFF) | 0xE0000000);
             }
         }
 

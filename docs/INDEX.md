@@ -66,6 +66,7 @@
 ### 1. 活跃施工单与未完设计（优先阅读）
 | 文档 | 状态 | 说明 |
 | :--- | :---: | :--- |
+| [CREATION-ROADMAP.md](CREATION-ROADMAP.md) | 🔥 活跃待办 | **创造附属标准体系与能源动力总规划**（7 矿 3 合金 + 能源动力四阶进化树 + 后续魔法/枪械/食材极简标准） |
 | [CORE-HOOKS-ROADMAP.md](CORE-HOOKS-ROADMAP.md) | 🔥 活跃待办 | **核心封板前薄钩子总清单**（对照 NeoForge 1.21.1 全量能力面的 P0/P1/P2 缺口：伪装/斜坡、1/16 雕刻、世界生成、主菜单/暂停 UI、容器/Capabilities、体态/手部、事件桥、字节码缓存） |
 | [LAYERING-REFACTOR.md](LAYERING-REFACTOR.md) | 🔥 活跃待办 | **三层架构归属规范与核心封版前代码调整清单**（核心 Java / 主模组内置脚本 / 创造附属） |
 | [GPT-HANDOFF.md](GPT-HANDOFF.md) | 🔥 活跃待办 | **当前唯一主施工单**（P0 撞墙抽搐 + 碰撞掉帧 → P1/P2/P3） |

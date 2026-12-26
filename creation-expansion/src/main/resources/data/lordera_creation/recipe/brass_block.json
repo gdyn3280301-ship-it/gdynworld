@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": {
+      "tag": "c:ingots/brass"
+    }
+  },
+  "result": {
+    "id": "lordera_creation:brass_block",
+    "count": 1
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#minecraft:is_overworld",
+  "features": [
+    "lordera_creation:zinc_ore",
+    "lordera_creation:tin_ore",
+    "lordera_creation:aluminum_ore",
+    "lordera_creation:lead_ore",
+    "lordera_creation:lithium_ore",
+    "lordera_creation:cobalt_ore",
+    "lordera_creation:titanium_ore"
+  ],
+  "step": "underground_ores"
+}

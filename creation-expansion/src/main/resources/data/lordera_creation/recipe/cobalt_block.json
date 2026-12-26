@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": {
+      "tag": "c:ingots/cobalt"
+    }
+  },
+  "result": {
+    "id": "lordera_creation:cobalt_block",
+    "count": 1
+  }
+}

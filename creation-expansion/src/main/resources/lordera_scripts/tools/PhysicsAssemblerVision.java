@@ -80,14 +80,38 @@ public final class PhysicsAssemblerVision extends RuleScript {
             return mc.player.getMainHandItem().getItem() == item || mc.player.getOffhandItem().getItem() == item;
         }
 
+        private int[] activeBounds() {
+            if (complete) return new int[]{x1, y1, z1, x2, y2, z2};
+            Minecraft mc = Minecraft.getInstance();
+            BlockPos live;
+            if (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bhr
+                    && bhr.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
+                live = bhr.getBlockPos();
+            } else if (mc.player != null) {
+                net.minecraft.world.phys.Vec3 aim = mc.player.getEyePosition().add(mc.player.getLookAngle().scale(6.0));
+                live = BlockPos.containing(aim);
+            } else {
+                live = new BlockPos(x1, y1, z1);
+            }
+            return new int[]{
+                    Math.min(x1, live.getX()), Math.min(y1, live.getY()), Math.min(z1, live.getZ()),
+                    Math.max(x1, live.getX()), Math.max(y1, live.getY()), Math.max(z1, live.getZ())
+            };
+        }
+
         @Override
         public void renderWorld(WorldDraw draw) {
             if (!holding()) return;
-            AABB box = new AABB(x1, y1, z1, x2 + 1, y2 + 1, z2 + 1).inflate(0.015);
-            int fill = complete ? 0x2E44E0F4 : 0x38F2CA50;
+            int[] b = activeBounds();
+            AABB box = new AABB(b[0], b[1], b[2], b[3] + 1, b[4] + 1, b[5] + 1).inflate(0.015);
+            int fill = complete ? 0x2E44E0F4 : 0x26F2CA50;
             int edge = complete ? 0xEE44E0F4 : 0xFFF2CA50;
             draw.fillBox(box, fill);
             draw.xrayLineBox(box, edge);
+            if (!complete) {
+                // 标出已锁定的起点角块
+                draw.xrayLineBox(new AABB(x1, y1, z1, x1 + 1, y1 + 1, z1 + 1).inflate(0.025), 0xFFFF9838);
+            }
         }
 
         @Override
@@ -95,7 +119,8 @@ public final class PhysicsAssemblerVision extends RuleScript {
             if (!holding()) return;
             Minecraft mc = Minecraft.getInstance();
             Font font = mc.font;
-            int w = x2 - x1 + 1, h = y2 - y1 + 1, d = z2 - z1 + 1;
+            int[] b = activeBounds();
+            int w = b[3] - b[0] + 1, h = b[4] - b[1] + 1, d = b[5] - b[2] + 1;
             Component txt = Component.translatable("hud.lordera_creation.assembler.box", w, h, d, w * h * d);
             int tw = font.width(txt) + 16;
             int x0 = (mc.getWindow().getGuiScaledWidth() - tw) / 2;

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": {
+      "tag": "c:ingots/lead"
+    }
+  },
+  "result": {
+    "id": "lordera_creation:lead_block",
+    "count": 1
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "top": "lordera_creation:block/copper_coil",
+    "front": "lordera_creation:block/arc_furnace_on",
+    "side": "lordera_creation:block/steel_block"
+  }
+}

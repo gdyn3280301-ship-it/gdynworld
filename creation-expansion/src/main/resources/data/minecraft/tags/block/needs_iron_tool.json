@@ -1,0 +1,15 @@
+{
+  "replace": false,
+  "values": [
+    "lordera_creation:lead_ore",
+    "lordera_creation:deepslate_lead_ore",
+    "lordera_creation:lead_block",
+    "lordera_creation:lithium_ore",
+    "lordera_creation:deepslate_lithium_ore",
+    "lordera_creation:lithium_block",
+    "lordera_creation:aluminum_ore",
+    "lordera_creation:deepslate_aluminum_ore",
+    "lordera_creation:aluminum_block",
+    "lordera_creation:steel_block"
+  ]
+}

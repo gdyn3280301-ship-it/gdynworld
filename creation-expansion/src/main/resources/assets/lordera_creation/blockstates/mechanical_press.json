@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "lordera_creation:block/mechanical_press"
+    },
+    "facing=east": {
+      "model": "lordera_creation:block/mechanical_press",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "lordera_creation:block/mechanical_press",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "lordera_creation:block/mechanical_press",
+      "y": 270
+    }
+  }
+}

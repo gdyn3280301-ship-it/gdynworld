@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "top": "lordera_creation:block/iron_casing",
+    "front": "lordera_creation:block/alloy_kiln_front",
+    "side": "lordera_creation:block/fire_brick"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "tag": "c:storage_blocks/aluminum"
+    }
+  ],
+  "result": {
+    "id": "lordera_creation:aluminum_ingot",
+    "count": 9
+  }
+}

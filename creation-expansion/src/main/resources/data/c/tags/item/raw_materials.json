@@ -1,0 +1,11 @@
+{
+  "values": [
+    "lordera_creation:raw_zinc",
+    "lordera_creation:raw_tin",
+    "lordera_creation:raw_lead",
+    "lordera_creation:raw_lithium",
+    "lordera_creation:raw_aluminum",
+    "lordera_creation:raw_cobalt",
+    "lordera_creation:raw_titanium"
+  ]
+}

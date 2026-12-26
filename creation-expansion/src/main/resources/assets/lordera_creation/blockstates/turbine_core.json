@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "lordera_creation:block/turbine_core"
+    },
+    "facing=east": {
+      "model": "lordera_creation:block/turbine_core",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "lordera_creation:block/turbine_core",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "lordera_creation:block/turbine_core",
+      "y": 270
+    }
+  }
+}

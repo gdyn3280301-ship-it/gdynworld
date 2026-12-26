@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:smelting",
+  "category": "misc",
+  "cookingtime": 200,
+  "experience": 0.7,
+  "ingredient": {
+    "item": "lordera_creation:raw_tin"
+  },
+  "result": {
+    "id": "lordera_creation:tin_ingot"
+  }
+}

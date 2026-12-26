@@ -1,0 +1,14 @@
+{
+  "values": [
+    "lordera_creation:zinc_ingot",
+    "lordera_creation:tin_ingot",
+    "lordera_creation:lead_ingot",
+    "lordera_creation:lithium_ingot",
+    "lordera_creation:aluminum_ingot",
+    "lordera_creation:cobalt_ingot",
+    "lordera_creation:titanium_ingot",
+    "lordera_creation:brass_ingot",
+    "lordera_creation:bronze_ingot",
+    "lordera_creation:steel_ingot"
+  ]
+}

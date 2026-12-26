@@ -1,0 +1,11 @@
+{
+  "values": [
+    "lordera_creation:iron_plate",
+    "lordera_creation:copper_plate",
+    "lordera_creation:brass_plate",
+    "lordera_creation:bronze_plate",
+    "lordera_creation:steel_plate",
+    "lordera_creation:aluminum_plate",
+    "lordera_creation:titanium_plate"
+  ]
+}

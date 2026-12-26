@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "tag": "c:storage_blocks/zinc"
+    }
+  ],
+  "result": {
+    "id": "lordera_creation:zinc_ingot",
+    "count": 9
+  }
+}

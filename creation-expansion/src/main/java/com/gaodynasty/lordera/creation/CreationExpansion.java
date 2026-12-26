@@ -56,12 +56,58 @@ public final class CreationExpansion {
                     output.accept(PHYSICS_ASSEMBLER.get());
                 })
                 .build());
+        TABS.register("materials", () -> CreativeModeTab.builder()
+                .title(Component.translatable("itemGroup.lordera_creation.materials"))
+                .icon(() -> new ItemStack(com.gaodynasty.lordera.creation.material.IndustrialMaterials.BRASS.ingot().get()))
+                .displayItems((parameters, output) -> {
+                    for (var item : com.gaodynasty.lordera.creation.material.IndustrialMaterials.tabItems()) {
+                        output.accept(item.get());
+                    }
+                })
+                .build());
+        TABS.register("industry", () -> CreativeModeTab.builder()
+                .title(Component.translatable("itemGroup.lordera_creation.industry"))
+                .icon(() -> new ItemStack(com.gaodynasty.lordera.creation.block.IndustrialMachines.ALLOY_KILN_ITEM.get()))
+                .displayItems((parameters, output) -> {
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.ALLOY_KILN_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.WATER_WHEEL_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.WIND_ROTOR_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.MECHANICAL_PRESS_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.STEAM_BOILER_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.IndustrialMachines.STEAM_ENGINE_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.DYNAMO_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.ELECTRIC_MOTOR_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.INSULATED_CABLE_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.BATTERY_BOX_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.KNIFE_SWITCH_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.FUSE_BOX_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.TRANSFORMER_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.INDUSTRIAL_LAMP_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.ElectricMachines.ELECTRIC_FURNACE_ITEM.get());
+                })
+                .build());
+        TABS.register("aviation", () -> CreativeModeTab.builder()
+                .title(Component.translatable("itemGroup.lordera_creation.aviation"))
+                .icon(() -> new ItemStack(com.gaodynasty.lordera.creation.block.AviationBlocks.ROTOR_HUB_ITEM.get()))
+                .displayItems((parameters, output) -> {
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.AVIATION_SEAT_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.ROTOR_HUB_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.AERO_BLADE_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.VECTOR_THRUSTER_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.GYRO_STABILIZER_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.TURBINE_CORE_ITEM.get());
+                })
+                .build());
     }
 
     public CreationExpansion(IEventBus modBus) {
         // Mod construction precedes the core's common-setup script prewarm.
         OpSyncNetwork.recoverBeforePrewarm();
         ITEMS.register(modBus);
+        com.gaodynasty.lordera.creation.material.IndustrialMaterials.register(modBus);
+        com.gaodynasty.lordera.creation.block.IndustrialMachines.register(modBus);
+        com.gaodynasty.lordera.creation.block.ElectricMachines.register(modBus);
+        com.gaodynasty.lordera.creation.block.AviationBlocks.register(modBus);
         TABS.register(modBus);
         MENUS.register(modBus);
         modBus.addListener(OpSyncNetwork::register);

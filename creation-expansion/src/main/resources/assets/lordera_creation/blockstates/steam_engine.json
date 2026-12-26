@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "lordera_creation:block/steam_engine"
+    },
+    "facing=east": {
+      "model": "lordera_creation:block/steam_engine",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "lordera_creation:block/steam_engine",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "lordera_creation:block/steam_engine",
+      "y": 270
+    }
+  }
+}

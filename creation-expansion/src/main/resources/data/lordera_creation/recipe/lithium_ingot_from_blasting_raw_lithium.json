@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:blasting",
+  "category": "misc",
+  "cookingtime": 100,
+  "experience": 0.7,
+  "ingredient": {
+    "item": "lordera_creation:raw_lithium"
+  },
+  "result": {
+    "id": "lordera_creation:lithium_ingot"
+  }
+}

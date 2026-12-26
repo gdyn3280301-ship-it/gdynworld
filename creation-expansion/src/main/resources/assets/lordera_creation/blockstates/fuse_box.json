@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "facing=north,blown=false": {
+      "model": "lordera_creation:block/fuse_box"
+    },
+    "facing=north,blown=true": {
+      "model": "lordera_creation:block/fuse_box_blown"
+    },
+    "facing=east,blown=false": {
+      "model": "lordera_creation:block/fuse_box",
+      "y": 90
+    },
+    "facing=east,blown=true": {
+      "model": "lordera_creation:block/fuse_box_blown",
+      "y": 90
+    },
+    "facing=south,blown=false": {
+      "model": "lordera_creation:block/fuse_box",
+      "y": 180
+    },
+    "facing=south,blown=true": {
+      "model": "lordera_creation:block/fuse_box_blown",
+      "y": 180
+    },
+    "facing=west,blown=false": {
+      "model": "lordera_creation:block/fuse_box",
+      "y": 270
+    },
+    "facing=west,blown=true": {
+      "model": "lordera_creation:block/fuse_box_blown",
+      "y": 270
+    }
+  }
+}

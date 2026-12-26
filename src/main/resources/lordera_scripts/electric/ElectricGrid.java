@@ -32,6 +32,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.IntToDoubleFunction;
+import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 
 /**
  * 主模组内置电力与电磁基础运行时（与 {@code BasicHeat} / {@code BasicImpacts} 同级底座）。
@@ -49,7 +51,8 @@ public final class ElectricGrid extends RuleScript {
         WIRE, BATTERY, CAPACITOR, SWITCH, FUSE, TRANSFORMER, LAMP, HEATER, COIL, FAN, GROUND
     }
 
-    private record Binding(ScriptBlock block, Role role, double param, IntToDoubleFunction stageValue) {}
+    private record Binding(ScriptBlock block, Predicate<BlockState> matcher, Role role, double param,
+                           ToDoubleFunction<BlockState> stateValue) {}
 
     /** 软体导线连接（两端可位于不同世界/船体）。 */
     public static final class Cable {
@@ -98,15 +101,22 @@ public final class ElectricGrid extends RuleScript {
     private static final List<Cable> CABLES = new ArrayList<>();
     private static final CircuitSolver SOLVER = new CircuitSolver();
 
-    /** 附属或外部脚本登记自己的电路方块角色（支持热重载覆盖）。 */
+    /** 附属或外部脚本登记自己的脚本方块角色（支持热重载覆盖）。 */
     public static void bind(ScriptBlock block, Role role, double param, IntToDoubleFunction stageValue) {
-        REGISTRY.put(block.id(), new Binding(block, role, param, stageValue));
+        ToDoubleFunction<BlockState> fn = stageValue == null ? null : st -> stageValue.applyAsDouble(ScriptBlock.stageOf(st));
+        REGISTRY.put(block.id(), new Binding(block, block::is, role, param, fn));
+    }
+
+    /** 附属或外部脚本登记正牌 NeoForge 真方块角色（零动态槽，支持热重载覆盖）。 */
+    public static void bindBlock(String id, Block block, Role role, double param, ToDoubleFunction<BlockState> stateValue) {
+        if (block == null || block == Blocks.AIR) return;
+        REGISTRY.put(id, new Binding(null, st -> st.getBlock() == block, role, param, stateValue));
     }
 
     private static Binding bindingOf(BlockState state) {
         if (REGISTRY.isEmpty()) return null;
         for (Binding b : REGISTRY.values()) {
-            if (b.block.is(state)) return b;
+            if (b.matcher.test(state)) return b;
         }
         return null;
     }
@@ -173,8 +183,8 @@ public final class ElectricGrid extends RuleScript {
                 case WIRE -> bind.param > 0 ? bind.param : 0.05;
                 case BATTERY -> 0.15;
                 case CAPACITOR -> 0.10;
-                case SWITCH -> ScriptBlock.stageOf(state) == 1 ? 0.02 : -1.0;
-                case FUSE -> ScriptBlock.stageOf(state) == 0 ? 0.20 : -1.0;
+                case SWITCH -> (bind.stateValue != null ? bind.stateValue.applyAsDouble(state) > 0.5 : ScriptBlock.stageOf(state) == 1) ? 0.02 : -1.0;
+                case FUSE -> (bind.stateValue != null ? bind.stateValue.applyAsDouble(state) > 0.5 : ScriptBlock.stageOf(state) == 0) ? 0.20 : -1.0;
                 case TRANSFORMER -> 0.08;
                 case LAMP, HEATER, COIL, FAN -> 0.05;
                 case GROUND -> 0.02;
@@ -327,12 +337,12 @@ public final class ElectricGrid extends RuleScript {
             Binding bind = bindings[i];
             if (bind == null) continue;
             NodeKey nk = nodes.get(i);
-            int stage = ScriptBlock.stageOf(nk.level.getBlockState(nk.pos));
+            BlockState stNow = nk.level.getBlockState(nk.pos);
             switch (bind.role) {
                 case GROUND -> SOLVER.ground(i);
                 case BATTERY -> {
                     double energy = BATTERY_ENERGY.getOrDefault(nk, 36000.0);
-                    double emf = energy > 1.0 && bind.stageValue != null ? bind.stageValue.applyAsDouble(stage) : 0.0;
+                    double emf = energy > 1.0 && bind.stateValue != null ? bind.stateValue.applyAsDouble(stNow) : 0.0;
                     if (emf > 0) selfBranch.put(i, SOLVER.addBranch(gnd, i, 0.20, emf));
                 }
                 case CAPACITOR -> {
@@ -342,7 +352,7 @@ public final class ElectricGrid extends RuleScript {
                 case LAMP, HEATER, COIL, FAN -> selfBranch.put(i, SOLVER.addBranch(i, gnd, bind.param > 0 ? bind.param : 8.0, 0.0));
                 case TRANSFORMER -> {
                     int secNode = blockNodes + 1 + transformerIdx.indexOf(i);
-                    double ratio = bind.stageValue != null ? bind.stageValue.applyAsDouble(stage) : 1.0;
+                    double ratio = bind.stateValue != null ? bind.stateValue.applyAsDouble(stNow) : 1.0;
                     SOLVER.addTransformer(i, gnd, secNode, gnd, ratio);
                 }
                 default -> {}
@@ -393,7 +403,7 @@ public final class ElectricGrid extends RuleScript {
                 switch (bind.role) {
                     case BATTERY -> {
                         double e = BATTERY_ENERGY.getOrDefault(nk, 36000.0);
-                        double emf = bind.stageValue != null ? bind.stageValue.applyAsDouble(ScriptBlock.stageOf(st)) : 0.0;
+                        double emf = bind.stateValue != null ? bind.stateValue.applyAsDouble(st) : 0.0;
                         e = Math.clamp(e - emf * cur * DT, 0.0, 72000.0);
                         BATTERY_ENERGY.put(nk, e);
                         r.energy = e;

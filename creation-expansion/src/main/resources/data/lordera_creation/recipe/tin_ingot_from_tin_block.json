@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "tag": "c:storage_blocks/tin"
+    }
+  ],
+  "result": {
+    "id": "lordera_creation:tin_ingot",
+    "count": 9
+  }
+}

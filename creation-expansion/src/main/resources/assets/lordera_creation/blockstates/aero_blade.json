@@ -1,0 +1,64 @@
+{
+  "variants": {
+    "facing=north,pitch=0": {
+      "model": "lordera_creation:block/aero_blade_0"
+    },
+    "facing=north,pitch=1": {
+      "model": "lordera_creation:block/aero_blade_1"
+    },
+    "facing=north,pitch=2": {
+      "model": "lordera_creation:block/aero_blade_2"
+    },
+    "facing=north,pitch=3": {
+      "model": "lordera_creation:block/aero_blade_3"
+    },
+    "facing=east,pitch=0": {
+      "model": "lordera_creation:block/aero_blade_0",
+      "y": 90
+    },
+    "facing=east,pitch=1": {
+      "model": "lordera_creation:block/aero_blade_1",
+      "y": 90
+    },
+    "facing=east,pitch=2": {
+      "model": "lordera_creation:block/aero_blade_2",
+      "y": 90
+    },
+    "facing=east,pitch=3": {
+      "model": "lordera_creation:block/aero_blade_3",
+      "y": 90
+    },
+    "facing=south,pitch=0": {
+      "model": "lordera_creation:block/aero_blade_0",
+      "y": 180
+    },
+    "facing=south,pitch=1": {
+      "model": "lordera_creation:block/aero_blade_1",
+      "y": 180
+    },
+    "facing=south,pitch=2": {
+      "model": "lordera_creation:block/aero_blade_2",
+      "y": 180
+    },
+    "facing=south,pitch=3": {
+      "model": "lordera_creation:block/aero_blade_3",
+      "y": 180
+    },
+    "facing=west,pitch=0": {
+      "model": "lordera_creation:block/aero_blade_0",
+      "y": 270
+    },
+    "facing=west,pitch=1": {
+      "model": "lordera_creation:block/aero_blade_1",
+      "y": 270
+    },
+    "facing=west,pitch=2": {
+      "model": "lordera_creation:block/aero_blade_2",
+      "y": 270
+    },
+    "facing=west,pitch=3": {
+      "model": "lordera_creation:block/aero_blade_3",
+      "y": 270
+    }
+  }
+}

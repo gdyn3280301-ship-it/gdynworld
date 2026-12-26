@@ -1,0 +1,14 @@
+{
+  "values": [
+    "lordera_creation:zinc_block",
+    "lordera_creation:tin_block",
+    "lordera_creation:lead_block",
+    "lordera_creation:lithium_block",
+    "lordera_creation:aluminum_block",
+    "lordera_creation:cobalt_block",
+    "lordera_creation:titanium_block",
+    "lordera_creation:brass_block",
+    "lordera_creation:bronze_block",
+    "lordera_creation:steel_block"
+  ]
+}

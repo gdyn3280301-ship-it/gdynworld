@@ -1,0 +1,13 @@
+{
+  "replace": false,
+  "values": [
+    "lordera_creation:zinc_ore",
+    "lordera_creation:deepslate_zinc_ore",
+    "lordera_creation:zinc_block",
+    "lordera_creation:tin_ore",
+    "lordera_creation:deepslate_tin_ore",
+    "lordera_creation:tin_block",
+    "lordera_creation:brass_block",
+    "lordera_creation:bronze_block"
+  ]
+}
