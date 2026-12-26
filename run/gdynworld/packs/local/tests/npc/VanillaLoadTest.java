@@ -34,6 +34,7 @@ public class VanillaLoadTest extends ScriptTest {
         long until = System.currentTimeMillis() + 10500;
         while (System.currentTimeMillis() < until) sleep(5);
         t.set(1, 0, 0, Blocks.EMERALD_BLOCK.defaultBlockState());
+        t.note("background save cooldown remaining ms", cooldown(level, new ChunkPos(cell.east())));
         due(server);
         double[] spread = new double[230];
         for (int i = 0; i < spread.length; i++) {
@@ -150,6 +151,17 @@ public class VanillaLoadTest extends ScriptTest {
 
     private static double last(MinecraftServer server) {
         return server.getTickTimesNanos()[Math.floorMod(server.getTickCount() - 1, 100)] / 1e6;
+    }
+
+    private static long cooldown(ServerLevel level, ChunkPos pos) {
+        try {
+            var f = net.minecraft.server.level.ChunkMap.class.getDeclaredField("chunkSaveCooldowns");
+            f.setAccessible(true);
+            var map = (it.unimi.dsi.fastutil.longs.Long2LongMap) f.get(level.getChunkSource().chunkMap);
+            return Math.max(0L, map.get(pos.toLong()) - System.currentTimeMillis());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** 下一刻就到点。 */

@@ -47,7 +47,7 @@ public final class BodyEvents {
                     Math.max(all.maxX, b.x + r), Math.max(all.maxY, b.y + r), Math.max(all.maxZ, b.z + r));
         }
         if (all != null && Bodies.BLOW.listened()) ram(level, bodies, all, now);
-        List<net.minecraft.world.entity.Entity> mobs = all == null ? List.of() : level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, all, Platforms::carried);
+        List<net.minecraft.world.entity.Entity> mobs = all == null ? List.of() : level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, all, e -> (!(e instanceof net.minecraft.world.entity.item.ItemEntity) || e.tickCount >= 2) && Platforms.carried(e));
         for (BodyBase b : bodies) {
             b.tellEdits();
             if (!b.simulated() || !b.solid()) {

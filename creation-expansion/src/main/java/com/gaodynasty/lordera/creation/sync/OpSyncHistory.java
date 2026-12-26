@@ -190,6 +190,11 @@ final class OpSyncHistory {
         versions.addAll(index.history().stream().limit(keep() - 1).toList());
 
         boolean initial = !OpSyncFiles.check(old, true);
+        if (!initial && OpSyncFiles.check(old.resolve(".copying"), false)
+                && !OpSyncFiles.check(old.resolve(".manifest"), false)) {
+            removeSnapshot(old);
+            initial = true;
+        }
         if (initial) saveIncrementalSnapshot(old, live, null, liveManifest, Map.of());
         removeSnapshot(next);
         saveIncrementalSnapshot(next, live, old, nextMeta, afterChanged);
@@ -246,14 +251,50 @@ final class OpSyncHistory {
 
     /** 杀毒、索引刚好在看新文件时，Windows 会拒绝改目录名，等一下就好。 */
     private static void rename(Path from, Path to) throws IOException {
-        for (int left = 20; ; left--) {
+        for (int left = 6; ; left--) {
             try {
                 Files.move(from, to, ATOMIC_MOVE);
                 return;
-            } catch (java.nio.file.AccessDeniedException e) {
-                if (left == 0) throw e;
+            } catch (java.nio.file.AccessDeniedException | java.nio.file.AtomicMoveNotSupportedException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+                if (left == 0 || e instanceof java.nio.file.AtomicMoveNotSupportedException) {
+                    try {
+                        copySnapshot(from, to);
+                    } catch (IOException failure) {
+                        failure.addSuppressed(e);
+                        throw failure;
+                    }
+                    return;
+                }
                 java.util.concurrent.locks.LockSupport.parkNanos(25_000_000L);
             }
+        }
+    }
+
+    /** Windows 可能一直锁住目录名。只复制已封存的暂存内容，最后发布校验文件。 */
+    private static void copySnapshot(Path from, Path to) throws IOException {
+        Files.createDirectory(to);
+        boolean published = false;
+        try {
+            Path marker = Files.createFile(to.resolve(".copying"));
+            Path manifest = from.resolve(".manifest");
+            try (var walk = Files.walk(from)) {
+                for (Path src : (Iterable<Path>) walk::iterator) {
+                    if (src.equals(from) || src.equals(manifest)) continue;
+                    boolean dir = Files.isDirectory(src, LinkOption.NOFOLLOW_LINKS);
+                    if (!OpSyncFiles.check(src, dir)) throw new java.nio.file.NoSuchFileException(src.toString());
+                    Path dst = to.resolve(from.relativize(src));
+                    if (dir) Files.createDirectory(dst);
+                    else Files.copy(src, dst);
+                }
+            }
+            byte[] hash = OpSyncFiles.read(manifest, 64);
+            if (hash == null) throw new java.nio.file.NoSuchFileException(manifest.toString());
+            OpSyncFiles.write(to.resolve(".manifest"), hash);
+            Files.delete(marker);
+            published = true;
+        } finally {
+            if (!published) cleanup(to);
         }
     }
 

@@ -5,6 +5,7 @@
   "plugin": "com.gaodynasty.gdynworld.internal.mixin.GdynMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "CompressionEncoderMixin", "EarlySpawnMixin", "CraftingMenuMixin",
     "PlatformEntityMixin",
     "PlatformProjectileMixin",
     "PlatformArrowMixin",
@@ -114,6 +115,9 @@
     "client.ClientChunkCacheMixin",
     "client.ClientAboardMixin",
     "client.GameRendererMixin",
+    "client.NpcBufferMixin", "client.ExitWaitMixin", "client.HudSpriteMixin", "client.HudGroupMixin",
+    "client.WindowMixin",
+    "client.BakedQuadMixin",
     "client.TestWindowMixin",
     "client.RidingPlayerMixin",
     "client.ClientChunkMixin",

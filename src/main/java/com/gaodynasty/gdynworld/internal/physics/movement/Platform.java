@@ -107,6 +107,39 @@ final class Platform implements Collider {
         }
         return java.util.Arrays.copyOf(out,k);
     }
+    /** 只读查询。把扫掠范围逆变换一次，直接遍历命中的子盒，不构建索引/几何临时数组。 */
+    void sweepInto(AABB box,Vec3 delta,Solid.Hit scratch,Solid.Hit best) {
+        int n=count();
+        boolean filter=body && boxes.size()>8;
+        double x0=0,y0=0,z0=0,x1=0,y1=0,z1=0;
+        if(filter) {
+            double x=pose.x(), y=pose.y(), z=pose.z(), w=pose.w();
+            double a=1-2*(y*y+z*z), b=2*(x*y+w*z), c=2*(x*z-w*y);
+            double d=2*(x*y-w*z), e=1-2*(x*x+z*z), f=2*(y*z+w*x);
+            double g=2*(x*z+w*y), h=2*(y*z-w*x), k=1-2*(x*x+y*y);
+            Vec3 origin=pose.position();
+            double dx=(box.minX+box.maxX+delta.x)*.5-origin.x;
+            double dy=(box.minY+box.maxY+delta.y)*.5-origin.y;
+            double dz=(box.minZ+box.maxZ+delta.z)*.5-origin.z;
+            double hx=(box.getXsize()+Math.abs(delta.x))*.5+1e-6;
+            double hy=(box.getYsize()+Math.abs(delta.y))*.5+1e-6;
+            double hz=(box.getZsize()+Math.abs(delta.z))*.5+1e-6;
+            double cx=a*dx+b*dy+c*dz, cy=d*dx+e*dy+f*dz, cz=g*dx+h*dy+k*dz;
+            double rx=Math.abs(a)*hx+Math.abs(b)*hy+Math.abs(c)*hz+1e-6;
+            double ry=Math.abs(d)*hx+Math.abs(e)*hy+Math.abs(f)*hz+1e-6;
+            double rz=Math.abs(g)*hx+Math.abs(h)*hy+Math.abs(k)*hz+1e-6;
+            x0=cx-rx; x1=cx+rx; y0=cy-ry; y1=cy+ry; z0=cz-rz; z1=cz+rz;
+        }
+        for(int i=0,o=0;i<n;i++,o+=6) {
+            if(filter && i<boxes.size() && (reach[o]>x1 || reach[o+3]<x0 || reach[o+1]>y1
+                    || reach[o+4]<y0 || reach[o+2]>z1 || reach[o+5]<z0)) continue;
+            var hit=solid(i).sweep(box,delta,scratch);
+            if(hit==null || hit.depth()>0 && hit.normal().dot(delta)>=0) continue;
+            if(hit.time()<best.time() || hit.time()==best.time() && hit.normal().y>best.normal().y)
+                best.set(hit.time(),hit.normal(),hit.depth());
+        }
+    }
+
     Solid solid(int i) {
         if(solids==null) {
             if(!body) solids=geometry(pose);
@@ -137,7 +170,7 @@ final class Platform implements Collider {
     Solid[] geometry(Pose p) {
         Solid[] result=new Solid[count()];
         int i=0;
-        for(var box:boxes) result[i++]=new Solid(p,box);
+        for(var box:boxes) { result[i]=new Solid(p,box,solids==null?null:solids[i]); i++; }
         for(var mesh:meshes) {
             result[i]=new Solid(p,mesh,solids==null?null:solids[i]);
             i++;

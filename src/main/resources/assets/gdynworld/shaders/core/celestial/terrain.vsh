@@ -13,6 +13,7 @@ uniform vec4 Ids;            // 材质编号：矮草和花、树叶、水草、
 uniform vec4 Tall;           // 庄稼、两格高的下半截、上半截
 uniform vec3 CameraLocal;    // 相机坐标对 256 取余
 uniform vec4 Wind;           // 时间（对 256 秒取余）、草摆幅、叶摆幅、风速
+uniform vec2 WindDir;        // 实时水平风向单位矢量
 uniform float Flat;           // 1 = 没有天空的维度，方块面的明暗表不一样
 uniform vec2 Soft;            // 开了光线追踪：原版的墙角暗部减几成、追踪多远
 out vec4 tint;
@@ -34,7 +35,8 @@ float gusts(vec2 p, float t) {
 vec3 bend(vec2 p, float t, float height, float soft) {
     float g = gusts(p, t), k = height * height;
     float shake = sin((dot(p, vec2(57.0, 43.0)) + t * 151.0) * STEP) + 0.6 * sin((dot(p, vec2(-71.0, 39.0)) + t * 233.0) * STEP);
-    vec2 d = (vec2(0.87, 0.49) * (0.02 + 0.13 * g * g * Wind.w) + vec2(-0.49, 0.87) * 0.012 * shake * (0.4 + g)) * k * soft;
+    vec2 fwd = WindDir, side = vec2(-WindDir.y, WindDir.x);
+    vec2 d = (fwd * (0.02 + 0.13 * g * g * Wind.w) + side * 0.012 * shake * (0.4 + g)) * k * soft;
     d *= min(1.0, 0.42 * height / max(length(d), 1e-4));
     return vec3(d.x, -dot(d, d) * 0.5 / max(height, 0.5), d.y);
 }
@@ -59,7 +61,7 @@ void main() {
         } else if (leaves) {
             // 只看顶点在世界里的位置，共用的角一起动，不裂缝
             float g = gusts(world.xz, t), s = dot(world, vec3(41.0, 33.0, 47.0));
-            pos += (vec3(0.87, 0.0, 0.49) * (g - 0.5) * 0.05 + vec3(sin((s + t * 71.0) * STEP), sin((s * 1.0 + t * 53.0) * STEP) * 0.5, cos((s + t * 61.0) * STEP)) * 0.012 * (0.5 + g)) * Wind.w * Wind.z;
+            pos += (vec3(WindDir.x, 0.0, WindDir.y) * (g - 0.5) * 0.05 + vec3(sin((s + t * 71.0) * STEP), sin((s * 1.0 + t * 53.0) * STEP) * 0.5, cos((s + t * 61.0) * STEP)) * 0.012 * (0.5 + g)) * Wind.w * Wind.z;
         } else {
             float s = dot(world, vec3(21.0, 33.0, 25.0));
             pos.xz += vec2(sin((s + t * 45.0) * STEP), cos((s + t * 37.0) * STEP)) * 0.06 * Wind.y;
@@ -76,7 +78,7 @@ void main() {
     float corner_ = tint.r;
     moving = BodyMat == mat4(1.0) ? 0.0 : 1.0;
     if (Soft.x > 0.0 && moving < 0.5 && max(abs(tint.g - corner_), abs(tint.b - corner_)) < 0.006)
-        tint.rgb = vec3(pow(corner_, 1.0 - Soft.x * smoothstep(Soft.y, Soft.y * 0.8, length(rel))));
+        tint.rgb = vec3(pow(corner_, 1.0 - Soft.x * smoothstep(Soft.y, Soft.y * 0.55, length(rel))));
     texCoord0 = UV0;
     normal = mat3(BodyMat) * (grass ? vec3(0.0, 1.0, 0.0) : Normal);
     light = clamp(vec2(UV2) / 240.0, 0.0, 1.0);

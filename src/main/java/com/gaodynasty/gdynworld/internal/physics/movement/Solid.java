@@ -17,10 +17,24 @@ final class Solid {
     final Axis[] axes;
     private final MeshIndex mesh;
     private final MeshIndex.Projections projections;
-    record Axis(Vec3 n,double radius,double center) {
+    record Axis(Vec3 n,double radius,double center,Vec3 opposite) {
+        Axis(Vec3 n,double radius,double center){this(n,radius,center,n.scale(-1));}
+        Vec3 signed(double sign){return sign<0?opposite:n;}
         Axis(Vec3 n,double radius){this(n,radius,0);}
     }
-    record Hit(double time,Vec3 normal,double depth) {}
+    static final class Hit {
+        private double time, depth;
+        private Vec3 normal;
+        Hit(double time,Vec3 normal,double depth){set(time,normal,depth);}
+        double time(){return time;}
+        double depth(){return depth;}
+        Vec3 normal(){return normal;}
+        Hit set(double t,Vec3 n,double d){ time=t; normal=n; depth=d; return this; }
+    }
+
+    private static Hit result(Hit target,double t,Vec3 n,double depth) {
+        return target==null?new Hit(t,n,depth):target.set(t,n,depth);
+    }
 
     Solid(Pose root,MeshIndex index) { this(root,index,null); }
     Solid(Pose root,MeshIndex index,Solid previous) {
@@ -40,13 +54,26 @@ final class Solid {
     }
 
     /** 球、胶囊：芯子的两头（世界坐标，相对中心）和半径。 */
+    private Box source;
     private Vec3 core;
     private double round;
 
-    Solid(Pose root,Box box) {
+    Solid(Pose root,Box box) { this(root,box,null); }
+    Solid(Pose root,Box box,Solid previous) {
         mesh=null;
         projections=null;
         pose=new Pose(root.world(box.local().position()),root.rotation().mul(box.local().rotation()));
+        source=box;
+        if(previous!=null && previous.source==box && previous.pose.x()==pose.x() && previous.pose.y()==pose.y()
+                && previous.pose.z()==pose.z() && previous.pose.w()==pose.w()) {
+            half=previous.half;
+            axes=previous.axes;
+            core=previous.core;
+            round=previous.round;
+            Vec3 old=previous.pose.position(), now=pose.position();
+            bounds=previous.bounds.move(now.x-old.x,now.y-old.y,now.z-old.z);
+            return;
+        }
         half=box.size().scale(.5);
         if(com.gaodynasty.gdynworld.internal.physics.Forms.form(box)!=null) {
             axes=axes(com.gaodynasty.gdynworld.internal.physics.Forms.form(box));
@@ -142,36 +169,45 @@ final class Solid {
     }
 
     // Intersect time intervals on the 3 world axes, 3 box axes and 9 cross products.
-    Hit sweep(AABB box,Vec3 delta) {
-        if(!bounds.intersects(box.expandTowards(delta).inflate(EPS))) return null;
+    Hit sweep(AABB box,Vec3 delta) { return sweep(box,delta,null); }
+
+    Hit sweep(AABB box,Vec3 delta,Hit target) {
+        if(bounds.maxX<=box.minX+Math.min(0,delta.x)-EPS || bounds.minX>=box.maxX+Math.max(0,delta.x)+EPS
+                || bounds.maxY<=box.minY+Math.min(0,delta.y)-EPS || bounds.minY>=box.maxY+Math.max(0,delta.y)+EPS
+                || bounds.maxZ<=box.minZ+Math.min(0,delta.z)-EPS || bounds.minZ>=box.maxZ+Math.max(0,delta.z)+EPS) return null;
         if(axes==null) return mesh.sweep(pose,box,delta,projections);
-        Vec3 c=box.getCenter().subtract(pose.position());
-        return round>0?roundSweep(box,c,delta):sweepAxes(axes,box,c,delta);
+        Vec3 at=pose.position();
+        double x=(box.minX+box.maxX)*.5-at.x, y=(box.minY+box.maxY)*.5-at.y, z=(box.minZ+box.maxZ)*.5-at.z;
+        return round>0?roundSweep(box,new Vec3(x,y,z),delta):sweepAxes(axes,box,x,y,z,delta,target);
     }
 
     static Hit sweepAxes(Axis[] axes,AABB box,Vec3 c,Vec3 delta) {
+        return sweepAxes(axes,box,c.x,c.y,c.z,delta,null);
+    }
+
+    private static Hit sweepAxes(Axis[] axes,AABB box,double cx,double cy,double cz,Vec3 delta,Hit target) {
         double enter=Double.NEGATIVE_INFINITY, leave=1, depth=Double.POSITIVE_INFINITY;
-        Vec3 normal=null, out=null;
+        Axis normal=null, out=null;
         double sign=1, outSign=1;
         for(Axis a:axes) {
             var n=a.n;
             double r=a.radius+.5*(Math.abs(n.x)*box.getXsize()+Math.abs(n.y)*box.getYsize()+Math.abs(n.z)*box.getZsize());
-            double p=c.dot(n)-a.center, d=delta.dot(n), overlap=r-Math.abs(p);
-            if(overlap<depth) {depth=overlap; out=n; outSign=p<0?-1:1;}
+            double p=cx*n.x+cy*n.y+cz*n.z-a.center, d=delta.dot(n), overlap=r-Math.abs(p);
+            if(overlap<depth) {depth=overlap; out=a; outSign=p<0?-1:1;}
             if(Math.abs(d)<1e-12) {
                 if(overlap<=EPS) return null;
                 continue;
             }
             double start=(-Math.copySign(r,d)-p)/d;
-            if(start>enter+1e-10) {enter=start;normal=n;sign=d>0?-1:1;}
+            if(start>enter+1e-10) {enter=start;normal=a;sign=d>0?-1:1;}
             leave=Math.min(leave,(Math.copySign(r,d)-p)/d);
             if(leave<enter-EPS || leave<=0) return null;
         }
-        if(depth>EPS) return new Hit(0,out.scale(outSign),depth);
+        if(depth>EPS) return result(target,0,out.signed(outSign),depth);
         if(enter< -EPS || enter>1 || normal==null) {
-            if(depth>=-EPS && delta.dot(out)*outSign < -EPS) return new Hit(0,out.scale(outSign),0);
+            if(depth>=-EPS && delta.dot(out.n)*outSign < -EPS) return result(target,0,out.signed(outSign),0);
             return null;
         }
-        return new Hit(Math.max(0,enter),normal.scale(sign),0);
+        return result(target,Math.max(0,enter),normal.signed(sign),0);
     }
 }

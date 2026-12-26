@@ -129,12 +129,12 @@ public class Biplane extends BodyScript {
         if (leaving) climb = Math.max(climb, Math.min(0.2, (8 - above(body)) * 0.05));
         climb = Math.min(climb, Math.clamp((v.length() - 13) * 0.05, 0, 0.4));   // 太慢就先别爬，攒够速度再说
         // 想往哪飞就是往哪飞：翅膀得比飞的方向再抬高一点才有升力，差多少慢慢找；抬过头会失速，拦住
-        attack = grounded ? 0.1 : Math.clamp(attack + (climb - path) * 0.03, -0.05, 0.22);
+        attack = grounded ? 0.1 : Math.clamp(attack + (climb - path) * 0.012, -0.04, 0.20);
         double want = Math.clamp(climb + attack + Math.abs(roll) * 0.2, -0.5, 0.5);
         if (!grounded && v.length() > 5) want = Math.min(want, path + 0.26);
         if (leaving && grounded) want = Math.max(want, 0.06);
-        trim = grounded ? trim * 0.9 : Math.clamp(trim + (want - pitch) * 0.04, -0.25, 0.25);
-        tail.deflect(Math.clamp(-(want - pitch) * 2 - trim + pitching * 0.4, -0.45, 0.45));
+        trim = grounded ? trim * 0.9 : Math.clamp(trim + (want - pitch) * 0.015, -0.20, 0.20);
+        tail.deflect(Math.clamp(-(want - pitch) * 1.45 - trim + pitching * 0.85, -0.45, 0.45));
         double bank = -in.left() * 0.7;
         lean = grounded ? 0 : Math.clamp(lean + (bank - roll) * 0.02, -0.15, 0.15);   // 桨的反扭一直在把机身往一边拧，慢慢找平
         double d = Math.clamp((bank - roll) * 0.35 + lean + rollRate(rolling), -0.3, 0.3);

@@ -24,6 +24,7 @@ public abstract class ChunkTaskPriorityQueueMixin<T> implements ChunkFocus.Queue
     @Shadow @Final private List<Long2ObjectLinkedOpenHashMap<List<Optional<T>>>> taskQueue;
     @Shadow private volatile int firstQueue;
     @Unique private ChunkFocus gdynworld$focus;
+    @Unique private int gdynworld$picks;
 
     @Override
     public void gdynworld$focus(ChunkFocus focus) {
@@ -36,9 +37,13 @@ public abstract class ChunkTaskPriorityQueueMixin<T> implements ChunkFocus.Queue
     }
 
     /** 把要先进的那个挪到队头，剩下的原版自己做。 */
-    @Inject(method = "pop", at = @At("HEAD"))
+    // 满载时 pop 会直接返回。此时跨档搬任务会让后续 resortChunkTasks 在原档找不到它。
+    @Inject(method = "pop", at = @At(value = "FIELD", opcode = Opcodes.GETFIELD, ordinal = 0,
+            target = "Lnet/minecraft/server/level/ChunkTaskPriorityQueue;firstQueue:I"))
     private void gdynworld$pick(CallbackInfoReturnable<Stream<?>> cir) {
         if (gdynworld$focus == null || !gdynworld$focus.active()) return;
+        // 持续飞行时也给原队头留进场机会，避免近身旧任务一直被前方新任务挤掉。
+        if ((++gdynworld$picks & 7) == 0) return;
         long best = 0;
         int at = -1;
         double least = Double.MAX_VALUE;
@@ -47,6 +52,7 @@ public abstract class ChunkTaskPriorityQueueMixin<T> implements ChunkFocus.Queue
             if (level.isEmpty()) continue;
             for (var it = level.keySet().iterator(); it.hasNext(); ) {
                 long pos = it.nextLong();
+                if (i != firstQueue && taskQueue.get(firstQueue).containsKey(pos)) continue;
                 double d = gdynworld$focus.distance(pos);
                 if (d < least) {
                     least = d;

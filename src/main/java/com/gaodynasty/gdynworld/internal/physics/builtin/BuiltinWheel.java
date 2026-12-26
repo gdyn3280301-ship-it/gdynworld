@@ -41,7 +41,7 @@ final class BuiltinWheel implements Joints.Wheel {
         this.width = width;
         // 不写的话按四个轮子撑一辆车：压下去三成行程，来回一两下就停
         stiffness = body.mass() / 4 * body.world.solver.gravity * -1 / (travel * 0.35);
-        damping = 0.7 * 2 * Math.sqrt(stiffness * body.mass() / 4);
+        damping = 0.9 * 2 * Math.sqrt(stiffness * body.mass() / 4);
         inertia = 0.004 * body.mass() * radius * radius;
         body.wheels.add(this);
         owner.own(this);

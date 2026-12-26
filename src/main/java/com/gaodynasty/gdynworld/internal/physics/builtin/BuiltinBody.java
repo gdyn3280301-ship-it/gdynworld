@@ -475,11 +475,14 @@ final class BuiltinBody extends BodyBase {
     }
 
     @Override public double stress() {
-        return strain == null ? 0 : strain.use;
+        Strain current = strain;
+        return current == null ? 0 : current.peak.use();
     }
 
     @Override public @Nullable Vec3 weakest() {
-        return strain == null || strain.worst == null ? null : pose().world(strain.worst);
+        Strain current = strain;
+        Vec3 local = current == null ? null : current.peak.worst();
+        return local == null ? null : pose().world(local);
     }
 
     /** 过载断开。断的时候方块又变过了就算了，下一刻重新算。 */

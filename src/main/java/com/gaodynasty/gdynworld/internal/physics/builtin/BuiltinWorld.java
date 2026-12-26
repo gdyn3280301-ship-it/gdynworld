@@ -309,6 +309,8 @@ final class BuiltinWorld {
                 if (b.active() && (o == null || o.active())) com.gaodynasty.gdynworld.internal.physics.damage.Crash.hit(b, o, new Vec3(i.x, i.y, i.z), new Vec3(i.nx, i.ny, i.nz), i.impulse, i.closing);
             });
         }
+        // 在本轮撞击全部写完后合并刷新，避免下一次求解仍撞上旧地形。
+        if (!once.isEmpty()) events.add(() -> { if (idle && !dead) terrain.apply(); });
     }
 
     void end() {
@@ -324,12 +326,22 @@ final class BuiltinWorld {
         for (BuiltinBody b : all()) {
             if (b.index == 0 || b.still() || b.sleeping && tick % 100 != 0) continue;
             Vec3 c = b.center();
-            double r = b.radius + b.velocity().length() * 0.1 + 1.5;
+            Vec3 v = b.velocity();
+            // 预取未来三刻扫过的区段。保留一刻的各向余量，避免高速时按速度立方扩张。
+            double r = b.radius + 1.5 + Math.min(2, v.length() * .05);
+            double lead = Math.min(.15, 48 / Math.max(1, v.length()));
+            double x0 = c.x - r + Math.min(0, v.x*lead), x1 = c.x + r + Math.max(0, v.x*lead);
+            double y0 = c.y - r + Math.min(0, v.y*lead), y1 = c.y + r + Math.max(0, v.y*lead);
+            double z0 = c.z - r + Math.min(0, v.z*lead), z1 = c.z + r + Math.max(0, v.z*lead);
             long key = 17;
-            for (int v : new int[]{Terrain.floor(c.x - r), Terrain.floor(c.y - r), Terrain.floor(c.z - r), Terrain.floor(c.x + r), Terrain.floor(c.y + r), Terrain.floor(c.z + r)})
-                key = key * 1000003 + v;
+            key = key * 1000003 + Terrain.floor(x0);
+            key = key * 1000003 + Terrain.floor(y0);
+            key = key * 1000003 + Terrain.floor(z0);
+            key = key * 1000003 + Terrain.floor(x1);
+            key = key * 1000003 + Terrain.floor(y1);
+            key = key * 1000003 + Terrain.floor(z1);
             if (key == b.ground && tick % 100 != 0) continue;
-            b.ground = terrain.need(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r) ? key : Long.MIN_VALUE;
+            b.ground = terrain.need(x0,y0,z0,x1,y1,z1) ? key : Long.MIN_VALUE;
         }
         halves.update();
         for (BuiltinSoft s : softs) {
@@ -380,7 +392,7 @@ final class BuiltinWorld {
         if (!on && !b.sleeping && b.strain != null && b.strain.watching) {   // 中途关掉了：直回去
             b.pieces().forEach(p -> p.bend(com.gaodynasty.gdynworld.internal.physics.solver.Stress.Bend.NONE, null));
             b.measure();
-            b.strain.use = 0;
+            b.strain.clearPeak();
         }
         if (b.strain != null && on != b.strain.watching) solver.watch(b.index, (b.strain.watching = on) ? b.strain.loads : null);
         if (!on) return;

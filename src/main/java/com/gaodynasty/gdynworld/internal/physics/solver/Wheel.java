@@ -14,7 +14,7 @@ public final class Wheel {
 
     final int a;
     final float[] at = new float[3], up = new float[3], axle = new float[3];
-    public float radius = 0.4F, width = 0.25F, travel = 0.3F, stiffness = 20, damping = 2, inertia = 0.01F, grip = 1;
+    public float radius = 0.4F, width = 0.25F, travel = 0.3F, stiffness = 20, damping = 4, inertia = 0.01F, grip = 1;
     /** 打滑 0～1（均匀取样）时抓地剩几成。 */
     public float[] curve = {1};
     /** 转向（弧度，绕悬挂方向，正的往左）。 */

@@ -408,6 +408,30 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("cull_hidden", Component.translatable(P + "cull_hidden"),
                 Component.translatable(P + "cull_hidden.desc"),
                 GdynClientConfig::cullHidden, GdynClientConfig::setCullHidden);
+        page.toggle("borderless_fullscreen", Component.translatable(P + "borderless_fullscreen"),
+                Component.translatable(P + "borderless_fullscreen.desc"),
+                GdynClientConfig::borderlessFullscreen, GdynClientConfig::setBorderlessFullscreen);
+        page.toggle("async_occlusion", Component.translatable(P + "async_occlusion"),
+                Component.translatable(P + "async_occlusion.desc"),
+                GdynClientConfig::asyncOcclusion, GdynClientConfig::setAsyncOcclusion);
+        page.toggle("compact_quads", Component.translatable(P + "compact_quads"),
+                Component.translatable(P + "compact_quads.desc"),
+                GdynClientConfig::compactQuads, GdynClientConfig::setCompactQuads);
+        page.toggle("fast_npc_models", Component.translatable(P + "fast_npc_models"),
+                Component.translatable(P + "fast_npc_models.desc"),
+                GdynClientConfig::fastNpcModels, GdynClientConfig::setFastNpcModels);
+        page.toggle("hud_batch", Component.translatable(P + "hud_batch"),
+                Component.translatable(P + "hud_batch.desc"),
+                GdynClientConfig::hudBatch, GdynClientConfig::setHudBatch);
+        page.toggle("light_quit", Component.translatable(P + "light_quit"),
+                Component.translatable(P + "light_quit.desc"),
+                GdynClientConfig::lightQuit, GdynClientConfig::setLightQuit);
+        page.toggle("npc_vertex_batch", Component.translatable(P + "npc_vertex_batch"),
+                Component.translatable(P + "npc_vertex_batch.desc"),
+                GdynClientConfig::npcVertexBatch, GdynClientConfig::setNpcVertexBatch);
+        page.toggle("cache_sky_samples", Component.translatable(P + "cache_sky_samples"),
+                Component.translatable(P + "cache_sky_samples.desc"),
+                GdynClientConfig::cacheSkySamples, GdynClientConfig::setCacheSkySamples);
         page.toggle("cull_leaves", Component.translatable(P + "cull_leaves"),
                 Component.translatable(P + "cull_leaves.desc"),
                 GdynClientConfig::cullLeaves, GdynClientConfig::setCullLeaves);

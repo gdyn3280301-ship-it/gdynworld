@@ -12,6 +12,7 @@ uniform mat4 ClipToPrevious;
 uniform vec4 TemporalInfo;
 uniform vec4 FrameJitter;
 uniform vec2 TargetSize;
+uniform float MotionBlur;
 in float strength;
 out vec4 fragColor;
 
@@ -67,5 +68,12 @@ void main() {
     if (hull > 0.6 && hull < 0.9) keep *= 0.8;     // 船身没有自己的位移，少信一点历史
     // 帧率低的时候每帧多认一点新的，攒的时间才一样长
     keep = pow(keep, clamp(TemporalInfo.y * 60.0, 0.5, 3.0));
-    fragColor = vec4(max(back(mix(now, h, keep)), 0.0), 1.0);
+    vec3 res = max(back(mix(now, h, keep)), 0.0);
+    if (MotionBlur > 0.5 && speed > 1.0) {
+        vec2 stepUv = clamp(move, vec2(-0.035), vec2(0.035)) * 0.45 / 6.0;
+        vec3 acc = res;
+        for (int i = 1; i <= 5; i++) acc += textureLod(SceneSampler, clamp(uv - stepUv * float(i), vec2(0.0), vec2(1.0)), 0.0).rgb;
+        res = acc / 6.0;
+    }
+    fragColor = vec4(res, 1.0);
 }

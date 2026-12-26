@@ -41,6 +41,21 @@ public class BatchTest extends ScriptTest {
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderNameTagEvent.class, names);
         own(() -> net.neoforged.neoforge.common.NeoForge.EVENT_BUS.unregister(names));
         sleep(200);   // 血条淡出
+        // 固定客户端动画相位。附魔光单独按墙钟推进，仅冻结世界刻仍会改变像素。
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        var restore = mc.submit(() -> {
+            var clock = mc.level.tickRateManager();
+            var glint = mc.options.glintSpeed();
+            boolean frozen = clock.isFrozen();
+            double speed = glint.get();
+            clock.setFrozen(true);
+            glint.set(0.0);
+            return (Runnable) () -> {
+                glint.set(speed);
+                clock.setFrozen(frozen);
+            };
+        }).join();
+        own(() -> mc.submit(restore).join());
         for (String name : new String[]{"a warm up", "off", "off again", "on"}) {
             set(name.equals("on"));
             sleep(3);

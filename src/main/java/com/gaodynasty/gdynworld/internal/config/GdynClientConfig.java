@@ -65,7 +65,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue AUTO_SCALE;
     private static final ModConfigSpec.IntValue FAR_DISTANCE, FAR_DISK;
     private static final ModConfigSpec.EnumValue<FarQuality> FAR_QUALITY;
-    private static final ModConfigSpec.BooleanValue FAR_GENERATE;
+    private static final ModConfigSpec.BooleanValue FAR_GENERATE, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
     private static final ModConfigSpec.BooleanValue ITEM_PHYSICS;
     private static final ModConfigSpec.BooleanValue IME_CONTROL, PINYIN_SEARCH, PINYIN_FUZZY;
 
@@ -121,7 +121,15 @@ public final class GdynClientConfig {
         REST_BATCHING = b.comment("Draw physics objects that have come to rest together, one mesh per area, until they move again").define("restBatching", true);
         JOINED_TEXTURES = b.comment("Same blocks side by side (glass, sandstone, bookshelves) show no border between them").define("joinedTextures", true);
         CULL_LEAVES = b.comment("Do not draw leaf faces deep inside tree crowns").define("cullLeaves", false);
-        CULL_HIDDEN = b.comment("Do not draw creatures and items that are completely behind solid blocks").define("cullHidden", true);
+        CULL_HIDDEN = b.comment("Do not draw creatures, items and small block entities completely behind solid blocks").define("cullHidden", true);
+        BORDERLESS_FULLSCREEN = b.define("borderlessFullscreen", false);
+        ASYNC_OCCLUSION = b.define("asyncOcclusion", true);
+        COMPACT_QUADS = b.define("compactQuads", false);
+        FAST_NPC_MODELS = b.define("fastNpcModels", true);
+        HUD_BATCH = b.define("hudBatch", false);
+        LIGHT_QUIT = b.define("lightQuit", false);
+        NPC_VERTEX_BATCH = b.define("npcVertexBatch", true);
+        SKY_SAMPLES = b.define("cacheSkySamples", true);
         IDLE_FPS = b.comment("At most 30 fps while the window is in the background, 5 while minimised").define("idleFps", true);
         RENDER_SCALE = b.comment("Draw the world at this percentage of the window size and sharpen it back up; the hand, HUD and screens stay at full size").defineInRange("renderScale", 100, 50, 100);
         AUTO_SCALE = b.comment("Lower the world resolution step by step when frames take longer than the budget (needs the adaptive budget)").define("autoScale", false);
@@ -190,6 +198,22 @@ public final class GdynClientConfig {
     public static boolean restBatching() { return get(REST_BATCHING, true); }
     public static void setRestBatching(boolean value) { set(REST_BATCHING, value); }
     public static boolean cullHidden() { return get(CULL_HIDDEN, true); }
+    public static boolean borderlessFullscreen() { return get(BORDERLESS_FULLSCREEN, false); }
+    public static void setBorderlessFullscreen(boolean value) { set(BORDERLESS_FULLSCREEN, value); }
+    public static boolean asyncOcclusion() { return get(ASYNC_OCCLUSION, true); }
+    public static void setAsyncOcclusion(boolean value) { set(ASYNC_OCCLUSION, value); }
+    public static boolean compactQuads() { return get(COMPACT_QUADS, false); }
+    public static void setCompactQuads(boolean value) { set(COMPACT_QUADS, value); }
+    public static boolean fastNpcModels() { return get(FAST_NPC_MODELS, true); }
+    public static void setFastNpcModels(boolean value) { set(FAST_NPC_MODELS, value); }
+    public static boolean hudBatch() { return get(HUD_BATCH, false); }
+    public static void setHudBatch(boolean value) { set(HUD_BATCH, value); }
+    public static boolean lightQuit() { return get(LIGHT_QUIT, false); }
+    public static void setLightQuit(boolean value) { set(LIGHT_QUIT, value); }
+    public static boolean npcVertexBatch() { return get(NPC_VERTEX_BATCH, true); }
+    public static void setNpcVertexBatch(boolean value) { set(NPC_VERTEX_BATCH, value); }
+    public static boolean cacheSkySamples() { return get(SKY_SAMPLES, true); }
+    public static void setCacheSkySamples(boolean value) { set(SKY_SAMPLES, value); }
     public static void setCullHidden(boolean value) { set(CULL_HIDDEN, value); }
 
     public static int renderScale() { return get(RENDER_SCALE, 100); }

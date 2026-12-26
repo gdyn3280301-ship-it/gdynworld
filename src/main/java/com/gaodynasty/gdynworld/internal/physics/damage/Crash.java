@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.physics.damage;
 
 import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
+import com.gaodynasty.gdynworld.api.script.ServerLoad;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
 import com.gaodynasty.gdynworld.internal.physics.space.Piece;
@@ -27,6 +28,16 @@ public final class Crash {
     private static final double FAINT = 0.06;
     private static final double DROP = 0.3;
 
+    private enum Detail { NEAR, MID, FAR }
+
+    private static Detail detail(ServerLevel level, Vec3 at) {
+        if (ServerLoad.atLeast(ServerLoad.Level.OVERLOADED)) return Detail.FAR;
+        var player = level.getNearestPlayer(at.x, at.y, at.z, 96, false);
+        if (player == null) return Detail.FAR;
+        return player.distanceToSqr(at) < 32 * 32 && !ServerLoad.atLeast(ServerLoad.Level.BUSY)
+                ? Detail.NEAR : Detail.MID;
+    }
+
     /** 一侧的一格，{@code level} 是 null：模型或者打不坏的。 */
     private record Side(@Nullable ServerLevel level, BlockPos pos, double cost) {
         static final Side FIRM = new Side(null, BlockPos.ZERO, Double.POSITIVE_INFINITY);
@@ -50,22 +61,34 @@ public final class Crash {
 
     /** @param normal 从对面指向 {@code b} @param impulse 这一刻一共多大冲量 @param closing 撞上前接触点靠近得多快，格/秒 */
     public static void hit(BodyBase b, @Nullable BodyBase o, Vec3 point, Vec3 normal, double impulse, double closing) {
-        if (closing < SLOW) return;
+        if (closing < SLOW || impulse <= 0) return;
         double mass = o == null || o.still() ? b.mass() : 1 / (1 / b.mass() + 1 / o.mass());
         double energy = mass * closing * closing / 2, pool = energy;
+        Detail detail = detail(b.level(), point);
         if (o == null && PhysicsRule.DAMAGE.on()) scar(b.level(), point, normal, energy);
         boolean any = false;
-        // 一刻能钻多深就碎多深
-        for (int deep = 1; deep <= Math.min(6, 1 + closing * 0.05); deep++) {
+        // 限制到这一刻扫过的距离。逐层扣能，不能跨过没撞穿的格子。
+        // 观察距离与负载只能改变表现。偏半格时只取中心会漏掉接触边缘，残墙会再次挡住刚体。
+        final int limit = 12;
+        double travel = 1 + closing * 0.05;
+        for (int deep = 1; deep <= limit && deep <= travel; deep++) {
             List<Pair> pairs = pairs(b.level(), b, o, point, normal, deep);
             if (pairs.isEmpty()) break;
-            pool = spend(b.level(), pairs, pool);
+            double before = pool;
+            pool = spend(b.level(), pairs, pool, detail);
             if (pool <= 0) return;
+            travel = deep + (travel - deep) * Math.sqrt(pool / before);
             any = true;
         }
         if (!any) return;
         // 冲量里可能混着别的碰撞，只还这一对的
-        Vec3 back = normal.scale(-Math.min(impulse, mass * closing * 1.3) * Math.sqrt(Math.min(1, pool / energy)));
+        double remaining = closing * Math.sqrt(Math.min(1, pool / energy));
+        // 求解前的 closing 是接触点相对速度。返还只使用这次碰撞实际消耗的冲量，
+        // 不用求解后的角速度把偏心接触处的转动当成整车已经恢复的行进速度。
+        double current = o == null ? -b.velocity().dot(normal)
+                : o.velocityAt(point).subtract(b.velocityAt(point)).dot(normal);
+        if (current >= remaining) return;
+        Vec3 back = normal.scale(-Math.min(impulse, mass * (remaining - current)));
         b.pushAt(point, back);
         if (o != null && !o.still()) o.pushAt(point, back.scale(-1));
     }
@@ -99,7 +122,7 @@ public final class Crash {
     private static final double SLOW = 2;
 
     /** 返回还剩多少能量，挡住了是 0。 */
-    private static double spend(ServerLevel level, List<Pair> pairs, double pool) {
+    private static double spend(ServerLevel level, List<Pair> pairs, double pool, Detail detail) {
         pool -= FAINT * pairs.stream().mapToDouble(p -> Math.min(p.a.cost, p.b.cost)).filter(Double::isFinite).sum();
         if (pool <= 0) return 0;
         int left = pairs.size();
@@ -111,7 +134,10 @@ public final class Crash {
             double need = p.need();
             if (share >= need) {
                 Side weak = p.a.left() < p.b.left() || p.a.left() == p.b.left() && level.random.nextBoolean() ? p.a : p.b;
-                DamageStore.add(weak.level, weak.pos, 1, 1, level.random.nextDouble() < DROP);
+                if (weak.level == null) return 0;
+                DamageStore.add(weak.level, weak.pos, 1, 1, detail != Detail.FAR && level.random.nextDouble() < DROP, detail != Detail.NEAR);
+                // 一处写入被拦截时保留阻挡，但仍结算其余接触点。
+                if (!weak.gone() && weak.level.getBlockState(weak.pos).getFluidState().isEmpty()) open = false;
                 pool -= need;
                 continue;
             }
@@ -145,6 +171,9 @@ public final class Crash {
         for (Piece p : b.pieces()) {
             Vec3 c = p.pose().local(point);
             for (BlockPos cell : BlockPos.betweenClosed(BlockPos.containing(c.subtract(REACH, REACH, REACH)), BlockPos.containing(c.add(REACH, REACH, REACH)))) {
+                // 局部格心距离在刚体变换下不变，先裁掉包围立方体的八角。
+                double dx = cell.getX() + 0.5 - c.x, dy = cell.getY() + 0.5 - c.y, dz = cell.getZ() + 0.5 - c.z;
+                if (dx*dx + dy*dy + dz*dz > REACH*REACH + 1e-7) continue;
                 BlockState s = p.get(cell);
                 if (s.isAir()) continue;
                 Vec3 w = p.world(cell);

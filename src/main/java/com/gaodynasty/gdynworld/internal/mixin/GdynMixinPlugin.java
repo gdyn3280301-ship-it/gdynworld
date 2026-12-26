@@ -13,7 +13,7 @@ import java.util.Set;
  * 跳过与 Sodium {@code @Overwrite} 冲突的原版地形挂点（装了 Sodium 时改由 {@code gdynworld.sodium.mixins.json} 接管）。
  */
 public final class GdynMixinPlugin implements IMixinConfigPlugin {
-    private boolean sodiumLoaded;
+    private boolean sodiumLoaded, irisLoaded;
     private boolean veilLoaded;
     private boolean compactStates;
 
@@ -23,6 +23,7 @@ public final class GdynMixinPlugin implements IMixinConfigPlugin {
         // 注册方块时就要用，来不及读设置；要关用启动参数 -Dlordera.compactStates=false
         compactStates = !"false".equals(System.getProperty("lordera.compactStates")) && (mods == null || mods.getModFileById("ferritecore") == null);
         veilLoaded = mods != null && mods.getModFileById("veil") != null;
+        irisLoaded = mods != null && mods.getModFileById("iris") != null;
         sodiumLoaded = mods != null && mods.getModFileById("sodium") != null;
     }
 
@@ -30,6 +31,7 @@ public final class GdynMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.endsWith(".VeilUniformMixin")) return veilLoaded;
         if (mixinClassName.endsWith(".StateHolderMixin")) return compactStates;
+        if ((sodiumLoaded || irisLoaded) && mixinClassName.endsWith(".NpcBufferMixin")) return false;
         if (sodiumLoaded && mixinClassName.endsWith(".LevelRendererVanillaTerrainMixin")) {
             return false;
         }

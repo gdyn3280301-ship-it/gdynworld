@@ -2,6 +2,8 @@ package com.gaodynasty.gdynworld.internal.physics.solver;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
+import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * 几个线程一起做一个物理步。带头的线程按顺序发布一段段活，来帮忙的（{@link #help}）领块做；带头的自己也领，
@@ -37,9 +39,23 @@ public final class Crew {
     private volatile Throwable error;
     private final AtomicInteger helpers = new AtomicInteger();
 
+    // 只唤醒已登记的休眠线程。发布任务和登记后复查配对，避免丢失唤醒。
+    private final AtomicReferenceArray<Thread> sleeping = new AtomicReferenceArray<>(4);
+
+    private void wake(int count) {
+        for (int i = 0; i < sleeping.length() && count > 0; i++) {
+            Thread t = sleeping.get(i);
+            if (t != null) {
+                LockSupport.unpark(t);
+                count--;
+            }
+        }
+    }
+
     /** 来帮忙，直到这一步做完。 */
     public void help() {
-        helpers.incrementAndGet();
+        int slot = helpers.getAndIncrement();
+        Thread self = Thread.currentThread();
         try {
             int idle = 0;
             while (!closed) {
@@ -47,8 +63,15 @@ public final class Crew {
                 if (j != null && j.next.get() < j.n) {
                     j.work(this);
                     idle = 0;
-                } else if (++idle > 20000) {
-                    Thread.yield();
+                } else if (++idle > 512) {
+                    if (slot < sleeping.length()) {
+                        sleeping.set(slot, self);
+                        Job current = job;
+                        if (!closed && (current == null || current.next.get() >= current.n))
+                            LockSupport.parkNanos(this, 500_000L);
+                        sleeping.set(slot, null);
+                    } else LockSupport.parkNanos(this, 100_000L);
+                    idle = 0;
                 } else {
                     Thread.onSpinWait();
                 }
@@ -60,6 +83,7 @@ public final class Crew {
 
     public void close() {
         closed = true;
+        wake(sleeping.length());
     }
 
     /** 带头的线程调：做完 n 块才返回。 */
@@ -71,6 +95,7 @@ public final class Crew {
         }
         Job j = new Job(n, body);
         job = j;
+        wake(n - 1);
         j.work(this);
         while (j.done.get() < n) Thread.onSpinWait();
         job = null;

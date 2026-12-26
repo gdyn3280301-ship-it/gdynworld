@@ -125,18 +125,37 @@ public class IdleTest extends ScriptTest {
         t.expect("from the ground", got[1]).is(7);
     }
 
-    /** 卡一秒半以后，接下来一秒里跑了几刻。 */
+    // GameTestServer.waitUntilNextTick 只执行任务。按实际服务端截止时间等待，
+    // 不能固定睡 50 ms，否则会把要测的补刻也一起抹掉。
+    private static void waitForDeadline(net.minecraft.server.MinecraftServer server) {
+        long deadline = server.getNextTickTime();
+        server.managedBlock(() -> net.minecraft.Util.getNanos() >= deadline);
+    }
+
+    /** 卡一秒以后，接下来 600 ms 里跑了几刻。 */
     @Test(timeout = 400)
     @Coroutine
     public void stutter(TestSite t) {
-        own(() -> GdynServerConfig.setCatchUp(5));
+        int original = GdynServerConfig.catchUp();
+        own(() -> GdynServerConfig.setCatchUp(original));
+        var server = t.level().getServer();
+        // 快跑的测试服积累了未来的截止时间。原版 sprint 的第一刻会重新对时。
+        server.tickRateManager().requestGameToSprint(1);
+        sleep(1);
         int[] ran = new int[2];
         for (int k = 0; k < 2; k++) {
             GdynServerConfig.setCatchUp(k == 0 ? 20 : 5);
-            sleep(20);
-            try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            for (int i = 0; i < 20; i++) {
+                waitForDeadline(server);
+                sleep(1);
+            }
+            try { Thread.sleep(1000); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
             long until = System.nanoTime() + 600_000_000L;
             while (System.nanoTime() < until) {
+                waitForDeadline(server);
                 sleep(1);
                 ran[k]++;
             }

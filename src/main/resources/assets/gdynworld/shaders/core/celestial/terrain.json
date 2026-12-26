@@ -12,6 +12,7 @@
     { "name": "Tall", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
     { "name": "CameraLocal", "type": "float", "count": 3, "values": [0, 0, 0] },
     { "name": "Wind", "type": "float", "count": 4, "values": [0, 0, 0, 0] },
+    { "name": "WindDir", "type": "float", "count": 2, "values": [0.87, 0.49] },
     { "name": "Flat", "type": "float", "count": 1, "values": [0] },
     { "name": "Soft", "type": "float", "count": 2, "values": [0, 0] },
     { "name": "Pbr", "type": "float", "count": 1, "values": [0] },

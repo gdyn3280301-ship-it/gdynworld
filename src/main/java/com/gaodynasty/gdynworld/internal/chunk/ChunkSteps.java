@@ -87,21 +87,30 @@ public final class ChunkSteps {
         for (int x = -j.radius; x <= j.radius; x++) for (int z = -j.radius; z <= j.radius; z++) held.add(ChunkPos.asLong(j.x + x, j.z + z));
     }
 
+    // 与换池共用锁。异步噪声计算也只持有提交入口，不能缓存已经 shutdown 的池。
+    public static synchronized void submit(Runnable task) {
+        pool().execute(task);
+    }
+
     private void start(Job j) {
-        pool().execute(() -> {
-            CompletableFuture<ChunkAccess> f;
-            try {
-                f = j.work.get();
-            } catch (Throwable t) {
-                f = CompletableFuture.failedFuture(t);
-            }
-            f.whenComplete((chunk, error) -> {
-                if (j.radius >= 0) release(j);
-                busy.decrementAndGet();
-                if (error != null) j.done.completeExceptionally(error);
-                else j.done.complete(chunk);
+        try {
+            submit(() -> {
+                try {
+                    j.work.get().whenComplete((chunk, error) -> finish(j, chunk, error));
+                } catch (Throwable error) {
+                    finish(j, null, error);
+                }
             });
-        });
+        } catch (RuntimeException error) {
+            finish(j, null, error);
+        }
+    }
+
+    private void finish(Job j, ChunkAccess chunk, Throwable error) {
+        if (j.radius >= 0) release(j);
+        busy.decrementAndGet();
+        if (error != null) j.done.completeExceptionally(error);
+        else j.done.complete(chunk);
     }
 
     private void release(Job j) {

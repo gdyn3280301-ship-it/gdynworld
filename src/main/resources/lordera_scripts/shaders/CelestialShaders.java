@@ -68,11 +68,12 @@ public final class CelestialShaders extends RuleScript {
         private static final String PACK = "core:celestial";
         private static final Set<String> TALL = Set.of("minecraft:tall_grass", "minecraft:large_fern", "minecraft:sunflower", "minecraft:lilac", "minecraft:rose_bush", "minecraft:peony");
         private static final float[] CASCADES = {16, 48, 128};
+        private static final float[] ULTRA_CASCADES = {24, 72, 192};
         /** 太阳轨道往南偏一点，朝南朝北的墙才有明暗。 */
         private static final double TILT = Math.toRadians(24);
 
         static final Param<Boolean> ENABLED = Param.bool("enabled", false).label("param.gdynworld.celestial.enabled");
-        static final Param<Integer> QUALITY = Param.integer("quality", 1).range(0, 2).label("param.gdynworld.celestial.quality");
+        static final Param<Integer> QUALITY = Param.integer("quality", 1).range(0, 3).label("param.gdynworld.celestial.quality");
         static final Param<Boolean> SHADOWS = Param.bool("shadows", true).label("param.gdynworld.celestial.shadows");
         static final Param<Boolean> CLOUDS = Param.bool("clouds", true).label("param.gdynworld.celestial.clouds");
         static final Param<Boolean> WIND = Param.bool("wind", true).label("param.gdynworld.celestial.wind");
@@ -83,10 +84,11 @@ public final class CelestialShaders extends RuleScript {
         static final Param<Boolean> SMOOTH = Param.bool("smooth", true).label("param.gdynworld.celestial.smooth");
         static final Param<Boolean> ADAPT = Param.bool("adapt", true).label("param.gdynworld.celestial.adapt");
         static final Param<Boolean> REFLECTIONS = Param.bool("reflections", true).label("param.gdynworld.celestial.reflections");
+        static final Param<Boolean> MOTION_BLUR = Param.bool("motion_blur", false).label("param.gdynworld.celestial.motion_blur");
 
         private final List<RenderHooks.Binding> views = new ArrayList<>();
         private final List<Long> posts = new ArrayList<>();
-        private long ao, trace, light, mirror, rays, tone;
+        private long ao, trace, light, mirror, rays, tone, taa;
         private long cloud;
         private static CompletableFuture<Air> airMade;
         private static CompletableFuture<int[]> noiseMade;
@@ -105,7 +107,7 @@ public final class CelestialShaders extends RuleScript {
         private boolean installed;
         private int built = -1;
         // 这一帧的环境，地形通道和后处理读同一份
-        private float[] sunWay = {0, 1, 0}, lightDir = {0, 1, 0, 1}, sky = new float[4], cascade = new float[4], wind = new float[4];
+        private float[] sunWay = {0, 1, 0}, lightDir = {0, 1, 0, 1}, sky = new float[4], cascade = new float[4], wind = new float[4], windDir = {0.87F, 0.49F};
         private double seconds;
         private long frameAt, lessSince;
         private int less, lessWant;
@@ -128,7 +130,8 @@ public final class CelestialShaders extends RuleScript {
             }
             if (!installed) return;
             int now = QUALITY.get(this) | (SHADOWS.get(this) ? 4 : 0) | (BLOOM.get(this) ? 8 : 0) | (RAYS.get(this) ? 16 : 0) | (AO.get(this) ? 32 : 0)
-                    | (REFLECTIONS.get(this) ? 64 : 0) | (TRACE.get(this) ? 256 : 0) | (SMOOTH.get(this) ? 512 : 0) | (ADAPT.get(this) ? 1024 : 0) | (CLOUDS.get(this) ? 2048 : 0) | (RenderViews.unavailable() == null ? 128 : 0);
+                    | (REFLECTIONS.get(this) ? 64 : 0) | (TRACE.get(this) ? 256 : 0) | (SMOOTH.get(this) ? 512 : 0) | (ADAPT.get(this) ? 1024 : 0) | (CLOUDS.get(this) ? 2048 : 0)
+                    | (MOTION_BLUR.get(this) ? 4096 : 0) | (RenderViews.unavailable() == null ? 128 : 0);
             if (now != built) {
                 built = now;
                 passes();
@@ -174,8 +177,9 @@ public final class CelestialShaders extends RuleScript {
                         .uniform("Tall", () -> new float[]{id("crop"), id("stalk"), id("stalk_top"), 0})
                         .uniform("CameraLocal", Client::local)
                         .uniform("Wind", () -> wind)
+                        .uniform("WindDir", () -> windDir)
                         .uniform("Flat", () -> new float[]{flat})
-                        .uniform("Soft", () -> new float[]{traced * 0.65F, Voxels.SIGHT})
+                        .uniform("Soft", () -> new float[]{traced * 0.65F, QUALITY.get(this) >= 3 ? 72F : Voxels.SIGHT})
                         .uniform("Cutoff", layer == TerrainLayers.Layer.SOLID ? 0 : layer == TerrainLayers.Layer.CUTOUT ? 0.1F : 0.5F)
                         .uniform("Pbr", pbr ? 1 : 0);
                 if (pbr) pass.output("celestial_material", TerrainLayers.Format.RGBA8).atlasData("AtlasNormal", "_n", 0x8080FFFF).atlasData("AtlasGloss", "_s", 0x000000FF);
@@ -239,7 +243,7 @@ public final class CelestialShaders extends RuleScript {
             views.clear();
             if (shake != null) shake.close();
             shake = null;
-            ao = trace = light = mirror = rays = tone = cloud = glass = 0;
+            ao = trace = light = mirror = rays = tone = cloud = glass = taa = 0;
             steady = false;
             if (voxels != null) voxels.free();
             voxels = null;
@@ -255,11 +259,13 @@ public final class CelestialShaders extends RuleScript {
             stop();
             int q = QUALITY.get(this);
             if ((built & (4 | 128)) == (4 | 128)) {
-                int size = q == 0 ? 768 : q == 1 ? 1024 : 1536;
+                int size = q == 0 ? 768 : q == 1 ? 1024 : q == 2 ? 1536 : 2048;
+                float[] ranges = q >= 3 ? ULTRA_CASCADES : CASCADES;
                 for (int i = 0; i < (q == 0 ? 2 : 3); i++) {
-                    views.add(RenderViews.view(PACK + "_" + i).orthographic(this::towardLight, CASCADES[i] * (q == 0 ? 1.4F : 1))
+                    int every = q >= 3 ? 1 : q == 0 ? i + 2 : 1 << i;
+                    views.add(RenderViews.view(PACK + "_" + i).orthographic(this::towardLight, ranges[i] * (q == 0 ? 1.4F : 1))
                             .resolution(size).atlas("core:celestial_shadows", size * 2, (i & 1) * size, (i >> 1) * size)
-                            .every(q == 0 ? i + 2 : 1 << i).terrainShader("gdynworld:celestial/terrain").publish("Cascade" + i).install());
+                            .every(every).terrainShader("gdynworld:celestial/terrain").publish("Cascade" + i).install());
                 }
             }
             boolean corners = AO.get(this) && q > 0;
@@ -285,13 +291,13 @@ public final class CelestialShaders extends RuleScript {
             }
             if (pbr) look.texture("@input:MaterialSampler", "terrain:celestial_material");
             light = post("light", 10, 110, look.uniform("Extra", glass != 0 ? 1 : 0, pbr ? 1 : 0, 0, 0));
-            if (q == 2 && REFLECTIONS.get(this)) mirror = post("mirror", 5, 100, Shaders.screen().texture("@input:WaterSampler", "terrain:celestial_water"));
+            if (q >= 2 && REFLECTIONS.get(this)) mirror = post("mirror", 5, 100, Shaders.screen().texture("@input:WaterSampler", "terrain:celestial_water"));
             boolean beams = RAYS.get(this) && q > 0 && !views.isEmpty();
             if (beams) rays = post("rays", 8, 90, Shaders.screen().texture("@output", "celestial_rays").uniform("TargetSpec", 0.5F, 0.5F, 2));
             // 从这里往后都在浮点画面上做，最后一步压进屏幕范围
             steady = SMOOTH.get(this);
             if (steady) {
-                post("taa", 8, 95, surface().texture("@output", "celestial_taa").texture("@history:HistorySampler", "celestial_taa").uniform("TargetSpec", 1, 1, 2).uniform("TemporalInput", 1)
+                taa = post("taa", 8, 95, surface().texture("@output", "celestial_taa").texture("@history:HistorySampler", "celestial_taa").uniform("TargetSpec", 1, 1, 2).uniform("TemporalInput", 1)
                         .texture("@input:MotionSampler", "object:celestial_motion"));
                 shake = (RenderHooks.PROJECTION_OFFSET.on((f, now) -> Minecraft.getInstance().isPaused() || now.x() != 0 || now.y() != 0 ? now
                         : new RenderHooks.PixelShift(halton(1 + frame % 8, 2) - 0.5F, halton(1 + frame % 8, 3) - 0.5F, "celestial_taa")));
@@ -365,12 +371,16 @@ public final class CelestialShaders extends RuleScript {
             if (mc.level.getSkyFlashTime() > 0) least += 0.25F;
             boolean blow = WIND.get(this);
             wind = new float[]{(float) (seconds % 256), blow ? 1 : 0, blow ? 1 : 0, 1 + s.rain() * 0.7F + s.thunder() * 0.8F};
+            // 实时风向随时间与天气缓慢偏转，极致档幅度更生动
+            double wAngle = 0.51 + Math.sin(seconds * 0.035) * 0.65 + s.rain() * 0.4 + s.thunder() * 0.55;
+            windDir = new float[]{(float) Math.cos(wAngle), (float) Math.sin(wAngle)};
 
             frame = (frame + 1) % 4096;
-            int q = QUALITY.get(this), less = steady(Math.min(2, RenderMetrics.pressureLevel()), now);
-            int taps = views.isEmpty() ? 0 : Math.max(2, (q == 0 ? 4 : q == 1 ? 6 : 12) >> less);
+            int q = QUALITY.get(this), less = q >= 3 ? 0 : steady(Math.min(2, RenderMetrics.pressureLevel()), now);
+            int taps = views.isEmpty() ? 0 : Math.max(2, (q == 0 ? 4 : q == 1 ? 6 : q == 2 ? 12 : 16) >> less);
             float wide = q == 0 ? 1.4F : 1;
-            cascade = new float[]{CASCADES[0] * wide, CASCADES[1] * wide, CASCADES[2] * wide, taps};
+            float[] ranges = q >= 3 ? ULTRA_CASCADES : CASCADES;
+            cascade = new float[]{ranges[0] * wide, ranges[1] * wide, ranges[2] * wide, taps};
             layer = new float[]{200, 130, 0.50F - s.rain() * 0.34F, cloud != 0 && kind == 0 ? 1 : 0};
             var eye = mc.gameRenderer.getMainCamera().getPosition();
             // 三种噪声的周期（5200、620、131）的公倍数太大，直接用真实坐标：几万格以内看不出来
@@ -386,10 +396,11 @@ public final class CelestialShaders extends RuleScript {
                 ClientShaders.set(h, "CloudDrift", drift);
                 ClientShaders.set(h, "Turn", steady ? frame % 64 : 0);
             }
+            float sight = q >= 3 ? 72F : Voxels.SIGHT;
             ClientShaders.set(light, "ThickFog", thick);
             ClientShaders.set(light, "UnderWater", water);
             ClientShaders.set(light, "Least", least);
-            ClientShaders.set(light, "Traced", traced = voxels == null ? 0 : voxels.ready(now), Voxels.SIGHT, voxels != null ? voxels.reach : 0, 0);
+            ClientShaders.set(light, "Traced", traced = voxels == null ? 0 : voxels.ready(now), sight, voxels != null ? voxels.reach : 0, 0);
             if (trace != 0) {
                 voxels.fill();
                 float[][] box = voxels.box();
@@ -400,16 +411,21 @@ public final class CelestialShaders extends RuleScript {
                     ClientShaders.set(glass, "CameraLocal", local());
                     ClientShaders.set(glass, "VoxelMin", box[0]);
                     ClientShaders.set(glass, "VoxelMax", box[1]);
-                    ClientShaders.set(glass, "Effect", voxels.ready() && !voxels.stained.isEmpty() ? 1 : 0, Voxels.SIGHT, 0, 0);
+                    ClientShaders.set(glass, "Effect", voxels.ready() && !voxels.stained.isEmpty() ? 1 : 0, sight, 0, 0);
                 }
                 ClientShaders.set(trace, "LampBase", voxels.base());
-                ClientShaders.set(trace, "Effect", voxels.ready() ? 1 : 0, Math.max(16, (q == 2 ? 40 : 28) - less * 6), Voxels.SIGHT, frame);
+                ClientShaders.set(trace, "Effect", voxels.ready() ? 1 : 0, Math.max(16, (q >= 3 ? 64 : q == 2 ? 40 : 28) - less * 6), sight, frame);
             }
             ClientShaders.set(light, "Effect", !CLOUDS.get(this) || cloud != 0 ? 0 : Math.max(2, q + 3 - less), ao != 0 ? 0.85F : 0, 1, 0);
-            if (cloud != 0) ClientShaders.set(cloud, "Effect", Math.max(8, (q == 2 ? 22 : 14) - less * 3), 0, 0, 0);
-            if (ao != 0) ClientShaders.set(ao, "Effect", 1, Math.max(4, (q == 2 ? 12 : 7) >> less), 0.9F, 0);
-            if (rays != 0) ClientShaders.set(rays, "Effect", 1, Math.max(4, (q == 2 ? 16 : 9) >> less), 96, 0);
-            ClientShaders.set(tone, "Effect", BLOOM.get(this) ? 0.16F : 0, rays != 0 && thick == 0 && kind == 0 ? 1 : 0, 1.02F, 1.06F);
+            if (cloud != 0) ClientShaders.set(cloud, "Effect", Math.max(8, (q >= 3 ? 32 : q == 2 ? 22 : 14) - less * 3), 0, 0, 0);
+            if (ao != 0) ClientShaders.set(ao, "Effect", 1, Math.max(4, (q >= 3 ? 16 : q == 2 ? 12 : 7) >> less), 0.9F, 0);
+            if (mirror != 0) ClientShaders.set(mirror, "Effect", q >= 3 ? 48 : 36, q >= 3 ? 6 : 5, 1, 0);
+            if (rays != 0) {
+                ClientShaders.set(rays, "UnderWater", water);
+                ClientShaders.set(rays, "Effect", 1, Math.max(4, (q >= 3 ? 24 : q == 2 ? 16 : 9) >> less), q >= 3 ? 128 : 96, 0);
+            }
+            if (taa != 0) ClientShaders.set(taa, "MotionBlur", MOTION_BLUR.get(this) ? 1F : 0F);
+            ClientShaders.set(tone, "Effect", BLOOM.get(this) ? 0.16F : 0, rays != 0 && (thick == 0 || water > 0.5F) && kind == 0 ? 1 : 0, 1.02F, 1.06F);
         }
 
         /** 太阳挪了一点就在后台重算天空的颜色表，算好再换。 */

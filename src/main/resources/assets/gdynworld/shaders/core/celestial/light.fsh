@@ -64,7 +64,7 @@ vec4 traced(vec2 uv, float dist, vec3 n, bool still) {
         if (still) w *= pow(max(dot(textureLod(NormalSampler, (floor((vec2(c) + 0.5) / size * full - 0.25) + 0.5) / full, 0.0).xyz, n), 0.0), 4.0) + 1e-4;   // 墙和地交界两边一样远，要看朝向
         sum += vec4(g.rgb, 1.0) * w;
     }
-    return sum.w > 1e-5 ? vec4(sum.rgb / sum.w, smoothstep(Traced.y, Traced.y * 0.8, dist) * Traced.x) : vec4(0.0);
+    return sum.w > 1e-5 ? vec4(sum.rgb / sum.w, smoothstep(Traced.y, Traced.y * 0.55, dist) * Traced.x) : vec4(0.0);
 }
 
 // 光线追踪没管到的地方，会动的灯：没有影子。摆着的灯原版的方块光已经算过，跳过
@@ -168,7 +168,7 @@ void main() {
         float ao = mix(1.0, occlusion(uv, depth), Effect.y) * hollow;
         if (UnderWater > 0.5) {
             vec3 w = rel + CameraLocal;
-            shade *= 0.45 + caustics(w.xz * 0.9 + LightDir.xz * w.y) * 0.9;
+            shade *= 0.42 + caustics(w.xz * 0.85 + LightDir.xz * w.y) * 1.25;
         }
         vec4 gi = terrain && info.a < 0.9 ? vec4(0.0) : traced(uv, dist, n, terrain);   // 船身不追踪
         gi.rgb += cel_block(block) * mix(1.0, mix(0.07, 1.0, smoothstep(Traced.z - 8.0, Traced.z, dist)), gi.w);   // 绕过墙角的那点光
@@ -179,9 +179,9 @@ void main() {
             for (int i = 0; i < 4; i++) dome += cel_sky_base(vec3(i < 2 ? float(i * 2 - 1) : 0.0, 0.85, i < 2 ? 0.0 : float(i * 2 - 5)) * 0.762) * 0.25;
             lit += albedo * (dome - cel_ambient(SunWay.y)) * 0.5 * sky * sky * (0.62 + 0.38 * n.y) * ao * (1.0 - gi.w) * Traced.x;
         }
-        if (terrain && abs(info.z - 0.75) < 0.1) {   // 远景里的水：盖一层天空的倒影
+        if (terrain && abs(info.z - 0.75) < 0.1) {   // 远景里的水：与近景 Beer-Lambert 深水颜色对齐，消除远近突变
             float view = max(dot(n, -dir), 0.02);
-            lit = mix(lit * vec3(0.45, 0.65, 0.80), cel_sky_base(vec3(dir.x, abs(dir.y), dir.z)) * sky, 0.02 + 0.98 * pow(1.0 - view, 5.0));
+            lit = mix(lit * vec3(0.08, 0.24, 0.28), cel_sky_base(vec3(dir.x, abs(dir.y), dir.z)) * sky * sky, 0.04 + 0.96 * pow(1.0 - view, 5.0));
         }
         if (smooth_ > 0.05) {
             float rough = 1.0 - smooth_, view = max(dot(n, -dir), 0.03);
@@ -193,7 +193,12 @@ void main() {
         }
         lit += albedo * glow * smoothstep(0.12, 0.7, cel_luma(albedo)) * 1.9 + extra;
     } else lit = cel_decode(scene);   // 没认出来的照原版的样子
-    lit = cel_fog(lit, rel, ThickFog, FogColor, vec2(FogStart, FogEnd));
+    if (UnderWater > 0.5) {
+        // 水下青绿色物理吸收雾，替代原版生硬纯蓝
+        vec3 uwAbsorb = exp(-dist * vec3(0.11, 0.042, 0.032));
+        vec3 uwFog = cel_ambient(SunWay.y) * vec3(0.05, 0.26, 0.32) + cel_direct(SunWay.y) * vec3(0.04, 0.14, 0.17) * LightDir.w;
+        lit = mix(uwFog, lit * uwAbsorb, clamp(exp(-dist * 0.035), 0.0, 1.0));
+    } else lit = cel_fog(lit, rel, ThickFog, FogColor, vec2(FogStart, FogEnd));
     if (Cloud.w > 0.5 && dist > abs(Cloud.x + (CameraPos.y > Cloud.x ? Cloud.y : 0.0) - CameraPos.y)) {   // 山和船在云的那一边
         vec4 cloud = clouds(uv);
         lit = lit * (1.0 - cloud.a) + cloud.rgb;

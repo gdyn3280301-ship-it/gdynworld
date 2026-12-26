@@ -221,9 +221,11 @@ public class BasicImpacts extends RuleScript {
         });
         if (CRACKS.get(this) <= 0) return;
         for (ServerLevel level : server.getAllLevels()) for (RigidBody b : Bodies.near(level, Vec3.ZERO, 1e9)) {
-            if (b.asleep() || b.stress() < WARN) continue;
-            Vec3 at = b.weakest();   // 后台随时会换，只取一次
-            if (at != null) show(level, b, at, Math.min(1, (b.stress() - WARN) / (1 - WARN)));
+            if (!b.active() || b.asleep()) continue;
+            double stress = b.stress();
+            if (!(stress >= WARN)) continue;
+            Vec3 at = b.weakest();
+            if (at != null) show(level, b, at, Math.min(1, (stress - WARN) / (1 - WARN)));
         }
     }
 

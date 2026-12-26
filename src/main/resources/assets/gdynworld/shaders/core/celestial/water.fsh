@@ -51,21 +51,23 @@ void main() {
     surface = vec4(0.0);
     if (water) {
         vec3 n = face;
-        float flat_ = terrain_fluid_horizontal(face), calm = clamp(1.0 - dist / 90.0, 0.0, 1.0);
+        float flat_ = terrain_fluid_horizontal(face), calm = 1.0 - smoothstep(35.0, 130.0, dist);
         vec2 p = (rel + CameraLocal).xz * 1.15;
         if (flat_ > 0.5 && calm > 0.0) {
             float h = height(p), e = 0.08;
-            vec2 slope = vec2(height(p + vec2(e, 0)) - h, height(p + vec2(0, e)) - h) / e * 0.030 * WaterIds.z * calm;
+            vec2 slope = vec2(height(p + vec2(e, 0)) - h, height(p + vec2(0, e)) - h) / e * 0.018 * WaterIds.z * calm;
             n = normalize(vec3(-slope.x, 1.0, -slope.y) * vec3(1.0, sign(face.y), 1.0));
         }
-        float view = max(dot(n, -dir), 0.02), fresnel = 0.02 + 0.98 * pow(1.0 - view, 5.0);
+        float view = max(dot(n, -dir), 0.02), fresnel = 0.04 + 0.96 * pow(1.0 - view, 5.0);
         float behind = texelFetch(OpaqueDepthSampler, ivec2(gl_FragCoord.xy), 0).r;
         float deep = max(along(behind) - along(gl_FragCoord.z), 0.0) * dist / max(along(gl_FragCoord.z), 0.05);
         if (behind >= 1.0) deep = 40.0;
         if (UnderWater > 0.5) deep = 0.0;
-        vec3 body = cel_albedo(tint.rgb) * vec3(0.20, 0.42, 0.55);
-        body = mix(vec3(cel_luma(body)), body, 0.72);
-        lit = cel_light(body, vec3(0, 1, 0), light.x, light.y, shade * 0.6 + 0.2 * light.y, 1.0, 0.0, SunWay.y, Least, -dir) * 1.15;
+        // Beer-Lambert 物理水深吸收：浅水清澈偏青绿，深水沉稳深邃（告别高饱和亮蓝塑料感）
+        vec3 transmit = exp(-deep * vec3(0.42, 0.14, 0.08));
+        vec3 body = mix(vec3(0.015, 0.055, 0.075), cel_albedo(tint.rgb) * vec3(0.08, 0.24, 0.28), transmit);
+        body = mix(vec3(cel_luma(body)), body, 0.65);
+        lit = cel_light(body, vec3(0, 1, 0), light.x, light.y, shade * 0.55 + 0.18 * light.y, 1.0, 0.0, SunWay.y, Least, -dir);
         vec3 mirror = reflect(dir, n);
         mirror.y = abs(mirror.y);
         vec3 sky = SkyInfo.w > 1.5 ? cel_end_sky(mirror) : SkyInfo.w > 0.5 ? cel_decode(FogColor.rgb) : cel_sky_base(mirror);
@@ -74,20 +76,20 @@ void main() {
             sky = mix(sky, cel_direct(SunWay.y) * 0.62 + cel_ambient(SunWay.y) * 0.5, d * smoothstep(0.08, 0.3, mirror.y) * 0.9);
         }
         sky *= light.y * light.y;
-        if (UnderWater > 0.5) {   // 从水里往上看：斜的地方全反射
+        if (UnderWater > 0.5) {   // 从水里往上看：斜的地方全反射，正上方透出青绿天光窗
             fresnel = smoothstep(0.75, 0.55, view);
-            sky = mix(cel_decode(FogColor.rgb), cel_ambient(SunWay.y) * vec3(0.14, 0.42, 0.50), 0.75);   // 原版的水雾是纯蓝，直接铺满太刺眼
+            sky = mix(cel_decode(FogColor.rgb), cel_ambient(SunWay.y) * vec3(0.09, 0.36, 0.42), 0.80);
         }
-        float absorb = 1.0 - exp(-deep * 0.20);
-        alpha = max(mix(0.12, 0.93, absorb), 0.0);
+        float absorb = 1.0 - exp(-deep * 0.26);
+        alpha = max(mix(0.08, 0.95, absorb), 0.0);
         alpha = alpha + (1.0 - alpha) * fresnel;
         lit = mix(lit, sky, clamp(fresnel / max(alpha, 1e-3), 0.0, 1.0));
         vec3 h = normalize(LightDir.xyz - dir);
-        float s = pow(max(dot(n, h), 0.0), 420.0) * 9.0 * shade;
+        float s = pow(max(dot(n, h), 0.0), 520.0) * 10.0 * shade;
         lit += cel_direct(SunWay.y) * s;
         // 岸边一圈浅白
-        float foam = smoothstep(0.22, 0.0, deep) * flat_ * (1.0 - UnderWater) * (behind < 1.0 ? 1.0 : 0.0);
-        lit += cel_ambient(SunWay.y) * foam * 0.35 * light.y;
+        float foam = smoothstep(0.20, 0.0, deep) * flat_ * (1.0 - UnderWater) * (behind < 1.0 ? 1.0 : 0.0);
+        lit += cel_ambient(SunWay.y) * foam * 0.30 * light.y;
         alpha = clamp(alpha + s * 0.3 + foam * 0.15, 0.0, 1.0);
         surface = vec4(n, dist);
     } else {

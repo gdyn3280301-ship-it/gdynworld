@@ -5,6 +5,7 @@ import static org.lwjgl.opengl.GL32C.*;
 /** The scene stays on the GPU. A single blended float texel stores the adapted exposure. */
 final class WorldExposure {
     private static int hdr, meter, target, program, vao, width, height;
+    private static int locScene, locExposure, locAdaptation, locMeasure;
     private static long last;
 
     static int prepare(int w,int h) {
@@ -14,6 +15,10 @@ final class WorldExposure {
             width=w;
             height=h;
             program=PassState.program("fullscreen","exposure");
+            locScene = glGetUniformLocation(program, "scene");
+            locExposure = glGetUniformLocation(program, "exposure");
+            locAdaptation = glGetUniformLocation(program, "adaptation");
+            locMeasure = glGetUniformLocation(program, "measure");
             vao=glGenVertexArrays();
             hdr=PassState.texture(GL_RGBA16F,w,h);
             meter=PassState.texture(GL_R16F,1,1);
@@ -31,8 +36,8 @@ final class WorldExposure {
             glUseProgram(program);
             glBindVertexArray(vao);
             glBindTexture(GL_TEXTURE_2D,hdr);
-            glUniform1i(glGetUniformLocation(program,"scene"),0);
-            glUniform1i(glGetUniformLocation(program,"exposure"),1);
+            glUniform1i(locScene,0);
+            glUniform1i(locExposure,1);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D,0);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);
@@ -40,8 +45,8 @@ final class WorldExposure {
             if(auto) {
                 double dt=Math.clamp((now-last)*1e-9,0,0.15);
                 float amount=last==0?1:(float)-Math.expm1(-dt*1.8);
-                glUniform1f(glGetUniformLocation(program,"adaptation"),amount);
-                glUniform1i(glGetUniformLocation(program,"measure"),1);
+                glUniform1f(locAdaptation,amount);
+                glUniform1i(locMeasure,1);
                 glEnable(GL_BLEND);
                 glBlendEquation(GL_FUNC_ADD);
                 glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -56,7 +61,7 @@ final class WorldExposure {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);
             glViewport(0,0,width,height);
             glBindTexture(GL_TEXTURE_2D,meter);
-            glUniform1i(glGetUniformLocation(program,"measure"),0);
+            glUniform1i(locMeasure,0);
             glDrawArrays(GL_TRIANGLES,0,3);
             RenderProfile.draw();
         }
@@ -68,9 +73,9 @@ final class WorldExposure {
             glUseProgram(program);
             glBindVertexArray(vao);
             glBindTexture(GL_TEXTURE_2D,hdr);
-            glUniform1i(glGetUniformLocation(program,"scene"),0);
-            glUniform1i(glGetUniformLocation(program,"exposure"),1);
-            glUniform1i(glGetUniformLocation(program,"measure"),2);
+            glUniform1i(locScene,0);
+            glUniform1i(locExposure,1);
+            glUniform1i(locMeasure,2);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER,destination);
             glViewport(0,0,width,height);
             glDrawArrays(GL_TRIANGLES,0,3);

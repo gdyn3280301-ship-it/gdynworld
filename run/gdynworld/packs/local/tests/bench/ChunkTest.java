@@ -6,6 +6,7 @@ import com.gaodynasty.gdynworld.api.test.Test;
 import com.gaodynasty.gdynworld.api.test.TestPlayer;
 import com.gaodynasty.gdynworld.api.test.TestSite;
 import com.gaodynasty.gdynworld.internal.slot.dimension.DimensionSlots;
+import com.gaodynasty.gdynworld.internal.chunk.ChunkConfig;
 import com.google.gson.JsonObject;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -49,10 +50,15 @@ public class ChunkTest extends ScriptTest {
 
         Lab(TestSite t, long seed) {
             server = t.level().getServer();
-            set(server.getWorldData(), "worldOptions", new WorldOptions(seed, true, false));
             var stem = server.registryAccess().registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.NORMAL).value().overworld().orElseThrow();
             var key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("gdynworld", "arena/bench" + next++));
-            level = DimensionSlots.createLevel(server, key, stem.type(), stem.generator());
+            var original = server.getWorldData().worldGenOptions();
+            set(server.getWorldData(), "worldOptions", new WorldOptions(seed, true, false));
+            try {
+                level = DimensionSlots.createLevel(server, key, stem.type(), stem.generator());
+            } finally {
+                set(server.getWorldData(), "worldOptions", original);
+            }
             level.getChunkSource().setViewDistance(VIEW);
             level.getChunkSource().setSimulationDistance(VIEW);
             NeoForge.EVENT_BUS.addListener(ChunkEvent.Load.class, loads);
@@ -152,6 +158,44 @@ public class ChunkTest extends ScriptTest {
             player.raw().teleportTo(server.overworld(), 0, 200, 0, 0, 0);
             DimensionSlots.unloadLevel(server, level, true);
         }
+
+        /** 飞行结束时还有生成、照明和写盘任务。临时世界仍在服务器轮询列表时先排空。 */
+        void finishFlight(String mode) {
+            NeoForge.EVENT_BUS.unregister(loads);
+            player.raw().teleportTo(server.overworld(), 0, 200, 0, 0, 0);
+            var chunks = level.getChunkSource();
+            long start = System.nanoTime();
+            while (chunks.chunkMap.hasWork()) {
+                if (System.nanoTime() - start > 60_000_000_000L) {
+                    throw new IllegalStateException("ChunkTest.flight drain stalled: " + mode + " "
+                            + level.dimension().location() + " " + level.gatherChunkSourceStats());
+                }
+                chunks.removeTicketsOnClosing();
+                chunks.tick(() -> true, false);
+                long until = System.nanoTime() + 1_000_000L;
+                do {
+                    // 此时本刻预算通常已经用完，server.pollTask 可能跳过所有区块队列。
+                    boolean progress = chunks.pollTask();
+                    if (!server.pollTask() && !progress) LockSupport.parkNanos(100_000L);
+                } while (System.nanoTime() < until);
+            }
+            DimensionSlots.unloadLevel(server, level, true);
+        }
+    }
+
+    private static Runnable restoreModes() {
+        int tickets = ChunkConfig.IN_FLIGHT.get(), threads = ChunkConfig.THREADS.get();
+        boolean parallel = ChunkConfig.PARALLEL.get(), storage = ChunkConfig.STORAGE.get();
+        boolean ahead = ChunkConfig.AHEAD.get(), noise = ChunkConfig.NOISE.get();
+        return () -> {
+            ChunkConfig.IN_FLIGHT.set(tickets);
+            ChunkConfig.THREADS.set(threads);
+            ChunkConfig.PARALLEL.set(parallel);
+            ChunkConfig.STORAGE.set(storage);
+            ChunkConfig.AHEAD.set(ahead);
+            ChunkConfig.NOISE.set(noise);
+            ChunkModes.apply();
+        };
     }
 
     /** 每种开法各开一个新世界（种子一样），填满视野后每秒 44 格往前飞。先热身，再正反各跑一遍。 */
@@ -159,11 +203,14 @@ public class ChunkTest extends ScriptTest {
     @Coroutine
     public void flight(TestSite t) {
         if (!t.benching()) return;
+        Runnable restore = restoreModes();
+        own(() -> restore.run());
         String[] modes = ChunkModes.wanted("vanilla,n32+par+noise+io+ahead");
         for (int run = 0; run <= modes.length * 2; run++) {
             int m = run - 1;
             String mode = modes[run == 0 ? modes.length - 1 : m < modes.length ? m : modes.length * 2 - 1 - m];
             ChunkModes.set(mode);
+            ChunkModes.apply();
             Lab lab = new Lab(t, 20261224);
             lab.enter(8, 8);
             for (int i = 0; i < 80; i++) {
@@ -177,9 +224,8 @@ public class ChunkTest extends ScriptTest {
                 sleep(1);
             }
             t.note(mode + (run == 0 ? " warm" : m < modes.length ? " 1" : " 2"), lab.stats());
-            lab.close();
+            lab.finishFlight(mode);
             sleep(5);
         }
-        ChunkModes.set("vanilla");
     }
 }

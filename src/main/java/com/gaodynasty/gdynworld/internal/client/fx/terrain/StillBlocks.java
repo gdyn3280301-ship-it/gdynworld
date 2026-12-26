@@ -45,7 +45,7 @@ public final class StillBlocks {
         final List<Object> looks = new ArrayList<>();
         final Map<ResourceLocation, VertexBuffer> meshes = new HashMap<>();
         double x, y, z;
-        int seen;
+        int seen, touched;
         long checked = Long.MIN_VALUE;
 
         void close() {
@@ -86,11 +86,18 @@ public final class StillBlocks {
                 ALL.put(compiled, b = bake(list, o.getX(), o.getY(), o.getZ()));
                 b.checked = now;
             }
-            b.seen = frame;
+            b.touched = frame;
             DONE.addAll(b.blocks);
+            // 合批网格不可拆画，只有整批都被挡住才跳过。
+            for (BlockEntity block : b.blocks) {
+                if (!Unseen.hidesBlock(block, eye)) {
+                    b.seen = frame;
+                    break;
+                }
+            }
         }
         if (frame % 64 == 0) ALL.values().removeIf(b -> {
-            if (frame - b.seen < 256) return false;
+            if (frame - b.touched < 256) return false;
             b.close();
             return true;
         });

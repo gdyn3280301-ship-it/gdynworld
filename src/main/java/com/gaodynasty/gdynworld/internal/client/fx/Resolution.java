@@ -18,6 +18,7 @@ public final class Resolution {
     private static @Nullable TextureTarget image;
     private static boolean active, failed;
     private static int program, vao, wide, tall, was;
+    private static int locScene;
     private static @Nullable Object outline;
 
     private Resolution() {}
@@ -71,13 +72,14 @@ public final class Resolution {
         try (var state = new PassState()) {
             if (program == 0) {
                 program = PassState.program("fullscreen", "upscale");
+                locScene = glGetUniformLocation(program, "scene");
                 vao = glGenVertexArrays();
             }
             glUseProgram(program);
             glBindVertexArray(vao);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, image.getColorTextureId());
-            glUniform1i(glGetUniformLocation(program, "scene"), 0);
+            glUniform1i(locScene, 0);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, main.frameBufferId);
             glViewport(0, 0, main.width, main.height);
             glDrawArrays(GL_TRIANGLES, 0, 3);

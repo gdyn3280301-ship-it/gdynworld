@@ -74,6 +74,7 @@ public final class PortalView {
     /** 现在正在画的是谁。 */
     private static @Nullable Eye current;
     private static int used, left, program, vao, vbo;
+    private static int locScene, locTime, locClip, locFrom, locFog, locLive;
     private static boolean failed;
 
     private PortalView() {}
@@ -220,6 +221,12 @@ public final class PortalView {
         try (var state = new PassState(1); var memory = MemoryStack.stackPush()) {
             if (program == 0) {
                 program = PassState.program("portal", "portal");
+                locScene = glGetUniformLocation(program, "scene");
+                locTime = glGetUniformLocation(program, "time");
+                locClip = glGetUniformLocation(program, "clip");
+                locFrom = glGetUniformLocation(program, "from");
+                locFog = glGetUniformLocation(program, "fog");
+                locLive = glGetUniformLocation(program, "live");
                 vao = glGenVertexArrays();
                 vbo = glGenBuffers();
                 glBindVertexArray(vao);
@@ -232,15 +239,15 @@ public final class PortalView {
             glBindBuffer(GL_ARRAY_BUFFER, vbo);
             glEnable(GL_DEPTH_TEST);
             glDepthMask(true);
-            glUniform1i(glGetUniformLocation(program, "scene"), 0);
-            glUniform1f(glGetUniformLocation(program, "time"), (System.nanoTime() / 1_000_000L % 3_600_000L) / 1000F);
-            glUniformMatrix4fv(glGetUniformLocation(program, "clip"), false, clip.get(memory.mallocFloat(16)));
+            glUniform1i(locScene, 0);
+            glUniform1f(locTime, (System.nanoTime() / 1_000_000L % 3_600_000L) / 1000F);
+            glUniformMatrix4fv(locClip, false, clip.get(memory.mallocFloat(16)));
             // 门里的图是照主画面的机位存的；镜片放大时投影不同，位置还是按主画面算
             Vec3 shift = eye.subtract(current.at);
-            glUniformMatrix4fv(glGetUniformLocation(program, "from"), false, new Matrix4f(current.clip).translate((float) shift.x, (float) shift.y, (float) shift.z).get(memory.mallocFloat(16)));
+            glUniformMatrix4fv(locFrom, false, new Matrix4f(current.clip).translate((float) shift.x, (float) shift.y, (float) shift.z).get(memory.mallocFloat(16)));
             boolean off = GdynClientConfig.portalViews() == 0 || GdynClientConfig.portalDepth() == 0;
             float[] fog = RenderSystem.getShaderFogColor();
-            glUniform3f(glGetUniformLocation(program, "fog"), fog[0], fog[1], fog[2]);
+            glUniform3f(locFog, fog[0], fog[1], fog[2]);
             for (Door d : doors) {
                 double front = d.front(eye);
                 if (front <= 0 || d.at().distanceTo(eye) > 256) continue;
@@ -257,7 +264,7 @@ public final class PortalView {
                 if (close) for (int i = 0, n = a.length; i < n; i++) for (Vec3 p : new Vec3[]{a[i], a[(i + 1) % n], z[(i + 1) % n], a[i], z[(i + 1) % n], z[i]}) put(points, eye, p);
                 points.flip();
                 glBufferData(GL_ARRAY_BUFFER, points, GL_STREAM_DRAW);
-                glUniform1i(glGetUniformLocation(program, "live"), live ? 1 : d.to() == 0 ? 0 : off ? 3 : 2);
+                glUniform1i(locLive, live ? 1 : d.to() == 0 ? 0 : off ? 3 : 2);
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture(GL_TEXTURE_2D, live ? image.target.getColorTextureId() : 0);
                 glDrawArrays(GL_TRIANGLES, 0, points.limit() / 3);

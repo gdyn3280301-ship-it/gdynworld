@@ -81,7 +81,7 @@ public final class Aero {
     // ---- 尾流 ----
 
     /** 跑得快的物体身后拖着一段跟着走的空气，后面的车、飞机钻进去就省力。 */
-    private record Wake(BodyBase body, Vec3 at, Vec3 way, double speed, double radius) {}
+    private record Wake(BodyBase body, Vec3 at, Vec3 way, double speed, double radius, boolean exhaust) {}
 
     private static final class Wakes {
         long tick = -1;
@@ -106,7 +106,7 @@ public final class Aero {
         for (Wake k : w.last) {
             if (k.body == me) continue;
             Vec3 d = k.at.subtract(at);
-            double behind = d.dot(k.way), reach = k.radius * 10;
+            double behind = d.dot(k.way) * (k.exhaust ? -1 : 1), reach = k.radius * 10;
             if (behind <= k.radius * 0.5 || behind > reach) continue;
             double off = Math.sqrt(Math.max(0, d.lengthSqr() - behind * behind)) / k.radius;
             if (off < 1.2) out = out.add(k.way.scale(k.speed * 0.55 * (1 - behind / reach) * (1 - off * off / 1.44)));
@@ -205,15 +205,40 @@ public final class Aero {
     }
 
     /** 模型零件：六个方向各看一眼轮廓有多大。 */
-    private void model() {
+    private record Blade(Vec3 at, Vec3 n, Vec3 u, Vec3 v, double span, double chord) {}
+    private final List<Blade> blades = new ArrayList<>();
+    private boolean resolveBlades;
+    private double bladeArea;
+    private Vec3 bladeForce = Vec3.ZERO;
+
+    private void model(boolean resolve) {
         var now = body.shape().boxes();
-        if (now == boxes) return;
+        if (now == boxes && resolve == resolveBlades) return;
+        resolveBlades = resolve;
+        blades.clear();
+        bladeArea = 0;
         boxes = now;
         List<AirMap.Face> list = new ArrayList<>();
         double[][] b = new double[now.size()][6];
         double[] lo = {1e9, 1e9, 1e9}, hi = {-1e9, -1e9, -1e9};
         for (int i = 0; i < b.length; i++) {
             var x = now.get(i);
+            if (resolve) {
+                Vec3 size = x.size();
+                double[] lengths = {size.x, size.y, size.z};
+                int a = size.x <= size.y && size.x <= size.z ? 0 : size.y <= size.z ? 1 : 2;
+                int u = (a + 1) % 3, v = (a + 2) % 3;
+                if (lengths[u] < lengths[v]) { int swap = u; u = v; v = swap; }
+                if (lengths[a] <= 0.25 * lengths[v] && lengths[u] >= 0.5 && lengths[v] > 0) {
+                    Vec3[] axes = {new Vec3(1,0,0), new Vec3(0,1,0), new Vec3(0,0,1)};
+                    var pose = x.local();
+                    blades.add(new Blade(pose.position(), pose.rotate(axes[a]), pose.rotate(axes[u]),
+                            pose.rotate(axes[v]), lengths[u], lengths[v]));
+                    bladeArea += lengths[u] * lengths[v];
+                    b[i] = null;
+                    continue;
+                }
+            }
             Vec3 p = x.local().position(), h = x.size().scale(0.5), ex = x.local().rotate(new Vec3(h.x, 0, 0)), ey = x.local().rotate(new Vec3(0, h.y, 0)), ez = x.local().rotate(new Vec3(0, 0, h.z));
             double[] c = {p.x, p.y, p.z}, r = {Math.abs(ex.x) + Math.abs(ey.x) + Math.abs(ez.x), Math.abs(ex.y) + Math.abs(ey.y) + Math.abs(ez.y), Math.abs(ex.z) + Math.abs(ey.z) + Math.abs(ez.z)};
             for (int k = 0; k < 3; k++) {
@@ -222,12 +247,12 @@ public final class Aero {
             }
         }
         final int n = 24;
-        for (int a = 0; a < 3 && b.length > 0; a++) {
+        for (int a = 0; a < 3 && b.length > blades.size(); a++) {
             int u = (a + 1) % 3, v = (a + 2) % 3, hit = 0;
             double su = (hi[u] - lo[u]) / n, sv = (hi[v] - lo[v]) / n, mu = 0, mv = 0;
             for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
                 double x = lo[u] + (i + 0.5) * su, y = lo[v] + (j + 0.5) * sv;
-                for (double[] c : b) if (x > c[u] && x < c[u + 3] && y > c[v] && y < c[v + 3]) {
+                for (double[] c : b) if (c != null && x > c[u] && x < c[u + 3] && y > c[v] && y < c[v + 3]) {
                     hit++;
                     mu += x;
                     mv += y;
@@ -265,7 +290,7 @@ public final class Aero {
         if (fast + tip < 0.5 && !local) return;
         waters = water;
         q = 0.5 * rho * thin(body.level(), c.y);
-        model();
+        model(more && GdynServerConfig.rotorAero());
         press = null;
         low = 1;
         if (more && fast > 4) {
@@ -277,7 +302,7 @@ public final class Aero {
             var w0 = WAKES.computeIfAbsent(body.level(), l -> new Wakes());
             w0.turn(body.level().getGameTime());
             double real = v.length();
-            if (real > 8 && w0.now.size() < TRAILS) w0.now.add(new Wake(body, c, v.scale(1 / real), real, Math.max(0.5, body.radius() * 0.7)));
+            if (real > 8 && w0.now.size() < TRAILS) w0.now.add(new Wake(body, c, v.scale(1 / real), real, Math.max(0.5, body.radius() * 0.7), false));
         }
         double ox = 0, oy = 0, oz = 0;
         boolean spins = tip > 0.3;
@@ -299,6 +324,19 @@ public final class Aero {
         // 又轻又大的翼面，一刻里被空气拉回来的比原来的速度还多，直接加上去会来回猛抖。照隐式算：拉得越狠打的折越多
         double m = body.mass(), k = 1 / (1 + Math.max(0, 2 * q * fast * 4 * area * PieceAir.DT / m - 0.8));
         fx *= k; fy *= k; fz *= k;
+        if (!blades.isEmpty() && tip > 4 && spins && q > 0) {
+            Vec3 axis = w.normalize();
+            double thrust = bladeForce.dot(axis) * k;
+            double radius = Math.max(0.25, body.radius());
+            double disk = Math.max(bladeArea, Math.PI * radius * radius);
+            double speed = Math.min(tip, Math.sqrt(Math.abs(thrust) / (q * disk)));
+            if (speed > 0.25) {
+                var wakes = WAKES.computeIfAbsent(body.level(), l -> new Wakes());
+                wakes.turn(body.level().getGameTime());
+                if (wakes.now.size() < TRAILS)
+                    wakes.now.add(new Wake(body, c, axis.scale(-Math.signum(thrust)), speed, radius, true));
+            }
+        }
         if (more && spins && fast > 1) magnus(w, fast);
         if (!spins) return;
         var back = body.pose();
@@ -336,6 +374,22 @@ public final class Aero {
     private void all() {
         area = 0;
         if (!model.isEmpty()) faces(model, body.pose());
+        if (!blades.isEmpty()) {
+            var pose = body.pose();
+            double x = fx, y = fy, z = fz;
+            for (Blade blade : blades) {
+                Vec3 center = pose.world(blade.at), axis = pose.rotate(blade.u);
+                Vec3 normal = pose.rotate(blade.n), chord = pose.rotate(blade.v);
+                // 按翼展方向的速度梯度细分。每段保留整翼展弦比，面积只积分一次。
+                double gradient = body.spin().cross(axis).length() * blade.span;
+                int count = Math.clamp((int)Math.ceil(gradient / 5), 1, 12);
+                for (int i = 0; i < count; i++) {
+                    Vec3 at = center.add(axis.scale(((i + 0.5) / count - 0.5) * blade.span));
+                    surface(at, normal, axis, chord, blade.span, blade.chord, blade.span * blade.chord / count, null);
+                }
+            }
+            bladeForce = new Vec3(fx - x, fy - y, fz - z);
+        }
         for (Piece p : body.pieces()) if (p.air.map != null) {
             var pose = p.pose();
             faces(p.air.map.faces, pose);

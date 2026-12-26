@@ -14,6 +14,9 @@ import net.minecraft.world.phys.Vec3;
 /** 整个被实心方块挡住的生物和物品不画。从镜头往它的九个点各走一条线，一条通就算看得见；看得见的隔 0.15 秒再查，挡住的隔 0.04 秒。 */
 public final class Unseen {
     private static final Int2LongOpenHashMap NEXT = new Int2LongOpenHashMap();
+    private static final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap BLOCKS = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+    private static int blockBudget;
+    private static Vec3 blockEye;
     private static final BlockPos.MutableBlockPos AT = new BlockPos.MutableBlockPos();
     private static final long SEEN = 150_000_000, HIDDEN = 40_000_000;
     private static ClientLevel where;
@@ -25,6 +28,11 @@ public final class Unseen {
     public static int skipped() { return skipped; }
 
     public static void tick() {
+        var level = Minecraft.getInstance().level;
+        ensureLevel(level);
+        OcclusionQueue.tick(level, level != null && GdynClientConfig.cullHidden() && GdynClientConfig.asyncOcclusion());
+        blockBudget = 48;
+        if (BLOCKS.size() > 8192) BLOCKS.clear();
         skipped = hidden;
         hidden = 0;
         if (NEXT.size() > 4096) NEXT.clear();
@@ -43,11 +51,64 @@ public final class Unseen {
         return blocked(key, box, eye);
     }
 
-    private static boolean blocked(int key, AABB box, Vec3 eye) {
-        var level = Minecraft.getInstance().level;
+    private static void ensureLevel(ClientLevel level) {
         if (level != where) {
+            OcclusionQueue.clear();
             where = level;
             NEXT.clear();
+            BLOCKS.clear();
+            blockEye = null;
+        }
+    }
+
+    /** 只查有界的原版装饰，保留自定义渲染器、近景和特殊视角。预算耗尽时照常画。 */
+    public static boolean hidesBlock(net.minecraft.world.level.block.entity.BlockEntity block, Vec3 eye) {
+        if (!GdynClientConfig.cullHidden() || !RenderMode.custom() || ControlCamera.isActive()
+                || com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing()
+                || com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.active()) return false;
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || block.getLevel() != mc.level) return false;
+        BlockPos pos = block.getBlockPos();
+        if (pos.distToCenterSqr(eye) < 64) return false;
+        var renderer = mc.getBlockEntityRenderDispatcher().getRenderer(block);
+        if (renderer == null) return false;
+        Class<?> type = renderer.getClass();
+        if (type != net.minecraft.client.renderer.blockentity.ChestRenderer.class
+                && type != net.minecraft.client.renderer.blockentity.SignRenderer.class
+                && type != net.minecraft.client.renderer.blockentity.BannerRenderer.class
+                && type != net.minecraft.client.renderer.blockentity.ShulkerBoxRenderer.class
+                && type != net.minecraft.client.renderer.blockentity.DecoratedPotRenderer.class) return false;
+        ensureLevel(mc.level);
+        if (blockEye == null || eye.distanceToSqr(blockEye) > 1) {
+            BLOCKS.clear();
+            blockEye = eye;
+        }
+        double margin = type == net.minecraft.client.renderer.blockentity.ChestRenderer.class ? 1.05 : 0.55;
+        if (GdynClientConfig.asyncOcclusion()) {
+            boolean hide = OcclusionQueue.hidden(true, pos.asLong(), eye, new AABB(pos).inflate(margin));
+            if (hide) hidden++;
+            return hide;
+        }
+        long key = pos.asLong(), now = System.nanoTime(), last = BLOCKS.get(key);
+        if (last == 0 || now - last >= 0) {
+            if (blockBudget <= 0) return false;
+            blockBudget--;
+            boolean hide = behind(mc.level, eye, new AABB(pos).inflate(margin));
+            last = ((now + (hide ? HIDDEN : SEEN)) & ~1L) | (hide ? 1 : 0);
+            BLOCKS.put(key, last);
+        }
+        if ((last & 1) == 0) return false;
+        hidden++;
+        return true;
+    }
+
+    private static boolean blocked(int key, AABB box, Vec3 eye) {
+        var level = Minecraft.getInstance().level;
+        ensureLevel(level);
+        if (GdynClientConfig.asyncOcclusion()) {
+            boolean hide = OcclusionQueue.hidden(false, key, eye, box.inflate(0.4));
+            if (hide) hidden++;
+            return hide;
         }
         long now = System.nanoTime(), last = NEXT.get(key);
         boolean was = (last & 1) != 0;
@@ -60,8 +121,14 @@ public final class Unseen {
         return was;
     }
 
+    interface Mask { boolean solid(int x, int y, int z); }
+
     static boolean behind(ClientLevel level, Vec3 eye, AABB box) {
-        if (box.getSize() > 8 || box.contains(eye) || solid(level, (int) Math.floor(eye.x), (int) Math.floor(eye.y), (int) Math.floor(eye.z))) return false;
+        return behind((x, y, z) -> solid(level, x, y, z), eye, box);
+    }
+
+    static boolean behind(Mask level, Vec3 eye, AABB box) {
+        if (box.getSize() > 8 || box.contains(eye) || level.solid((int) Math.floor(eye.x), (int) Math.floor(eye.y), (int) Math.floor(eye.z))) return false;
         if (open(level, eye, (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2)) return false;
         for (int i = 0; i < 8; i++) if (open(level, eye, (i & 1) == 0 ? box.minX : box.maxX, (i & 2) == 0 ? box.minY : box.maxY, (i & 4) == 0 ? box.minZ : box.maxZ)) return false;
         return true;
@@ -73,7 +140,7 @@ public final class Unseen {
     }
 
     /** 一格一格走到那一点，终点那格不算挡。 */
-    private static boolean open(ClientLevel level, Vec3 from, double tx, double ty, double tz) {
+    private static boolean open(Mask level, Vec3 from, double tx, double ty, double tz) {
         int x = (int) Math.floor(from.x), y = (int) Math.floor(from.y), z = (int) Math.floor(from.z);
         int ex = (int) Math.floor(tx), ey = (int) Math.floor(ty), ez = (int) Math.floor(tz);
         double dx = tx - from.x, dy = ty - from.y, dz = tz - from.z;
@@ -95,7 +162,7 @@ public final class Unseen {
                 nz += az;
             }
             if (x == ex && y == ey && z == ez) return true;
-            if (solid(level, x, y, z)) return false;
+            if (level.solid(x, y, z)) return false;
         }
         return true;
     }

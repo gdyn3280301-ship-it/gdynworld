@@ -1670,9 +1670,10 @@ public final class World {
             c[o + Kernel.MB * W] = invM[b];
             c[o + Kernel.MU * W] = f[w + FRICTION];
             float[] s = invM[a] == 0 || invM[b] == 0 ? stiff : soft;
-            c[o + Kernel.RATE * W] = s[0];
-            c[o + Kernel.MS * W] = s[1];
-            c[o + Kernel.IS * W] = s[2];
+            // 地形的穿透偏差只在位置通道解，标量和 SIMD 共用这份参数。
+            c[o + Kernel.RATE * W] = b == 0 ? 0 : s[0];
+            c[o + Kernel.MS * W] = b == 0 ? 1 : s[1];
+            c[o + Kernel.IS * W] = b == 0 ? 0 : s[2];
             float mx = 0, my = 0, mz = 0;
             for (int p = 0; p < cnt; p++) {
                 int v = w + POINT + p * 4, t = o + (P + p * PS) * W;
@@ -1746,7 +1747,10 @@ public final class World {
             pass(crew, b -> kernel.warm(blocks, blockBody, b, vel));
             for (int n = 0; n < jointPasses; n++) for (Joint[] g : jointColors) joints(crew, g, j -> j.solve(this, inv, true));
             for (int n = 0; n < 2; n++) for (Wheel w : rolling) w.solve(this, inv, true);
-            pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
+            pass(crew, b -> {
+                kernel.solve(blocks, blockBody, b, vel, dlt, inv, true);
+                separateGround(b, h);
+            });
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
             join();
             crew.run(bodies, c -> {
@@ -1771,13 +1775,13 @@ public final class World {
         float most = 0;
         for (int k = 0; k < manifolds; k++) {
             float v = closing(k);
-            if (v < 12) continue;
+            if (v < (mb[k] == 0 ? 2.5F : 12F)) continue;
             most = Math.max(most, v);
             if (hardBody == null) hardBody = new java.util.BitSet();
             if (ma[k] != 0 && invM[ma[k]] > 0) hardBody.set(ma[k]);
             if (mb[k] != 0 && invM[mb[k]] > 0) hardBody.set(mb[k]);
         }
-        if (most < 12) return 0;
+        if (most == 0) return 0;
         if (hardBlocks.length < blockCount) hardBlocks = new int[blockCount * 2];
         int n = 0;
         for (int c = 0; c <= COLORS; c++) {
@@ -1789,7 +1793,38 @@ public final class World {
         }
         hardStart[COLORS + 1] = n;
         hardBody.clear();
-        return Math.min(24, 4 * (32 - Integer.numberOfLeadingZeros((int) (most / 12))));
+        return most < 12 ? 2 : Math.min(24, 4 * (32 - Integer.numberOfLeadingZeros((int) (most / 12))));
+    }
+
+    /** 每子步一次位置投影。逐点重算剩余穿透，不把伪冲量写入速度、热启动或受力记录。 */
+    private void separateGround(int block, float h) {
+        final int w = Kernel.W;
+        for (int lane = 0; lane < w; lane++) {
+            int a = blockBody[block * 16 + lane];
+            if (a == 0 || blockBody[block * 16 + w + lane] != 0 || invM[a] == 0) continue;
+            int o = block * Kernel.SIZE + lane, i = a * 8;
+            float nx = blocks[o], ny = blocks[o + w], nz = blocks[o + 2 * w];
+            float rx = 0, ry = 0, rz = 0, budget = 1.5F * h;
+            for (int p = 0; p < 4 && budget > 0; p++) {
+                int t = o + (Kernel.P + p * Kernel.PS) * w;
+                float mass = blocks[t + Kernel.EM * w];
+                if (mass <= 0) continue;
+                float depth = dlt[i] * nx + dlt[i + 1] * ny + dlt[i + 2] * nz
+                        + dlt[i + 3] * blocks[t] + dlt[i + 4] * blocks[t + w] + dlt[i + 5] * blocks[t + 2 * w]
+                        - blocks[t + Kernel.S0 * w] - 0.001F;
+                if (depth <= 0) continue;
+                float correction = Math.min(budget, 0.25F * depth);
+                budget -= correction;
+                float j = -mass * correction, shift = invM[a] * j;
+                dlt[i] += nx * shift;
+                dlt[i + 1] += ny * shift;
+                dlt[i + 2] += nz * shift;
+                float x = j * blocks[t + 6 * w], y = j * blocks[t + 7 * w], z = j * blocks[t + 8 * w];
+                dlt[i + 3] += x; dlt[i + 4] += y; dlt[i + 5] += z;
+                rx += x; ry += y; rz += z;
+            }
+            if (rx != 0 || ry != 0 || rz != 0) turn(a, rx, ry, rz, q, a * 4);
+        }
     }
 
     private float closing(int k) {

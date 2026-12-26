@@ -233,6 +233,9 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
                                        net.minecraft.world.level.block.entity.BlockEntity block, float partialTick, PoseStack pose,
                                        MultiBufferSource buffers, Operation<Void> original) {
         if (buffers instanceof MultiBufferSource.BufferSource && com.gaodynasty.gdynworld.internal.client.fx.terrain.StillBlocks.done(block)) return;   // 正在挖的那个照样画，裂纹在它上面
+        if (buffers instanceof MultiBufferSource.BufferSource
+                && com.gaodynasty.gdynworld.internal.client.fx.terrain.Unseen.hidesBlock(block,
+                net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition())) return;
         var wrapped = com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.beginBlock(block, buffers);
         com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.begin();
         try {

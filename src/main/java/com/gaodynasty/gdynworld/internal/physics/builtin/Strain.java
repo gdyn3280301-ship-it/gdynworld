@@ -32,8 +32,11 @@ final class Strain {
     /** 睡着了就不记了，结果还是睡着前的。 */
     boolean watching;
     /** 用掉了几成强度，和最吃紧的地方（物体自己的坐标）。 */
-    double use;
-    @Nullable Vec3 worst;
+    record Peak(double use, @Nullable Vec3 worst) {}
+    private static final Peak EMPTY = new Peak(0, null);
+    volatile Peak peak = EMPTY;
+
+    void clearPeak() { peak = EMPTY; }
     /** 断在哪一片、掉下来哪些格子，主线程取走。 */
     @Nullable Break broken;
 
@@ -172,8 +175,9 @@ final class Strain {
         }
         w.angular(index, turn, bend, spin);
         rig.solve(loads, sum, bend, spin, center, mass, strength, struck || loads.sudden);
-        use = rig.use;
-        worst = null;
+        // 后台只改局部变量，整轮结束后发布，读者不会看到中途清空的最弱点。
+        double use = rig.use;
+        Vec3 worst = null;
         Frame at = null;
         Piece where = null;
         boolean alone = model.isEmpty() && pieces.size() == 1;   // 有模型的话，离得远的力是模型受的
@@ -209,6 +213,9 @@ final class Strain {
             at = f;
             where = p;
         }
+        Peak previous = peak;
+        if (previous.use() != use || !java.util.Objects.equals(previous.worst(), worst))
+            peak = use == 0 && worst == null ? EMPTY : new Peak(use, worst);
         double blocks = at == null ? 0 : use;
         over = blocks > 1;
         if (!over) return;

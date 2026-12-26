@@ -119,6 +119,7 @@ public final class ItemBatch {
     private static boolean active, failed;
     private static float farScale;
     private static int program, copies;
+    private static int locAtlas, locLightmap, locViewProj, locLight0, locLight1, locFogShape, locFogRange, locFogColor;
     private static ByteBuffer staging;
     /** 上一帧（测试和性能面板看）。 */
     private static int drawnCopies, drawnCalls;
@@ -284,24 +285,34 @@ public final class ItemBatch {
             glDepthFunc(GL_LEQUAL);
             glDepthMask(true);
             glEnable(GL_CULL_FACE);
-            if (program == 0) program = PassState.program("items", "items", "Position", "Color", "UV0", "Normal", "Glow", "Row0", "Row1", "Row2", "Light");
+            if (program == 0) {
+                program = PassState.program("items", "items", "Position", "Color", "UV0", "Normal", "Glow", "Row0", "Row1", "Row2", "Light");
+                locAtlas = glGetUniformLocation(program, "Atlas");
+                locLightmap = glGetUniformLocation(program, "Lightmap");
+                locViewProj = glGetUniformLocation(program, "ViewProj");
+                locLight0 = glGetUniformLocation(program, "Light0");
+                locLight1 = glGetUniformLocation(program, "Light1");
+                locFogShape = glGetUniformLocation(program, "FogShape");
+                locFogRange = glGetUniformLocation(program, "FogRange");
+                locFogColor = glGetUniformLocation(program, "FogColor");
+            }
             glUseProgram(program);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, atlas);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, lightmap);
-            glUniform1i(glGetUniformLocation(program, "Atlas"), 0);
-            glUniform1i(glGetUniformLocation(program, "Lightmap"), 1);
-            glUniformMatrix4fv(glGetUniformLocation(program, "ViewProj"), false,
+            glUniform1i(locAtlas, 0);
+            glUniform1i(locLightmap, 1);
+            glUniformMatrix4fv(locViewProj, false,
                     new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix()).get(new float[16]));
             // 两盏灯的方向没有公开的读法：让原版填进它自己的着色器，再从那里读
             var vanilla = GameRenderer.getRendertypeEntityCutoutShader();
             RenderSystem.setupShaderLights(vanilla);
-            glUniform3fv(glGetUniformLocation(program, "Light0"), vanilla.LIGHT0_DIRECTION.getFloatBuffer().duplicate().position(0).limit(3));
-            glUniform3fv(glGetUniformLocation(program, "Light1"), vanilla.LIGHT1_DIRECTION.getFloatBuffer().duplicate().position(0).limit(3));
-            glUniform1i(glGetUniformLocation(program, "FogShape"), RenderSystem.getShaderFogShape().getIndex());
-            glUniform2f(glGetUniformLocation(program, "FogRange"), RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd());
-            glUniform4fv(glGetUniformLocation(program, "FogColor"), RenderSystem.getShaderFogColor());
+            glUniform3fv(locLight0, vanilla.LIGHT0_DIRECTION.getFloatBuffer().duplicate().position(0).limit(3));
+            glUniform3fv(locLight1, vanilla.LIGHT1_DIRECTION.getFloatBuffer().duplicate().position(0).limit(3));
+            glUniform1i(locFogShape, RenderSystem.getShaderFogShape().getIndex());
+            glUniform2f(locFogRange, RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd());
+            glUniform4fv(locFogColor, RenderSystem.getShaderFogColor());
             for (Shape s : SHAPES.values()) for (Mesh m : s.meshes) if (m.vao == 0 && m.nears + m.fars > 0) upload(s, m);
             instances();
         } catch (RuntimeException e) {

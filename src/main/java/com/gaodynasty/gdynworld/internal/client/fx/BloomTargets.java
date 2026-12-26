@@ -6,6 +6,7 @@ import static org.lwjgl.opengl.GL32C.*;
 public final class BloomTargets {
     private final int[] targets=new int[3], textures=new int[4];
     private int width,height,program,vao;
+    private int locScene, locEmitter, locMode;
     private final boolean secondary;
 
     public BloomTargets(boolean secondary) { this.secondary=secondary; }
@@ -23,6 +24,9 @@ public final class BloomTargets {
                 width=w;
                 height=h;
                 program=PassState.program("fullscreen","bloom");
+                locScene = glGetUniformLocation(program, "scene");
+                locEmitter = glGetUniformLocation(program, "emitter");
+                locMode = glGetUniformLocation(program, "mode");
                 vao=glGenVertexArrays();
                 glGenTextures(textures);
                 glGenFramebuffers(targets);
@@ -77,10 +81,10 @@ public final class BloomTargets {
             glUseProgram(program);
             glBindVertexArray(vao);
             glViewport(0,0,(width+1)/2,(height+1)/2);
-            glUniform1i(glGetUniformLocation(program,"scene"),2);
+            glUniform1i(locScene,2);
             glBindTexture(GL_TEXTURE_2D,depth);
             glActiveTexture(GL_TEXTURE1);
-            glUniform1i(glGetUniformLocation(program,"emitter"),1);
+            glUniform1i(locEmitter,1);
             glBindTexture(GL_TEXTURE_2D,secondary?depth:textures[3]);
             glActiveTexture(GL_TEXTURE0);
             pass(0,targets[1],textures[0]);
@@ -119,7 +123,7 @@ public final class BloomTargets {
     private void pass(int mode,int target,int input) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);
         glBindTexture(GL_TEXTURE_2D,input);
-        glUniform1i(glGetUniformLocation(program,"mode"),mode);
+        glUniform1i(locMode,mode);
         glDrawArrays(GL_TRIANGLES,0,3);
         com.gaodynasty.gdynworld.internal.client.fx.RenderProfile.draw();
     }

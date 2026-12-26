@@ -103,6 +103,11 @@ public final class GdynServerConfig {
         PORTALS_MOST = b.comment("How many portals may be open in one dimension").defineInRange("most", 32, 0, 256);
         b.pop();
         b.push("vanilla");
+        LAZY_COLLISION_SHAPES = b.define("lazyCollisionShapes", true);
+        ROTOR_AERO = b.define("rotorAero", false);
+        FAST_COMPRESSION = b.define("fastCompression", false);
+        EARLY_SPAWN = b.define("earlySpawn", false);
+        LAST_CRAFT = b.define("lastCraft", false);
         SAVE_SPREAD = b.comment("Spread the periodic autosave over many ticks instead of saving everything in one").define("saveSpread", true);
         FAR_MOBS = b.comment("While the server is busy, vanilla mobs far from players choose what to do next less often").define("farMobs", true);
         FAST_REDSTONE = b.comment("Work out a whole net of redstone wire at once. Same strengths as vanilla, but other blocks may be told in a different order").define("fastRedstone", true);
@@ -124,13 +129,18 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue PORTALS;
     private static final ModConfigSpec.IntValue PORTALS_MOST;
 
-    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, LAST_CRAFT, EARLY_SPAWN, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
     private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
     private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
     private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
 
     private GdynServerConfig() {}
 
+    public static boolean lazyCollisionShapes() { return SPEC.isLoaded() && LAZY_COLLISION_SHAPES.get(); }
+    public static boolean rotorAero() { return SPEC.isLoaded() && ROTOR_AERO.get(); }
+    public static boolean fastCompression() { return SPEC.isLoaded() && FAST_COMPRESSION.get(); }
+    public static boolean earlySpawn() { return SPEC.isLoaded() && EARLY_SPAWN.get(); }
+    public static boolean lastCraft() { return SPEC.isLoaded() && LAST_CRAFT.get(); }
     public static boolean saveSpread() { return SPEC.isLoaded() && SAVE_SPREAD.get(); }
 
     public static boolean farMobs() { return SPEC.isLoaded() && FAR_MOBS.get(); }
@@ -205,6 +215,11 @@ public final class GdynServerConfig {
             integer(page, "farTerrain", "farTerrain.threads", FAR_THREADS, 1, 16, 1);
             bool(page, "portals", "portals.enabled", PORTALS);
             integer(page, "portals", "portals.most", PORTALS_MOST, 0, 256, 2);
+            bool(page, "vanilla", "vanilla.lazyCollisionShapes", LAZY_COLLISION_SHAPES);
+            bool(page, "vanilla", "vanilla.rotorAero", ROTOR_AERO);
+            bool(page, "vanilla", "vanilla.fastCompression", FAST_COMPRESSION);
+            bool(page, "vanilla", "vanilla.earlySpawn", EARLY_SPAWN);
+            bool(page, "vanilla", "vanilla.lastCraft", LAST_CRAFT);
             bool(page, "vanilla", "vanilla.saveSpread", SAVE_SPREAD);
             bool(page, "vanilla", "vanilla.farMobs", FAR_MOBS);
             bool(page, "vanilla", "vanilla.fastRedstone", FAST_REDSTONE);

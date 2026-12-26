@@ -113,6 +113,10 @@ public final class DamageStore extends SavedData {
 
     /** @param cap 最多坏到几成，小于 1 就不会碎 */
     public static double add(ServerLevel level, BlockPos pos, double amount, double cap, boolean drop) {
+        return add(level, pos, amount, cap, drop, false);
+    }
+
+    static double add(ServerLevel level, BlockPos pos, double amount, double cap, boolean drop, boolean quiet) {
         BlockState s = level.getBlockState(pos);
         if (amount <= 0 || !solid(s)) return get(level, pos);
         double was = get(level, pos), now = Math.max(was, Math.min(cap, was + amount));
@@ -120,7 +124,7 @@ public final class DamageStore extends SavedData {
             if (amount < 0.1 || cap < 1) return was;
             now = 1;
         }
-        if (now >= 1) smash(level, pos, s, drop);
+        if (now >= 1) smash(level, pos, s, drop, quiet);
         else set(level, pos, now);
         if (now != was && Damages.WORN.listened()) Damages.WORN.emit(new Damages.Worn(level, pos.immutable(), s, was, now));
         return now;
@@ -129,11 +133,11 @@ public final class DamageStore extends SavedData {
     private static int smashed, smashTick;
 
     /** 碎掉一格。原版每碎一格喷六十多个粒子、响一声，一下撞碎几十格会卡住画面，所以一刻里只有前几格照原版来。 */
-    private static void smash(ServerLevel level, BlockPos pos, BlockState s, boolean drop) {
+    private static void smash(ServerLevel level, BlockPos pos, BlockState s, boolean drop, boolean quiet) {
         int now = level.getServer().getTickCount();
         if (now != smashTick) smashed = 0;
         smashTick = now;
-        if (smashed++ < 10) {
+        if (!quiet && smashed++ < 10) {
             level.destroyBlock(pos, drop);
             return;
         }
@@ -151,7 +155,29 @@ public final class DamageStore extends SavedData {
                 && !(s.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) && !com.gaodynasty.gdynworld.internal.physics.space.HullBlock.is(s);
     }
 
+    private static final class Costs {
+        int version;
+        final it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap<BlockState> values =
+                new it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap<>();
+    }
+    private static final ThreadLocal<Costs> COSTS = ThreadLocal.withInitial(Costs::new);
+
     public static double cost(BlockState s) {
+        if (s.isAir()) return 0;
+        Costs cache = COSTS.get();
+        int version = com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.version();
+        if (cache.version != version || cache.values.size() >= 4096) {
+            cache.values.clear();
+            cache.version = version;
+        }
+        double value = cache.values.getOrDefault(s, Double.NaN);
+        if (!Double.isNaN(value)) return value;
+        value = calculateCost(s);
+        cache.values.put(s, value);
+        return value;
+    }
+
+    private static double calculateCost(BlockState s) {
         if (!solid(s)) return s.isAir() ? 0 : Double.POSITIVE_INFINITY;
         // 抗爆管大头，越硬越贵，金属会瘪不会碎，再贵一倍
         return 40 * Math.pow(0.3 + Math.max(0, s.getBlock().getExplosionResistance()), 1.2) * Math.max(0.3, Materials.tough(s)) * (1 + Math.min(1, Materials.give(s)));

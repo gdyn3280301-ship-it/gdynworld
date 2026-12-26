@@ -134,6 +134,7 @@ final class Followers {
 
     /** 压得动、推得动东西的：生物，和船、矿车、TNT 这么大的。掉落物太轻，不算。 */
     private static boolean solid(Entity e) {
+        if (e instanceof net.minecraft.world.entity.item.ItemEntity && e.tickCount < 2) return false;
         return e instanceof net.minecraft.world.entity.LivingEntity || e.getBbWidth() > 0.6 && com.gaodynasty.gdynworld.internal.physics.movement.Movement.falls(e);
     }
 

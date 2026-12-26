@@ -20,6 +20,25 @@ public class NpcModel extends PlayerModel<GdynNpc> {
     }
 
     @Override
+    public void renderToBuffer(com.mojang.blaze3d.vertex.PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer buffer,
+                               int light, int overlay, int color) {
+        if (!(buffer instanceof NpcVertices.Target)
+                || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.npcVertexBatch()
+                || !com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread() || !NpcVertices.available(buffer)) {
+            super.renderToBuffer(pose,buffer,light,overlay,color);
+            return;
+        }
+        var batch=new NpcVertices(buffer);
+        boolean complete=false;
+        try {
+            super.renderToBuffer(pose,batch,light,overlay,color);
+            complete=true;
+        } finally {
+            batch.finish(complete);
+        }
+    }
+
+    @Override
     public void setupAnim(GdynNpc npc, float limbSwing, float limbSwingAmount, float ageInTicks, float netHeadYaw, float headPitch) {
         // 原版人形动作要用的手势（脚本的原版动作层读这些）
         boolean drawingBow = npc.isUsingItem() && npc.getUseItem().getItem() instanceof net.minecraft.world.item.BowItem;

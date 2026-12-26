@@ -60,17 +60,17 @@ public final class Movement {
         return e instanceof LivingEntity || !(e instanceof net.minecraft.world.entity.projectile.Projectile) && e.getGravity()>0;
     }
 
+    private static final class SweepBuffer {
+        final Solid.Hit next=new Solid.Hit(0,Vec3.ZERO,0), best=new Solid.Hit(0,Vec3.ZERO,0);
+    }
+    private static final ThreadLocal<SweepBuffer> SWEEP=ThreadLocal.withInitial(SweepBuffer::new);
+
+    /** 返回值借用到下一次查询为止。调用世界碰撞或再次扫掠前必须取出所需数值。 */
     private static Solid.Hit first(List<Platform> candidates,AABB box,Vec3 motion) {
-        Solid.Hit best=null;
-        var range=box.expandTowards(motion).inflate(1e-6);
-        for(var p:candidates) for(var s:p.solids(range)) {
-            if(!range.intersects(s.bounds)) continue;
-            var hit=s.sweep(box,motion);
-            if(hit==null || (hit.depth()>0 && hit.normal().dot(motion)>=0)) continue;
-            if(best==null || hit.time()<best.time() ||
-                    hit.time()==best.time() && hit.normal().y>best.normal().y) best=hit;
-        }
-        return best;
+        SweepBuffer buffer=SWEEP.get();
+        var best=buffer.best.set(Double.POSITIVE_INFINITY,Vec3.ZERO,0);
+        for(int i=0;i<candidates.size();i++) candidates.get(i).sweepInto(box,motion,buffer.next,best);
+        return best.time()==Double.POSITIVE_INFINITY?null:best;
     }
     private static boolean floor(Solid.Hit hit) {
         return hit!=null && hit.normal().y>=Solid.WALK && hit.depth()<.003;
@@ -242,11 +242,12 @@ public final class Movement {
                     var end=raised.move(across);
                     var down=new Vec3(0,-up.y-.002,0);
                     var landing=first(candidates,end,down);
+                    double landingTime=landing==null?0:landing.time();
                     if(floor(landing) && landing.depth()==0 && first(candidates,start,up)==null
                             && first(candidates,raised,across)==null
                             && clipWorld(e,start,up).distanceToSqr(up)<1e-14
                             && clipWorld(e,raised,across).distanceToSqr(across)<1e-14) {
-                        var settle=clipWorld(e,end,down.scale(landing.time()));
+                        var settle=clipWorld(e,end,down.scale(landingTime));
                         return across.add(0,up.y+settle.y,0);
                     }
                 }
@@ -261,8 +262,9 @@ public final class Movement {
                 var end=start.move(across);
                 var down=new Vec3(0,-Math.min(.6,across.horizontalDistance()*1.2+.002),0);
                 var support=first(candidates,end,down);
+                double supportTime=support==null?0:support.time();
                 if(floor(support) && clipWorld(e,start,across).distanceToSqr(across)<1e-14) {
-                    var drop=down.scale(support.time());
+                    var drop=down.scale(supportTime);
                     return drop.y==0 ? across : across.add(clipWorld(e,end,drop));
                 }
             }

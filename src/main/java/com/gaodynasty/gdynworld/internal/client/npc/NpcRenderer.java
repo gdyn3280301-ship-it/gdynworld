@@ -121,7 +121,21 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         }
         model = SkinShape.slim(skin(npc)) ? slim : wide;
         BASE.set(pose.last().pose());
-        super.render(npc, yaw, partialTick, pose, buffers, light);
+        if (lod < 2 || !GdynClientConfig.fastNpcModels()) {
+            super.render(npc, yaw, partialTick, pose, buffers, light);
+            return;
+        }
+        var m = model;
+        boolean coat = m.jacket.skipDraw, left = m.leftSleeve.skipDraw, right = m.rightSleeve.skipDraw;
+        boolean legL = m.leftPants.skipDraw, legR = m.rightPants.skipDraw, hat = m.hat.skipDraw;
+        m.jacket.skipDraw = m.leftSleeve.skipDraw = m.rightSleeve.skipDraw = true;
+        m.leftPants.skipDraw = m.rightPants.skipDraw = m.hat.skipDraw = true;
+        try {
+            super.render(npc, yaw, partialTick, pose, buffers, light);
+        } finally {
+            m.jacket.skipDraw = coat; m.leftSleeve.skipDraw = left; m.rightSleeve.skipDraw = right;
+            m.leftPants.skipDraw = legL; m.rightPants.skipDraw = legR; m.hat.skipDraw = hat;
+        }
     }
 
     /** 这一帧的档位（带滞回，记在实体上，模型也读它决定要不要采样脚本动画）。 */
