@@ -36,16 +36,24 @@ public final class CreationExpansion {
     public static final DeferredItem<Item> ENGINEERING_METER =
             ITEMS.registerItem("engineering_meter", Item::new, new Item.Properties().stacksTo(1));
 
+    public static final DeferredItem<Item> BRASS_WRENCH =
+            ITEMS.registerItem("brass_wrench", Item::new, new Item.Properties().stacksTo(1));
+
+    public static final DeferredItem<Item> PHYSICS_ASSEMBLER =
+            ITEMS.registerItem("physics_assembler", Item::new, new Item.Properties().stacksTo(1));
+
     public static final DeferredHolder<MenuType<?>, MenuType<NpcInventoryMenu>> NPC_INVENTORY_MENU =
             MENUS.register("npc_inventory", () -> IMenuTypeExtension.create(NpcInventoryMenu::fromNetwork));
 
     static {
         TABS.register("tools", () -> CreativeModeTab.builder()
                 .title(Component.translatable("itemGroup.lordera_creation"))
-                .icon(() -> new ItemStack(SPYGLASS.get()))
+                .icon(() -> new ItemStack(ENGINEERING_METER.get()))
                 .displayItems((parameters, output) -> {
                     output.accept(SPYGLASS.get());
                     output.accept(ENGINEERING_METER.get());
+                    output.accept(BRASS_WRENCH.get());
+                    output.accept(PHYSICS_ASSEMBLER.get());
                 })
                 .build());
     }

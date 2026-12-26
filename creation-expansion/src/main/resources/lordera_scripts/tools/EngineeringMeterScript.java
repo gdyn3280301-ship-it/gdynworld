@@ -32,9 +32,10 @@ import java.util.List;
 
 /**
  * 万能工程表行为脚本（挂载在真物品 {@code lordera_creation:engineering_meter} 上，不占动态槽位，支持热重载）。
- * <p>
- * 右键任意静态方块或物理船体方块，综合读取该处的电气（{@link ElectricGrid}）、通用能源（{@link Energy}）、
- * 热力（{@link Heat}）、磁场（{@link Magnets}）、气室/大气（{@link AirRoom} / {@link Wing}）与物理刚体运动状态。
+ * <ul>
+ *   <li><b>右键</b>：切换实时 3D 工程视野模式（关闭 → 热成像红灰蓝 → 电力/能源 → 磁场矢量 → 气室/力学）；</li>
+ *   <li><b>潜行 + 右键方块</b>：读取该格全维度精确数值（电气 / 能源 / 温度 / 磁场 / 气室 / 刚体）。</li>
+ * </ul>
  */
 public final class EngineeringMeterScript extends ItemScript {
     @Override
@@ -42,10 +43,23 @@ public final class EngineeringMeterScript extends ItemScript {
         return "lordera_creation:engineering_meter";
     }
 
+    @Before("use")
+    public InteractionResult toggleVision(Level level, LivingEntity user, InteractionHand hand, ItemStack stack) {
+        if (!(level instanceof ServerLevel) || !(user instanceof ServerPlayer player)) return InteractionResult.PASS;
+        EngineeringVision.cycleMode(player);
+        return InteractionResult.SUCCESS;
+    }
+
     @Before("useOn")
-    public InteractionResult inspectBlock(UseOnContext ctx) {
+    public InteractionResult inspectOrToggle(UseOnContext ctx) {
         if (!(ctx.getPlayer() instanceof ServerPlayer player)) return InteractionResult.PASS;
         if (!(ctx.getLevel() instanceof ServerLevel level)) return InteractionResult.PASS;
+
+        // 普通右键：切换实时 3D 视野模式；潜行右键方块：精密单点读数
+        if (!player.isShiftKeyDown()) {
+            EngineeringVision.cycleMode(player);
+            return InteractionResult.SUCCESS;
+        }
 
         BlockPos pos = ctx.getClickedPos();
         BlockState state = level.getBlockState(pos);
@@ -54,18 +68,15 @@ public final class EngineeringMeterScript extends ItemScript {
         BlockPiece piece = BlockPiece.of(level, pos);
         RigidBody body = piece != null ? piece.body() : null;
 
-        // 标题行
         player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.header",
                 state.getBlock().getName()));
 
-        // 1. 电气读数（仅在有电压、电流、功率或角色时显示）
         ElectricGrid.Reading elec = ElectricGrid.reading(level, pos);
         if (elec != null && (Math.abs(elec.voltage) > 0.01 || Math.abs(elec.current) > 0.001 || !elec.role.isEmpty())) {
             player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.electric",
                     elec.voltage, elec.current, elec.power, elec.resistance));
         }
 
-        // 2. 通用能源标准读数（优先查方块位置，再查所在物理刚体）
         Energy.Store store = Energy.storeAt(level, pos);
         if (store == null && body != null) store = Energy.storeOn(body);
         if (store != null) {
@@ -73,17 +84,14 @@ public final class EngineeringMeterScript extends ItemScript {
                     store.type().id(), store.stored(), store.capacity(), store.ratio() * 100.0));
         }
 
-        // 3. 热力温度
         double temp = Heat.get(level, pos);
         player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.heat", temp));
 
-        // 4. 磁场强度（有磁场时显示）
         double bMag = Magnets.at(realLevel, realPos).length();
         if (bMag > 0.005) {
             player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.magnet", bMag * 1000.0));
         }
 
-        // 5. 气室 / 大气密度
         AirRoom room = findRoom(body, realPos);
         if (room != null) {
             player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.air_room",
@@ -94,35 +102,16 @@ public final class EngineeringMeterScript extends ItemScript {
                     rho, (int) Math.floor(realPos.y)));
         }
 
-        // 6. 物理刚体运动状态
         if (body != null) {
             player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.body",
                     body.mass(), body.velocity().length(), body.spin().length()));
         }
 
-        // 声效与探针粒子反馈
         realLevel.playSound(null, realPos.x, realPos.y, realPos.z,
                 SoundEvents.LEVER_CLICK, SoundSource.PLAYERS, 0.45F, 1.55F);
         realLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK,
                 realPos.x, realPos.y + 0.55, realPos.z, 3, 0.12, 0.12, 0.12, 0.01);
 
-        return InteractionResult.SUCCESS;
-    }
-
-    @Before("use")
-    public InteractionResult inspectAmbient(Level level, LivingEntity user, InteractionHand hand, ItemStack stack) {
-        if (!(level instanceof ServerLevel sl) || !(user instanceof ServerPlayer player)) return InteractionResult.PASS;
-        if (!player.isShiftKeyDown()) return InteractionResult.PASS;
-
-        Vec3 p = player.position();
-        double rho = Wing.air(sl, p.y);
-        double bMag = Magnets.at(sl, p).length();
-        player.displayClientMessage(Component.translatable("message.lordera_creation.meter.air_open",
-                rho, (int) Math.floor(p.y)), true);
-        if (bMag > 0.005) {
-            player.sendSystemMessage(Component.translatable("message.lordera_creation.meter.magnet", bMag * 1000.0));
-        }
-        sl.playSound(null, p.x, p.y, p.z, SoundEvents.LEVER_CLICK, SoundSource.PLAYERS, 0.4F, 1.7F);
         return InteractionResult.SUCCESS;
     }
 
