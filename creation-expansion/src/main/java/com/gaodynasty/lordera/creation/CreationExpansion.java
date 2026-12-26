@@ -33,6 +33,9 @@ public final class CreationExpansion {
     public static final DeferredItem<CreationSpyglass> SPYGLASS =
             ITEMS.registerItem("npc_spyglass", CreationSpyglass::new, new Item.Properties().stacksTo(1));
 
+    public static final DeferredItem<Item> ENGINEERING_METER =
+            ITEMS.registerItem("engineering_meter", Item::new, new Item.Properties().stacksTo(1));
+
     public static final DeferredHolder<MenuType<?>, MenuType<NpcInventoryMenu>> NPC_INVENTORY_MENU =
             MENUS.register("npc_inventory", () -> IMenuTypeExtension.create(NpcInventoryMenu::fromNetwork));
 
@@ -40,7 +43,10 @@ public final class CreationExpansion {
         TABS.register("tools", () -> CreativeModeTab.builder()
                 .title(Component.translatable("itemGroup.lordera_creation"))
                 .icon(() -> new ItemStack(SPYGLASS.get()))
-                .displayItems((parameters, output) -> output.accept(SPYGLASS.get()))
+                .displayItems((parameters, output) -> {
+                    output.accept(SPYGLASS.get());
+                    output.accept(ENGINEERING_METER.get());
+                })
                 .build());
     }
 

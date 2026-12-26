@@ -246,8 +246,9 @@ neoForge {
 
 tasks.named('processCreationFixtureResources', ProcessResources) {
     from('creation-expansion/src/main/resources') {
-        include 'lordera_scripts/physics/**', 'lordera_scripts/markup/**', 'lordera_scripts/visual/**',
-                'lordera_scripts/lang/**', 'lordera_assets/**', 'assets/gdynworld/**', 'assets/lordera_creation/lang/**'
+        include 'lordera_scripts/physics/**', 'lordera_scripts/energy/**', 'lordera_scripts/tools/**',
+                'lordera_scripts/markup/**', 'lordera_scripts/visual/**',
+                'lordera_scripts/lang/**', 'lordera_assets/**', 'assets/gdynworld/**', 'assets/lordera_creation/**'
     }
 }
 tasks.named('processCombatFixtureResources', ProcessResources) {
