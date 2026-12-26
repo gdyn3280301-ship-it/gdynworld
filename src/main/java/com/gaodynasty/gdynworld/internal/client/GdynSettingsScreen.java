@@ -438,6 +438,12 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("secondary_clouds", Component.translatable(P + "secondary_clouds"),
                 Component.translatable(P + "secondary_clouds.desc"),
                 GdynClientConfig::secondaryClouds, GdynClientConfig::setSecondaryClouds);
+        page.toggle("burst_updates", Component.translatable(P + "burst_updates"),
+                Component.translatable(P + "burst_updates.desc"),
+                GdynClientConfig::burstUpdates, GdynClientConfig::setBurstUpdates);
+        page.toggle("smooth_body_motion", Component.translatable(P + "smooth_body_motion"),
+                Component.translatable(P + "smooth_body_motion.desc"),
+                GdynClientConfig::smoothBodyMotion, GdynClientConfig::setSmoothBodyMotion);
         page.toggle("cache_sky_samples", Component.translatable(P + "cache_sky_samples"),
                 Component.translatable(P + "cache_sky_samples.desc"),
                 GdynClientConfig::cacheSkySamples, GdynClientConfig::setCacheSkySamples);

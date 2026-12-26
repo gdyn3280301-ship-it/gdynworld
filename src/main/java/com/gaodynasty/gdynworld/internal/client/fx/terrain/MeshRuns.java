@@ -13,7 +13,8 @@ import java.util.Map;
  * @param ends 每段到第几个顶点为止
  * @param edge 每个朝向最靠后的那个面在哪（区域内坐标）：镜头不在它前面，整段都看不见
  */
-public record MeshRuns(int[] ends, float[] edge) {
+public record MeshRuns(int[] ends, float[] edge, short[] owners) {
+    public MeshRuns(int[] ends, float[] edge) { this(ends,edge,null); }
     public static final int RUNS = 7, SLANTED = 3, STRIDE = 32;
 
     /** 挂在 {@link MeshData} 上。 */
@@ -64,8 +65,34 @@ public record MeshRuns(int[] ends, float[] edge) {
         if (scratch.capacity() < bytes) SCRATCH.set(scratch = MemoryUtil.memRealloc(scratch, bytes + bytes / 2));
         long copy = MemoryUtil.memAddress0(scratch);
         MemoryUtil.memCopy(from, copy, bytes);
-        for (int q = 0; q < quads; q++) MemoryUtil.memCopy(copy + (long) q * 4 * STRIDE, from + (long) next[at[q]]++ * 4 * STRIDE, 4 * STRIDE);
-        return new MeshRuns(ends, edge);
+        short[] owners = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.burstUpdates() ? new short[quads] : null;
+        for (int q = 0; q < quads; q++) {
+            long p = copy + (long) q * 4 * STRIDE;
+            int dest = next[at[q]]++;
+            MemoryUtil.memCopy(p, from + (long) dest * 4 * STRIDE, 4 * STRIDE);
+            if (owners != null) owners[dest] = owner(p,at[q],ox,oy,oz);
+        }
+        return new MeshRuns(ends, edge, owners);
+    }
+
+    // Only mask faces lying within one voxel. Keep slanted or spanning geometry until rebuild.
+    private static short owner(long p, int run, float ox, float oy, float oz) {
+        if (run == SLANTED) return -1;
+        int key = 0;
+        for (int d = 0; d < 3; d++) {
+            float lo = get(p,0,d), hi = lo;
+            for (int v = 1; v < 4; v++) {
+                float x = get(p,v,d);
+                lo = Math.min(lo,x);
+                hi = Math.max(hi,x);
+            }
+            float origin = d == 0 ? ox : d == 1 ? oy : oz;
+            float nudge = (run & 3) != d ? 0 : run < SLANTED ? .001F : -.001F;
+            int cell = (int)Math.floor((lo+hi)*.5F-origin+nudge);
+            if (cell < 0 || cell > 15 || lo-origin < cell-.0001F || hi-origin > cell+1.0001F) return -1;
+            key |= cell << (d == 0 ? 0 : d == 1 ? 8 : 4);
+        }
+        return (short)key;
     }
 
     /** 0～2 朝 -x -y -z，4～6 朝 +x +y +z，3 是斜的。看四个角真的在不在一个面上，不信模型写的朝向。 */

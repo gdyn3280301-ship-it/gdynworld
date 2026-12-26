@@ -83,6 +83,7 @@
     "client.VeilComputeMixin",
     "client.VeilUniformMixin",
     "client.ClientLevelMixin",
+    "client.LightBatchMixin",
     "client.LevelRendererMixin",
     "client.LevelRendererVanillaTerrainMixin",
     "client.LivingEntityRendererMixin",

@@ -7,6 +7,7 @@ import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import com.gaodynasty.gdynworld.internal.client.physics.BreakBurst;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import net.minecraft.client.CloudStatus;
 import org.spongepowered.asm.mixin.Unique;
@@ -132,6 +133,15 @@ public abstract class LevelRendererMixin implements WorldPass.TerrainSource, com
         }
         draw.run();
         stack.popPose();
+    }
+
+    @WrapOperation(method = "renderLevel", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/lighting/LevelLightEngine;runLightUpdates()I"))
+    private int gdynworld$burstLight(net.minecraft.world.level.lighting.LevelLightEngine engine, Operation<Integer> original) {
+        if (!BreakBurst.active() || BreakBurst.budgeting()) return original.call(engine);
+        BreakBurst.beginLight();
+        try { return original.call(engine); }
+        finally { BreakBurst.endLight(); }
     }
 
     @Shadow private VertexBuffer cloudBuffer;

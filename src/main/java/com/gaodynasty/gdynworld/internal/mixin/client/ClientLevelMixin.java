@@ -15,6 +15,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** 客户端脚本的氛围覆盖（{@code ClientEnv}）改天空颜色。 */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
+    @Inject(method = "setServerVerifiedBlockState", at = @At("TAIL"), require = 0)
+    private void gdynworld$removed(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state,
+                                   int flags, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        var level = (ClientLevel)(Object)this;
+        if (!state.isAir() || (level.hasChunkAt(pos) && level.getBlockState(pos) == state))
+            com.gaodynasty.gdynworld.internal.client.physics.BreakBurst.changed(level,pos,state.isAir());
+    }
+
     @Unique private long[] gdynworld$skyKeys;
     @Unique private Vec3[] gdynworld$skyColors;
     @Unique private long gdynworld$skyTick;

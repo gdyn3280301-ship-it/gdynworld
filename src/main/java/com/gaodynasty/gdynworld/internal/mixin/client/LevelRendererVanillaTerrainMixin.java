@@ -3,6 +3,7 @@ package com.gaodynasty.gdynworld.internal.mixin.client;
 import com.gaodynasty.gdynworld.internal.client.fx.terrain.Regions;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.client.renderer.LevelRenderer;
+import com.gaodynasty.gdynworld.internal.client.physics.BreakBurst;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,6 +18,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererVanillaTerrainMixin {
+    @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(method = "compileSections", require = 0,
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher;rebuildSectionSync(Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;Lnet/minecraft/client/renderer/chunk/RenderRegionCache;)V"))
+    private void gdynworld$burst(net.minecraft.client.renderer.chunk.SectionRenderDispatcher dispatcher,
+            net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection section,
+            net.minecraft.client.renderer.chunk.RenderRegionCache cache,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
+        if (BreakBurst.active() && BreakBurst.mask(section.getOrigin()) != null)
+            section.rebuildSectionAsync(dispatcher,cache);
+        else original.call(dispatcher,section,cache);
+    }
+
     @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final
     private it.unimi.dsi.fastutil.objects.ObjectArrayList<net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection> visibleSections;
 

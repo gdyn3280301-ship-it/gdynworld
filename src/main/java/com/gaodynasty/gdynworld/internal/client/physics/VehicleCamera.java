@@ -31,7 +31,7 @@ public final class VehicleCamera {
     private static double heading, behind, distance;
     private static @Nullable Vec3 was;
     private static double speed, clearDistance;
-    private static Vec3 filtered, previousEye;
+    private static Vec3 filtered, previousOffset;
 
     private VehicleCamera() {}
 
@@ -58,8 +58,8 @@ public final class VehicleCamera {
             behind = Math.clamp((behind + Mth.wrapDegrees(turned - heading)) * Math.exp(-dt / SWING), -MOST, MOST);
             if (dt > 1e-4) speed += (middle.distanceTo(was) / dt - speed) * (1 - Math.exp(-dt / EASE));
         }
-        // 只滤除亚格微震。高速移动、换车和瞬移不积累追随误差。
-        if (fresh || filtered == null || filtered.distanceToSqr(middle) > 0.04) filtered = middle;
+        // 仅低速/停稳时滤除亚格微震；高速飞行与驾驶时直跟，避免 0.04 边界反复横跳
+        if (fresh || filtered == null || speed > 4.0 || filtered.distanceToSqr(middle) > 0.09) filtered = middle;
         else filtered = filtered.lerp(middle, 1 - Math.exp(-dt / 0.034));
         heading = turned;
         was = middle;
@@ -80,24 +80,23 @@ public final class VehicleCamera {
             double eased = (safe-clearDistance)*(1-Math.exp(-dt/.15));
             clearDistance += Math.clamp(eased,-budget,budget);
         }
-        Vec3 eye = focus.add(back.scale(Math.min(safe,clearDistance)));
-        if (!fresh && previousEye != null) {
-            // A corner can invalidate the whole ray in one frame. Slide from the last
-            // safe eye along a different ray, but never interpolate through a wall.
-            Vec3 delta = eye.subtract(previousEye);
+        Vec3 offset = back.scale(Math.min(safe, clearDistance));
+        if (!fresh && previousOffset != null && (safe < distance - .01 || clearDistance > safe)) {
+            // 仅在实际被墙体遮挡时平滑相对车身的臂长向量（不限制世界空间飞行速度）
+            Vec3 delta = offset.subtract(previousOffset);
             double len = delta.length();
-            if (len > budget && (safe < distance-.01 || clearDistance > safe || Math.abs(behind) > 1)) {
-                Vec3 candidate = previousEye.add(delta.scale(budget/len));
-                Vec3 ray = candidate.subtract(focus);
-                double far = ray.length();
+            if (len > budget) {
+                Vec3 candidate = previousOffset.add(delta.scale(budget / len));
+                double far = candidate.length();
                 if (far > .001) {
-                    Vec3 axis = ray.scale(1/far);
-                    eye = focus.add(axis.scale(room(entity,world,focus,axis,far)));
+                    Vec3 axis = candidate.scale(1 / far);
+                    offset = axis.scale(room(entity, world, focus, axis, far));
                 }
             }
         }
-        clearDistance = Math.min(clearDistance, eye.distanceTo(focus));
-        previousEye = eye;
+        Vec3 eye = focus.add(offset);
+        clearDistance = Math.min(clearDistance, offset.length());
+        previousOffset = offset;
         return new View(eye, y, pitch);
     }
 

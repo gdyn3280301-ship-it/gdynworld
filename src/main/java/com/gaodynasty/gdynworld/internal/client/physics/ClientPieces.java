@@ -736,16 +736,21 @@ public final class ClientPieces {
     }
 
     /** 挖到一半的裂纹，自己的和别人的。 */
+    @SubscribeEvent
+    static void beginFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        RestMeshes.beginFrame();
+    }
+
     private static void cracks(PoseStack stack, Vec3 cam) {
         var mc = Minecraft.getInstance();
         var buffers = mc.renderBuffers().crumblingBufferSource();
         if (space == null || mc.levelRenderer.destructionProgress.isEmpty()) return;
         boolean any = false;
         long deadline = System.nanoTime() + 750_000L;
-        int drawn = 0;
+        int drawn = 0, scanned = 0;
         float partial = mc.getTimer().getGameTimeDeltaPartialTick(true);
         for (var e : mc.levelRenderer.destructionProgress.long2ObjectEntrySet()) {
-            if (drawn >= 32 || (drawn > 0 && System.nanoTime() >= deadline)) break;
+            if (drawn >= 32 || ((drawn > 0 || (++scanned & 31) == 0) && System.nanoTime() >= deadline)) break;
             if (e.getValue().isEmpty()) continue;
             long key = e.getLongKey();
             if (!FarZone.far(BlockPos.getX(key) >> 4, BlockPos.getZ(key) >> 4)) continue;

@@ -73,6 +73,7 @@ final class RestMeshes {
         private final Set<Bit> bits = new LinkedHashSet<>();
         private Map<RenderType, VertexBuffer> layers = new IdentityHashMap<>();
         private boolean dirty, relook;
+        private java.util.Iterator<Bit> lighting;
         private long next = System.nanoTime() + GATHER;
         /** 画出来的范围，相对 {@link #origin}。 */
         AABB bounds = new AABB(0, 0, 0, 1, 1, 1);
@@ -226,6 +227,7 @@ final class RestMeshes {
         var b = new Bit(source, c);
         c.abandon();
         c.bits.add(b);
+        if (c.lighting != null) { c.lighting = null; c.relook = true; }
         c.dirty = true;
         return b;
     }
@@ -233,6 +235,7 @@ final class RestMeshes {
     static void remove(@Nullable Bit b) {
         if (b == null || !b.cell.bits.remove(b)) return;
         b.cell.abandon();
+        if (b.cell.lighting != null) { b.cell.lighting = null; b.cell.relook = true; }
         if (b.cell.bits.isEmpty()) {
             ALL.remove(b.cell.key);
             b.cell.close();
@@ -271,8 +274,12 @@ final class RestMeshes {
     }
 
     /** 每帧开画前：该拼的拼，最多到 {@code until}。 */
+    private static boolean refreshed;
+    static void beginFrame() { refreshed = false; }
+
     static void refresh(long until) {
-        if (ALL.isEmpty()) return;
+        if (refreshed || ALL.isEmpty() || System.nanoTime() >= until) return;
+        refreshed = true;
         if (atlas != TerrainAtlas.generation()) {   // 贴图重排了
             atlas = TerrainAtlas.generation();
             for (Cell c : ALL.values()) {
@@ -286,11 +293,16 @@ final class RestMeshes {
         for (Cell c : ALL.values()) {
             if (now > until) return;
             if (now >= c.next) {
-                if (c.relook) {
+                if (c.relook && c.lighting == null) {
                     c.relook = false;
-                    boolean changed = false;
-                    for (Bit b : c.bits) changed |= b.source.relit();
-                    if (changed) { c.abandon(); c.dirty = true; }
+                    c.lighting = c.bits.iterator();
+                }
+                if (c.lighting != null) {
+                    while (c.lighting.hasNext()) {
+                        if (System.nanoTime() >= until) return;
+                        if (c.lighting.next().source.relit()) { c.abandon(); c.dirty = true; }
+                    }
+                    c.lighting = null;
                 }
                 if (c.dirty) {
                     if (System.nanoTime() < until) c.build(until);

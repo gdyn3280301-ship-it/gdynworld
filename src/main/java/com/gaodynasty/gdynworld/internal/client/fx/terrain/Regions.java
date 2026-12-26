@@ -11,6 +11,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection;
 import net.minecraft.core.BlockPos;
+import com.gaodynasty.gdynworld.internal.client.physics.BreakBurst;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
@@ -159,19 +160,15 @@ public final class Regions {
     }
 
     private static int fill(Region r, int layer, float x, float y, float z, @Nullable Vector3f toward) {
-        int most = r.seen.size() * MeshRuns.RUNS;
-        if (most > room) {
-            room = Math.max(256, most + most / 2);
-            counts = MemoryUtil.nmemReallocChecked(counts, room * 4L);
-            bases = MemoryUtil.nmemReallocChecked(bases, room * 4L);
-            if (firsts != 0) MemoryUtil.nmemFree(firsts);
-            firsts = MemoryUtil.nmemCallocChecked(room, 8L);
-        }
+        boolean burst = BreakBurst.active();
+        reserve(r.seen.size() * MeshRuns.RUNS);
         int n = 0;
         for (int i = 0, all = r.seen.size(); i < all; i++) {
             RenderSection section = r.seen.get(i);
             Slice s = ((Section) section).gdynworld$slices()[layer];
             if (s.region != r || section.getCompiled().isEmpty(LAYERS[layer])) continue;
+            short[] owners = s.runs.owners();
+            var gone = burst && owners != null ? BreakBurst.mask(section.getOrigin()) : null;
             int[] ends = s.runs.ends();
             float[] edge = s.runs.edge();
             int from = 0, start = -1;
@@ -187,7 +184,15 @@ public final class Regions {
                         case 6 -> toward == null ? z > edge[6] : toward.z > 0;
                         default -> true;
                     };
-                    if (show && start < 0) start = from;
+                    if (show && gone != null && !gone.isEmpty()) {
+                        for (int v = from; v < to; v += 4) {
+                            int cell = owners[v >> 2];
+                            if (cell >= 0 && gone.get(cell)) {
+                                if (start >= 0) command(n++, s.at + start, v - start);
+                                start = -1;
+                            } else if (start < 0) start = v;
+                        }
+                    } else if (show && start < 0) start = from;
                     else if (!show && start >= 0) {
                         command(n++, s.at + start, from - start);
                         start = -1;
@@ -200,7 +205,18 @@ public final class Regions {
         return n;
     }
 
+    private static void reserve(int most) {
+        if (most > room) {
+            room = Math.max(256, most + most / 2);
+            counts = MemoryUtil.nmemReallocChecked(counts, room * 4L);
+            bases = MemoryUtil.nmemReallocChecked(bases, room * 4L);
+            if (firsts != 0) MemoryUtil.nmemFree(firsts);
+            firsts = MemoryUtil.nmemCallocChecked(room, 8L);
+        }
+    }
+
     private static void command(int i, int first, int vertices) {
+        if (i >= room) reserve(i+1);
         MemoryUtil.memPutInt(counts + i * 4L, vertices / 4 * 6);
         MemoryUtil.memPutInt(bases + i * 4L, first);
     }

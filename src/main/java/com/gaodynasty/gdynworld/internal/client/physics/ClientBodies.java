@@ -83,6 +83,7 @@ public final class ClientBodies {
         /** 这个刚体多少刻发一次。 */
         double gap = 1;
         Colliders.Pose last, now;
+        private Vec3 previous, startSlope, endSlope;
         Platforms.Surface surface;
         boolean moving;
         /** 播到哪一刻；这一刻挪了、表面还没跟上。 */
@@ -168,7 +169,32 @@ public final class ClientBodies {
         int back;
 
         Colliders.Pose shown(float partial) {
-            return as != null ? as : last == now ? now : last.interpolate(now, partial);
+            if (as != null) return as;
+            if (last == now) return now;
+            var linear = last.interpolate(now, partial);
+            if (startSlope == null || partial <= 0 || partial >= 1) return linear;
+            double t = partial, u = 1-t;
+            Vec3 pos = linear.position().add(startSlope.scale(t*u*u)).subtract(endSlope.scale(t*t*u));
+            return new Colliders.Pose(pos,linear.x(),linear.y(),linear.z(),linear.w());
+        }
+
+        // Cubic Hermite expressed as a correction to linear interpolation.
+        // Equal time steps: harmonic tangent at each knot, flat at a stop or reversal.
+        private static double correction(double delta, double adjacent) {
+            return delta*adjacent <= 0 ? -delta : delta*(adjacent-delta)/(adjacent+delta);
+        }
+
+        private void slopes() {
+            startSlope = endSlope = null;
+            if (previous == null || last == now || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.smoothBodyMotion()) return;
+            Vec3 delta = now.position().subtract(last.position());
+            if (delta.lengthSqr() < 1e-10) return;
+            Vec3 before = last.position().subtract(previous);
+            Vec3 after = delta;
+            if (moving && count > 1 && at+1 <= newest() && ahead == Vec3.ZERO && twist == null)
+                after = sample(at+1).position().subtract(now.position());
+            startSlope = new Vec3(correction(delta.x,before.x),correction(delta.y,before.y),correction(delta.z,before.z));
+            endSlope = new Vec3(correction(delta.x,after.x),correction(delta.y,after.y),correction(delta.z,after.z));
         }
 
         void put(double t, double... p) {
@@ -378,6 +404,7 @@ public final class ClientBodies {
                 var p = way.rigid(at(k));
                 System.arraycopy(new double[]{p.position().x, p.position().y, p.position().z, p.x(), p.y(), p.z(), p.w()}, 0, pose, k * 7, 7);
             }
+            previous = startSlope = endSlope = null;
             last = way.rigid(last);
             now = way.rigid(now);
             bare = way.rigid(bare);
@@ -755,6 +782,8 @@ public final class ClientBodies {
         // 没有包来就照自己的钟走，不停下来等，不然再动起来要追好几刻
         if (silent < 5) clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));
         for (Entry e : BODIES.values()) {
+            e.previous = e.last.position();
+            e.startSlope = e.endSlope = null;
             e.last = e.now;
             if (e.quiet()) {
                 e.rest();
@@ -763,6 +792,7 @@ public final class ClientBodies {
             e.stir();
             e.show(wait - least);
             if (e.last.position().distanceToSqr(e.now.position()) > 36) e.last = e.now;
+            else e.slopes();
             e.fresh = true;
             if (e.done()) e.moving = false;
         }
