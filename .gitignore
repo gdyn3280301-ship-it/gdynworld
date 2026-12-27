@@ -1,6 +1,26 @@
 .gradle/
 build/
-/test/
+/test/*
+!/test/client-sync/
+!/test/uikit/
+!/test/physics/
+!/test/model/
+/test/model/*
+!/test/model/GlbPlaybackCheck.java
+!/test/model/GlbObserverCheck.java
+!/test/model/ShaderPackStateCheck.java
+!/test/crystal.png
+!/test/crystal-mod/
+/test/crystal-mod/*
+!/test/crystal-mod/src/
+!/test/addons/
+/test/addons/*
+!/test/addons/combat/
+/test/addons/combat/*
+!/test/addons/combat/META-INF/
+!/test/addons/creation/
+/test/addons/creation/*
+!/test/addons/creation/META-INF/
 run/
 # 运行目录通常是本机数据，只跟踪手写的开发脚本和 Shader。
 !/run/

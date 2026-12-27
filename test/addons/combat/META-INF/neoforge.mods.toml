@@ -1,0 +1,7 @@
+modLoader="lowcodefml"
+loaderVersion="[1,)"
+license="All Rights Reserved"
+[[mods]]
+modId="lordera_combat"
+version="1.0.0"
+displayName="Lord Era combat script fixture"
