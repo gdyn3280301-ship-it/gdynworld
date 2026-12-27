@@ -16,3 +16,4 @@
 - 设计组件时把字段路径和技能 ID 当作存档契约，区分每份实例与共享状态。修改公共层时验证依赖方重载和无关实例保留。参见脚本手册「脚本可以自己提供抽象层」和 demo/parts/。
 - **物理载体与零件以方块/方块实体为主**：座位、发动机、方向盘、齿轮、控制器、电路元件等功能件尽量做成方块（可拼装进物理方块空间/船体），螺旋桨由「通用转子方块 + 翼片方块」自然涌现；只有特别需要定制外观或专门演出的少数载具（如展示用的小车 `DemoCar`）才使用特殊非方块模型零件。
 - **三层归属规范（详见 `docs/LAYERING-REFACTOR.md`）**：已取消 `vanilla-expansion`。① 核心 Java 只放必须核心做的底座与优化（可单开纯享优化，保留 4 根核心法杖）；② 主模组内置脚本（`src/main/resources/lordera_scripts/`）只放必须的基础机制规则底座（冷热、电、撞击、爆炸、倒树等）；③ 具体呈现、方块/物品、工具与编辑器统一放 `creation-expansion`（战斗玩法放 `combat-expansion`）。
+- **打包、推送与发版规范**：统一按 [`docs/RELEASE-AND-BUILD-GUIDE.md`](docs/RELEASE-AND-BUILD-GUIDE.md) 执行（两处版本号同步、干净 `git worktree` 跑完根项目与 `creation-expansion` 全套 `build` 及 `.github/release.py`、本机推送走代理 `http://127.0.0.1:10808`、推送 `v*` Tag 后验收 GitHub Release 两个 JAR 与 `SHA256SUMS.txt`）。

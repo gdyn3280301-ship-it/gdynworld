@@ -89,6 +89,7 @@
 | [SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md) | 📊 基准数据 | **最新**：Lord Era vs Sable 2.0.6 对比 & 自定义 NPC 长时压测与火焰图 |
 | [TEST-RESULTS.md](TEST-RESULTS.md) | 📊 基准数据 | 第一轮全量测试（A1–A8、B1–B3、C/D/E）与火焰图基线 |
 | [AI-TESTING.md](AI-TESTING.md) | 📘 现行参考 | AI 自动化测试命令、槽位与 `--bench`/`--profile`/`--view` 用法手册 |
+| [RELEASE-AND-BUILD-GUIDE.md](RELEASE-AND-BUILD-GUIDE.md) | 📘 现行参考 | 本地打包、干净 checkout 验收、代理推送与 GitHub Release 发版标准教程 |
 | [TEST-HANDOFF.md](TEST-HANDOFF.md) | 📘 现行参考 | 测试执行规范与多 Agent 并发注意事项 |
 | [PERF-AUDIT-PLAN.md](PERF-AUDIT-PLAN.md) | 📘 现行参考 | 6 大压测场景与多核 CPU / GPU / C++ 加速决策矩阵 |
 | [NATIVE-SOLVER-BENCH-PLAN.md](NATIVE-SOLVER-BENCH-PLAN.md) | 📘 现行参考 | C++ / Rust (FFM) 求解核纯性能对照测试方案（按需启动） |
