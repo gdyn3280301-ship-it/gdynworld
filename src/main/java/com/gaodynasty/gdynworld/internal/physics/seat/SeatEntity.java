@@ -260,7 +260,11 @@ public final class SeatEntity extends Entity {
         var pose = body.pose();
         Vec3 deck = body.pieces().isEmpty() ? null : aside(who, pose, new Vec3(entityData.get(LOCAL)));
         if (deck != null) return deck;
-        double x0 = 9e9, x1 = -9e9, z0 = 9e9, z1 = -9e9;
+        Vec3 l = new Vec3(entityData.get(LOCAL));
+        // 纯方块空间的刚体没有盒子（碰撞在方块里）：用包围半径当范围，不能留着初始的 ±9e9
+        double reach = Math.max(1, body.radius);
+        double x0 = l.x - reach, x1 = l.x + reach, z0 = l.z - reach, z1 = l.z + reach;
+        if (!body.shape().boxes().isEmpty()) { x0 = 9e9; x1 = -9e9; z0 = 9e9; z1 = -9e9; }
         for (var b : body.shape().boxes()) {
             Vec3 c = b.local().position();
             double r = Math.max(b.size().x, b.size().z) / 2;   // 盒子转过的话偏大一点没关系
@@ -268,12 +272,14 @@ public final class SeatEntity extends Entity {
             x0 = Math.min(x0, c.x - hx); x1 = Math.max(x1, c.x + hx);
             z0 = Math.min(z0, c.z - hz); z1 = Math.max(z1, c.z + hz);
         }
-        Vec3 l = new Vec3(entityData.get(LOCAL));
         double w = who.getBbWidth() / 2 + 0.25;
         Vec3 left = new Vec3(x1 + w, l.y, l.z), right = new Vec3(x0 - w, l.y, l.z);
         Vec3[] tries = {l.x >= 0 ? left : right, l.x >= 0 ? right : left, new Vec3(0, l.y, z0 - w), new Vec3(0, l.y, z1 + w)};
         for (Vec3 t : tries) for (double up = 0; up <= 1.5; up += 0.5) {
             Vec3 at = pose.world(t).add(0, up, 0);
+            // 算出来的点必须有限，而且离刚体不远，否则宁可不用（以前会把人传到几千万格外）
+            if (!Double.isFinite(at.x) || !Double.isFinite(at.y) || !Double.isFinite(at.z)
+                    || at.distanceToSqr(body.position()) > (reach + 8) * (reach + 8)) continue;
             AABB box = who.getDimensions(who.getPose()).makeBoundingBox(at);
             if (level().noCollision(who, box)) return at;
         }
