@@ -20,9 +20,12 @@ final class ScriptClassLoader extends ClassLoader {
     }
 
     /** 不归这一代的脚本类：类名 → 加载它的那一代。 */
-    private final Map<String, ScriptClassLoader> others;
+    // Active owners are strongly held by ScriptLibrary.classOwner. Do not retain every unrelated
+    // past generation transitively just because a later loader delegates a class lookup.
+    private final Map<String, java.lang.ref.WeakReference<ScriptClassLoader>> others;
+    private final java.lang.ref.WeakReference<ScriptClassLoader> weak=new java.lang.ref.WeakReference<>(this);
     /** 哪个脚本库建的（服务端、客户端各一个库；单人游戏两边的类在同一个进程里）。 */
-    ScriptLibrary library;
+    Object libraryIdentity;
     private final Map<String,String> sources;
 
     String source(String name) { return sources.get(name); }
@@ -34,7 +37,8 @@ final class ScriptClassLoader extends ClassLoader {
     ScriptClassLoader(Map<String, byte[]> classes, Map<String, ScriptClassLoader> others, Map<String,String> sources, ClassLoader parent) {
         super("gdynworld-scripts", parent);
         this.classes = classes;
-        this.others = others;
+        this.others = new java.util.HashMap<>(others.size());
+        others.forEach((name,loader)->this.others.put(name,loader.weak));
         this.sources = Map.copyOf(sources);
         com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.add(this);
     }
@@ -66,7 +70,9 @@ final class ScriptClassLoader extends ClassLoader {
                 found = findClass(name); // 优先从本轮脚本字节码加载，避免解析到旧版本的脚本类。
             }
             if (found == null) {
-                ScriptClassLoader other = others.get(name);
+                var ref=others.get(name);
+                ScriptClassLoader other=ref==null?null:ref.get();
+                if(ref!=null && other==null) throw new ClassNotFoundException("Retired script generation: "+name);
                 if (other != null) found = other.loadClass(name);   // 没改的脚本：还是原来那一代的类
             }
             if (found == null) {

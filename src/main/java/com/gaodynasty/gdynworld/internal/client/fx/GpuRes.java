@@ -190,6 +190,17 @@ public final class GpuRes {
         }
     }
 
+    public record Allocation(String name,String source,String format,long bytes) {}
+    public static java.util.List<Allocation> allocations() {
+        RenderSystem.assertOnRenderThread();
+        var out=new java.util.ArrayList<Allocation>();
+        for(var r:RESOURCES.values()) if(!r.closed && !r.internal)
+            out.add(new Allocation(r.name,r.owner==null?"":com.gaodynasty.gdynworld.internal.script.ScriptClasses.sourceOrClass(r.owner),
+                    r.format.name(),r.bytes()));
+        out.sort(java.util.Comparator.comparingLong(Allocation::bytes).reversed());
+        return java.util.List.copyOf(out);
+    }
+
     public static long bytes() {
         long b = 0;
         for (Res r : RESOURCES.values()) b += r.bytes();
@@ -228,8 +239,8 @@ public final class GpuRes {
         @Override
         public void close() {
             if (closed) return;
-            closed = true;
             RenderSystem.assertOnRenderThread();
+            closed = true;
             if (texture != 0) glDeleteTextures(texture);
             texture = 0;
             release();

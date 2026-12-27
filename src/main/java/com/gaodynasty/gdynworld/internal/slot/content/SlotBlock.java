@@ -70,7 +70,22 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
         return s == null ? null : s.stage(state.getValue(STAGE));
     }
 
+    private volatile BlockHull[] hulls;
+
+    public BlockHull hull(BlockState state) {
+        BlockHull[] current = hulls;
+        return current == null ? null : current[state.getValue(FACING).get2DDataValue()];
+    }
+
     void bind(@Nullable String id, @Nullable ContentSpec spec) {
+        BlockHull[] built = null;
+        if (spec != null && !spec.hull().isEmpty()) {
+            built = new BlockHull[4];
+            var north = BlockHull.create(spec.hull(), Direction.NORTH);
+            for (Direction d : Direction.Plane.HORIZONTAL)
+                built[d.get2DDataValue()] = !spec.facing() || d==Direction.NORTH ? north : BlockHull.create(spec.hull(),d);
+        }
+        hulls = built;
         this.boundId = id;
         this.spec = spec;
         this.sound = spec != null ? ContentSlots.sound(spec.sound()) : SoundType.STONE;
@@ -143,6 +158,12 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
     }
 
     @Nullable
+    @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moved) {
+        if (!level.isClientSide && !moved && !state.is(next.getBlock()) && level.getBlockEntity(pos) instanceof SlotBlockEntity be)
+            be.dropInventory(level,pos);
+        super.onRemove(state,level,pos,next,moved);
+    }
+
     private ScriptBlock handle() {
         return boundId != null ? ContentSlots.blockHandle(boundId) : null;
     }
@@ -164,6 +185,12 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
         if (pool != ContentSlots.BlockPool.SHAPED) {
             return Shapes.block();
         }
+        BlockHull hull = hull(state);
+        if (hull != null) return hull.shape;
+        if (spec != null && spec.carved() && level.getBlockEntity(pos) instanceof SlotBlockEntity be) {
+            var grid = be.grid();
+            if (grid != null) return grid.count==0 ? Shapes.block() : grid.shape();
+        }
         VoxelShape[][] s = shapes;
         int stage = state.getValue(STAGE);
         return s[stage < s.length ? stage : 0][state.getValue(FACING).get2DDataValue()];
@@ -171,7 +198,12 @@ public final class SlotBlock extends Block implements net.minecraft.world.level.
 
     @Override
     protected VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return pool == ContentSlots.BlockPool.GHOST ? Shapes.empty() : getShape(state, level, pos, context);
+        if (pool == ContentSlots.BlockPool.GHOST) return Shapes.empty();
+        if (spec!=null && spec.carved() && level.getBlockEntity(pos) instanceof SlotBlockEntity be) {
+            var grid=be.grid();
+            if(grid!=null) return grid.shape();
+        }
+        return getShape(state,level,pos,context);
     }
 
     // ---- 可以随时改的性质 ----

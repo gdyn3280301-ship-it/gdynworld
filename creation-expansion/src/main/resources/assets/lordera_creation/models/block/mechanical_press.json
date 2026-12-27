@@ -1,9 +1,9 @@
 {
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "steel": "lordera_creation:block/steel_block",
-    "particle": "lordera_creation:block/iron_casing"
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/cut_copper",
+    "steel": "minecraft:block/netherite_block",
+    "particle": "minecraft:block/anvil"
   },
   "elements": [
     {

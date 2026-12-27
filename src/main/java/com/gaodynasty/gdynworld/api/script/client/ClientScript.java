@@ -9,7 +9,7 @@ package com.gaodynasty.gdynworld.api.script.client;
  * 画东西用 {@link WorldDraw}（世界里）和原版 {@code GuiGraphics}（屏幕上）；读客户端知道的东西用 {@link ClientView}
  * （同步来的工地、建筑、控制模式的输入状态）。所有显示文字用语言键。
  */
-public abstract class ClientScript extends com.gaodynasty.gdynworld.api.script.ParamHolder {
+public abstract class ClientScript extends com.gaodynasty.gdynworld.api.script.ManagedScript {
     /** 加载后调一次：注册输入手势（{@link ClientInputs}）这类一次性的事。 */
     public void init() {}
 
@@ -48,18 +48,27 @@ public abstract class ClientScript extends com.gaodynasty.gdynworld.api.script.P
 
     /** 供脚本引擎内部使用：先脚本自己，再组件。 */
     public final void engineInit() {
-        init();
-        for (Object p : parts) {
-            if (p instanceof ClientPart c) c.init();
-            else com.gaodynasty.gdynworld.internal.script.Components.call(p, "init", NONE);
+        try {
+            init();
+            for (Object p : parts) {
+                if (p instanceof ClientPart c) c.init();
+                else com.gaodynasty.gdynworld.internal.script.Components.call(p, "init", NONE);
+            }
+        } catch (RuntimeException | Error failure) {
+            engineCloseOwned();
+            throw failure;
         }
     }
 
     public final void engineClose() {
-        close();
-        for (Object p : parts) {
-            if (p instanceof ClientPart c) c.close();
-            else com.gaodynasty.gdynworld.internal.script.Components.call(p, "close", NONE);
+        try {
+            close();
+            for (Object p : parts) {
+                if (p instanceof ClientPart c) c.close();
+                else com.gaodynasty.gdynworld.internal.script.Components.call(p, "close", NONE);
+            }
+        } finally {
+            engineCloseOwned();
         }
     }
 

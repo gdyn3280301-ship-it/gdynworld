@@ -131,6 +131,28 @@ public final class Bodies {
      */
     public static final com.gaodynasty.gdynworld.api.script.Signal<RigidBody.Hit> IMPACT = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_impact");
 
+    /** Server thread. Move a persistent built-in joint group to another loaded level.
+     * Destination is the new root origin in blocks. Relative poses, velocities and UUIDs survive.
+     * Occupied seats require entity-ticking destination chunks. Old handles close. Reacquire other members by UUID. Runtime-only devices must be rebuilt
+     * by the body's script on attach. The caller checks permissions and landing clearance. */
+    public static RigidBody transfer(RigidBody root,ServerLevel destination,Vec3 at) {
+        return com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.transfer(root,destination,at);
+    }
+
+    public enum Phase { BEGIN, STAY, END }
+    /** Positive normal load, once per pair per simulated tick. Null other means terrain.
+     * Normal points from body to other. END carries the last point and zero impulse.
+     * Sleeping without solver rows ends a load even when the bodies still geometrically touch. */
+    public record Contact(Phase phase,RigidBody body,@Nullable RigidBody other,Vec3 point,
+                          Vec3 localPoint,@Nullable Vec3 otherLocalPoint,Vec3 normal,double impulse) {}
+    public static final com.gaodynasty.gdynworld.api.script.Signal<Contact> CONTACT =
+            new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_contact");
+
+    /** Fired after all source handles close. The root is included in members. Server thread only. */
+    public record Transfer(ServerLevel source, RigidBody root, List<RigidBody> members, boolean portal) {}
+    public static final com.gaodynasty.gdynworld.api.script.Signal<Transfer> TRANSFERRED =
+            new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_transferred");
+
     /**
      * 两样东西蹭着：在地上拖、贴着墙滑。{@code a}、{@code b} 有一个可能是 null（世界里的方块）。
      *

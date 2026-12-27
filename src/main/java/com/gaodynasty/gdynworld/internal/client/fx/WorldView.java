@@ -76,6 +76,8 @@ public final class WorldView {
 
     /** 正在画另一个机位。 */
     public static boolean drawing() { return current != null; }
+    public static @Nullable Vec3 clipOrigin() { return current==null ? null : current.at(); }
+    public static @Nullable Vec3 clipNormal() { return current==null ? null : current.normal(); }
 
     /** 正在画的这个机位就在自己脑袋里（刚过门的那几帧）：第一人称本来就看不见自己，画了就是一张贴在眼前的脸。 */
     public static boolean inside(net.minecraft.world.entity.Entity e) {

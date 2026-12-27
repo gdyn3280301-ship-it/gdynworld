@@ -27,6 +27,10 @@ public final class Form {
     /** 质心；绕质心的惯量（xx yy zz xy xz yz），按总质量 1 算。 */
     final double[] middle = new double[3], inertia = new double[6];
 
+    /** Read-only snapshots for constructing block meshes and axis sweeps at registration. */
+    public float[] facePlanes() { return planes.clone(); }
+    public float[] edgeDirections() { return dirs.clone(); }
+
     public Form(double[] points, double round) {
         if (points.length == 0 || points.length % 3 != 0 || points.length > MAX_POINTS * 3 || !(round >= 0)) throw new IllegalArgumentException("Invalid solid: 1 to " + MAX_POINTS + " points");
         v = new float[points.length];
@@ -171,6 +175,43 @@ public final class Form {
         double best = -Double.MAX_VALUE;
         for (int i = 0; i < v.length; i += 3) best = Math.max(best, v[i] * x + v[i + 1] * y + v[i + 2] * z);
         return best + round;
+    }
+
+    /** Projection onto the closed solid. Caller supplies three doubles of scratch space. */
+    public void nearest(double x,double y,double z,double[] out) {
+        double bx=v[0], by=v[1], bz=v[2];
+        double best=(x-bx)*(x-bx)+(y-by)*(y-by)+(z-bz)*(z-bz);
+        boolean inside=planes.length!=0;
+        for(int i=0;i<planes.length;i+=4) {
+            double nx=planes[i],ny=planes[i+1],nz=planes[i+2];
+            double d=nx*x+ny*y+nz*z-planes[i+3];
+            if(d<=0) continue;
+            inside=false;
+            if(d*d>=best) continue;
+            // Orthogonal projection falls on this polygon iff it is inside each directed edge.
+            int[] ring=loops[i/4];
+            boolean on=true;
+            for(int j=0,k=ring.length-1;j<ring.length;k=j++) {
+                int a=3*ring[k],b=3*ring[j];
+                double ux=v[b]-v[a],uy=v[b+1]-v[a+1],uz=v[b+2]-v[a+2];
+                double px=x-v[a],py=y-v[a+1],pz=z-v[a+2];
+                if(nx*(uy*pz-uz*py)+ny*(uz*px-ux*pz)+nz*(ux*py-uy*px)<-1e-10) { on=false; break; }
+            }
+            if(on) { bx=x-d*nx; by=y-d*ny; bz=z-d*nz; best=d*d; break; }
+        }
+        if(!inside) for(int i=0;i<edges.length;i+=3) {
+            int a=3*edges[i], b=3*edges[i+1];
+            double ux=v[b]-v[a],uy=v[b+1]-v[a+1],uz=v[b+2]-v[a+2];
+            double len=ux*ux+uy*uy+uz*uz;
+            if(len==0) continue;
+            double t=Math.clamp(((x-v[a])*ux+(y-v[a+1])*uy+(z-v[a+2])*uz)/len,0,1);
+            double ax=v[a]+t*ux,ay=v[a+1]+t*uy,az=v[a+2]+t*uz;
+            double d=(ax-x)*(ax-x)+(ay-y)*(ay-y)+(az-z)*(az-z);
+            if(d<best) { best=d; bx=ax; by=ay; bz=az; }
+        }
+        if(inside || best<=round*round) { out[0]=x; out[1]=y; out[2]=z; return; }
+        double k=round/Math.sqrt(best);
+        out[0]=bx+(x-bx)*k; out[1]=by+(y-by)*k; out[2]=bz+(z-bz)*k;
     }
 
     public int faceCount() {

@@ -109,6 +109,69 @@ final class McpDebug {
         return done.get();
     }
 
+    static String diagnostics(String tool,JsonObject args) throws Exception {
+        String side=McpFiles.optionalString(args,"side","server");
+        int limit=McpFiles.number(args,"limit",100,1,500);
+        String query=switch(tool) {
+            case "lordera_symbols" -> McpFiles.string(args,"query");
+            case "lordera_reload_preview" -> McpFiles.string(args,"source");
+            default -> "";
+        };
+        if(query.length()>512) throw new McpTools.Failure("params");
+        if(side.equals("server")) return onServer((p,done)->done.complete(snapshot(tool,query,limit,false)));
+        if(!side.equals("client")) throw new McpTools.Failure("params");
+        var done=new CompletableFuture<String>();
+        Minecraft.getInstance().execute(()->{
+            try { local(); done.complete(snapshot(tool,query,limit,true)); }
+            catch(Throwable ex) { done.completeExceptionally(ex); }
+        });
+        return done.get(30,TimeUnit.SECONDS);
+    }
+
+    private static String snapshot(String tool,String query,int limit,boolean client) {
+        var out=new JsonObject();
+        out.addProperty("side",client?"client":"server");
+        var json=McpConfig.JSON;
+        switch(tool) {
+            case "lordera_symbols" -> out.add("symbols",json.toJsonTree(client
+                    ? com.gaodynasty.gdynworld.internal.client.script.ClientScripts.symbols(query,limit)
+                    : com.gaodynasty.gdynworld.internal.script.ScriptDiagnostics.symbols(query,limit)));
+            case "lordera_reload_preview" -> {
+                var affected=client ? com.gaodynasty.gdynworld.internal.client.script.ClientScripts.preview(query)
+                        : com.gaodynasty.gdynworld.internal.script.ScriptDiagnostics.preview(query);
+                out.addProperty("source",query);
+                out.addProperty("loaded",affected.contains(query));
+                out.addProperty("total",affected.size());
+                out.add("affected",json.toJsonTree(affected.stream().limit(limit).toList()));
+            }
+            default -> {
+                var tasks=client ? com.gaodynasty.gdynworld.api.script.client.ClientCoroutines.active()
+                        : com.gaodynasty.gdynworld.api.script.Coroutines.active();
+                var listeners=com.gaodynasty.gdynworld.internal.co.Signals.listeners(client);
+                out.add("profile",json.toJsonTree(com.gaodynasty.gdynworld.internal.script.CallbackProfiler.rows(false)
+                        .stream().limit(limit).toList()));
+                var pools=new java.util.TreeMap<String,Integer>();
+                for(var pool:com.gaodynasty.gdynworld.internal.slot.SlotPool.all()) pools.put(pool.key,pool.size());
+                out.add("slotCapacities",json.toJsonTree(pools));
+                out.addProperty("java",Runtime.version().feature());
+                out.addProperty("processLiveScriptLoaders",com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.alive());
+                out.addProperty("taskCount",tasks.size());
+                out.addProperty("listenerCount",listeners.stream().mapToInt(v->v.count()).sum());
+                out.add("tasks",json.toJsonTree(tasks.stream().limit(limit).toList()));
+                out.add("listeners",json.toJsonTree(listeners.stream().limit(limit).toList()));
+                if(client) {
+                    out.add("bodyTimeline",json.toJsonTree(com.gaodynasty.gdynworld.internal.client.physics.ClientBodies.timeline()));
+                    out.add("render",json.toJsonTree(com.gaodynasty.gdynworld.api.render.RenderMetrics.current()));
+                    out.add("gpuAllocations",json.toJsonTree(com.gaodynasty.gdynworld.internal.client.fx.GpuRes.allocations()
+                            .stream().limit(limit).toList()));
+                    out.addProperty("gpuBytes",com.gaodynasty.gdynworld.api.render.GpuResources.bytes());
+                    out.add("renderBindings",json.toJsonTree(com.gaodynasty.gdynworld.api.render.RenderHooks.bindingCounts()));
+                }
+            }
+        }
+        return out.toString();
+    }
+
     static String inspect(String id) throws Exception {
         return onServer((p, done) -> done.complete(Inspect.describe(p, target(p, id))));
     }

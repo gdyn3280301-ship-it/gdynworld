@@ -72,6 +72,86 @@ public final class Doors {
     }
 
     private final ServerLevel level;
+    // Dimension-local door ids must never be sent to the same-level mirror solver.
+    public record Exit(ServerLevel level, Door door) {}
+    private record Link(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,int id) {}
+    private final Map<Integer,Link> across = new LinkedHashMap<>();
+
+    public static @Nullable Doors crossings(ServerLevel level) {
+        Doors set = ALL.get(level);
+        return set == null || set.across.isEmpty() || !GdynServerConfig.portals() ? null : set;
+    }
+
+    private @Nullable Doors remote(Link link) {
+        var target = level.getServer().getLevel(link.dimension());
+        return target == null ? null : ALL.get(target);
+    }
+
+    public boolean interdimensional(int id) { return across.containsKey(id); }
+
+    public @Nullable Exit exit(int id) {
+        Link link = across.get(id);
+        Doors set = link == null ? null : remote(link);
+        if (set == null) return null;
+        Link back = set.across.get(link.id());
+        Door out = set.get(link.id());
+        return back == null || back.id()!=id || !back.dimension().equals(level.dimension()) || out==null
+                ? null : new Exit(set.level,out);
+    }
+
+    public void linkBodies(int id, ServerLevel target, int other) {
+        if (!level.getServer().isSameThread() || level==target || level.getServer()!=target.getServer())
+            throw new IllegalArgumentException("Expected two levels on the same server thread");
+        Doors set = ALL.get(target);
+        Door a = get(id), b = set==null ? null : set.get(other);
+        if (a==null || b==null) throw new IllegalStateException("Portal is closed");
+        unlink(a);
+        set.unlink(b);
+        across.put(id,new Link(target.dimension(),other));
+        set.across.put(other,new Link(level.dimension(),id));
+        prepare(level,a);
+        prepare(target,b);
+        tell();
+        set.tell();
+    }
+
+    private static void prepare(ServerLevel level, Door door) {
+        var at=net.minecraft.core.BlockPos.containing(door.at());
+        if (level.isInWorldBounds(at) && level.getWorldBorder().isWithinBounds(at))
+            level.getChunkSource().addRegionTicket(net.minecraft.server.level.TicketType.PORTAL,
+                    new net.minecraft.world.level.ChunkPos(at),3,at);
+    }
+
+    /** Sweep the actual center segment, even if neither endpoint is near the aperture. */
+    public void crossing(RigidBody b, Vec3 from, List<Runnable> events) {
+        Vec3 to = b.center();
+        Door first = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (int id : across.keySet()) {
+            Door d = get(id);
+            if (d == null || d.front(to) >= 0) continue;
+            Vec3 hit = d.hit(was(d),from,to);
+            if (hit == null || hit.distanceToSqr(from) >= best) continue;
+            first = d;
+            best = hit.distanceToSqr(from);
+        }
+        if (first == null) return;
+        Door in = first;
+        Exit dest = exit(in.id());
+        if (dest == null) return;
+        events.add(() -> {
+            if (!b.active() || !b.center().equals(to) || get(in.id()) != in || !dest.equals(exit(in.id()))) return;
+            var way = new Way(in,dest.door());
+            try {
+                com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.transfer(
+                        b,dest.level(),way.rigid(b.position()),way);
+            } catch (RuntimeException e) {
+                com.mojang.logging.LogUtils.getLogger().warn("Body {} could not cross door {} into {}",
+                        b.id(),in.id(),dest.level().dimension().location(),e);
+            }
+        });
+    }
+
     private final Map<Integer, Door> doors = new LinkedHashMap<>();
     /** 这一刻动过的门，上一刻的样子。 */
     private final Map<Integer, Door> was = new HashMap<>();
@@ -200,6 +280,11 @@ public final class Doors {
     }
 
     private void unlink(Door d) {
+        Link link = across.remove(d.id());
+        if (link != null) {
+            Doors set = remote(link);
+            if (set != null) set.across.remove(link.id(),new Link(level.dimension(),d.id()));
+        }
         if (d.to() != 0) to(d.to(), 0);
         to(d.id(), 0);
     }
@@ -304,6 +389,8 @@ public final class Doors {
 
     private void tick() {
         if (!GdynServerConfig.portals()) {
+            for (Door d : list) unlink(d);
+            across.clear();
             doors.clear();
             changes.clear();
             bodies.clear();

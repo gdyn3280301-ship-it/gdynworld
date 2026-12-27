@@ -25,6 +25,9 @@ public final class ClientScriptLoader {
     /** 类名 → 上次建的脚本对象：类没换（没改、也不依赖改了的）就接着用同一个对象。 */
     private Map<String, Loaded> instances = Map.of();
 
+    public synchronized java.util.Set<String> preview(String source) { return library.preview(source); }
+    public synchronized List<ScriptDiagnostics.Symbol> symbols(String query,int limit) { return library.symbols(query,limit); }
+
     public ClientScriptLoader() { this(new ScriptLibrary(false)); }
 
     /** 这个类是脚本类（任何一代）。 */

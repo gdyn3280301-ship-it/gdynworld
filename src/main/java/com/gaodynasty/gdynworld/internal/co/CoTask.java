@@ -25,7 +25,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
+import java.util.TreeSet;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -49,6 +49,7 @@ public final class CoTask extends CoDriver implements Task<Object> {
 
     /** 服务端、客户端各一张（单人游戏两端在同一个进程的不同线程上，不能共用）。 */
     private static final class Table {
+        long sequence;
         final Set<CoTask> live = Collections.newSetFromMap(new IdentityHashMap<>());
         final Map<Object, List<CoTask>> byOwner = new HashMap<>();
     }
@@ -58,10 +59,14 @@ public final class CoTask extends CoDriver implements Task<Object> {
     private record Due(CoTask task, int id) {}
     private static List<Due> serverTicks = new ArrayList<>();
     private static List<Due> clientTicks = new ArrayList<>();
-    private record Timer(long at, Runnable action) {}
-    private static final PriorityQueue<Timer> CLIENT_TIMERS = new PriorityQueue<>((a, b) -> Long.compare(a.at, b.at));
+    private static long timerSequence;
+    private record Timer(long at,long sequence,Runnable action) {}
+    // Stable ordering for equal deadlines, logarithmic cancellation during mass reloads.
+    private static final TreeSet<Timer> CLIENT_TIMERS=new TreeSet<>(
+            java.util.Comparator.comparingLong(Timer::at).thenComparingLong(Timer::sequence));
     private static long clientNow;
 
+    private long diagnosticId, started;
     final Object owner;
     @Nullable
     final ServerLevel level;
@@ -121,7 +126,7 @@ public final class CoTask extends CoDriver implements Task<Object> {
 
     private CoTask parent;
     private Set<CoTask> children;
-    private boolean paused;
+    private boolean paused, manualPause, parentPause;
     private boolean typedHandle;
 
     /** Typed handles must never appear to succeed with a null value when the frame is migrated. */
@@ -181,24 +186,31 @@ public final class CoTask extends CoDriver implements Task<Object> {
         return f.returned;
     }
 
-    @Override public void pause() {
-        if (paused || finished) return;
-        if ((f.flags & CoFrame.PERSIST) != 0) throw new IllegalStateException("Persistent tasks cannot be paused");
-        paused = true;
+    @Override public void pause() { setPaused(true,false); }
+    @Override public void resume() { setPaused(false,false); }
+
+    private void setPaused(boolean value,boolean inherited) {
+        if(finished) return;
+        if(value && (f.flags & CoFrame.PERSIST)!=0) throw new IllegalStateException("Persistent tasks cannot be paused");
+        if(inherited) parentPause=value;
+        else manualPause=value;
+        boolean next=manualPause || parentPause;
+        if(paused==next) return;
+        paused=next;
+        if(!next) {
+            if(children!=null) for(CoTask child:List.copyOf(children)) child.setPaused(false,true);
+            if(finished || paused) return;
+            int remaining=pausedTimer;
+            pausedTimer=-1;
+            if(woke) onWake();
+            else if(remaining>=0) timer(remaining);
+            return;
+        }
         if (stopTimer != null) {
             pausedTimer = (int)Math.max(1,wakeAt-now());
             stopTimer();
         }
-        if (children != null) for (CoTask child : children) child.pause();
-    }
-
-    @Override public void resume() {
-        if (!paused || finished) return;
-        paused = false;
-        if (children != null) for (CoTask child : children) child.resume();
-        if (woke) onWake();
-        else if (pausedTimer >= 0) timer(pausedTimer);
-        pausedTimer = -1;
+        if(children!=null) for(CoTask child:children) child.setPaused(true,true);
     }
 
     public static List<com.gaodynasty.gdynworld.api.script.Coroutines.Info> diagnostics(boolean client) {
@@ -208,8 +220,11 @@ public final class CoTask extends CoDriver implements Task<Object> {
                     com.gaodynasty.gdynworld.internal.script.ScriptClasses.sourceOrClass(CoSaves.home(task.f.body)),
                     task.key,task.status(),
                     task.waiting(), Math.max(0,task.now()-task.waitingSince), task.f.stack(),
-                    task.children == null ? 0 : task.children.size(), task.resumes, task.runNanos, task.allocated));
+                    task.children == null ? 0 : task.children.size(), task.resumes, task.runNanos, task.allocated,
+                    task.diagnosticId,task.parent==null?0:task.parent.diagnosticId,Math.max(0,task.now()-task.started),
+                    task.f.kind==CoFrame.Kind.POLL ? task.left : task.pausedTimer>=0?task.pausedTimer:task.stopTimer==null?-1:Math.max(0,task.wakeAt-task.now())));
         }
+        out.sort(java.util.Comparator.comparingLong(com.gaodynasty.gdynworld.api.script.Coroutines.Info::id));
         return List.copyOf(out);
     }
 
@@ -275,10 +290,12 @@ public final class CoTask extends CoDriver implements Task<Object> {
 
     void register() {
         Table t = table();
+        diagnosticId=++t.sequence;
+        started=now();
         t.live.add(this);
         t.byOwner.computeIfAbsent(ownerKey(owner), k -> new ArrayList<>()).add(this);
         // 拥有它的脚本实例摘掉时取消；协程先结束的，结束时把这一条从脚本那边撤掉（长驻脚本反复启动短协程不堆积）
-        if (owner instanceof ScriptBase b) b.own(this);
+        if (owner instanceof com.gaodynasty.gdynworld.api.script.ManagedScript b) b.own(this);
     }
 
     private void unregister() {
@@ -289,7 +306,7 @@ public final class CoTask extends CoDriver implements Task<Object> {
             list.remove(this);
             if (list.isEmpty()) t.byOwner.remove(ownerKey(owner));
         }
-        if (owner instanceof ScriptBase b) b.disown(this);
+        if (owner instanceof com.gaodynasty.gdynworld.api.script.ManagedScript b) b.disown(this);
     }
 
     /** {@link ScriptBase#own}：摘掉脚本时关。 */
@@ -346,7 +363,7 @@ public final class CoTask extends CoDriver implements Task<Object> {
         };
         stopTimer();
         if (client) {
-            Timer t = new Timer(wakeAt, r);
+            Timer t = new Timer(wakeAt,++timerSequence,r);
             CLIENT_TIMERS.add(t);
             stopTimer = () -> CLIENT_TIMERS.remove(t);
         } else {
@@ -457,9 +474,9 @@ public final class CoTask extends CoDriver implements Task<Object> {
     public static void tickClient(java.util.concurrent.Executor main) {
         clientMain = main;
         clientNow++;
-        while (!CLIENT_TIMERS.isEmpty() && CLIENT_TIMERS.peek().at <= clientNow) {
+        while (!CLIENT_TIMERS.isEmpty() && CLIENT_TIMERS.first().at <= clientNow) {
             try {
-                CLIENT_TIMERS.poll().action.run();
+                CLIENT_TIMERS.pollFirst().action.run();
             } catch (Throwable t) {
                 LOGGER.error("Client coroutine timer failed", t);
             }

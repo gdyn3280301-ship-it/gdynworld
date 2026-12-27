@@ -141,13 +141,18 @@ final class ScriptLibrary {
         this(true);
     }
 
-    ScriptLibrary(boolean server) {
-        this.server = server;
+    // A preload fork belongs to the same logical side, but must not keep its entire source snapshot alive.
+    private final Object identity;
+    ScriptLibrary(boolean server) { this(server,new Object()); }
+
+    private ScriptLibrary(boolean server,Object identity) {
+        this.server=server;
+        this.identity=identity;
     }
 
     /** 候选编译只改副本。类字节数组只读，复用未变化的编译结果。 */
     ScriptLibrary fork() {
-        var copy = new ScriptLibrary(server);
+        var copy = new ScriptLibrary(server,identity);
         copy.epoch = epoch;
         copy.checkPacks = checkPacks;
         copy.slots = slots;
@@ -522,7 +527,7 @@ final class ScriptLibrary {
 
     /** 这个类（lambda 按它所在的类算）是不是这个库装的脚本类。 */
     boolean owns(Class<?> c) {
-        return c.getNestHost().getClassLoader() instanceof ScriptClassLoader l && l.library == this;
+        return c.getNestHost().getClassLoader() instanceof ScriptClassLoader l && l.libraryIdentity == identity;
     }
 
     /** 换世界（服务器停了）：下一次全换，静态状态不带到别的存档。 */
@@ -563,25 +568,8 @@ final class ScriptLibrary {
         return ready != null && ready.getParent() == parent ? ready : build(parent);
     }
 
-    /**
-     * 算出这一代要换的脚本，建只装它们字节码的加载器；别的脚本类名交给原来加载它的那一代。
-     * 要换的：字节码表换了的、删了的，再按字节码里引用的类一层层加上依赖它们的（继承、组件字段、调用、注解……都在常量池里）。
-     * 第一次（或 {@link #forgetLoaded} 以后）全换。
-     */
-    private ScriptClassLoader build(ClassLoader parent) {
-        Map<String, Map<String, byte[]>> now = new LinkedHashMap<>();
-        for (Entry e : entries.values()) if (!e.classes.isEmpty()) now.put(e.id, e.classes);
-        Set<String> affected = new HashSet<>();
-        if (loadedClasses.isEmpty()) {
-            affected.addAll(now.keySet());
-        } else {
-            Map<String, String> classToEntry = new HashMap<>();
-            for (var x : loadedClasses.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
-            for (var x : now.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
-            java.util.ArrayDeque<String> work = new java.util.ArrayDeque<>();
-            for (var x : now.entrySet()) if (loadedClasses.get(x.getKey()) != x.getValue()) work.add(x.getKey());
-            for (String id : loadedClasses.keySet()) if (!now.containsKey(id)) work.add(id);
-            // 反向依赖：被谁引用
+    private static void expand(Map<String,Map<String,byte[]>> now,Map<String,String> classToEntry,
+                               java.util.ArrayDeque<String> work,Set<String> affected) {
             Map<String, Set<String>> users = new HashMap<>();
             for (var x : now.entrySet()) {
                 Set<String> rs = refs(x.getValue());
@@ -604,6 +592,42 @@ final class ScriptLibrary {
                 // 用了同包里不公开的东西：换了加载器就访问不到了，对方也得跟着换
                 if (now.containsKey(id)) for (String n : links.packagePrivate(now.get(id))) work.add(classToEntry.get(n.replace('/', '.')));
             }
+    }
+
+    // Existing bytecode only. Never compiles, loads classes or runs static initializers.
+    Set<String> preview(String source) {
+        if(!loadedClasses.containsKey(source)) return Set.of();
+        Map<String,String> owners=new HashMap<>();
+        loadedClasses.forEach((id,classes)->classes.keySet().forEach(name->owners.put(name,id)));
+        var result=new java.util.TreeSet<String>();
+        expand(loadedClasses,owners,new java.util.ArrayDeque<>(List.of(source)),result);
+        return result;
+    }
+
+    List<ScriptDiagnostics.Symbol> symbols(String query,int limit) {
+        return ScriptDiagnostics.search(loadedClasses,query,limit);
+    }
+
+    /**
+     * 算出这一代要换的脚本，建只装它们字节码的加载器；别的脚本类名交给原来加载它的那一代。
+     * 要换的：字节码表换了的、删了的，再按字节码里引用的类一层层加上依赖它们的（继承、组件字段、调用、注解……都在常量池里）。
+     * 第一次（或 {@link #forgetLoaded} 以后）全换。
+     */
+    private ScriptClassLoader build(ClassLoader parent) {
+        Map<String, Map<String, byte[]>> now = new LinkedHashMap<>();
+        for (Entry e : entries.values()) if (!e.classes.isEmpty()) now.put(e.id, e.classes);
+        Set<String> affected = new HashSet<>();
+        if (loadedClasses.isEmpty()) {
+            affected.addAll(now.keySet());
+        } else {
+            Map<String, String> classToEntry = new HashMap<>();
+            for (var x : loadedClasses.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
+            for (var x : now.entrySet()) for (String n : x.getValue().keySet()) classToEntry.put(n, x.getKey());
+            java.util.ArrayDeque<String> work = new java.util.ArrayDeque<>();
+            for (var x : now.entrySet()) if (loadedClasses.get(x.getKey()) != x.getValue()) work.add(x.getKey());
+            for (String id : loadedClasses.keySet()) if (!now.containsKey(id)) work.add(id);
+            // 反向依赖：被谁引用
+            expand(now,classToEntry,work,affected);
             affected.retainAll(now.keySet());
             for (String id : loadedClasses.keySet()) if (!now.containsKey(id)) affected.add(id);   // 删了的也算（给运行时摘实例）
         }
@@ -622,7 +646,7 @@ final class ScriptLibrary {
         for (var x : now.entrySet())
             for (String n : x.getValue().keySet()) if (own.containsKey(n)) sources.put(n, x.getKey());
         ScriptClassLoader loader = new ScriptClassLoader(own, others, sources, parent);
-        loader.library = this;
+        loader.libraryIdentity = identity;
         Map<String, ScriptClassLoader> owners = new HashMap<>(others);
         for (String n : own.keySet()) owners.put(n, loader);
         classOwner = owners;

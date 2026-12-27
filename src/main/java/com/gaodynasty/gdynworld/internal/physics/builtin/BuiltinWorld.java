@@ -1,6 +1,7 @@
 package com.gaodynasty.gdynworld.internal.physics.builtin;
 
 import com.gaodynasty.gdynworld.api.physics.RigidBody;
+import com.gaodynasty.gdynworld.api.physics.Bodies;
 import com.gaodynasty.gdynworld.internal.concurrent.Workers;
 import com.gaodynasty.gdynworld.internal.physics.solver.Crew;
 import com.gaodynasty.gdynworld.internal.physics.solver.World;
@@ -54,7 +55,17 @@ final class BuiltinWorld {
     final List<RigidBody.Hit> waterHits = new ArrayList<>(0);
     final List<com.gaodynasty.gdynworld.api.physics.Bodies.Leak> leaks = new ArrayList<>(0);
     private double airMs;
-    private final BodySaves saves;
+    final BodySaves saves;
+    boolean transferring;
+    void restored(java.util.Collection<BuiltinBody> incoming) {
+        bodies.addAll(incoming);
+        stale=true;
+        changed();
+        later(() -> {
+            for (var b : incoming) if (!b.active() || !b.frozen || !ticking(b)) return;
+            activate(incoming);
+        });
+    }
     private List<BuiltinBody> view = List.of();
     private boolean stale;
     /** 有物体身上的方块变了。 */
@@ -82,6 +93,7 @@ final class BuiltinWorld {
     }
 
     final Halves halves = new Halves(this);
+    final ExitTerrain exits = new ExitTerrain(this);
 
     /** 上面坐着人。 */
     boolean ridden(BuiltinBody b) {
@@ -187,6 +199,7 @@ final class BuiltinWorld {
         waterHits.clear();
         if (job != null) {
             finish();
+            if(job.error==null) publishContacts(events);
             for (Impact i : job.impacts) {
                 BuiltinBody mine = at(i.body), hit = at(i.other), b = mine != null ? mine : halves.owner(i.body), o = hit != null ? hit : halves.owner(i.other);
                 if (b != null) events.add(() -> {
@@ -273,17 +286,20 @@ final class BuiltinWorld {
             else if (s.center().y < floor) s.close();
         }
         boolean dirty = false;
+        var gates = com.gaodynasty.gdynworld.internal.portal.Doors.crossings(level);
         for (BuiltinBody b : all()) {
             if (b.index == 0 && !(b.still() && !b.frozen)) continue;
             if (b.still()) {
                 if ((tick + b.net) % 20 == 0 && !ticking(b)) freeze(b);
                 continue;
             }
+            Vec3 from = gates == null || b.half != null ? null : b.center();
             if (!b.copy(p3, f6)) {
                 LogUtils.getLogger().error("Rigid body {} at {} got a non-finite state, removing it", b.id(), b.position());
                 b.close();
                 continue;
             }
+            if (from != null) gates.crossing(b,from,events);
             if (b.sleeping && (tick + b.net) % 20 != 0) continue;
             dirty |= !b.tag().isEmpty();
             if (b.position().y < floor) {
@@ -430,6 +446,7 @@ final class BuiltinWorld {
             b.ground = terrain.need(x0,y0,z0,x1,y1,z1) ? key : Long.MIN_VALUE;
         }
         halves.update();
+        exits.update();
         for (BuiltinSoft s : softs) {
             if (!s.busy() && tick % 100 != 0) continue;
             var b = s.solver.bounds;
@@ -541,7 +558,7 @@ final class BuiltinWorld {
     }
 
     /** 连在一起的一起停、一起动，不会断在区块边上。 */
-    private static Set<BuiltinBody> group(BuiltinBody from) {
+    static Set<BuiltinBody> group(BuiltinBody from) {
         if (from.joints.isEmpty()) return Set.of(from);
         Set<BuiltinBody> out = new LinkedHashSet<>();
         var todo = new ArrayDeque<BuiltinBody>();
@@ -580,13 +597,17 @@ final class BuiltinWorld {
             boolean all = true;
             for (BuiltinBody m : g) all &= ticking(m);
             if (!all) continue;
-            for (BuiltinBody m : g) if (m.frozen) {
-                m.frozen = false;
-                for (var p : m.pieces()) p.wake();
-                m.insert();
-            }
-            for (BuiltinBody m : g) for (var j : m.joints) j.insert();
+            activate(g);
         }
+    }
+
+    private void activate(java.util.Collection<BuiltinBody> group) {
+        for (BuiltinBody m : group) if (m.frozen) {
+            m.frozen = false;
+            for (var p : m.pieces()) p.wake();
+            m.insert();
+        }
+        for (BuiltinBody m : group) for (var j : m.joints) if (j.a == m) j.insert();
     }
 
     // ==================== 收尾 ====================
@@ -637,6 +658,68 @@ final class BuiltinWorld {
         return out.toString();
     }
 
+    private record Pair(BuiltinBody a,BuiltinBody b) {}
+    private java.util.Map<Pair,Bodies.Contact> loadedPairs=java.util.Map.of();
+
+    private static final class Load {
+        double x,y,z,nx,ny,nz,sum,peak,ax,ay,az,bx,by,bz;
+        void add(double x,double y,double z,double nx,double ny,double nz,double impulse,
+                 double ax,double ay,double az,double bx,double by,double bz) {
+            sum+=impulse;
+            if(impulse<=peak) return;
+            peak=impulse;
+            this.ax=ax; this.ay=ay; this.az=az; this.bx=bx; this.by=by; this.bz=bz;
+            this.x=x; this.y=y; this.z=z; this.nx=nx; this.ny=ny; this.nz=nz;
+        }
+    }
+
+    /** Worker-side buffer. No Minecraft entities or script callbacks on the solver thread. */
+    private static final class ContactBatch implements World.ContactSink {
+        final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Load> loads=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+        public void sample(int a,int b,double x,double y,double z,float nx,float ny,float nz,double impulse,
+                           double ax,double ay,double az,double bx,double by,double bz) {
+            boolean flip=a>b;
+            long key=((long)Math.min(a,b)<<32)|(Math.max(a,b)&0xffffffffL);
+            var load=loads.get(key);
+            if(load==null) loads.put(key,load=new Load());
+            load.add(x,y,z,flip?-nx:nx,flip?-ny:ny,flip?-nz:nz,impulse,
+                    flip?bx:ax,flip?by:ay,flip?bz:az,flip?ax:bx,flip?ay:by,flip?az:bz);
+        }
+    }
+
+    private void publishContacts(List<Runnable> events) {
+        if(job.contacts==null || !Bodies.CONTACT.listened()) { loadedPairs=java.util.Map.of(); return; }
+        var pairs=new java.util.LinkedHashMap<Pair,Load>();
+        for(var entry:job.contacts.loads.long2ObjectEntrySet()) {
+            long key=entry.getLongKey();
+            var a=at((int)(key>>>32));
+            var b=at((int)key);
+            if(a==b) continue;
+            var load=entry.getValue();
+            boolean flip=a==null || b!=null && a.id().compareTo(b.id())>0;
+            var pair=flip?new Pair(b,a):new Pair(a,b);
+            var merged=pairs.computeIfAbsent(pair,k->new Load());
+            merged.add(load.x,load.y,load.z,flip?-load.nx:load.nx,flip?-load.ny:load.ny,flip?-load.nz:load.nz,load.sum,
+                    flip?load.bx:load.ax,flip?load.by:load.ay,flip?load.bz:load.az,
+                    flip?load.ax:load.bx,flip?load.ay:load.by,flip?load.az:load.bz);
+        }
+        var next=new java.util.LinkedHashMap<Pair,Bodies.Contact>();
+        pairs.forEach((pair,load)->{
+            Vec3 point=new Vec3(load.x,load.y,load.z);
+            var phase=loadedPairs.containsKey(pair)?Bodies.Phase.STAY:Bodies.Phase.BEGIN;
+            var contact=new Bodies.Contact(phase,pair.a,pair.b,point,
+                    new Vec3(load.ax+pair.a.cx,load.ay+pair.a.cy,load.az+pair.a.cz),
+                    pair.b==null?null:new Vec3(load.bx+pair.b.cx,load.by+pair.b.cy,load.bz+pair.b.cz),new Vec3(load.nx,load.ny,load.nz),load.sum);
+            next.put(pair,contact);
+            events.add(()->Bodies.CONTACT.emit(contact));
+        });
+        loadedPairs.forEach((pair,old)->{
+            if(!next.containsKey(pair)) events.add(()->Bodies.CONTACT.emit(new Bodies.Contact(
+                    Bodies.Phase.END,pair.a,pair.b,old.point(),old.localPoint(),old.otherLocalPoint(),old.normal(),0)));
+        });
+        loadedPairs=next;
+    }
+
     private record Impact(int body, int other, double x, double y, double z, double nx, double ny, double nz, double impulse, double closing, boolean limited) {}
 
     private record Hot(int a, int b, double x, double y, double z, float nx, float ny, float nz, double energy) {}
@@ -655,6 +738,7 @@ final class BuiltinWorld {
             crush.amount = Math.min(5, crush.amount + amount);
         }
 
+        final ContactBatch contacts=Bodies.CONTACT.listened()?new ContactBatch():null;
         final List<Impact> impacts = new ArrayList<>(0);
         final List<Hot> rubs = new ArrayList<>(0);
         final WearBatch wear = PhysicsRule.WEAR.on() ? new WearBatch() : null;
@@ -739,6 +823,7 @@ final class BuiltinWorld {
             long t = System.nanoTime();
             try {
                 solver.wear = wear;
+                solver.contactSink=contacts;
                 if (solver.yielding) solver.overload = this::overload;
                 float[] v = new float[6], before = new float[hears * 6];
                 var slot = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(hears);
@@ -792,6 +877,7 @@ final class BuiltinWorld {
                 error = e;
             } finally {
                 solver.restoreTerrain();
+                solver.contactSink=null;
                 solver.wear = null;
                 solver.overload = null;
                 nanos = System.nanoTime() - t;

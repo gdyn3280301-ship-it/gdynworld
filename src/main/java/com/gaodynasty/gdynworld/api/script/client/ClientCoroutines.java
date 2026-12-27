@@ -16,7 +16,7 @@ public final class ClientCoroutines {
         return CoTask.diagnostics(true);
     }
     public static com.gaodynasty.gdynworld.api.script.CoScope scope(ClientScript owner) {
-        return new com.gaodynasty.gdynworld.api.script.CoScope(body -> launch(owner,body));
+        return new com.gaodynasty.gdynworld.api.script.CoScope(body -> launch(owner,body), supplier -> async(owner,supplier));
     }
 
     /** Invoke on the client thread. The supplier must directly call one @Coroutine method. */

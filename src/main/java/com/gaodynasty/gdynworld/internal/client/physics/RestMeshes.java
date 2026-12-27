@@ -204,6 +204,8 @@ final class RestMeshes {
         }
     }
 
+    // Only dirty/relighting cells participate in the frame budget. One partial builder at a time.
+    private static final LinkedHashSet<Cell> pending=new LinkedHashSet<>();
     private static final Long2ObjectOpenHashMap<Cell> ALL = new Long2ObjectOpenHashMap<>();
     private static int atlas = -1;
 
@@ -229,6 +231,7 @@ final class RestMeshes {
         c.bits.add(b);
         if (c.lighting != null) { c.lighting = null; c.relook = true; }
         c.dirty = true;
+        pending.add(c);
         return b;
     }
 
@@ -237,30 +240,33 @@ final class RestMeshes {
         b.cell.abandon();
         if (b.cell.lighting != null) { b.cell.lighting = null; b.cell.relook = true; }
         if (b.cell.bits.isEmpty()) {
+            pending.remove(b.cell);
             ALL.remove(b.cell.key);
             b.cell.close();
             return;
         }
-        if (b.in) for (Span s : b.spans) {
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, s.in.vertexBufferId);
-            GL15.nglBufferSubData(GL15.GL_ARRAY_BUFFER, s.from, s.bytes, zeros(s.bytes));
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        if (b.in && !b.spans.isEmpty()) {
+            int prior=org.lwjgl.opengl.GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+            try {
+                for (Span s : b.spans) {
+                    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER,s.in.vertexBufferId);
+                    for(int offset=0;offset<s.bytes;) {
+                        int n=Math.min(empty.capacity(),s.bytes-offset);
+                        GL15.nglBufferSubData(GL15.GL_ARRAY_BUFFER,(long)s.from+offset,n,MemoryUtil.memAddress0(empty));
+                        offset+=n;
+                    }
+                }
+            } finally { GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER,prior); }
         }
         b.in = false;
     }
 
-    private static java.nio.ByteBuffer empty = MemoryUtil.memCalloc(65536);
-
-    private static long zeros(int bytes) {
-        if (empty.capacity() < bytes) {
-            MemoryUtil.memFree(empty);
-            empty = MemoryUtil.memCalloc(bytes);
-        }
-        return MemoryUtil.memAddress0(empty);
-    }
+    // JVM-owned direct buffer, bounded even if a single removed span is very large.
+    private static final java.nio.ByteBuffer empty=java.nio.ByteBuffer.allocateDirect(65536);
 
     static void clear() {
         ALL.values().forEach(Cell::close);
+        pending.clear();
         ALL.clear();
     }
 
@@ -269,7 +275,7 @@ final class RestMeshes {
         if (ALL.isEmpty()) return;
         for (int cx = x - 1 >> 1; cx <= x + 1 >> 1; cx++) for (int cy = y - 1 >> 1; cy <= y + 1 >> 1; cy++) for (int cz = z - 1 >> 1; cz <= z + 1 >> 1; cz++) {
             Cell c = ALL.get(key(cx, cy, cz));
-            if (c != null) c.relook = true;
+            if (c != null) { c.relook = true; pending.add(c); }
         }
     }
 
@@ -286,30 +292,36 @@ final class RestMeshes {
                 c.abandon();
                 c.dirty = true;
                 c.next = 0;
+                pending.add(c);
             }
         }
         long now = System.nanoTime();
         until = Math.min(until, now + 850_000L);
-        for (Cell c : ALL.values()) {
-            if (now > until) return;
-            if (now >= c.next) {
-                if (c.relook && c.lighting == null) {
-                    c.relook = false;
-                    c.lighting = c.bits.iterator();
-                }
-                if (c.lighting != null) {
-                    while (c.lighting.hasNext()) {
-                        if (System.nanoTime() >= until) return;
-                        if (c.lighting.next().source.relit()) { c.abandon(); c.dirty = true; }
-                    }
-                    c.lighting = null;
-                }
-                if (c.dirty) {
-                    if (System.nanoTime() < until) c.build(until);
-                    return;
-                }
+        int remaining=pending.size();
+        while(remaining-->0 && System.nanoTime()<until) {
+            Cell c=pending.getFirst();
+            if(System.nanoTime()<c.next) {
+                pending.addLast(c);
+                continue;
             }
-            now = System.nanoTime();
+            if(c.relook && c.lighting==null) {
+                c.relook=false;
+                c.lighting=c.bits.iterator();
+            }
+            if(c.lighting!=null) {
+                while(c.lighting.hasNext()) {
+                    if(System.nanoTime()>=until) return;
+                    if(c.lighting.next().source.relit()) { c.abandon(); c.dirty=true; }
+                }
+                c.lighting=null;
+            }
+            if(c.dirty) {
+                if(System.nanoTime()<until) c.build(until);
+                if(!c.dirty && !c.relook) pending.remove(c);
+                return;
+            }
+            if(c.relook) pending.addLast(c);
+            else pending.remove(c);
         }
     }
 

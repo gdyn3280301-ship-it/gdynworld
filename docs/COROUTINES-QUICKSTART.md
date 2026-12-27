@@ -49,7 +49,15 @@ public final class Gate {
 
 任务组只在本组内按键去重，不进入存档。顶层带返回值的任务在实现被热替换时取消，避免旧句柄错误地读出成功结果。单独使用稳定键的持久任务继续按原有规则恢复。
 
-`Coroutines.usage()` 与 `ClientCoroutines.usage()` 按 `包ID:源码相对路径` 分组，包含活跃任务、Signal 监听器数量、推进次数、任务累计耗时和可选分配量。只在需要诊断时取快照。已结束的任务不计入，普通事件和更新回调的执行耗时不在这个统计里。
+`Coroutines.usage()` 与 `ClientCoroutines.usage()` 按 `包ID:源码相对路径` 分组，包含活跃任务、Signal 监听器数量、推进次数、任务累计耗时和可选分配量。只在需要诊断时取快照。已结束的任务不计入，普通回调使用下方的限时采集。
+
+### 查找慢回调
+
+OP 输入 `/lordera scriptprofile start`，在 15 秒内复现问题。用 `/lordera scriptprofile report` 结束采集，查看累计耗时最高的 20 组。按脚本来源、回调种类和名称分组，保留前 2048 个不同组合，其余并入星号行。
+
+脚本可在所属线程调用 `ScriptProfile.start(15)`、`snapshot()` 和 `stop()`。同线程再次开始会替换旧样本。服务端命令看不到客户端线程的数据。采集覆盖 @Update、Signal、ClientEvents、反射组件方法及脚本改写链。环绕调用的耗时包含通过 next 运行的下游逻辑，前置和后置只计自身。未包含脚本直接注册到 NeoForge 总线的事件以及所有渲染阶段。分配量不可用时命令显示横线。
+
+专项用例在 `examples/physics/tests/runtime/CoroutineTest.java`，包含 waits、values、lifecycle 和 profile。运行时请避免同时手动开启脚本性能采集。
 
 ## 服务端脚本包资源
 
@@ -64,6 +72,27 @@ file.ifPresent(id -> {
 ```
 
 本包引用可省略包 ID。跨外置包需要声明依赖，提供方若配置 exports，应包含 `assets/tools/wrench.png` 或相应的通配范围。assetAccess 可区分缺包、未声明依赖、未导出、仅服务端和允许访问。api 方法用于按类的二进制全名查询外置包导出规则。这些是注册时查询工具，不改变旧资源接口的读取逻辑，也不检查客户端是否已完成下载。
+
+## 原版和 NeoForge 游戏事件
+
+服务端规则脚本在 `onAttach` 登记，客户端脚本在 `init` 登记。两端的 `listen` 都跟随实例释放。以下方法放在 RuleScript 子类中。
+
+```java
+@Override public void onAttach(net.minecraft.server.MinecraftServer server) {
+    listen(net.neoforged.neoforge.event.level.BlockEvent.BreakEvent.class, event -> {
+        if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+            // 在这里读事件，或根据脚本自己的规则同步调用 event.setCanceled(true)。
+        }
+    });
+}
+```
+
+- 自选总线优先级时用 `own(VanillaEvents.on(type, EventPriority.HIGH, false, handler))`。第三个参数决定是否接收已取消的事件。取消事件须在同步回调中进行，并且事件本身须允许取消。
+- `VanillaEvents.once(type, handler)` 只收一次。可用 `own(...)` 在实例提前卸载时撤销。手动 close 可重复调用。
+- `var events = VanillaEvents.stream(type);` 可以复用，首个订阅接入总线，最后一个退出后解注册。同一流的 `events.on(10, handler)` 数字越大越早执行。不同流之间按 NeoForge 总线优先级排序。
+- 协程可写 `var next = Co.await(events, 100);`。超时返回 null。异步恢复时事件已分发，适合等待和观察。跨刻保存数据时优先用 `events.map(...)` 同步提取不可变值。
+- 只处理登记线程上同步分发的 NeoForge 游戏总线事件。单人游戏中客户端不会收到服务端线程的事件。模组注册总线、异步事件和客户端脚本加载前的启动界面需要单独的接入方式。
+- 可参考内置 `FallingTrees` 与 `examples/physics/tests/runtime/VanillaEventsTest.java`。脚本改动后检查是否重复触发，切换世界后确认旧监听器不再收到事件。
 
 ## 冷启动缓存
 

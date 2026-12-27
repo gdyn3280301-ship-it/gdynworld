@@ -44,11 +44,42 @@ public final class TargetWatch {
     /** 每个 NPC 身上的状态。 */
     public static final class Watch {
         boolean registered, searching;
+        long request;
+        long reserved=Long.MIN_VALUE;
         long center;
         int radius;
         long wakeAt = Long.MAX_VALUE, lastSearch = Long.MIN_VALUE / 2;
         int gen = -1, factions = Integer.MIN_VALUE;
         ServerLevel level;
+    }
+
+    private static final Map<ServerLevel,Budget> budgets=PerLevel.map();
+    private static final class Budget {
+        int tick, used;
+        final java.util.LinkedHashSet<GdynNpc> pending=new java.util.LinkedHashSet<>();
+        boolean allow(ServerLevel level,GdynNpc npc) {
+            int now=level.getServer().getTickCount();
+            int limit=com.gaodynasty.gdynworld.internal.config.GdynServerConfig.targetSearchBudget();
+            if(tick!=now) {
+                tick=now;
+                used=0;
+                // Reserve first, but only run a search in the NPC's own tick after eligibility checks.
+                if(limit==0) pending.clear();
+                while(used<limit && !pending.isEmpty()) {
+                    pending.removeFirst().targetWatch().reserved=now;
+                    used++;
+                }
+            }
+            Watch watch=npc.targetWatch();
+            if(watch.reserved==now) { watch.reserved=Long.MIN_VALUE; return true; }
+            if(limit>0 && used>=limit) {
+                pending.add(npc);
+                return false;
+            }
+            pending.remove(npc);
+            used++;
+            return true;
+        }
     }
 
     private static final Map<ServerLevel, Long2ObjectOpenHashMap<List<GdynNpc>>> WATCHERS = PerLevel.map();
@@ -105,6 +136,7 @@ public final class TargetWatch {
             w.wakeAt = Math.min(w.wakeAt, now);
         }
         if (now >= w.wakeAt && !w.searching) {
+            if(!budgets.computeIfAbsent(level,k->new Budget()).allow(level,npc)) return;
             w.wakeAt = Long.MAX_VALUE;
             w.lastSearch = now;
             search(npc, level, w);
@@ -117,9 +149,13 @@ public final class TargetWatch {
 
     private static void search(GdynNpc npc, ServerLevel level, Watch w) {
         w.searching = true;
+        long request=++w.request;
         Targeting.Policy policy = Targeting.policy();
         Targeting.search(npc, policy, (enemy, pending) -> {
+            if(w.request!=request || w.level!=level || npc.level()!=level || !w.registered) return;
             w.searching = false;
+            if(!npc.isAlive() || !npc.freeToReact()) return;
+            if(w.gen!=generation || policy!=Targeting.policy()) { wake(npc); return; }
             long now = level.getGameTime();
             if (enemy != null) {
                 for (Handler h : handlers) {
@@ -211,7 +247,13 @@ public final class TargetWatch {
         }
         w.registered = false;
         w.wakeAt = Long.MAX_VALUE;
+        var budget=budgets.get(w.level);
+        if(budget!=null) budget.pending.remove(npc);
+        w.searching=false;
+        w.request++;
+        w.reserved=Long.MIN_VALUE;
         var map = WATCHERS.get(w.level);
+        w.level=null;
         if (map == null) {
             return;
         }

@@ -1,8 +1,8 @@
 {
   "textures": {
-    "blade": "lordera_creation:block/blade_surface",
-    "brass": "lordera_creation:block/brass_casing",
-    "particle": "lordera_creation:block/blade_surface"
+    "blade": "minecraft:block/iron_block",
+    "brass": "minecraft:block/cut_copper",
+    "particle": "minecraft:block/iron_block"
   },
   "elements": [
     {

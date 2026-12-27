@@ -12,7 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 传送门：两扇门连在一起，从一扇的正面看得到、走得进另一扇的正面。两扇要在同一个维度。
+ * 同维度传送门连在一起，从一扇的正面看得到、走得进另一扇的正面。
+ * 跨维度连接仅传送内置物理刚体，重心穿过门面时整组交接，不提供跨维画面或双侧受力。
  * 门是平的、单面的，朝向随意（立着、躺在地上、贴在天花板上、歪着），大小、轮廓随意，还能边开着边挪、转、变形。
  * 两扇大小不一样，看过去就是放大缩小的；{@link Portal#resize} 打开以后活物穿过去也跟着变大变小。
  * 玩家、生物、掉落物、箭、刚体都能过，速度和朝向跟着转；刚体能一半在这边、一半在那边，两边都受力。
@@ -66,13 +67,19 @@ public final class Portals {
 
         /** 连着的另一扇，没有是 null。 */
         public @Nullable Portal other() {
+            var exit = Doors.of(level).exit(id);
+            if (exit != null) return new Portal(exit.level(),exit.door());
             Door now = Doors.of(level).get(id), to = now == null ? null : Doors.of(level).get(now.to());
             return to == null ? null : new Portal(level, to);
         }
 
-        /** 和另一扇连上，两边都能走。原来各自连着的断开。 */
+        /** 双向连接并断开各自旧连接。跨维只支持无人乘坐的独立刚体或持久化关节组。
+         * 跨维后旧句柄失效，用 Bodies.TRANSFERRED 接收目标维度的新句柄。 */
         public void link(Portal other) {
-            if (other.level != level) throw new IllegalArgumentException("Both portals must be in the same level");
+            if (other.level != level) {
+                Doors.of(level).linkBodies(id,other.level,other.id);
+                return;
+            }
             if (other.id == id) throw new IllegalArgumentException("A portal cannot lead to itself");
             Doors.of(level).link(id, other.id);
         }

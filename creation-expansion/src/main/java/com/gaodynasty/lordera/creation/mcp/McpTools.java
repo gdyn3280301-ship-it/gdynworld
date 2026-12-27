@@ -89,6 +89,11 @@ final class McpTools {
         times.addProperty("minimum",1);
         times.addProperty("maximum",50);
         add(tools,"screenshot",schema("mark",property("boolean")));
+        var side=property("string");
+        side.add("enum",McpConfig.JSON.toJsonTree(List.of("client","server")));
+        add(tools,"runtime",schema("side",side,"limit",limit));
+        add(tools,"symbols",schema("side",side,"query",property("string"),"limit",limit),"query");
+        add(tools,"reload_preview",schema("side",side,"source",property("string"),"limit",limit),"source");
         add(tools,"inspect",schema("id",property("string")));
         add(tools,"trace",schema("id",property("string"),"ticks",ticks));
         var seconds = property("integer");
@@ -148,6 +153,7 @@ final class McpTools {
                 return result;
             }
             String text = switch (name) {
+                case "lordera_runtime", "lordera_symbols", "lordera_reload_preview" -> McpDebug.diagnostics(name,a);
                 case "lordera_inspect" -> McpDebug.inspect(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "");
                 case "lordera_trace" -> McpDebug.trace(McpFiles.present(a,"id") ? McpFiles.string(a,"id") : "",
                         McpFiles.present(a,"ticks") ? a.get("ticks").getAsInt() : 60);

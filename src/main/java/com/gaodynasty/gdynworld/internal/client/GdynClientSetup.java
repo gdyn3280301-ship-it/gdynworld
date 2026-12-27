@@ -40,6 +40,7 @@ public final class GdynClientSetup {
 
     @SubscribeEvent
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        com.gaodynasty.gdynworld.internal.slot.EntitySlots.each(type->event.registerEntityRenderer(type,SlotMobRenderer::new));
         event.registerEntityRenderer(GdynEntities.NPC.get(), NpcRenderer::new);
         event.registerEntityRenderer(GdynEntities.SEAT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         event.registerEntityRenderer(GdynEntities.SPAWN_MARKER.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);

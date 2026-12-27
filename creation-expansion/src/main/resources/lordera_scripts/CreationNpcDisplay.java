@@ -37,7 +37,6 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -50,7 +49,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
-import java.util.function.Consumer;
 
 /**
  * 创造附属统一 NPC 配置脚本：外观模型、碰撞箱、阵营、移动方式、AI 角色、6 项音效回调、
@@ -99,7 +97,6 @@ public final class CreationNpcDisplay extends RuleScript {
     private static final Map<ServerPlayer, Edit> pendingInv = new WeakHashMap<>();
     private static final Map<ServerPlayer, Edit> savedInv = new WeakHashMap<>();
     private static final Map<GdynNpc, Double> stepDistance = new WeakHashMap<>();
-    private final List<Consumer<?>> listeners = new ArrayList<>();
 
     @Override
     public void onAttach(MinecraftServer server) {
@@ -152,16 +149,7 @@ public final class CreationNpcDisplay extends RuleScript {
 
     @Override
     public void onDetach(MinecraftServer server) {
-        for (Consumer<?> l : listeners) {
-            NeoForge.EVENT_BUS.unregister(l);
-        }
-        listeners.clear();
         stepDistance.clear();
-    }
-
-    private <T extends net.neoforged.bus.api.Event> void listen(Class<T> type, Consumer<T> handler) {
-        NeoForge.EVENT_BUS.addListener(type, handler);
-        listeners.add(handler);
     }
 
     private static void playSound(GdynNpc npc, String soundId, float volume) {

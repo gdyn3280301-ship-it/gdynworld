@@ -325,9 +325,18 @@ public final class SlotModels {
 
         @Override BakedModel target() { return resolved().targets[0]; }
 
+        @Override public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData data) {
+            var surface=data.get(com.gaodynasty.gdynworld.internal.slot.content.SlotBlockEntity.SURFACE);
+            var hull=block.hull(state);
+            if (surface==null && hull==null) return super.getModelData(level,pos,state,data);
+            var mesh=new SurfaceMesh(level,pos,state,this,surface,hull);
+            return data.derive().with(SurfaceMesh.KEY,mesh).build();
+        }
+
         @Override
         public ChunkRenderTypeSet getRenderTypes(BlockState state, RandomSource rand, ModelData data) {
-            return resolved().target(stageOf(state)).getRenderTypes(state, rand, data);
+            var mesh=data.get(SurfaceMesh.KEY);
+            return mesh!=null ? mesh.types : resolved().target(stageOf(state)).getRenderTypes(state, rand, data);
         }
 
         @Override
@@ -342,6 +351,8 @@ public final class SlotModels {
         @Override
         public List<BakedQuad> getQuads(@Nullable BlockState state, @Nullable Direction side, RandomSource rand,
                                         ModelData data, @Nullable RenderType renderType) {
+            var mesh=data.get(SurfaceMesh.KEY);
+            if (mesh!=null) return mesh.quads(side,renderType);
             Resolved r = resolved();
             int stage = Math.min(stageOf(state), r.targets.length - 1);
             BakedModel target = r.targets[stage];

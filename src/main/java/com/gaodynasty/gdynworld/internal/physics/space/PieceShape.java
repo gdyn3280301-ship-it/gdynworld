@@ -17,7 +17,9 @@ import java.util.function.Consumer;
 /** 一片方块的碰撞形状和重量，服务端和客户端各算各的。整格的进位图合并成大盒子，半砖、楼梯、箱子按原样一格一格记。 */
 public final class PieceShape {
     /** 不是整格的一格：盒子（格子坐标）和总重。 */
-    public record Loose(List<AABB> boxes, double mass, @org.jetbrains.annotations.Nullable Skin skin) {}
+    public record Loose(List<AABB> boxes, double mass, @org.jetbrains.annotations.Nullable Skin skin,
+                        @org.jetbrains.annotations.Nullable com.gaodynasty.gdynworld.internal.slot.content.BlockHull hull,
+                        @org.jetbrains.annotations.Nullable net.minecraft.world.phys.Vec3 center) {}
 
     /** 整格方块，求解器直接用它。 */
     public final Grid grid = new Grid(true);
@@ -64,12 +66,17 @@ public final class PieceShape {
             Skin skin = s.isAir() ? null : Surfaces.skin(s);
             if (!s.isAir() && !HullBlock.is(s)) {
                 var shape = s.getCollisionShape(level, at);
-                if (s.isCollisionShapeFullBlock(level, at)) full = Materials.weight(s);
+                var hull = s.getBlock() instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotBlock block
+                        ? block.hull(s) : null;
+                if (hull != null) {
+                    var boxes = shape.toAabbs().stream().map(b -> b.move(x,y,z)).toList();
+                    next = new Loose(boxes, Math.max(0.01,hull.form.volume*Materials.weight(s)),skin,hull,hull.center.add(x,y,z));
+                } else if (s.isCollisionShapeFullBlock(level, at)) full = Materials.weight(s);
                 else if (!shape.isEmpty()) {
                     List<AABB> boxes = shape.toAabbs().stream().filter(b -> b.getXsize() > 0.01 && b.getYsize() > 0.01 && b.getZsize() > 0.01).map(b -> b.move(x, y, z)).toList();
                     double volume = 0;
                     for (AABB b : boxes) volume += b.getXsize() * b.getYsize() * b.getZsize();
-                    if (!boxes.isEmpty()) next = new Loose(boxes, Math.max(0.01, volume * Materials.weight(s)), skin);
+                    if (!boxes.isEmpty()) next = new Loose(boxes, Math.max(0.01, volume * Materials.weight(s)), skin, null, null);
                 }
             }
             if (next != null || full > 0) strong.put(c, (float) (strength(s) * (full > 0 ? 1 : Math.clamp(next.mass / Materials.weight(s), 0.1, 1))));

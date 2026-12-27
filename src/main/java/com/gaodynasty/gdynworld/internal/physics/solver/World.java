@@ -382,8 +382,21 @@ public final class World {
         return i;
     }
 
+    /** Static snapshot of exit terrain. A negative owner selects the opposite side of the cut. */
+    public int exitTerrain(int body, Shape terrainShape, double x, double y, double z, Cut reverse) {
+        int i = addStatic(terrainShape,x+terrainShape.com[0],y+terrainShape.com[1],z+terrainShape.com[2]);
+        if (only.length <= i) only = Arrays.copyOf(only,shape.length);
+        only[i] = -body;
+        cut(i,reverse);
+        return i;
+    }
+
+    private Cut pairCut(int body, int other) {
+        return other < only.length && only[other] < 0 ? null : cut(body);
+    }
+
     private boolean aside(int a, int b) {
-        return a < only.length && only[a] != 0 && only[a] != b || b < only.length && only[b] != 0 && only[b] != a;
+        return a < only.length && only[a] != 0 && Math.abs(only[a]) != b || b < only.length && only[b] != 0 && Math.abs(only[b]) != a;
     }
 
     private Cut cut(int i) {
@@ -1607,7 +1620,7 @@ public final class World {
         float speed = (float) Math.sqrt(x * x + y * y + z * z) + spin(va) * s.radius + (t == null ? 0 : spin(vb) * t.radius);
         int old = find(key(a, b));
         // 刚被撞飞的得往前看，不能沿用
-        Cut ca = cut(a), cb = cut(b);
+        Cut ca = pairCut(a,b), cb = pairCut(b,a);
         if ((b != 0 || !terrainChanged) && ca == null && cb == null && old >= 0 && speed * dt < 0.01F && reuse(a, b, old, o)) return true;
         float margin = MARGIN + Math.min(speed * dt, Math.min(s.thin, t == null ? 0.5F : t.thin));
         System.arraycopy(rot, a * 9, o.ra, 0, 9);
@@ -2028,6 +2041,41 @@ public final class World {
     /** 这一步要算的轮子。 */
     private final List<Wheel> rolling = new ArrayList<>();
 
+    @FunctionalInterface public interface ContactSink {
+        void sample(int a,int b,double x,double y,double z,float nx,float ny,float nz,double impulse,
+                    double ax,double ay,double az,double bx,double by,double bz);
+    }
+    public ContactSink contactSink;
+
+    // Sample the final constrained impulse once per substep, never once per solver iteration.
+    private double contactLocal(int body,int axis,double x,double y,double z) {
+        int i=3*body,r=9*body+axis;
+        return rot[r]*(x-pos[i])+rot[r+3]*(y-pos[i+1])+rot[r+6]*(z-pos[i+2]);
+    }
+
+    private void reportContacts(ContactSink sink) {
+        final int W=Kernel.W;
+        for(int k=0;k<manifolds;k++) {
+            int a=ma[k],b=mb[k],w=k*REC,c=color[k];
+            if(ghost[a] || ghost[b] || group[a]==LIVING || group[b]==LIVING) continue;
+            int o=c==COLORS ? (colorStart[c]+lane[k])*Kernel.SIZE
+                    : (colorStart[c]+lane[k]/W)*Kernel.SIZE+lane[k]%W;
+            double total=0,x=0,y=0,z=0;
+            for(int j=0;j<mn[k];j++) {
+                double impulse=blocks[o+(Kernel.P+j*Kernel.PS+Kernel.JN)*W];
+                if(!(impulse>0)) continue;
+                int v=w+POINT+j*4;
+                x+=mf[v]*impulse; y+=mf[v+1]*impulse; z+=mf[v+2]*impulse;
+                total+=impulse;
+            }
+            if(total<=0) continue;
+            x=pos[3*a]+x/total; y=pos[3*a+1]+y/total; z=pos[3*a+2]+z/total;
+            sink.sample(a,b,x,y,z,mf[w+NORMAL],mf[w+NORMAL+1],mf[w+NORMAL+2],total,
+                    contactLocal(a,0,x,y,z),contactLocal(a,1,x,y,z),contactLocal(a,2,x,y,z),
+                    contactLocal(b,0,x,y,z),contactLocal(b,1,x,y,z),contactLocal(b,2,x,y,z));
+        }
+    }
+
     private void solve(float dt, Crew crew) {
         float h = dt / passes, inv = 1 / h;
         int bodies = (awakeCount + 127) / 128, extra = hard();
@@ -2057,6 +2105,7 @@ public final class World {
             // 先完成全部速度约束，再投影，避免同一子步的重复求解把位置修正反馈成速度。
             for (Wheel w : rolling) w.tallyMotor();
             if (yielding) pressure.sample(blocks,vel);
+            if (contactSink!=null) reportContacts(contactSink);
             if (wear != null) {
                 boolean last = s == passes - 1;
                 sliding(s == 0, last);
@@ -2693,7 +2742,8 @@ public final class World {
         }
         int n = Math.min(256, (int) Math.ceil(far * (end-begin) / thin));
         if (n < 1) return 1;
-        float limit = -Math.max(0.01F, 0.1F * thin);
+        // A fixed centimetre of allowed overlap can completely swallow a millimetre-scale plate.
+        float limit = -Math.min(.25F*thin,Math.max(0.01F,0.1F*thin));
         // 开头已经陷着的（上一步扫掠停在表面上、转得太快退不回原来的朝向）不许再往里走
         limit = Math.min(limit, depth(a, b, s, t, o, 0, yieldForce) - 0.1F * thin);
         for (int k = 1; k <= n; k++) {
@@ -2716,7 +2766,7 @@ public final class World {
         at(b, f, o.bt, o.rb, tmp);
         o.c.begin();
         o.c.skipYieldForce = b == 0 ? yieldForce : 0;
-        o.c.cut(cut(a), cut(b), o.at);
+        o.c.cut(pairCut(a,b), pairCut(b,a), o.at);
         shapes(terrain, o, s, o.at, o.ra, t, o.bt, o.rb, 0);
         return o.c.deepest;
     }

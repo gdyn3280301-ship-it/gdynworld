@@ -44,6 +44,23 @@ public final class BuiltinBackend implements Backend {
         return WORLDS.computeIfAbsent(level, BuiltinWorld::new);
     }
 
+    public static RigidBody transfer(RigidBody body,ServerLevel target,Vec3 at) {
+        return transfer(body,target,at,null);
+    }
+
+    public static RigidBody transfer(RigidBody body,ServerLevel target,Vec3 at,
+            com.gaodynasty.gdynworld.internal.portal.Way way) {
+        var root=mine(body);
+        root.world.thread();
+        var server=root.level().getServer();
+        if(target==root.level() || target.getServer()!=server || server.getLevel(target.dimension())!=target
+                || server.getLevel(root.level().dimension())!=root.level()
+                || !(com.gaodynasty.gdynworld.internal.physics.backend.Backends.of(target) instanceof BuiltinBackend)
+                || !Double.isFinite(at.lengthSqr()))
+            throw new IllegalArgumentException("Expected another loaded built-in level on this server");
+        return root.world.saves.transfer(root,world(target).saves,at,way);
+    }
+
     @Override public RigidBody create(Bodies.Builder spec) {
         var w = world(spec.level);
         var b = BuiltinBody.of(w, spec);

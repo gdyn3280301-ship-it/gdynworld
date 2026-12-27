@@ -105,6 +105,7 @@ final class Halves {
     }
 
     void drop(BuiltinBody b) {
+        world.exits.drop(b);
         Half h = b.half;
         if (h == null) return;
         b.half = null;
@@ -159,7 +160,7 @@ final class Halves {
     }
 
     /** 身子碰到门面了，或者马上要碰到。 */
-    private static boolean near(BuiltinBody b, Door d, double slack) {
+    static boolean near(BuiltinBody b, Door d, double slack) {
         Vec3 c = b.center();
         double front = d.front(c), reach = b.velocity().length() * AHEAD + slack + 0.05;
         if (front > b.radius * 2 + reach || !d.within(c, b.radius + reach)) return false;
@@ -167,7 +168,7 @@ final class Halves {
     }
 
     /** 从重心往这个方向伸出去多远。 */
-    private static double size(BuiltinBody b, Vec3 way) {
+    static double size(BuiltinBody b, Vec3 way) {
         double out = 0;
         Colliders.Pose pose = b.pose();
         Vec3 c = b.center(), l = pose.local(pose.position().add(way));
@@ -231,14 +232,14 @@ final class Halves {
         if (h.frame != 0 && (h.framed != h.in || h.framedOut != h.out) || h.frame == 0 && h.in.front(b.center()) - size(b, h.in.normal().scale(-1)) > -0.05 && covers(b, h.in)) frame(b, h);
         s.cut(b.index, opening(h, false));
         s.cut(h.twin, cut(h.out, true));
-        weigh(b, h);
+        weigh(b, h.in, h.twin, h.way);
         ground(b, h.way);
         if (h.surface == null) h.surface = Platforms.half(world.level, b.boxes(), pose);
         else h.surface.follow(pose);
     }
 
     /** 重量一格一格地分：每格看它在门的哪边，重力就按哪边的方向拉。一头重一头轻的会往重的那头歪。 */
-    private void weigh(BuiltinBody b, Half h) {
+    void weigh(BuiltinBody b, Door in, int twin, Way way) {
         Colliders.Pose pose = b.pose();
         Vec3 c = b.center();
         double all = 0, front = 0, x = 0, y = 0, z = 0;
@@ -248,7 +249,7 @@ final class Halves {
             double each = s.x * s.y * s.z / (nx * ny * nz), wide = Math.max(s.x / nx, Math.max(s.y / ny, s.z / nz));
             for (int i = 0; i < nx; i++) for (int j = 0; j < ny; j++) for (int k = 0; k < nz; k++) {
                 Vec3 at = pose.world(box.local().world(new Vec3(((i + 0.5) / nx - 0.5) * s.x, ((j + 0.5) / ny - 0.5) * s.y, ((k + 0.5) / nz - 0.5) * s.z)));
-                double here = each * Math.clamp(0.5 + h.in.front(at) / wide, 0, 1);   // 正骑在门面上的那格按露出多少分，不跳变
+                double here = each * Math.clamp(0.5 + in.front(at) / wide, 0, 1);   // 正骑在门面上的那格按露出多少分，不跳变
                 all += each;
                 front += here;
                 x += here * (at.x - c.x);
@@ -258,13 +259,24 @@ final class Halves {
         }
         double part = all > 0 ? front / all : 1;
         var s = world.solver;
+        if (twin==0) {
+            // With an exit terrain snapshot both halves share a single full-mass body.
+            if (all<=0 || part>=1) return;
+            Vec3 down=new Vec3(0,-b.gravity()*b.mass()*b.heavier(),0);
+            Vec3 difference=new Way(way.out,way.in).rotate(down).subtract(down);
+            Vec3 extra=difference.scale(1-part);
+            Vec3 torque=new Vec3(x,y,z).scale(-1/all).cross(difference);
+            if (extra.lengthSqr()+torque.lengthSqr()>1e-12)
+                s.force(b.index,extra.x,extra.y,extra.z,torque.x,torque.y,torque.z);
+            return;
+        }
         s.gravity(b.index, (float) (b.gravityScale * 2 * part));
-        s.gravity(h.twin, (float) (b.gravityScale * 2 * (1 - part)));
+        s.gravity(twin, (float) (b.gravityScale * 2 * (1 - part)));
         if (all <= 0) return;
         double pull = -b.gravity() * b.mass() * b.heavier();
-        Vec3 arm = new Vec3(x, y, z).scale(1 / all), down = new Vec3(0, pull, 0), near = arm.cross(down), far = h.way.rotate(arm.scale(-1)).cross(down);
+        Vec3 arm = new Vec3(x, y, z).scale(1 / all), down = new Vec3(0, pull, 0), near = arm.cross(down), far = way.rotate(arm.scale(-1)).cross(down);
         s.force(b.index, 0, 0, 0, near.x, near.y, near.z);
-        s.force(h.twin, 0, 0, 0, far.x, far.y, far.z);
+        s.force(twin, 0, 0, 0, far.x, far.y, far.z);
     }
 
     private static int parts(double size) {
@@ -301,7 +313,10 @@ final class Halves {
 
     /** 两扇门不一样大时，按小的那扇算过不过得去：刚体不跟着变大变小。 */
     private static Cut opening(Half h, boolean whole) {
-        Door d = h.in, o = h.out;
+        return opening(h.in,h.out,whole);
+    }
+
+    static Cut opening(Door d, Door o, boolean whole) {
         boolean own = d.width() * d.height() <= o.width() * o.height();
         float[] shape = own ? d.shape() : o.shape().clone();
         if (!own) for (int i = 0; i < shape.length; i += 2) shape[i] = -shape[i];   // 从对面看左右是反的
@@ -312,7 +327,7 @@ final class Halves {
         return new Cut(array(d.at()), array(d.normal()), array(d.side()), array(d.up()), d.width(), d.height(), d.shape(), whole);
     }
 
-    private static double[] array(Vec3 v) {
+    static double[] array(Vec3 v) {
         return new double[]{v.x, v.y, v.z};
     }
 

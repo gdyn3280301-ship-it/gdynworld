@@ -37,6 +37,9 @@ public final class GdynNetwork {
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.air.WindPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.air.WindPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.air.WindPayload::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.backend.DebugLines.TYPE,
+                        com.gaodynasty.gdynworld.internal.physics.backend.DebugLines.CODEC,
+                        com.gaodynasty.gdynworld.internal.physics.backend.DebugLines::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload.TYPE,
                         com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload.CODEC,
                         com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload::handle)

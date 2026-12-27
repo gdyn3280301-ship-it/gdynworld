@@ -30,9 +30,85 @@ public final class SeatEntity extends Entity {
     /** 客户端世界里的座位。 */
     private static final java.util.Set<SeatEntity> CLIENT = new java.util.LinkedHashSet<>();
 
+    private static final java.util.Map<RigidBody,java.util.Set<SeatEntity>> SERVER = new java.util.IdentityHashMap<>();
+
+    public static void collect(RigidBody body,java.util.List<Passage> out) {
+        var seats=SERVER.get(body);
+        if (seats!=null) for (var seat:seats) if (!seat.isRemoved() && seat.isVehicle()) out.add(new Passage(seat));
+    }
+
     private BodyBase body;
     private Float heading;
     private boolean led;
+    private boolean transferring;
+
+    /** One occupied seat. Keep the original seat until every rider has arrived. */
+    public static final class Passage {
+        private final SeatEntity seat;
+        private final Vec3 local;
+        private final float yaw, pitch;
+        private final Vec3 velocity;
+        private LivingEntity rider;
+        private boolean moved;
+
+        public Passage(SeatEntity seat) {
+            if (seat.getPassengers().size()!=1 || !(seat.getFirstPassenger() instanceof LivingEntity who)
+                    || !who.isAlive() || who.isVehicle() || seat.body==null)
+                throw new IllegalStateException("Unsupported passenger tree");
+            this.seat=seat;
+            rider=who;
+            local=new Vec3(seat.entityData.get(LOCAL));
+            yaw=who.getYRot();
+            pitch=who.getXRot();
+            velocity=who.getDeltaMovement();
+        }
+
+        public java.util.UUID bodyId() { return seat.body.id(); }
+
+        private void detach(SeatEntity from) {
+            from.transferring=true;
+            try { rider.stopRiding(); }
+            finally { from.transferring=false; }
+            if (rider.isPassenger()) throw new IllegalStateException("Passenger refused dismount");
+        }
+
+        private void travel(BodyBase target,float y,float x,Vec3 speed) {
+            var at=target.pose().world(local);
+            var transition=new net.minecraft.world.level.portal.DimensionTransition(target.level(),
+                    at,speed,y,x,net.minecraft.world.level.portal.DimensionTransition.PLACE_PORTAL_TICKET);
+            if (!(rider.changeDimension(transition) instanceof LivingEntity result))
+                throw new IllegalStateException("Passenger dimension change denied");
+            rider=result;
+            moved=true;
+            rider.setYRot(y);
+            rider.setXRot(x);
+            rider.setYHeadRot(y);
+            rider.setDeltaMovement(speed);
+            rider.fallDistance=0;
+        }
+
+        public void arrive(BodyBase target, com.gaodynasty.gdynworld.internal.portal.Way way) {
+            if (rider.getVehicle()!=seat || !rider.isAlive()) throw new IllegalStateException("Seat changed");
+            float[] view=way==null ? new float[]{yaw,pitch} : way.look(yaw,pitch,0);
+            detach(seat);
+            travel(target,view[0],view[1],Vec3.ZERO);
+            if (!sit(rider,target,local)) throw new IllegalStateException("Could not restore destination seat");
+        }
+
+        public void rollback() {
+            if (rider.getVehicle()==seat || !rider.isAlive()) return;
+            if (moved) {
+                if (rider.getVehicle() instanceof SeatEntity other) {
+                    detach(other);
+                    other.discard();
+                }
+                travel(seat.body,yaw,pitch,velocity);
+            }
+            if (!rider.startRiding(seat,true)) throw new IllegalStateException("Could not restore original seat");
+        }
+
+        public void finish() { seat.discard(); }
+    }
 
     public SeatEntity(EntityType<?> type, Level level) {
         super(type, level);
@@ -46,7 +122,7 @@ public final class SeatEntity extends Entity {
         seat.entityData.set(BODY, body.net);
         seat.entityData.set(LOCAL, local.toVector3f());
         seat.setPos(body.pose().world(local));
-        body.level().addFreshEntity(seat);
+        if (!body.level().addFreshEntity(seat)) return false;
         if (who.startRiding(seat, true)) return true;
         seat.discard();
         return false;
@@ -125,11 +201,16 @@ public final class SeatEntity extends Entity {
     @Override public void onAddedToLevel() {
         super.onAddedToLevel();
         if (level().isClientSide) CLIENT.add(this);
+        else if (body!=null) SERVER.computeIfAbsent(body,k->new java.util.LinkedHashSet<>()).add(this);
     }
 
     @Override public void onRemovedFromLevel() {
         super.onRemovedFromLevel();
-        CLIENT.remove(this);
+        if (level().isClientSide) CLIENT.remove(this);
+        else if (body!=null) {
+            var seats=SERVER.get(body);
+            if (seats!=null && seats.remove(this) && seats.isEmpty()) SERVER.remove(body);
+        }
     }
 
     // 位置由刚体决定，不收服务端的
@@ -144,6 +225,7 @@ public final class SeatEntity extends Entity {
     /** 下来的人带着车的速度，不会一下子停住。 */
     @Override protected void removePassenger(Entity e) {
         super.removePassenger(e);
+        if (transferring) return;
         if (!(e instanceof LivingEntity who) || !who.isAlive()) return;
         if (level().isClientSide) {
             com.gaodynasty.gdynworld.internal.physics.movement.Platforms.launch(who, position().subtract(xo, yo, zo));
@@ -173,6 +255,7 @@ public final class SeatEntity extends Entity {
 
     /** 从车旁边下来：左、右、后、前，再不行就站到顶上。 */
     @Override public Vec3 getDismountLocationForPassenger(LivingEntity who) {
+        if (transferring) return who.position();
         if (body == null) return super.getDismountLocationForPassenger(who);
         var pose = body.pose();
         Vec3 deck = body.pieces().isEmpty() ? null : aside(who, pose, new Vec3(entityData.get(LOCAL)));

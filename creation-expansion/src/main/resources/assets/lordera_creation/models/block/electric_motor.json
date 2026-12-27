@@ -1,11 +1,11 @@
 {
   "textures": {
-    "steel": "lordera_creation:block/steel_block",
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "coil": "lordera_creation:block/copper_coil",
-    "core": "lordera_creation:block/nozzle_core",
-    "particle": "lordera_creation:block/copper_coil"
+    "main": "minecraft:block/anvil",
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/cut_copper",
+    "coil": "minecraft:block/copper_block",
+    "cap": "minecraft:block/gold_block",
+    "particle": "minecraft:block/copper_block"
   },
   "elements": [
     {
@@ -85,22 +85,22 @@
       ],
       "faces": {
         "north": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "south": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "east": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "west": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "up": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "down": {
-          "texture": "#iron"
+          "texture": "#main"
         }
       }
     },
@@ -117,22 +117,22 @@
       ],
       "faces": {
         "north": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "south": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "east": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "west": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "up": {
-          "texture": "#iron"
+          "texture": "#main"
         },
         "down": {
-          "texture": "#iron"
+          "texture": "#main"
         }
       }
     },
@@ -149,22 +149,22 @@
       ],
       "faces": {
         "north": {
-          "texture": "#brass"
+          "texture": "#cap"
         },
         "south": {
-          "texture": "#brass"
+          "texture": "#cap"
         },
         "east": {
-          "texture": "#brass"
+          "texture": "#cap"
         },
         "west": {
-          "texture": "#brass"
+          "texture": "#cap"
         },
         "up": {
-          "texture": "#brass"
+          "texture": "#cap"
         },
         "down": {
-          "texture": "#brass"
+          "texture": "#cap"
         }
       }
     },

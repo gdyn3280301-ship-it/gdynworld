@@ -22,7 +22,7 @@ import java.util.List;
 public record ContentSpec(String id, int look, List<String> textures, String model, boolean emissive, String renderType,
                           String shader, int shaderColor, boolean facing, int light, float hardness, String tool, boolean needsTool,
                           String sound, List<float[]> shape, boolean hasUse, boolean useFirst, DataComponentPatch components, boolean entity,
-                          int signal, List<ContentSpec> stages) {
+                          int signal, List<ContentSpec> stages, boolean carved, List<net.minecraft.world.phys.Vec3> hull) {
     /** 方块最多几个状态（{@code stage} 属性 0～15）。 */
     public static final int MAX_STAGES = 16;
 
@@ -77,6 +77,9 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         DataComponentPatch.STREAM_CODEC.encode(buf, s.components);
         buf.writeBoolean(s.entity);
         buf.writeByte(s.signal);
+        buf.writeBoolean(s.carved);
+        buf.writeVarInt(s.hull.size());
+        for (var v : s.hull) buf.writeVec3(v);
         buf.writeVarInt(s.stages.size());
         s.stages.forEach(st -> write(buf, st));
     }
@@ -84,7 +87,8 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
     static ContentSpec read(RegistryFriendlyByteBuf buf) {
         String id = buf.readUtf();
         int look = buf.readByte();
-        int n = Math.min(buf.readVarInt(), 16);
+        int n = buf.readVarInt();
+        if (n<0 || n>16) throw new IllegalArgumentException("Invalid texture count");
         List<String> tex = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             tex.add(buf.readUtf());
@@ -100,7 +104,8 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         String tool = buf.readUtf();
         boolean needsTool = buf.readBoolean();
         String sound = buf.readUtf();
-        int boxes = Math.min(buf.readVarInt(), 64);
+        int boxes = buf.readVarInt();
+        if (boxes<0 || boxes>64) throw new IllegalArgumentException("Invalid boxes length");
         List<float[]> shape = new ArrayList<>(boxes);
         for (int i = 0; i < boxes; i++) {
             float[] b = new float[6];
@@ -113,12 +118,18 @@ public record ContentSpec(String id, int look, List<String> textures, String mod
         DataComponentPatch comps = DataComponentPatch.STREAM_CODEC.decode(buf);
         boolean entity = buf.readBoolean();
         int signal = buf.readByte();
-        int count = Math.min(buf.readVarInt(), MAX_STAGES);
+        boolean carved = buf.readBoolean();
+        int vertices = buf.readVarInt();
+        if (vertices < 0 || vertices > 64) throw new IllegalArgumentException("Invalid hull vertex count");
+        var hull = new ArrayList<net.minecraft.world.phys.Vec3>(vertices);
+        for (int i = 0; i < vertices; i++) hull.add(buf.readVec3());
+        int count = buf.readVarInt();
+        if (count<0 || count>MAX_STAGES) throw new IllegalArgumentException("Invalid count length");
         List<ContentSpec> stages = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             stages.add(read(buf));
         }
         return new ContentSpec(id, look, List.copyOf(tex), model, emissive, rt, shader, sc, facing, light, hardness, tool, needsTool,
-                sound, List.copyOf(shape), hasUse, useFirst, comps, entity, signal, List.copyOf(stages));
+                sound, List.copyOf(shape), hasUse, useFirst, comps, entity, signal, List.copyOf(stages), carved, List.copyOf(hull));
     }
 }

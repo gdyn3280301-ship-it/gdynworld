@@ -178,7 +178,7 @@
   4. 传送门视觉验收（`PortalTest --view`）：透过传送门能正常看到云层且不引发每帧云网格重建卡顿；
   5. 实测入水/出水音频滤波切换（出水清亮不发闷），且站在茂密森林树冠下无室内/山洞回音（`Acoustics` 不把树叶当反射天花板）。
 
-### 5. 协程框架实用升级（`api/script/Co.java` + `internal/co/` + `internal/script/CoChecks.java`）
+### 5. 协程框架实用升级（`api/script/Co.java` + `internal/co/CoTransform.java`）
 - 按实机写脚本与测试痛点补齐 5 项高频能力（详见 [COROUTINE-DESIGN.md](COROUTINE-DESIGN.md)）：
   1. **`waitUntil` 超时版本**：新增 `boolean waitUntil(BooleanSupplier cond, int timeout)` 与 `T waitUntil(Cell<T> cell, Predicate<? super T> pred, int timeout)`（超时返回 `false`/`null`，防永久挂死）；
   2. **`awaitAny`（竞态）与块级超时**：支持等待多个 `Signal` / 定时（谁先到先返回）及对一段挂起流程统一限时；

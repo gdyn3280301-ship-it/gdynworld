@@ -215,13 +215,20 @@ public final class ClientBodies {
             guessed = old.guessed;
             played = old.played;
             base = old.base;
+            heldInput = old.heldInput;
+            driveInput = old.driveInput;
+            steerInput = old.steerInput;
             add(t, new double[]{latestPose.position().x, latestPose.position().y, latestPose.position().z,
                     latestPose.x(), latestPose.y(), latestPose.z(), latestPose.w()}, 0);
         }
 
         void put(double t, double... p) {
+            putFrom(t,p,0);
+        }
+
+        private void putFrom(double t,double[] p,int offset) {
             time[head] = t;
-            System.arraycopy(p, 0, pose, head * 7, 7);
+            System.arraycopy(p, offset, pose, head * 7, 7);
             head = (head + 1) % RING;
             count = Math.min(RING, count + 1);
         }
@@ -233,20 +240,26 @@ public final class ClientBodies {
             // 过了门、被传送走：从头记，不滑过去
             if (new Vec3(pose[prev * 7], pose[prev * 7 + 1], pose[prev * 7 + 2]).distanceToSqr(from[o], from[o + 1], from[o + 2]) > 36 * Math.max(1, wait * wait)) {
                 count = 0;
-                wait = gap;
+                wait = gap = 1;
+                heldInput = touched = 0;
+                guessed = false;
+                settle();
+                ahead = Vec3.ZERO;
+                guess = null;
+                lead = 0;
+                last = now = new Colliders.Pose(new Vec3(from[o],from[o+1],from[o+2]),
+                        from[o+3],from[o+4],from[o+5],from[o+6]);
+                previous = bare = now.position();
+                startSlope = endSlope = null;
             }
             // 停了一阵又动：从刚才那一刻起动，不把停着的时间也拉成慢动作
             if (wait > 5) {
                 heldInput = 0;
-                double[] p = new double[7];
-                System.arraycopy(pose, prev * 7, p, 0, 7);
-                put(t - Math.min(gap, 4), p);
+                putFrom(t - Math.min(gap, 4),pose,prev*7);
                 wait = gap;
             }
             gap = Math.max(1, Math.min(4, wait));
-            double[] p = new double[7];
-            System.arraycopy(from, o, p, 0, 7);
-            put(t, p);
+            putFrom(t,from,o);
             moving = true;
         }
 
@@ -285,8 +298,8 @@ public final class ClientBodies {
         // Only extrapolate an established motion while its input stays steady.
         // Correction uses the original sample history, never a predicted sample.
         private Colliders.Pose predict(double t, Colliders.Pose fallback) {
-            double late = t-newest();
-            if (heldInput < 2 || count < 3 || late <= 0 || late > 2 || gap > 2 || twist != null) return fallback;
+            double late = Math.min(2,t-newest());
+            if (heldInput < 2 || count < 3 || late <= 0 || gap > 2 || twist != null) return fallback;
             int b = (head+RING-1)%RING, a = (b+RING-1)%RING, prev = (a+RING-1)%RING;
             double dt = time[b]-time[a], prior = time[a]-time[prev];
             if (dt <= 0 || prior <= 0 || prior > 2) return fallback;
@@ -299,7 +312,7 @@ public final class ClientBodies {
             Vec3 correction = accel.scale(0.5*u*(dt+u));
             if (correction.lengthSqr() > .01) correction = correction.normalize().scale(.1);
             Vec3 pos = fallback.position().add(correction);
-            if (surface != null && !level.noCollision(surface.bounds().deflate(.05).move(pos.subtract(now.position())))) return fallback;
+            if (surface != null && !level.noCollision(surface.bounds().deflate(.05).expandTowards(pos.subtract(now.position())))) return fallback;
             return new Colliders.Pose(pos, fallback.x(), fallback.y(), fallback.z(), fallback.w());
         }
 
@@ -697,7 +710,11 @@ public final class ClientBodies {
         ClientPieces.use(next);
         level = next;
         latest = clock = 0;
-        java.util.Arrays.fill(ARRIVED, Double.MAX_VALUE);
+        silent = steps = latencyMs = 0;
+        heard = jitter = advance = 0;
+        stepped = ticked = false;
+        carried = Vec3.ZERO;
+        BodyDebug.clear();
     }
 
     public static void receive(BodySync.Payload p) {
@@ -811,7 +828,21 @@ public final class ClientBodies {
     private static final double[] ARRIVED = new double[40];
     private static final double[] SORTED = new double[ARRIVED.length];
     private static int steps, silent;
-    private static double heard;
+    private static double heard, jitter, advance;
+    private static int latencyMs;
+
+    public record Timeline(int bodies,int extrapolating,double delayTicks,double jitterTicks,
+                           int driverRttMs,double advanceTicks,double largestCorrectionBlocks) {}
+
+    public static Timeline timeline() {
+        int predicted = 0;
+        double correction = 0;
+        for (var e : BODIES.values()) {
+            if (e.guessed && e.moving) predicted++;
+            correction = Math.max(correction,e.off.lengthSqr());
+        }
+        return new Timeline(BODIES.size(),predicted,latest-clock,jitter,latencyMs,advance,Math.sqrt(correction));
+    }
 
     /** 每刻一次，在第一个用到位置的生物之前：所有刚体放到这一刻的画面位置。 */
     static void step() {
@@ -824,6 +855,7 @@ public final class ClientBodies {
         steps++;
         silent = latest == heard ? silent + 1 : 0;
         heard = latest;
+        if (steps == 1) java.util.Arrays.fill(ARRIVED, latest - steps);
         ARRIVED[steps % ARRIVED.length] = silent < 3 ? latest - steps : ARRIVED[(steps + ARRIVED.length - 1) % ARRIVED.length];
         // 都睡着了服务端就不发了，不是包晚到：刚才那两下不算
         if (silent == 3) for (int i = 0; i < 3; i++) ARRIVED[Math.floorMod(steps - i, ARRIVED.length)] = ARRIVED[Math.floorMod(steps - 3, ARRIVED.length)];
@@ -837,6 +869,19 @@ public final class ClientBodies {
             if (com.gaodynasty.gdynworld.internal.config.GdynClientConfig.predictRide()) predictedBody = seat.net();
             wait = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.smoothBodyMotion() ? Math.max(1.0, least) : least;
         }
+        jitter = least;
+        double requested = 0;
+        latencyMs = 0;
+        Entry driving = BODIES.get(predictedBody);
+        if (driving != null && driving.heldInput >= 2 && driving.gap <= 2 && me != null
+                && !Minecraft.getInstance().hasSingleplayerServer()) {
+            var info = me.connection.getPlayerInfo(me.getUUID());
+            if (info != null) latencyMs = Math.max(0,info.getLatency());
+            // Half an RTT in ticks, bounded by the jitter buffer. All parts share the same clock.
+            requested = Math.min(.75, Math.min(wait-least,latencyMs/100.0));
+        }
+        advance = Math.clamp(advance + Math.clamp(requested-advance,-.20,.10),0,Math.max(0,wait-least));
+        wait -= advance;
         double off = latest - wait - clock;
         // 没有包来就照自己的钟走，不停下来等，不然再动起来要追好几刻
         if (silent < 5) clock += Math.abs(off) > 6 ? off : Math.max(-0.15, Math.min(0.15, off * 0.1));

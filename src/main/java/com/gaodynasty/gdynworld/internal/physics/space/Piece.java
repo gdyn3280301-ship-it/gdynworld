@@ -74,7 +74,13 @@ public final class Piece implements BlockPiece, Building.Patch {
         this.blocks = blocks;
         space = SpaceLevel.of(body.level());
         blocks.piece = this;
-        space.attach(blocks);
+        try {
+            space.attach(blocks);
+        } catch (RuntimeException error) {
+            if (blocks.here()) space.detach(blocks);
+            blocks.piece = null;
+            throw error;
+        }
         for (var e : blocks.sections.long2ObjectEntrySet()) {
             if (e.getValue().hasOnlyAir()) continue;
             int x = SectionPos.x(e.getLongKey()) << 4, y = SectionPos.y(e.getLongKey()) << 4, z = SectionPos.z(e.getLongKey()) << 4;
@@ -114,21 +120,26 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     public static Piece load(BodyBase body, Pose local, CompoundTag t) {
         var p = new Piece(body, local, t.getString("on"), SpaceBlocks.load(t, body.level().registryAccess().registryOrThrow(Registries.BIOME)));
-        if (t.contains("decorative")) {
-            var types = new java.util.HashSet<Block>();
-            for (Tag tag : t.getList("decorative", Tag.TAG_STRING)) {
-                var id = ResourceLocation.tryParse(tag.getAsString());
-                if (id != null) BuiltInRegistries.BLOCK.getOptional(id).ifPresent(types::add);
+        try {
+            if (t.contains("decorative")) {
+                var types = new java.util.HashSet<Block>();
+                for (Tag tag : t.getList("decorative", Tag.TAG_STRING)) {
+                    var id = ResourceLocation.tryParse(tag.getAsString());
+                    if (id != null) BuiltInRegistries.BLOCK.getOptional(id).ifPresent(types::add);
+                }
+                p.shape.decorative = java.util.Set.copyOf(types);
             }
-            p.shape.decorative = java.util.Set.copyOf(types);
+            p.air.load(t);
+            p.wear.load(t, "worn");
+            if (t.contains("skin")) p.skin = BlockPos.of(t.getLong("skin"));
+            int[] dents = t.getIntArray("dents");
+            p.dents = new float[dents.length];
+            for (int i = 0; i < dents.length; i++) p.dents[i] = Float.intBitsToFloat(dents[i]);
+            return p;
+        } catch (RuntimeException e) {
+            p.close();
+            throw e;
         }
-        p.air.load(t);
-        p.wear.load(t, "worn");
-        if (t.contains("skin")) p.skin = BlockPos.of(t.getLong("skin"));
-        int[] dents = t.getIntArray("dents");
-        p.dents = new float[dents.length];
-        for (int i = 0; i < dents.length; i++) p.dents[i] = Float.intBitsToFloat(dents[i]);
-        return p;
     }
 
     public CompoundTag save() {

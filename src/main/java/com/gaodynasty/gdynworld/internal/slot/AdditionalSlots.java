@@ -35,7 +35,7 @@ import java.util.Set;
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class AdditionalSlots {
     public enum Kind {
-        ATTRIBUTE, POTION, TAB, STAT, SOUND, ARMOR, FLUID;
+        ATTRIBUTE, POTION, TAB, STAT, SOUND, ARMOR, FLUID, CREATURE, MONSTER, MISC;
 
         SlotPool<?> pool() {
             return switch (this) {
@@ -46,6 +46,7 @@ public final class AdditionalSlots {
                 case SOUND -> SoundSlots.POOL;
                 case ARMOR -> ArmorSlots.POOL;
                 case FLUID -> FluidSlots.POOL;
+                case CREATURE, MONSTER, MISC -> EntitySlots.pool(this);
             };
         }
     }
@@ -81,6 +82,8 @@ public final class AdditionalSlots {
         SoundSlots.REGISTER.register(bus);
         ArmorSlots.REGISTER.register(bus);
         FluidSlots.register(bus);
+        EntitySlots.register(bus);
+        SizeSync.REGISTRY.register(bus);
     }
 
     public static void beginCollect() {

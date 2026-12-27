@@ -70,7 +70,7 @@ public abstract class Joint {
             return jl - ju;
         }
 
-        private float previousH;
+        private float previousH,lastLower,lastUpper;
         void prepare(float h) {
             if (previousH > 0 && previousH != h) {
                 float ratio = h / previousH;
@@ -79,13 +79,22 @@ public abstract class Joint {
             previousH = h;
             if (spring && !direct) {
                 double om = 2 * Math.PI * hertz, a1 = 2 * damping + h * om, a2 = h * om * a1, a3 = 1 / (1 + a2);
-                soft = (float) (om / a1);
+                soft = a1>0 ? (float) (om / a1) : 0;
                 mass = (float) (a2 * a3);
                 keep = (float) a3;
             }
-            if (!spring) js = 0;
-            if (!motor) jm = 0;
-            if (!limited) jl = ju = 0;
+            // A live drive can reduce its force budget or move its stops between ticks.
+            // Constrain warm-start impulses before the first velocity iteration.
+            float cap=Math.max(0,h*most);
+            js=spring ? clamp(js,cap) : 0;
+            jm=motor ? clamp(jm,cap) : 0;
+            if(!limited) jl=ju=0;
+            else {
+                if(lower!=lastLower) jl=0;
+                if(upper!=lastUpper) ju=0;
+                lastLower=lower;
+                lastUpper=upper;
+            }
         }
 
         final void solve(Joint j, World w, float invH, boolean bias) {

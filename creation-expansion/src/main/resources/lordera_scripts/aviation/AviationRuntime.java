@@ -191,7 +191,7 @@ public final class AviationRuntime extends RuleScript {
         Vec3 hubWorld = rotor.piece.world(rotor.cell);
 
         double rho = Wing.air(world, hubWorld.y);
-        double omega = (jump ? 42.0 : (Math.abs(fwd) > 0.05 ? 30.0 : 20.0)) * Math.max(0.5, powerScale);
+        double omega = (jump ? 26.0 : (Math.abs(fwd) > 0.05 ? 20.0 : 14.0)) * Math.max(0.5, powerScale);
         double totalLift = 0.0;
         int bladeCount = 0;
 
@@ -206,37 +206,48 @@ public final class AviationRuntime extends RuleScript {
             IntegerProperty prop = AeroBladeScript.pitchProperty(bl.state);
             int pIdx = prop != null ? bl.state.getValue(prop) : 1;
             double pitchRad = Math.toRadians(AeroBladeScript.PITCH_DEG[Math.clamp(pIdx, 0, 3)]);
-            double tipSpeed = omega * radius;
+            double tipSpeed = Math.min(45.0, omega * radius);
             Wing.Foil foil = Wing.foil(Math.abs(pitchRad) < 0.02 ? 0.22 : pitchRad, 0.28);
-            double area = 0.45;
-            totalLift += 0.5 * rho * tipSpeed * tipSpeed * area * foil.lift();
+            double area = 0.35;
+            totalLift += 0.5 * rho * tipSpeed * tipSpeed * area * Math.max(0.0, foil.lift());
             bladeCount++;
         }
 
-        if (bladeCount == 0) return;
+        if (bladeCount == 0 || !Double.isFinite(totalLift)) return;
+
+        // 物理安全限幅：最大升力不超过刚体自重的 1.85 倍（稳健爬升/悬停，杜绝超音速飞天炸服）
+        double weight = Math.max(10.0, body.mass()) * 16.0;
+        double maxForce = weight * 1.85;
+        double clampedLift = Math.min(totalLift, maxForce);
 
         if (facing == Direction.UP || facing == Direction.DOWN) {
-            double throttle = jump ? 1.0 : 0.42;
-            double forceMag = totalLift * throttle;
-            body.pushAt(hubWorld, axis.scale(forceMag * DT));
+            double throttle = jump ? 1.0 : 0.62;
+            double forceMag = clampedLift * throttle;
+            if (body.velocity().y < 14.0) {
+                body.pushAt(hubWorld, axis.scale(forceMag * DT));
+            }
 
             Vec3 forwardDir = rotor.piece.direction(Direction.NORTH);
             Vec3 rightDir = rotor.piece.direction(Direction.EAST);
             Vec3 spinDelta = Vec3.ZERO;
             if (Math.abs(fwd) > 0.05) {
-                spinDelta = spinDelta.add(rightDir.scale(-fwd * 0.09));
-                body.pushAt(hubWorld, forwardDir.scale(fwd * forceMag * 0.28 * DT));
+                spinDelta = spinDelta.add(rightDir.scale(-fwd * 0.05));
+                if (body.velocity().horizontalDistance() < 22.0) {
+                    body.pushAt(hubWorld, forwardDir.scale(fwd * forceMag * 0.22 * DT));
+                }
             }
             if (Math.abs(left) > 0.05) {
-                spinDelta = spinDelta.add(axis.scale(left * 0.14));
+                spinDelta = spinDelta.add(axis.scale(left * 0.09));
             }
             if (spinDelta.lengthSqr() > 1e-8) {
-                body.velocity(body.velocity(), body.spin().add(spinDelta));
+                Vec3 nextSpin = body.spin().add(spinDelta);
+                if (nextSpin.length() > 3.0) nextSpin = nextSpin.normalize().scale(3.0);
+                body.velocity(body.velocity(), nextSpin);
             }
         } else {
-            double throttle = Math.abs(fwd) > 0.05 ? fwd : (jump ? 0.7 : 0.0);
-            if (Math.abs(throttle) > 0.02) {
-                body.pushAt(hubWorld, axis.scale(totalLift * throttle * 0.65 * DT));
+            double throttle = Math.abs(fwd) > 0.05 ? fwd : (jump ? 0.6 : 0.0);
+            if (Math.abs(throttle) > 0.02 && body.velocity().length() < 26.0) {
+                body.pushAt(hubWorld, axis.scale(clampedLift * throttle * 0.55 * DT));
             }
         }
 
@@ -257,8 +268,11 @@ public final class AviationRuntime extends RuleScript {
         Vec3 exhaustDir = thruster.piece.direction(exhaust);
         Vec3 thrustDir = exhaustDir.scale(-1.0);
         Vec3 pos = thruster.piece.world(thruster.cell);
-        double thrustN = 450.0 * throttle * Math.max(0.6, powerScale);
-        body.pushAt(pos, thrustDir.scale(thrustN * DT));
+        double maxThrust = Math.max(10.0, body.mass()) * 22.0;
+        double thrustN = Math.min(maxThrust, 320.0 * throttle * Math.max(0.6, powerScale));
+        if (body.velocity().length() < 30.0) {
+            body.pushAt(pos, thrustDir.scale(thrustN * DT));
+        }
 
         if (tick % 2 == 0) {
             Vec3 nozzle = pos.add(exhaustDir.scale(0.6));

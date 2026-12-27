@@ -37,8 +37,10 @@ public final class ClientEvents {
             return;
         }
         for (var it = list.iterator(); it.hasNext(); ) {
-            try {
-                it.next().accept(data);
+            var handler = it.next();
+            try (var span = com.gaodynasty.gdynworld.internal.script.CallbackProfiler.enter(
+                    handler.getClass(), "client_event", data.channel())) {
+                handler.accept(data);
             } catch (Throwable t) {
                 LogUtils.getLogger().error("Client event handler for {} failed; removed", data.channel(), t);
                 it.remove();

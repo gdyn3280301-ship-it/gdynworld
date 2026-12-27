@@ -299,18 +299,22 @@ public final class Hooks {
                 switch (l.def.op()) {
                     case BEFORE -> {
                         Args a = new Args(args);
-                        if (callback != null) callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, a, null);
-                        else l.def.method().invoke(l.script, self, a);
+                        try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
+                            if (callback != null) callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, a, null);
+                            else l.def.method().invoke(l.script, self, a);
+                        }
                         return a.cancelled() ? a.result() : run(i + 1, self, a.values(), orig);
                     }
                     case AFTER -> {
                         Object r = run(i + 1, self, args, orig);
-                        if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), r);
-                        if (l.def.method().getParameterCount() == 3) {
-                            return l.def.method().invoke(l.script, self, new Args(args), r);   // 能改返回值
+                        try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
+                            if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), r);
+                            if (l.def.method().getParameterCount() == 3) {
+                                return l.def.method().invoke(l.script, self, new Args(args), r);   // 能改返回值
+                            }
+                            l.def.method().invoke(l.script, self, new Args(args));                // void 目标
+                            return r;
                         }
-                        l.def.method().invoke(l.script, self, new Args(args));                // void 目标
-                        return r;
                     }
                     case AROUND -> {
                         Args a = new Args(args);
@@ -319,12 +323,16 @@ public final class Hooks {
                             @Override public Object call(Object... newArgs) { return run(i + 1, self, newArgs, orig); }
                             @Override public Args args() { return a; }
                         };
-                        if (callback != null) return callback.around().apply((ScriptBase) l.script, (LivingEntity) self, next);
-                        return l.def.method().invoke(l.script, self, next);
+                        try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
+                            if (callback != null) return callback.around().apply((ScriptBase) l.script, (LivingEntity) self, next);
+                            return l.def.method().invoke(l.script, self, next);
+                        }
                     }
                     default -> {
-                        if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), null);
-                        return l.def.method().invoke(l.script, self, new Args(args));
+                        try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
+                            if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), null);
+                            return l.def.method().invoke(l.script, self, new Args(args));
+                        }
                     }
                 }
             } catch (InvocationTargetException e) {

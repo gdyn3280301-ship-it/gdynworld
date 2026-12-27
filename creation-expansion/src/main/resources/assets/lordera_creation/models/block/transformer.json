@@ -1,10 +1,10 @@
 {
   "textures": {
-    "steel": "lordera_creation:block/steel_block",
-    "coil": "lordera_creation:block/copper_coil",
-    "ceramic": "lordera_creation:block/ceramic_insulator",
-    "brass": "lordera_creation:block/brass_casing",
-    "particle": "lordera_creation:block/copper_coil"
+    "steel": "minecraft:block/netherite_block",
+    "coil": "minecraft:block/copper_block",
+    "ceramic": "minecraft:block/smooth_quartz",
+    "brass": "minecraft:block/gold_block",
+    "particle": "minecraft:block/copper_block"
   },
   "elements": [
     {

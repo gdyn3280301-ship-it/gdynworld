@@ -173,6 +173,10 @@ public final class Terrain {
             if (state.is(net.minecraft.world.level.block.Blocks.SNOW))
                 return kinds.computeIfAbsent(state, key -> boxes(key.getShape(level,at).toAabbs()));
         }
+        if (state.getBlock() instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotBlock block) {
+            var hull = block.hull(state);
+            if (hull != null) return hull.terrain;
+        }
         boolean dynamic = state.getBlock().hasDynamicShape() || Materials.snow(state);
         if (!dynamic) {
             Object k = kinds.get(state);

@@ -2553,10 +2553,12 @@ public final class ScriptRuntime {
     @SubscribeEvent
     static void onServerStopped(ServerStoppedEvent event) {
         ScriptImports.stopped(event.getServer());
+        com.gaodynasty.gdynworld.internal.world.Decorations.clear();
         UpdateScheduler.clear();
         ruleHost = null;   // 下一个服务器（换存档）从头建，脚本类也全换
         DIM_HOSTS.clear();
         ENTRY_TYPES.clear();
+        com.gaodynasty.gdynworld.internal.co.Signals.purge(ScriptClasses.serverOwned());
         LIBRARY.forgetLoaded();
         com.gaodynasty.gdynworld.api.script.Param.bindGlobalStore(null, null);
         TICKERS.clear();

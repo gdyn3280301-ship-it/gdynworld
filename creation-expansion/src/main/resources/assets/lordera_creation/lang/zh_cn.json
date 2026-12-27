@@ -1,4 +1,7 @@
 {
+  "settings.lordera_creation.mcp.tool.runtime": "查看本地游戏的任务、调用栈、等待原因、监听器和客户端渲染资源。可选服务端或客户端。",
+  "settings.lordera_creation.mcp.tool.symbols": "按子串查找已加载脚本的类、字段和方法，返回 JVM 类型描述符和可用的源码行号。",
+  "settings.lordera_creation.mcp.tool.reload_preview": "根据完整源码 ID 预览已加载脚本的重载影响范围，不加载或重载类。",
   "notice.lordera_creation.sync": "同步和上传",
   "message.lordera_creation.sync.working.status": "正在核对",
   "message.lordera_creation.sync.working.pull": "正在拉取",

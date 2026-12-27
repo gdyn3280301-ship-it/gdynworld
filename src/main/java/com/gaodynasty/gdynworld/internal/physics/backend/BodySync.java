@@ -3,7 +3,6 @@ package com.gaodynasty.gdynworld.internal.physics.backend;
 import com.gaodynasty.gdynworld.api.physics.Colliders;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -40,6 +39,7 @@ public final class BodySync {
     }
 
     /** 玩家手上有哪些：编号 → 上次发的服务器刻。 */
+    private static final int[] NO_IDS=new int[0];
     private final Map<ServerPlayer, Int2IntOpenHashMap> views = new HashMap<>();
 
     /** 玩家手上有哪些方块片。 */
@@ -50,8 +50,12 @@ public final class BodySync {
         List<com.gaodynasty.gdynworld.internal.physics.space.Piece> all = null;
         for (Shown s : bodies) if (s instanceof BodyBase b && !b.pieces().isEmpty()) (all == null ? all = new ArrayList<>() : all).addAll(b.pieces());
         blocks.keySet().removeIf(p -> !views.containsKey(p));
-        if (all == null && blocks.isEmpty()) return;
-        if (all == null) all = List.of();
+        if (all==null) {
+            for(var e:blocks.entrySet()) if(!e.getValue().isEmpty())
+                PacketDistributor.sendToPlayer(e.getKey(),new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Gone(e.getValue().toIntArray()));
+            blocks.clear();
+            return;
+        }
         var deltas = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Delta[all.size()];
         for (int i = 0; i < deltas.length; i++) deltas[i] = all.get(i).body().visible() ? all.get(i).delta() : null;
         var bends = new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Bend[all.size()];
@@ -62,30 +66,38 @@ public final class BodySync {
         if (level.getServer().getTickCount() % 4 == 0) for (int i = 0; i < airs.length; i++) airs[i] = all.get(i).body().visible() ? all.get(i).air.delta() : null;
         for (var e : views.entrySet()) {
             var had = blocks.computeIfAbsent(e.getKey(), k -> new it.unimi.dsi.fastutil.ints.IntOpenHashSet());
-            var now = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+            int seen=0;
             for (int i = 0; i < deltas.length; i++) {
                 var p = all.get(i);
                 if (!e.getValue().containsKey(p.body().net)) continue;
-                now.add(p.net);
-                if (!had.contains(p.net)) PacketDistributor.sendToPlayer(e.getKey(), p.full());
+                seen++;
+                boolean fresh=had.add(p.net);
+                if (fresh) PacketDistributor.sendToPlayer(e.getKey(), p.full());
                 else if (deltas[i] != null) PacketDistributor.sendToPlayer(e.getKey(), deltas[i]);
-                var bend = had.contains(p.net) ? bends[i] : p.bentAlready();
+                var bend = !fresh ? bends[i] : p.bentAlready();
                 if (bend != null) PacketDistributor.sendToPlayer(e.getKey(), bend);
-                var wear = had.contains(p.net) ? worn[i] : p.worn(true);
+                var wear = !fresh ? worn[i] : p.worn(true);
                 if (wear != null) PacketDistributor.sendToPlayer(e.getKey(), wear);
-                var air = had.contains(p.net) ? airs[i] : p.air.now();
+                var air = !fresh ? airs[i] : p.air.now();
                 if (air != null) PacketDistributor.sendToPlayer(e.getKey(), air);
             }
-            int[] gone = had.intStream().filter(i -> !now.contains(i)).toArray();
-            if (gone.length > 0) PacketDistributor.sendToPlayer(e.getKey(), new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Gone(gone));
-            blocks.put(e.getKey(), now);
+            // Unchanged visibility is the common case. Rebuild only when a piece left tracking.
+            if(seen<had.size()) {
+                var now=new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
+                for(var piece:all) if(e.getValue().containsKey(piece.body().net)) now.add(piece.net);
+                had.removeAll((it.unimi.dsi.fastutil.ints.IntCollection)now);
+                if(!had.isEmpty()) PacketDistributor.sendToPlayer(e.getKey(),
+                        new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Gone(had.toIntArray()));
+                blocks.put(e.getKey(),now);
+            }
         }
     }
 
     public void tick(ServerLevel level, Collection<? extends Shown> bodies) {
-        if (bodies.isEmpty() && views.isEmpty()) return;
+        if (bodies.isEmpty() && views.isEmpty() && blocks.isEmpty()) return;
         send(level, bodies);
         pieces(level, bodies);
+        if(bodies.isEmpty()) views.clear();
     }
 
     private void send(ServerLevel level, Collection<? extends Shown> bodies) {
@@ -98,9 +110,8 @@ public final class BodySync {
                 if (bodies.isEmpty()) continue;
                 views.put(p, known = new Int2IntOpenHashMap());
             }
-            List<Add> adds = new ArrayList<>(0);
-            IntArrayList ids = new IntArrayList();
-            List<Shown> moves = new ArrayList<>();
+            List<Add> adds = null;
+            List<Shown> moves = null;
             List<Dented> dents = null;
             int seen = 0;
             for (Shown b : bodies) {
@@ -110,17 +121,18 @@ public final class BodySync {
                 seen++;
                 int last = had ? known.get(b.net) : -1;
                 if (!had || b.dressed > last) {
+                    if(adds==null) adds=new ArrayList<>();
                     adds.add(new Add(b.net, b.shape, b.block, b.model, b.pose(), b.solid(), b.looks, b.looked, b.digList, b.digged, b.cells(), b.rules(), b.dents, b.still(), b.loose()));
                 } else {
                     if (b.dented == now) (dents == null ? dents = new ArrayList<>() : dents).add(new Dented(b.net, b.dents));
                     int every = d < 48 * 48 ? 1 : d < 96 * 96 ? 2 : 4;
                     if (b.moved <= last || every > 1 && (now + b.net) % every != 0) continue;
-                    ids.add(b.net);
+                    if(moves==null) moves=new ArrayList<>();
                     moves.add(b);
                 }
                 known.put(b.net, now);
             }
-            int[] gone = {};
+            int[] gone = NO_IDS;
             if (seen < known.size()) {
                 var keep = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
                 for (Shown b : bodies) {
@@ -130,14 +142,16 @@ public final class BodySync {
                 gone = known.keySet().intStream().filter(i -> !keep.contains(i)).toArray();
                 for (int i : gone) known.remove(i);
             }
-            if (adds.isEmpty() && ids.isEmpty() && gone.length == 0 && dents == null) continue;
-            double[] poses = new double[ids.size() * 7];
-            for (int i = 0; i < moves.size(); i++) {
+            if (adds==null && moves==null && gone.length==0 && dents==null) continue;
+            int[] ids=moves==null ? NO_IDS : new int[moves.size()];
+            double[] poses = new double[ids.length * 7];
+            for (int i = 0; i < ids.length; i++) {
                 Shown b = moves.get(i);
+                ids[i]=b.net;
                 poses[i * 7] = b.x; poses[i * 7 + 1] = b.y; poses[i * 7 + 2] = b.z;
                 poses[i * 7 + 3] = b.qx; poses[i * 7 + 4] = b.qy; poses[i * 7 + 5] = b.qz; poses[i * 7 + 6] = b.qw;
             }
-            PacketDistributor.sendToPlayer(p, new Payload(level.dimension().location(), now, p.blockPosition(), gone, adds, dents == null ? List.of() : dents, ids.toIntArray(), poses));
+            PacketDistributor.sendToPlayer(p, new Payload(level.dimension().location(), now, p.blockPosition(), gone, adds==null ? List.of() : adds, dents == null ? List.of() : dents, ids, poses));
         }
     }
 

@@ -1,11 +1,11 @@
 {
-  "render_type": "minecraft:translucent",
+  "render_type": "minecraft:cutout",
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "coil": "lordera_creation:block/copper_coil",
-    "glass": "lordera_creation:block/gyro_glass",
-    "particle": "lordera_creation:block/iron_casing"
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/gold_block",
+    "coil": "minecraft:block/copper_block",
+    "glass": "minecraft:block/glass",
+    "particle": "minecraft:block/anvil"
   },
   "elements": [
     {

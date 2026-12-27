@@ -5,6 +5,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,10 +16,33 @@ import org.jetbrains.annotations.Nullable;
  * // 进去：Dimensions.teleport(player, SKY.key(), new Vec3(0, 100, 0));
  * }</pre>
  * 维度类型（高度、天空、亮度……）是注册表内容，只能启动时注册，所以走空位池（{@code gdynworld:dimension_slot_N}）。
- * 现在每个空位都是主世界那套参数；按句柄改参数、地形生成器构建器、外观同步、卸载都还没做。
+ * 可使用已注册的维度类型和生成器工厂。已加载的维度不在脚本热重载中替换生成器。
  */
 public final class ScriptDimension {
     private final String id;
+    private ResourceKey<net.minecraft.world.level.dimension.DimensionType> type;
+    @FunctionalInterface public interface Generator {
+        net.minecraft.world.level.chunk.ChunkGenerator create(MinecraftServer server, ServerLevel template);
+    }
+    private Generator factory;
+
+    /** Registry-backed height, skylight, weather and lighting settings shared with clients. */
+    public ScriptDimension type(String location) {
+        type=ResourceKey.create(Registries.DIMENSION_TYPE,ResourceLocation.parse(location));
+        return this;
+    }
+    @Nullable public ResourceKey<net.minecraft.world.level.dimension.DimensionType> typeKey() { return type; }
+
+    /** Invoked on creation only. Return a thread-safe generator consistent with the selected type. */
+    public ScriptDimension generator(Generator factory) {
+        this.factory=java.util.Objects.requireNonNull(factory);
+        return this;
+    }
+    public net.minecraft.world.level.chunk.ChunkGenerator makeGenerator(MinecraftServer server,ServerLevel template) {
+        return factory==null ? template.getChunkSource().getGenerator() : java.util.Objects.requireNonNull(factory.create(server,template));
+    }
+    /** Queue a save and unload at tick end. Never deletes terrain or unloads a populated level. */
+    public boolean unload() { return DimensionSlots.requestUnload(this); }
     private ResourceKey<Level> terrainLike = Level.OVERWORLD;
 
     private ScriptDimension(String id) {

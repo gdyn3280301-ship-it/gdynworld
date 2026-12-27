@@ -133,6 +133,74 @@ public final class ScriptBlock {
     String shader = "";
     int shaderColor = 0xFFFFFFFF;
     boolean keepsData;
+    private int inventoryRows, tankCapacity, energyCapacity;
+    public enum Port { ITEMS, FLUID, ENERGY }
+    private final int[] sideMasks={63,63,63};
+
+    /** Port faces in block-space axes. Empty means no external faces. Applies when storage is created. */
+    public ScriptBlock sides(Port port, net.minecraft.core.Direction... faces) {
+        int mask=0;
+        for(var face:faces) mask|=1<<face.ordinal();
+        sideMasks[port.ordinal()]=mask;
+        return this;
+    }
+    public int portMask(Port port) { return sideMasks[port.ordinal()]; }
+    /** One to six rows of nine slots. Storage is per placed block. */
+    public ScriptBlock inventory(int rows) {
+        if (rows<1 || rows>6) throw new IllegalArgumentException("Expected 1..6 rows");
+        inventoryRows=rows;
+        return keepsData();
+    }
+    /** Single fluid tank, capacity in mB. */
+    public ScriptBlock tank(int milliBuckets) {
+        if (milliBuckets<1) throw new IllegalArgumentException("Positive tank capacity required");
+        tankCapacity=milliBuckets;
+        return keepsData();
+    }
+    /** NeoForge energy storage, capacity in FE. */
+    public ScriptBlock energy(int capacity) {
+        if (capacity<1) throw new IllegalArgumentException("Positive energy capacity required");
+        energyCapacity=capacity;
+        return keepsData();
+    }
+    public int inventoryRows() { return inventoryRows; }
+    public int tankCapacity() { return tankCapacity; }
+    public int energyCapacity() { return energyCapacity; }
+    private boolean carved, camouflaged;
+    private List<net.minecraft.world.phys.Vec3> hull = List.of();
+
+    /** Enable per-position material overrides. The original mesh and collision stay in use. */
+    public ScriptBlock camouflage() { camouflaged=true; return keepsData(); }
+
+    /** Enable a 16 cubed editable grid. Unedited blocks use their normal model and shape. */
+    public ScriptBlock chiseled() {
+        carved = true;
+        return keepsData();
+    }
+
+    /** Vertex coordinates in pixels [0,16], like shape(). The unrotated front is north. */
+    public ScriptBlock convex(List<net.minecraft.world.phys.Vec3> vertices) {
+        var copy = List.copyOf(vertices);
+        com.gaodynasty.gdynworld.internal.slot.content.BlockHull.create(copy, net.minecraft.core.Direction.NORTH);
+        hull = copy;
+        return this;
+    }
+
+    public ScriptBlock convex(net.minecraft.world.phys.Vec3... vertices) {
+        return convex(List.of(vertices));
+    }
+
+    /** Server thread. Null clears the override. Only scripted blocks with a block entity support it. */
+    public static boolean setCamo(Level level, BlockPos pos, @Nullable BlockState material) {
+        return level instanceof net.minecraft.server.level.ServerLevel && level.hasChunkAt(pos)
+                && level.getBlockEntity(pos) instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotBlockEntity be
+                && be.setCamo(material);
+    }
+
+    @Nullable public static BlockState camo(Level level, BlockPos pos) {
+        return level.hasChunkAt(pos) && level.getBlockEntity(pos) instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotBlockEntity be
+                ? be.camo() : null;
+    }
     int tickInterval;
     int signal;
     /** 各状态改的地方；下标就是状态号，没有的是 null。 */
@@ -434,8 +502,11 @@ public final class ScriptBlock {
 
     /** 引擎用：该进哪个池子（0 实心、1 透明、2 无碰撞、3 自定义形状）。 */
     public int pool() {
-        boolean shaped = !shape.isEmpty() || stages.stream().anyMatch(s -> s != null && s.shape != null);
-        return noCollision ? 2 : shaped ? 3 : !renderType.isEmpty() ? 1 : 0;
+        boolean boxes = !shape.isEmpty() || stages.stream().anyMatch(s -> s != null && s.shape != null);
+        if ((carved || !hull.isEmpty()) && (noCollision || boxes || look == ContentSpec.GEO || carved && !hull.isEmpty()))
+            throw new IllegalArgumentException("Choose one geometry: shape, chiseled or convex for " + id);
+        boolean shaped = boxes || carved || !hull.isEmpty();
+        return noCollision ? 2 : shaped ? 3 : camouflaged || !renderType.isEmpty() ? 1 : 0;
     }
 
     /** 引擎用。 */
@@ -453,11 +524,11 @@ public final class ScriptBlock {
         boolean entity = look == ContentSpec.GEO || !shader.isEmpty() || keepsData || onTick != null;
         if (s == null) {
             return new ContentSpec(id, look, List.copyOf(textures), model, emissive, renderType, shader, shaderColor, facing, light, hardness,
-                    tool, needsTool, sound, List.copyOf(shape), onUse != null, false, DataComponentPatch.EMPTY, entity, signal, all);
+                    tool, needsTool, sound, List.copyOf(shape), onUse != null, false, DataComponentPatch.EMPTY, entity, signal, all, carved, hull);
         }
         return new ContentSpec(id, s.look != null ? s.look : look, s.textures != null ? s.textures : List.copyOf(textures),
                 s.model != null ? s.model : model, s.emissive != null ? s.emissive : emissive, renderType, shader, shaderColor, facing,
                 s.light != null ? s.light : light, hardness, tool, needsTool, sound, s.shape != null ? List.copyOf(s.shape) : List.copyOf(shape),
-                onUse != null, false, DataComponentPatch.EMPTY, entity, s.signal != null ? s.signal : signal, all);
+                onUse != null, false, DataComponentPatch.EMPTY, entity, s.signal != null ? s.signal : signal, all, carved, hull);
     }
 }

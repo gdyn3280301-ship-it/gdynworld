@@ -29,6 +29,10 @@ public final class ClientScripts {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static List<Entry> scripts;
     // 编译失败会保留上一次成功的字节码，禁止跨连接复用远端缓存。
+    public static java.util.Set<String> preview(String source) { return loader.preview(source); }
+    public static java.util.List<com.gaodynasty.gdynworld.internal.script.ScriptDiagnostics.Symbol> symbols(String query,int limit) {
+        return loader.symbols(query,limit);
+    }
     private static ClientScriptLoader loader = new ClientScriptLoader();
     private static boolean usedRemote;
 

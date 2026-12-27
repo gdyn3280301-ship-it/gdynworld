@@ -75,12 +75,14 @@ public class Signal<T> {
         return subs.length > 0;
     }
 
+    boolean accepts(T value) { return true; }
+
     /** 发一次。 */
     public void emit(T value) {
         Sub<T>[] now = subs;
         for (Sub<T> s : now) {
-            if (s.closed) continue;
-            try {
+            if (s.closed || !accepts(value)) continue;
+            try (var span = com.gaodynasty.gdynworld.internal.script.CallbackProfiler.enter(s.owner, "signal", name)) {
                 s.listener.accept(value);
             } catch (Throwable t) {
                 if (t instanceof CoCancelled) throw t;
@@ -165,6 +167,8 @@ public class Signal<T> {
         public Class<?> owner() {
             return owner;
         }
+        public String signalName() { return signal.name(); }
+        public int priority() { return priority; }
 
         @Override
         public void close() {

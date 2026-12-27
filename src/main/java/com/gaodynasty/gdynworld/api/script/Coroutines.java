@@ -20,7 +20,8 @@ public final class Coroutines {
     private Coroutines() {}
 
     public record Info(String source, String key, Task.State status, String waiting, long ticks,
-                       java.util.List<String> stack, int children, long resumes, long runNanos, long allocatedBytes) {}
+                       java.util.List<String> stack, int children, long resumes, long runNanos, long allocatedBytes,
+                       long id,long parentId,long ageTicks,long timerTicks) {}
 
     /** Active scheduler jobs only. Timings are inclusive, not total server thread time. */
     public record Usage(int jobs, int listeners, long resumes, long runNanos, long allocatedBytes) {}
@@ -47,13 +48,13 @@ public final class Coroutines {
     public static java.util.List<Info> active() { return CoTask.diagnostics(false); }
 
     public static CoScope scope(Entity owner) {
-        return new CoScope(body -> launch(owner,body));
+        return new CoScope(body -> launch(owner,body), supplier -> async(owner,supplier));
     }
     public static CoScope scope(ServerLevel level) {
-        return new CoScope(body -> start(level,level,null,body));
+        return new CoScope(body -> start(level,level,null,body), supplier -> async(level,supplier));
     }
     public static CoScope scope(ScriptBase owner, ServerLevel level) {
-        return new CoScope(body -> launch(owner,level,body));
+        return new CoScope(body -> launch(owner,level,body), supplier -> async(owner,level,supplier));
     }
 
     /** Start a transient, typed task. The supplier must invoke one @Coroutine method directly. */

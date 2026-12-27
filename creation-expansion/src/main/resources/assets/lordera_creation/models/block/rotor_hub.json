@@ -1,8 +1,9 @@
 {
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "particle": "lordera_creation:block/brass_casing"
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/cut_copper",
+    "gold": "minecraft:block/gold_block",
+    "particle": "minecraft:block/anvil"
   },
   "elements": [
     {
@@ -114,22 +115,22 @@
       ],
       "faces": {
         "north": {
-          "texture": "#brass"
+          "texture": "#gold"
         },
         "south": {
-          "texture": "#brass"
+          "texture": "#gold"
         },
         "east": {
-          "texture": "#brass"
+          "texture": "#gold"
         },
         "west": {
-          "texture": "#brass"
+          "texture": "#gold"
         },
         "up": {
-          "texture": "#brass"
+          "texture": "#gold"
         },
         "down": {
-          "texture": "#brass"
+          "texture": "#gold"
         }
       }
     }

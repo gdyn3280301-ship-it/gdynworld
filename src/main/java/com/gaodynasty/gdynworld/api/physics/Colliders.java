@@ -77,6 +77,16 @@ public final class Colliders {
         }
         public final Pose local() { return local; }
         public final Vec3 size() { return size; }
+
+        /** Closest point in this solid, in box-local coordinates about its center. */
+        public final Vec3 nearestLocal(Vec3 p) {
+            var form=com.gaodynasty.gdynworld.internal.physics.Forms.form(this);
+            if(form==null) return new Vec3(Math.clamp(p.x,-size.x*.5,size.x*.5),
+                    Math.clamp(p.y,-size.y*.5,size.y*.5),Math.clamp(p.z,-size.z*.5,size.z*.5));
+            double[] q=new double[3];
+            form.nearest(p.x,p.y,p.z,q);
+            return new Vec3(q[0],q[1],q[2]);
+        }
         /** 每个面都是这样。 */
         public final Box grip(double friction, double bounce) {
             return com.gaodynasty.gdynworld.internal.physics.Forms.grip(this,null,friction,bounce);
@@ -123,7 +133,30 @@ public final class Colliders {
         public List<Face> faces() { return faces; }
         public boolean convex() { return convex; }
     }
+    public record Nearest(int part, Vec3 point, double distance) {}
     public record Shape(List<Box> boxes,List<Mesh> meshes) {
+        /** World-space projection on solid parts. Interior points have distance zero. Empty returns null. */
+        public Nearest nearest(Pose at,Vec3 point) {
+            var parts=com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).boxes();
+            Vec3 local=at.local(point), best=null;
+            int index=-1;
+            double distance=Double.POSITIVE_INFINITY;
+            for(int i=0;i<parts.size();i++) {
+                Box box=parts.get(i);
+                Vec3 p=box.local.local(local);
+                double dx=Math.max(0,Math.abs(p.x)-box.size.x*.5);
+                double dy=Math.max(0,Math.abs(p.y)-box.size.y*.5);
+                double dz=Math.max(0,Math.abs(p.z)-box.size.z*.5);
+                if(dx*dx+dy*dy+dz*dz>=distance) continue;
+                Vec3 q=box.nearestLocal(p);
+                double d=q.distanceToSqr(p);
+                if(d<distance) {
+                    distance=d; index=i; best=box.local.world(q);
+                    if(d==0) return new Nearest(i,point,0);
+                }
+            }
+            return best==null ? null : new Nearest(index,at.world(best),Math.sqrt(distance));
+        }
         public Shape {
             boxes=List.copyOf(boxes);
             meshes=List.copyOf(meshes);

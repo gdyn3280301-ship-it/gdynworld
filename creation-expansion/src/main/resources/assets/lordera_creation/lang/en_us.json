@@ -1,4 +1,7 @@
 {
+  "settings.lordera_creation.mcp.tool.runtime": "Inspect active tasks, stacks, waits, listeners and client render allocations in a local game. Choose server or client.",
+  "settings.lordera_creation.mcp.tool.symbols": "Search loaded script classes, fields and methods by substring. Includes JVM descriptors and available source lines.",
+  "settings.lordera_creation.mcp.tool.reload_preview": "Preview affected loaded scripts for an exact source ID without loading or reloading classes.",
   "notice.lordera_creation.sync": "Sync and upload",
   "message.lordera_creation.sync.working.status": "Comparing",
   "message.lordera_creation.sync.working.pull": "Pulling",

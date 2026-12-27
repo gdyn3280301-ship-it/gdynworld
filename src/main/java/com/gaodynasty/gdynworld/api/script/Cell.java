@@ -10,6 +10,26 @@ import java.util.function.Supplier;
  * {@link #computed} 是惰性的派生值：读的时候按依赖的版本号判断要不要重算，没人读就不算。只在主线程上用。
  */
 public class Cell<T> {
+    private static final ThreadLocal<java.util.LinkedHashMap<Cell<?>,Object>> BATCH=new ThreadLocal<>();
+
+    /** Writes are immediately readable. Only the outermost batch schedules change notifications.
+     * Returns to the initial value are silent. Exceptions do not roll back already-visible writes. */
+    public static void batch(Runnable edits) {
+        Objects.requireNonNull(edits);
+        if(BATCH.get()!=null) { edits.run(); return; }
+        var pending=new java.util.LinkedHashMap<Cell<?>,Object>();
+        BATCH.set(pending);
+        try { edits.run(); }
+        finally {
+            BATCH.remove();
+            pending.forEach((cell,initial)->cell.publish(initial));
+        }
+    }
+
+    private void publish(Object initial) {
+        if(raw.listened() && !Objects.equals(initial,value)) raw.emit(value);
+    }
+
     private final Signal<T> raw;
     private final Signal<T> changes;
     private T value;
@@ -46,9 +66,11 @@ public class Cell<T> {
     /** 改值；和原来相等（{@code equals}）就什么也不做。 */
     public void set(T v) {
         if (Objects.equals(value, v)) return;
+        var batch=raw.listened()?BATCH.get():null;
+        if(batch!=null && !batch.containsKey(this)) batch.put(this,value);
         value = v;
         version++;
-        if (raw.listened()) raw.emit(v);
+        if (batch==null && raw.listened()) raw.emit(v);
     }
 
     /** 值变了（刻末合并，带最新的值）。 */

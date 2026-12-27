@@ -50,7 +50,7 @@ public final class Leaks {
         }
 
         /** 还没被回收的。 */
-        static synchronized long alive() {
+        public static synchronized long alive() {
             return MADE.stream().filter(r -> r.get() != null).count();
         }
     }

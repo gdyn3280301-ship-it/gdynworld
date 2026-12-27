@@ -96,6 +96,7 @@ public abstract class PartCell implements Ship {
     }
 
     @Override public Vec3 nearest(BlockPos cell, Vec3 real) {
-        return real(inside(real));
+        var transform=pose();
+        return transform.world(box().nearestLocal(transform.local(real)));
     }
 }

@@ -148,6 +148,7 @@ abstract class BuiltinJoint implements Joints.Joint {
         if (b != null) b.joints.add(this);
         if (owner != null) owner.own(this);
         world.joints++;
+        if(kept()) world.saves.setDirty();
     }
 
     /** 记成物体自己的坐标：装在哪（相对质心）、三根轴的朝向。装在世界上的就是那一点本身。 */
@@ -271,6 +272,7 @@ abstract class BuiltinJoint implements Joints.Joint {
     }
 
     final void changed() {
+        if(kept()) world.saves.setDirty();
         world.later(() -> {
             refill();
             if (joint != null) world.solver.wake(a.index);
@@ -339,6 +341,7 @@ abstract class BuiltinJoint implements Joints.Joint {
         if (owner != null) owner.disown(this);
         owner = null;
         world.joints--;
+        if(kept()) world.saves.setDirty();
         world.later(this::extract);
     }
 
@@ -785,6 +788,19 @@ abstract class BuiltinJoint implements Joints.Joint {
             t.putDouble("slip", g.most);
         }
         return t;
+    }
+
+    // The two mounted frames are body-local. Rotate only the world-space constructor inputs.
+    static void rotateSaved(CompoundTag tag, com.gaodynasty.gdynworld.internal.portal.Way way) {
+        float[] frame = floats(tag.getIntArray("frame"),4);
+        if (frame != null) {
+            var q = new org.joml.Quaterniond(way.turn).mul(new org.joml.Quaterniond(frame[0],frame[1],frame[2],frame[3]));
+            tag.putIntArray("frame",bits(new float[]{(float)q.x,(float)q.y,(float)q.z,(float)q.w}));
+        }
+        if ("gear".equals(tag.getString("kind"))) {
+            BodySaves.vec(tag,"axisA",way.rotate(BodySaves.vec(tag,"axisA")));
+            BodySaves.vec(tag,"axisB",way.rotate(BodySaves.vec(tag,"axisB")));
+        }
     }
 
     static void load(BuiltinWorld world, CompoundTag t, BuiltinBody a, @Nullable BuiltinBody b) {

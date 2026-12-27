@@ -1,10 +1,10 @@
 {
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "bronze": "lordera_creation:block/bronze_block",
-    "front": "lordera_creation:block/steam_boiler_front",
-    "brass": "lordera_creation:block/brass_casing",
-    "particle": "lordera_creation:block/bronze_block"
+    "iron": "minecraft:block/anvil",
+    "bronze": "minecraft:block/copper_block",
+    "front": "minecraft:block/furnace_front",
+    "brass": "minecraft:block/gold_block",
+    "particle": "minecraft:block/copper_block"
   },
   "elements": [
     {

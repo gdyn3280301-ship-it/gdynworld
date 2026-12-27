@@ -44,6 +44,48 @@ public final class RenderHooks {
     private static final List<Channel<?, ?>> channels = new ArrayList<>();
     private static int listeners;
 
+    public enum ViewKind { MAIN, PORTAL, SHADOW }
+    /** Borrowed on the render thread. Never retain the event or its matrices past this draw. */
+    public record StageFrame(net.neoforged.neoforge.client.event.RenderLevelStageEvent event,
+                             ViewKind view, boolean externalShaders, Vec3 camera,
+                             net.minecraft.world.phys.Vec3 clipOrigin, net.minecraft.world.phys.Vec3 clipNormal) {}
+
+    private static final Channel<StageFrame,Boolean> STAGES=new Channel<>("worldStage",Objects::nonNull);
+
+    /** Explicit view selection keeps main-view effects out of mirrors, portals and shadow passes. */
+    public static Binding stage(net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage stage,
+                                ViewKind view,java.util.function.Consumer<StageFrame> draw) {
+        Objects.requireNonNull(stage);
+        Objects.requireNonNull(view);
+        Objects.requireNonNull(draw);
+        return STAGES.on((frame,value)->{
+            if(frame.event().getStage()==stage && frame.view()==view) {
+                var pose=frame.event().getPoseStack();
+                pose.pushPose();
+                try { draw.accept(frame); }
+                finally { pose.popPose(); }
+            }
+            return value;
+        });
+    }
+
+    @SubscribeEvent
+    static void stageEvent(net.neoforged.neoforge.client.event.RenderLevelStageEvent event) {
+        if(!STAGES.active()) return;
+        boolean portal=com.gaodynasty.gdynworld.internal.client.fx.WorldView.drawing();
+        ViewKind kind=RenderMode.shadowPass()?ViewKind.SHADOW:portal?ViewKind.PORTAL:ViewKind.MAIN;
+        STAGES.apply(new StageFrame(event,kind,RenderMode.shaderPack(),event.getCamera().getPosition(),
+                com.gaodynasty.gdynworld.internal.client.fx.WorldView.clipOrigin(),
+                com.gaodynasty.gdynworld.internal.client.fx.WorldView.clipNormal()),Boolean.TRUE);
+    }
+
+    /** Render thread diagnostics. No script, callback or GL object references escape the snapshot. */
+    public static java.util.Map<String,Integer> bindingCounts() {
+        var result=new java.util.TreeMap<String,Integer>();
+        for(var channel:channels) if(channel.active()) result.put(channel.name,channel.entries.size());
+        return java.util.Map.copyOf(result);
+    }
+
     /** Pixel offset for the main world projection. Optionally gate on a successful named output last frame. */
     public record PixelShift(float x,float y,String requireOutput) {
         public static final PixelShift ZERO=new PixelShift(0,0,null);

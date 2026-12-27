@@ -53,6 +53,36 @@ public final class DimensionSlots {
     private static Map<ResourceLocation, byte[]> pack;
     private static final Map<String, ScriptDimension> HANDLES = new LinkedHashMap<>();
     private static Map<String, ScriptDimension> collecting;
+    private static final java.util.Set<ServerLevel> CREATED=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private static final java.util.Set<ServerLevel> PENDING=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    public static boolean requestUnload(ScriptDimension d) {
+        ServerLevel level=level(d);
+        if(level==null || !level.getServer().isSameThread() || HANDLES.get(d.id())!=d
+                || !CREATED.contains(level) || !level.players().isEmpty()) return false;
+        return PENDING.add(level);
+    }
+
+    @SubscribeEvent static void drain(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (PENDING.isEmpty()) return;
+        for (var level : java.util.List.copyOf(PENDING)) {
+            PENDING.remove(level);
+            if (!CREATED.contains(level) || !level.players().isEmpty()
+                    || event.getServer().getLevel(level.dimension())!=level) continue;
+            try {
+                level.save(null,true,false);
+                unloadLevel(event.getServer(),level,false);
+                CREATED.remove(level);
+            } catch (RuntimeException e) {
+                LOGGER.error("Could not save/unload script level {}",level.dimension().location(),e);
+            }
+        }
+    }
+
+    @SubscribeEvent static void stopped(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
+        CREATED.clear(); PENDING.clear(); HANDLES.clear(); BORDERS.clear();
+    }
+
     private static final Map<ResourceKey<Level>, BorderChangeListener> BORDERS = new java.util.HashMap<>();
 
     private DimensionSlots() {}
@@ -118,7 +148,7 @@ public final class DimensionSlots {
         HANDLES.putAll(collecting);
         collecting = null;
         for (ScriptDimension d : HANDLES.values()) {
-            int slot = assignType(server, d.id());
+            int slot = d.typeKey()==null ? assignType(server, d.id()) : 0;
             if (slot < 0) {
                 continue;
             }
@@ -140,13 +170,25 @@ public final class DimensionSlots {
         if (like == null) {
             like = server.overworld();
         }
-        Holder<DimensionType> type = typeHolder(server, slot);
+        Holder<DimensionType> type = d.typeKey()==null ? typeHolder(server, slot) :
+                server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(d.typeKey()).orElse(null);
         if (type == null) {
             LOGGER.warn("Dimension type slot {} is not registered (restart needed); {} not created", slot, d.id());
             return;
         }
-        createLevel(server, d.key(), type, like.getChunkSource().getGenerator());
-        LOGGER.info("Created script dimension {} (type slot {})", d.id(), slot);
+        try {
+            var gen=d.makeGenerator(server,like);
+            var settings=type.value();
+            // FlatLevelSource reports 0..384 but anchors its layers at the target chunk minimum.
+            if (!(gen instanceof net.minecraft.world.level.levelgen.FlatLevelSource)
+                    && (gen.getMinY()<settings.minY() || (long)gen.getMinY()+gen.getGenDepth()>(long)settings.minY()+settings.height()))
+                throw new IllegalArgumentException("Generator build range exceeds dimension type");
+            CREATED.add(createLevel(server,d.key(),type,gen));
+        } catch (RuntimeException ex) {
+            LOGGER.error("Could not create script dimension {}",d.id(),ex);
+            return;
+        }
+        LOGGER.info("Created script dimension {} with type {}",d.id(),type.unwrapKey());
     }
 
     /** 按 ID 占一个维度类型空位；占不到红字提示 OP，返回 -1。 */

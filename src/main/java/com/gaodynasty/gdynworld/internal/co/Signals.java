@@ -38,6 +38,24 @@ public final class Signals {
         return java.util.Map.copyOf(counts);
     }
 
+    public record Listener(String source,String signal,int priority,int count) {}
+
+    public static synchronized List<Listener> listeners(boolean client) {
+        var owned=client ? com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned()
+                         : com.gaodynasty.gdynworld.internal.script.ScriptClasses.serverOwned();
+        record Key(String source,String name,int priority) {}
+        var counts=new java.util.LinkedHashMap<Key,Integer>();
+        for(var sub:SCRIPT_SUBS) {
+            var owner=sub.owner();
+            if(owner!=null && owned.test(owner)) counts.merge(new Key(
+                    com.gaodynasty.gdynworld.internal.script.ScriptClasses.sourceOrClass(owner),
+                    sub.signalName(),sub.priority()),1,Integer::sum);
+        }
+        return counts.entrySet().stream().map(e->new Listener(e.getKey().source(),e.getKey().name(),
+                e.getKey().priority(),e.getValue())).sorted(java.util.Comparator.comparing(Listener::source)
+                .thenComparing(v->String.valueOf(v.signal())).thenComparingInt(Listener::priority)).toList();
+    }
+
     public static synchronized void trackScript(Signal.Sub<?> s) {
         SCRIPT_SUBS.add(s);
     }

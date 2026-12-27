@@ -20,6 +20,8 @@ import java.util.UUID;
 /** 内置引擎的刚体。读的是这一刻开头抄出来的数，改动排队到交出下一步之前做。 */
 final class BuiltinBody extends BodyBase {
     final BuiltinWorld world;
+
+    ScriptBase transferOwner() { return owner; }
     final float friction, restitution, gravityScale;
     /** 求解器的形状，和质心相对形状原点的位置。 */
     Shape solid;
@@ -70,6 +72,11 @@ final class BuiltinBody extends BodyBase {
             var l = piece.local();
             float[] r = Forms.turn(l);
             for (var one : piece.shape.loose.values()) {
+                if (one.hull() != null) {
+                    var center = l.world(one.center());
+                    s.add(center.x,center.y,center.z,one.hull().form,r,one.mass()).skin(one.skin());
+                    continue;
+                }
                 double v = 0;
                 for (var b : one.boxes()) v += b.getXsize() * b.getYsize() * b.getZsize();
                 for (var b : one.boxes()) {

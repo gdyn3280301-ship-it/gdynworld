@@ -49,6 +49,7 @@
     "PistonPushMixin",
     "PistonAccessor",
     "ChunkMapMixin",
+    "ScriptDecorationMixin",
     "TicketThrottlerAccessor",
     "ChunkQueuesAccessor",
     "ChunkCodecAccessor",

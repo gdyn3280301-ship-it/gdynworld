@@ -2,6 +2,7 @@ package com.gaodynasty.gdynworld.internal.concurrent;
 
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.api.script.Coroutines;
+import com.gaodynasty.gdynworld.api.script.ScriptProfile;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -13,9 +14,28 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 public final class WorkerCommands {
     private WorkerCommands() {}
 
+    private static String millis(long ns) {
+        return String.format(java.util.Locale.ROOT, "%.3f", ns / 1e6);
+    }
+
     @SubscribeEvent
     static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("lordera").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("scriptprofile")
+                        .then(Commands.literal("start").executes(ctx -> {
+                            ScriptProfile.start(15);
+                            ctx.getSource().sendSuccess(() -> Component.translatable("message.gdynworld.profile_start", 15), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("report").executes(ctx -> {
+                            var rows = ScriptProfile.stop();
+                            ctx.getSource().sendSuccess(() -> Component.translatable("message.gdynworld.profile_total", rows.size()), false);
+                            rows.stream().limit(20).forEach(r -> ctx.getSource().sendSuccess(() ->
+                                    Component.translatable("message.gdynworld.profile_row", r.source(), r.kind(), r.callback(),
+                                            r.calls(), millis(r.nanos()), millis(r.maxNanos()),
+                                            r.allocatedBytes() < 0 ? "-" : Long.toString(r.allocatedBytes())), false));
+                            return rows.size();
+                        })))
                 .then(Commands.literal("coroutines").executes(ctx -> {
                     var active = Coroutines.active();
                     ctx.getSource().sendSuccess(() -> Component.translatable(

@@ -1,10 +1,10 @@
 {
   "textures": {
-    "fins": "lordera_creation:block/turbine_fins",
-    "brass": "lordera_creation:block/brass_casing",
-    "iron": "lordera_creation:block/iron_casing",
-    "core": "lordera_creation:block/nozzle_core",
-    "particle": "lordera_creation:block/turbine_fins"
+    "fins": "minecraft:block/blast_furnace_side",
+    "brass": "minecraft:block/cut_copper",
+    "iron": "minecraft:block/anvil",
+    "core": "minecraft:block/magma",
+    "particle": "minecraft:block/blast_furnace_side"
   },
   "elements": [
     {

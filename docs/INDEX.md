@@ -1,6 +1,6 @@
 # GdynWorld (`docs/`) 文档总索引与项目状态看板
 
-> **最后更新**：2026-12-26（对应仓库版本 **`0.5.3`**）  
+> **核心封口跟踪**（工作区 `0.5.8`）见 [五批封口与验收](CORE-CLOSURE.md)。下方历史看板以 `0.5.3` 为基线，保留原始结论。脚本薄钩子是独立子项。
 > **给所有参与开发的 AI（Claude / GPT / Gemini）**：开工前先扫一眼本页，明确**哪些正在做、哪些已经做完别返工、哪些已经否决严禁再做**。当前详细施工单永远以 **[GPT-HANDOFF.md](GPT-HANDOFF.md)** 为准。
 
 ---
@@ -63,19 +63,25 @@
 
 > 状态图例：`🔥 活跃待办` · `📘 现行参考` · `📊 基准数据` · `✅ 已完成归档` · `❌ 已否决/废弃`
 
-### 1. 活跃施工单与未完设计（优先阅读）
+### 1. 活跃施工单与未完设计（仅剩 3 份核心/附属封口文档）
 | 文档 | 状态 | 说明 |
 | :--- | :---: | :--- |
-| [CREATION-ROADMAP.md](CREATION-ROADMAP.md) | 🔥 活跃待办 | **创造附属标准体系与能源动力总规划**（7 矿 3 合金 + 能源动力四阶进化树 + 后续魔法/枪械/食材极简标准） |
-| [CORE-HOOKS-ROADMAP.md](CORE-HOOKS-ROADMAP.md) | 🔥 活跃待办 | **核心封板前薄钩子总清单**（对照 NeoForge 1.21.1 全量能力面的 P0/P1/P2 缺口：伪装/斜坡、1/16 雕刻、世界生成、主菜单/暂停 UI、容器/Capabilities、体态/手部、事件桥、字节码缓存） |
-| [LAYERING-REFACTOR.md](LAYERING-REFACTOR.md) | 🔥 活跃待办 | **三层架构归属规范与核心封版前代码调整清单**（核心 Java / 主模组内置脚本 / 创造附属） |
-| [GPT-HANDOFF.md](GPT-HANDOFF.md) | 🔥 活跃待办 | **当前唯一主施工单**（P0 撞墙抽搐 + 碰撞掉帧 → P1/P2/P3） |
-| [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) | 🔥 活跃待办 | 14 项引擎 Mixin + 68 模组路线（约 85% 已落地，剩少量收尾） |
-| [CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md) | 🔥 活跃待办 | 天穹光影修复与极致档（大部分已于 0.5.1 落地，剩亚体素方块光阴影等） |
-| [PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md) | 🔥 活跃待办 | 物理化场景/方块片优化（含客户端 `PieceMesh` 异步化与 6 条逻辑 LOD） |
-| [CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md) | 🔥 活跃待办 | 真电流网络（MNA）与电磁耦合（脚本公共层待实现） |
-| [VFX-EDITOR-PLAN.md](VFX-EDITOR-PLAN.md) | 🔥 活跃待办 | 简单特效编辑器方案（替代已移除的 Photon） |
-| [mc-agent.md](mc-agent.md) | 🔥 活跃待办 | 游戏内 Agent 设计草案（远期规划） |
+| [CORE-CLOSURE.md](CORE-CLOSURE.md) | 🔥 活跃待办 | **核心封口五批跟踪与验收单**（协程、物理接触/查询、TargetWatch/RestMeshes、RenderHooks、MCP 诊断，待编译与跑测验收） |
+| [CORE-HOOKS-QUICKSTART.md](CORE-HOOKS-QUICKSTART.md) | 🔥 活跃待办 | **五批核心薄钩子验收说明**（VanillaEvents、伪装/斜坡/1/16雕刻、容器/Capabilities、世界生成/主菜单 UI、体态/手部/ScriptEntity，待编译与跑测验收） |
+| [CREATION-ROADMAP.md](CREATION-ROADMAP.md) | 🔥 活跃待办 | **创造附属标准体系与能源动力总规划**（Stage 1~3 已落地，剩 Stage 4 全链路生存配方闭环与 Stage 5 扩展标准） |
+| [CORE-HOOKS-ROADMAP.md](CORE-HOOKS-ROADMAP.md) | 📘 现行参考 | 薄钩子原始对照表（前 5 批已入码；新增「物理结构变建筑」与「刚体间有限屈服 `j_max` 可选项」两个待选尾项） |
+| [VFX-EDITOR-PLAN.md](VFX-EDITOR-PLAN.md) | 📘 远期规划 | 简单特效编辑器方案（替代已移除的 Photon） |
+| [mc-agent.md](mc-agent.md) | 📘 远期规划 | 游戏内 Agent 设计草案（远期规划） |
+
+### 1.5 本轮已完工归档的 6 份原活跃文档（无需再返工）
+| 文档 | 状态 | 说明 |
+| :--- | :---: | :--- |
+| [LAYERING-REFACTOR.md](LAYERING-REFACTOR.md) | ✅ 已完成归档 | 三层架构拆分已完成（已删 `vanilla-expansion`，`creation-expansion` 动态槽已清空） |
+| [CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md) | ✅ 已完成归档 | `core.electric` MNA 求解器 + 电网底座 + 创造附属 Stage 3 9 个正牌电气真方块全落地 |
+| [GPT-HANDOFF.md](GPT-HANDOFF.md) | ✅ 已完成归档 | 主体 P0/P1/P2 已落地，剩余核验项已并入 [CORE-CLOSURE.md](CORE-CLOSURE.md) |
+| [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) | ✅ 已完成归档 | ~90% 引擎 Mixin 优化已落地，核心优化满足封板标准 |
+| [CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md) | ✅ 已完成归档 | 极致档、深色水、SSR、水下光柱、风向摆动、动态模糊已落地 |
+| [PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md) | ✅ 已完成归档 | `DepthHierarchy` / `LocalMesh` / `RestMeshes` 等核心优化已合入 |
 
 ### 2. 基准测试、性能数据与工具手册（排查性能必查）
 | 文档 | 状态 | 说明 |

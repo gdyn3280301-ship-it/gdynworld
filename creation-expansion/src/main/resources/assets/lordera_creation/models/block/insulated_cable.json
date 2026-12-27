@@ -1,9 +1,9 @@
 {
   "textures": {
-    "coil": "lordera_creation:block/copper_coil",
-    "ceramic": "lordera_creation:block/ceramic_insulator",
-    "iron": "lordera_creation:block/iron_casing",
-    "particle": "lordera_creation:block/copper_coil"
+    "coil": "minecraft:block/copper_block",
+    "ceramic": "minecraft:block/smooth_quartz",
+    "iron": "minecraft:block/anvil",
+    "particle": "minecraft:block/copper_block"
   },
   "elements": [
     {

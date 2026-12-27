@@ -23,12 +23,14 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.DoubleValue TNT_POWER;
     private static final ModConfigSpec.BooleanValue FAR_GENERATE;
     private static final ModConfigSpec.IntValue FAR_THREADS;
+    private static final ModConfigSpec.BooleanValue SCRIPT_DECORATION;
     private static final ModConfigSpec.BooleanValue ASYNC_PATHFINDING;
     private static final ModConfigSpec.BooleanValue PUSH_LOD;
     private static final ModConfigSpec.BooleanValue PUSH_BATCH;
     private static final ModConfigSpec.BooleanValue GPU;
     private static final ModConfigSpec.BooleanValue CHUNK_LOADING, CHUNK_RANDOM_TICKS;
     private static final ModConfigSpec.IntValue CHUNK_BUDGET, CHUNK_MARGIN;
+    private static final ModConfigSpec.IntValue TARGET_BUDGET;
     private static final ModConfigSpec.IntValue PUSH_CROWD;
     private static final ModConfigSpec.IntValue SLOT_SPARE;
     private static final ModConfigSpec.IntValue PACKS_PER_PLAYER;
@@ -54,6 +56,7 @@ public final class GdynServerConfig {
                 .defineInRange("highMultiplier", 4, 1, 256);
         b.pop();
         b.push("performance");
+        SCRIPT_DECORATION = b.define("scriptDecoration", true);
         ASYNC_PATHFINDING = b.comment("Find NPC ground paths on worker threads (reads copies of chunk sections). Turn off to use vanilla synchronous pathfinding.")
                 .define("asyncPathfinding", true);
         PUSH_LOD = b.comment("NPCs far from players or in crowds push each other less often (vanilla entity pushing). Rigid NPCs are unaffected.")
@@ -62,6 +65,7 @@ public final class GdynServerConfig {
                 .define("pushBatch", true);
         GPU = b.comment("Optional: run batched computations on this machine's graphics card (OpenGL 4.3 compute, single player / LAN host only). Falls back to CPU threads when unavailable.")
                 .define("gpu", false);
+        TARGET_BUDGET = b.defineInRange("targetSearchBudget",24,0,512);
         PUSH_CROWD = b.comment("How many entities an NPC must be touching before its pushing slows down").defineInRange("pushCrowd", 6, 2, 64);
         b.pop();
         b.push("chunkLoading");
@@ -205,6 +209,7 @@ public final class GdynServerConfig {
             choice(page, "engine", "physics.backend", PHYSICS_BACKENDS, true, PHYSICS_BACKEND, PHYSICS_BACKEND::set);
         });
         page("performance", 2, page -> {
+            bool(page, "chunkLoading", "performance.scriptDecoration", SCRIPT_DECORATION);
             bool(page, "chunkLoading", "chunkLoading.enabled", CHUNK_LOADING);
             integer(page, "chunkLoading", "chunkLoading.budget", CHUNK_BUDGET, 0, 65536, 16);
             integer(page, "chunkLoading", "chunkLoading.margin", CHUNK_MARGIN, 0, 8, 1);
@@ -216,6 +221,7 @@ public final class GdynServerConfig {
             bool(page, "npc", "performance.asyncPathfinding", ASYNC_PATHFINDING);
             bool(page, "npc", "performance.pushBatch", PUSH_BATCH);
             bool(page, "npc", "performance.pushLod", PUSH_LOD);
+            integer(page,"npc","performance.targetSearchBudget",TARGET_BUDGET,0,512,1);
             integer(page, "npc", "performance.pushCrowd", PUSH_CROWD, 2, 64, 1);
             integer(page, "chunks", "chunks.inFlight", ChunkConfig.IN_FLIGHT, ChunkConfig.VANILLA_IN_FLIGHT, 256, 4);
             bool(page, "chunks", "chunks.ahead", ChunkConfig.AHEAD);
@@ -377,6 +383,8 @@ public final class GdynServerConfig {
         return !SPEC.isLoaded() || PUSH_LOD.get();
     }
 
+    public static boolean scriptDecoration() { return SPEC.isLoaded() && SCRIPT_DECORATION.get(); }
+
     public static boolean chunkLoading() {
         return !SPEC.isLoaded() || CHUNK_LOADING.get();
     }
@@ -401,6 +409,7 @@ public final class GdynServerConfig {
         return !SPEC.isLoaded() || PUSH_BATCH.get();
     }
 
+    public static int targetSearchBudget() { return get(TARGET_BUDGET,24); }
     public static int pushCrowd() {
         return get(PUSH_CROWD, 6);
     }

@@ -1,9 +1,9 @@
 {
   "textures": {
-    "wood": "lordera_creation:block/walnut_wood",
-    "bronze": "lordera_creation:block/bronze_block",
-    "iron": "lordera_creation:block/iron_casing",
-    "particle": "lordera_creation:block/bronze_block"
+    "wood": "minecraft:block/dark_oak_planks",
+    "bronze": "minecraft:block/copper_block",
+    "iron": "minecraft:block/anvil",
+    "particle": "minecraft:block/dark_oak_planks"
   },
   "elements": [
     {

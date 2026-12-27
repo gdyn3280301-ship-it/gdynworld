@@ -1,9 +1,9 @@
 {
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "lens": "lordera_creation:block/lamp_lens_off",
-    "particle": "lordera_creation:block/iron_casing"
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/cut_copper",
+    "lens": "minecraft:block/tinted_glass",
+    "particle": "minecraft:block/anvil"
   },
   "elements": [
     {

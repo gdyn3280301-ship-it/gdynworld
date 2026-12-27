@@ -158,7 +158,7 @@ public final class Components {
     public static void call(Object part, String name, Class<?>[] types, Object... args) {
         Method m = find(part.getClass(), name, types);
         if (m == null) return;
-        try {
+        try (var span = CallbackProfiler.enter(part.getClass(), "part", name)) {
             m.invoke(part, args);
         } catch (InvocationTargetException e) {
             throw e.getCause() instanceof RuntimeException re ? re : new RuntimeException(e.getCause());

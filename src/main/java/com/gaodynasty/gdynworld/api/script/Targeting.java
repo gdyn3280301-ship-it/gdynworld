@@ -190,8 +190,8 @@ public final class Targeting {
 
     /** 后台查视线时最多查前几个候选。 */
     private static final int ASYNC_CANDIDATES = 8;
-    private static final java.util.Map<Class<?>, Boolean> DEFAULT_VISIBLE = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.Map<Class<?>, Boolean> DEFAULT_SCORE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final ClassValue<Boolean> DEFAULT_VISIBLE = defaults("visible");
+    private static final ClassValue<Boolean> DEFAULT_SCORE = defaults("score");
 
     /** 按现在生效的策略找，视线在后台线程查（见 {@link #findAsync(GdynNpc, Policy, java.util.function.Consumer)}）。 */
     public static void findAsync(GdynNpc npc, java.util.function.Consumer<LivingEntity> done) {
@@ -375,22 +375,23 @@ public final class Targeting {
 
     /** 策略的视线规则是不是默认的（默认的可以在后台按快照查）。 */
     private static boolean defaultVisible(Policy policy) {
-        return isDefault(DEFAULT_VISIBLE, policy, "visible");
+        return DEFAULT_VISIBLE.get(policy.getClass());
     }
 
     /** 策略的排序是不是默认的（按距离：可以由近到远一圈圈找、找够就停）。 */
     private static boolean defaultScore(Policy policy) {
-        return isDefault(DEFAULT_SCORE, policy, "score");
+        return DEFAULT_SCORE.get(policy.getClass());
     }
 
-    private static boolean isDefault(java.util.Map<Class<?>, Boolean> cache, Policy policy, String method) {
-        return cache.computeIfAbsent(policy.getClass(), c -> {
-            try {
-                return c.getMethod(method, GdynNpc.class, LivingEntity.class).getDeclaringClass() == Policy.class;
-            } catch (NoSuchMethodException e) {
-                return false;
+    // A strong Class-keyed map would pin every old script loader after policy reloads.
+    private static ClassValue<Boolean> defaults(String method) {
+        return new ClassValue<>() {
+            @Override protected Boolean computeValue(Class<?> type) {
+                try {
+                    return type.getMethod(method,GdynNpc.class,LivingEntity.class).getDeclaringClass()==Policy.class;
+                } catch(NoSuchMethodException ex) { return false; }
             }
-        });
+        };
     }
 
     /** 现在生效的策略里，这个目标还追不追。 */

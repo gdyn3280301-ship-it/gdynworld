@@ -184,6 +184,9 @@ final class McpBridge {
             case "sound_event" -> AdditionalSlots.Kind.SOUND;
             case "armor_material" -> AdditionalSlots.Kind.ARMOR;
             case "fluid" -> AdditionalSlots.Kind.FLUID;
+            case "mob_creature" -> AdditionalSlots.Kind.CREATURE;
+            case "mob_monster" -> AdditionalSlots.Kind.MONSTER;
+            case "mob_misc" -> AdditionalSlots.Kind.MISC;
             default -> null;
         };
         if (kind != null) return AdditionalSlots.index(kind,id) == index;

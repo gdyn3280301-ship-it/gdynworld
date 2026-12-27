@@ -120,7 +120,12 @@ public final class SpaceLevel extends ServerLevel {
         return owner;
     }
 
-    /** 这个位置属于哪个物体上的哪一片，没有是 null。 */
+    /** Rebuild the local collision when only block entity geometry changed. */
+    public void geometryChanged(BlockPos at) {
+        Piece p = piece(at);
+        if (p != null) p.changed(at);
+    }
+
     public @Nullable Piece piece(BlockPos at) {
         return chunks == null ? null : piece(at.getX() >> 4, at.getZ() >> 4);
     }

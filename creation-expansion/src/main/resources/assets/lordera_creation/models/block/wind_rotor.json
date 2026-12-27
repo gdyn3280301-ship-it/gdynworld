@@ -1,9 +1,9 @@
 {
   "textures": {
-    "iron": "lordera_creation:block/iron_casing",
-    "brass": "lordera_creation:block/brass_casing",
-    "sail": "lordera_creation:block/sail_cloth",
-    "particle": "lordera_creation:block/brass_casing"
+    "iron": "minecraft:block/anvil",
+    "brass": "minecraft:block/cut_copper",
+    "sail": "minecraft:block/white_wool",
+    "particle": "minecraft:block/white_wool"
   },
   "elements": [
     {

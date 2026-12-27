@@ -301,7 +301,7 @@ final class UpdateScheduler {
         if (near > 0 && !level.hasNearbyAlivePlayer(m.pos().x, m.pos().y, m.pos().z, near)) {
             return;
         }
-        try {
+        try (var span = CallbackProfiler.enter(m.script().getClass(), "update", def.id())) {
             Object arg = group != null ? group : m.element();
             if (def.method().getParameterCount() == 2) {
                 // deltaTime 按对象或区域记录，两次执行之间的游戏刻。
