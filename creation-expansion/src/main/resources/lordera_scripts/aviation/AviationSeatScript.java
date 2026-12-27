@@ -33,9 +33,12 @@ public final class AviationSeatScript extends BlockScript {
     public InteractionResult sit(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (!(level instanceof ServerLevel sl) || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
 
-        // 已经在座位上：再次右键直接脱离
+        // 已经在座位上：推迟到 Aboard.as 退出后再脱离（避免在 SpaceLevel 里调 stopRiding 导致崩溃！）
         if (Seats.of(sp) != null) {
-            sp.stopRiding();
+            ServerLevel realLevel = (ServerLevel) BlockPiece.realLevel(sl);
+            realLevel.getServer().execute(() -> {
+                if (sp.isAlive() && sp.isPassenger()) sp.stopRiding();
+            });
             return InteractionResult.SUCCESS;
         }
 

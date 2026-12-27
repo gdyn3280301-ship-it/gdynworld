@@ -1,4 +1,5 @@
 {
+  "parent": "minecraft:block/block",
   "textures": {
     "wood": "minecraft:block/dark_oak_planks",
     "leather": "minecraft:block/red_wool",
