@@ -16,7 +16,9 @@ public final class Movement {
     private static final Vec3 DOWN=new Vec3(0,-.002,0);
     private static final ThreadLocal<Entity> CARRY=new ThreadLocal<>();
 
-    public static boolean carrying(Entity e) { return CARRY.get()==e; }
+    // No thread-local lookup outside the short, potentially nested e.move calls.
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_CARRIES = new java.util.concurrent.atomic.AtomicInteger();
+    public static boolean carrying(Entity e) { return ACTIVE_CARRIES.get() != 0 && CARRY.get()==e; }
 
     // Sable 2.0.6 calls vanilla collide inside its redirect, then adds inherited motion at move TAIL.
     private static final class Sable {
@@ -166,7 +168,7 @@ public final class Movement {
 
     public static Vec3 resolve(Entity e,Vec3 requested,Vec3 vanilla) {
         var result=slide(e,requested,vanilla);
-        if(result!=vanilla && CARRY.get()!=e) {   // 顶着刚体走：使劲推它
+        if(result!=vanilla && !carrying(e)) {   // 顶着刚体走：使劲推它
             double x=vanilla.x-result.x, z=vanilla.z-result.z, lost=x*x+z*z;
             if(lost>1e-4 && lost>.1*vanilla.horizontalDistanceSqr() && against(e,vanilla)) {
                 if(!e.level().isClientSide) {
@@ -177,7 +179,7 @@ public final class Movement {
                 }
             }
         }
-        if(!e.level().isClientSide || !(e instanceof Player p) || !p.isLocalPlayer() || CARRY.get()==e) return result;
+        if(!e.level().isClientSide || !(e instanceof Player p) || !p.isLocalPlayer() || carrying(e)) return result;
         onlyBody=false;
         double want=vanilla.horizontalDistanceSqr();
         var world=Platforms.WORLDS.get(e.level());
@@ -198,13 +200,13 @@ public final class Movement {
     /** 水平撞上了算不算轻微擦碰（不打断疾跑）。 */
     public static boolean minor(Entity e,boolean vanilla) {
         return vanilla || onlyBody && e.level().isClientSide && e instanceof Player p && p.isLocalPlayer()
-                && CARRY.get()!=e && !SCRAPE.blocked();
+                && !carrying(e) && !SCRAPE.blocked();
     }
 
     /** Start with the vanilla result, and re-check world geometry for any added slide or rise. */
     private static Vec3 slide(Entity e,Vec3 requested,Vec3 vanilla) {
         var world=Platforms.WORLDS.get(e.level());
-        if(world==null || !collidable(e) || CARRY.get()==e) return vanilla;
+        if(world==null || !collidable(e) || carrying(e)) return vanilla;
         AABB start=e.getBoundingBox();
         var candidates=around(world,e,start.expandTowards(vanilla).inflate(.001, .65, .001));
         if(candidates.isEmpty()) return vanilla;
@@ -328,9 +330,14 @@ public final class Movement {
      */
     private static void shift(Entity e,Vec3 d) {
         boolean ground=e.onGround(), side=e.horizontalCollision, slight=e.minorHorizontalCollision;
+        Entity previous = CARRY.get();
         CARRY.set(e);
+        ACTIVE_CARRIES.incrementAndGet();
         try { e.move(MoverType.SELF,d); }
-        finally { CARRY.remove(); }
+        finally {
+            ACTIVE_CARRIES.decrementAndGet();
+            if (previous == null) CARRY.remove(); else CARRY.set(previous);
+        }
         e.horizontalCollision=side;
         e.minorHorizontalCollision=slight;
         if(ground && d.y<=.05) e.setOnGround(true);

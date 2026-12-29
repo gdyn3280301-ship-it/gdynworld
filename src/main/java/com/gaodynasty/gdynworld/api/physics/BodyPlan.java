@@ -48,9 +48,15 @@ public final class BodyPlan {
      * @param strength 能扛多大的力。吊一格石头约 20；一辆小车以 10 格每秒撞墙，一共约 5000，引擎盖那一处分到几百
      */
     public BodyPlan hold(Vec3 at, double strength) {
+        return hold(at,strength,0,0);
+    }
+
+    /** Local anchor in blocks. Endurance is a load fraction in [0,1); zero cycles disables fatigue.
+     * Cycles specify nominal life under repeated zero-to-rated excursions. */
+    public BodyPlan hold(Vec3 at,double strength,double endurance,int cycles) {
         if (part.isEmpty()) throw new IllegalStateException("The main body is not attached to anything");
         if (!(strength > 0) || !Double.isFinite(strength)) throw new IllegalArgumentException("Invalid hold strength");
-        holds.add(new com.gaodynasty.gdynworld.internal.physics.backend.Hold(part, on.getOrDefault(part, ""), at, strength));
+        holds.add(new com.gaodynasty.gdynworld.internal.physics.backend.Hold(part, on.getOrDefault(part, ""), at, strength,endurance,cycles));
         return this;
     }
 

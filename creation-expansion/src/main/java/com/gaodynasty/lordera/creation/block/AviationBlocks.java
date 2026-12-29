@@ -33,6 +33,8 @@ public final class AviationBlocks {
 
     /** 翼片迎角档位：0=0°平翼, 1=+15°正桨/升力, 2=-15°反桨, 3=+30°大迎角。 */
     public static final IntegerProperty PITCH = IntegerProperty.create("pitch", 0, 3);
+    /** 通用 4 档工作模式（轴承/扭力舵面/车轮悬挂座复用）。 */
+    public static final IntegerProperty MODE = IntegerProperty.create("mode", 0, 3);
 
     public static final DeferredBlock<Block> AVIATION_SEAT = register("aviation_seat", () ->
             new HorizontalShapeBlock(BlockBehaviour.Properties.of()
@@ -63,12 +65,75 @@ public final class AviationBlocks {
                     .strength(3.5F, 8.0F).sound(SoundType.NETHERITE_BLOCK).noOcclusion(),
                     Block.box(1, 0, 1, 15, 15, 15)));
 
+    // ---- 第一批：物理关节与底盘底座（物理传动轴承、舵面扭力轴承、物理伸缩活塞、悬挂车轮座、停泊锚/着陆锁） ----
+
+    public static final DeferredBlock<Block> PHYSICS_BEARING = register("physics_bearing", () ->
+            new DirectionalModeBlock(BlockBehaviour.Properties.of()
+                    .strength(3.0F, 6.0F).sound(SoundType.COPPER).noOcclusion(),
+                    Block.box(1, 1, 1, 15, 15, 15), 1));
+
+    public static final DeferredBlock<Block> TORSION_BEARING = register("torsion_bearing", () ->
+            new DirectionalModeBlock(BlockBehaviour.Properties.of()
+                    .strength(2.8F, 6.0F).sound(SoundType.COPPER).noOcclusion(),
+                    Block.box(2, 2, 2, 14, 14, 14), 0));
+
+    public static final DeferredBlock<Block> PHYSICS_PISTON = register("physics_piston", () ->
+            new DirectionalExtendedBlock(BlockBehaviour.Properties.of()
+                    .strength(3.0F, 6.0F).sound(SoundType.METAL).noOcclusion(),
+                    Block.box(1, 1, 1, 15, 15, 15)));
+
+    public static final DeferredBlock<Block> WHEEL_MOUNT = register("wheel_mount", () ->
+            new HorizontalModeBlock(BlockBehaviour.Properties.of()
+                    .strength(2.8F, 6.0F).sound(SoundType.METAL).noOcclusion(),
+                    Block.box(2, 0, 2, 14, 12, 14), 0));
+
+    public static final DeferredBlock<Block> DOCKING_ANCHOR = register("docking_anchor", () ->
+            new DirectionalPoweredBlock(BlockBehaviour.Properties.of()
+                    .strength(3.5F, 8.0F).sound(SoundType.NETHERITE_BLOCK).noOcclusion(),
+                    Block.box(1, 1, 1, 15, 15, 15)));
+
+    // ---- 第二批：真固定翼、热气球/飞艇、潜艇与多级分离 ----
+
+    public static final DeferredBlock<Block> AIRFOIL_WING = register("airfoil_wing", () ->
+            new HorizontalModeBlock(BlockBehaviour.Properties.of()
+                    .strength(1.4F, 3.5F).sound(SoundType.WOOD).noOcclusion(),
+                    Block.box(0, 5, 0, 16, 11, 16), 0));
+
+    public static final DeferredBlock<Block> BALLOON_FABRIC = register("balloon_fabric", () ->
+            new Block(BlockBehaviour.Properties.of()
+                    .strength(0.8F, 2.0F).sound(SoundType.WOOL)));
+
+    public static final DeferredBlock<Block> HOT_AIR_BURNER = register("hot_air_burner", () ->
+            new DirectionalPoweredBlock(BlockBehaviour.Properties.of()
+                    .strength(2.8F, 6.0F).sound(SoundType.COPPER).noOcclusion(),
+                    Block.box(2, 0, 2, 14, 14, 14)));
+
+    public static final DeferredBlock<Block> BALLAST_TANK = register("ballast_tank", () ->
+            new HorizontalModeBlock(BlockBehaviour.Properties.of()
+                    .strength(3.2F, 7.0F).sound(SoundType.METAL).noOcclusion(),
+                    Block.box(1, 0, 1, 15, 16, 15), 0));
+
+    public static final DeferredBlock<Block> DECOUPLER_BOLT = register("decoupler_bolt", () ->
+            new DirectionalPoweredBlock(BlockBehaviour.Properties.of()
+                    .strength(2.5F, 5.0F).sound(SoundType.METAL).noOcclusion(),
+                    Block.box(2, 2, 2, 14, 14, 14)));
+
     public static final DeferredItem<BlockItem> AVIATION_SEAT_ITEM = item("aviation_seat", AVIATION_SEAT);
     public static final DeferredItem<BlockItem> ROTOR_HUB_ITEM = item("rotor_hub", ROTOR_HUB);
     public static final DeferredItem<BlockItem> AERO_BLADE_ITEM = item("aero_blade", AERO_BLADE);
     public static final DeferredItem<BlockItem> VECTOR_THRUSTER_ITEM = item("vector_thruster", VECTOR_THRUSTER);
     public static final DeferredItem<BlockItem> GYRO_STABILIZER_ITEM = item("gyro_stabilizer", GYRO_STABILIZER);
     public static final DeferredItem<BlockItem> TURBINE_CORE_ITEM = item("turbine_core", TURBINE_CORE);
+    public static final DeferredItem<BlockItem> PHYSICS_BEARING_ITEM = item("physics_bearing", PHYSICS_BEARING);
+    public static final DeferredItem<BlockItem> TORSION_BEARING_ITEM = item("torsion_bearing", TORSION_BEARING);
+    public static final DeferredItem<BlockItem> PHYSICS_PISTON_ITEM = item("physics_piston", PHYSICS_PISTON);
+    public static final DeferredItem<BlockItem> WHEEL_MOUNT_ITEM = item("wheel_mount", WHEEL_MOUNT);
+    public static final DeferredItem<BlockItem> DOCKING_ANCHOR_ITEM = item("docking_anchor", DOCKING_ANCHOR);
+    public static final DeferredItem<BlockItem> AIRFOIL_WING_ITEM = item("airfoil_wing", AIRFOIL_WING);
+    public static final DeferredItem<BlockItem> BALLOON_FABRIC_ITEM = item("balloon_fabric", BALLOON_FABRIC);
+    public static final DeferredItem<BlockItem> HOT_AIR_BURNER_ITEM = item("hot_air_burner", HOT_AIR_BURNER);
+    public static final DeferredItem<BlockItem> BALLAST_TANK_ITEM = item("ballast_tank", BALLAST_TANK);
+    public static final DeferredItem<BlockItem> DECOUPLER_BOLT_ITEM = item("decoupler_bolt", DECOUPLER_BOLT);
 
     private static DeferredBlock<Block> register(String name, Supplier<Block> factory) {
         return BLOCKS.register(name, factory);
@@ -163,6 +228,88 @@ public final class AviationBlocks {
         @Override
         protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext ctx) {
             return SHAPE;
+        }
+    }
+
+    /** 6 向朝向 + 4 档工作模式方块（物理传动轴承、舵面扭力轴承）。 */
+    public static class DirectionalModeBlock extends DirectionalShapeBlock {
+        private final int defaultMode;
+
+        public DirectionalModeBlock(Properties props, VoxelShape shape, int defaultMode) {
+            super(props, shape);
+            this.defaultMode = defaultMode;
+            registerDefaultState(defaultBlockState().setValue(MODE, defaultMode));
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            super.createBlockStateDefinition(builder);
+            builder.add(MODE);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+            return super.getStateForPlacement(ctx).setValue(MODE, defaultMode);
+        }
+    }
+
+    /** 6 向朝向 + 伸出状态方块（物理伸缩活塞）。 */
+    public static class DirectionalExtendedBlock extends DirectionalShapeBlock {
+        public DirectionalExtendedBlock(Properties props, VoxelShape shape) {
+            super(props, shape);
+            registerDefaultState(defaultBlockState().setValue(BlockStateProperties.EXTENDED, false));
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            super.createBlockStateDefinition(builder);
+            builder.add(BlockStateProperties.EXTENDED);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+            return super.getStateForPlacement(ctx).setValue(BlockStateProperties.EXTENDED, false);
+        }
+    }
+
+    /** 6 向朝向 + 锁定激活状态方块（停泊锚 / 着陆锁）。 */
+    public static class DirectionalPoweredBlock extends DirectionalShapeBlock {
+        public DirectionalPoweredBlock(Properties props, VoxelShape shape) {
+            super(props, shape);
+            registerDefaultState(defaultBlockState().setValue(BlockStateProperties.POWERED, false));
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            super.createBlockStateDefinition(builder);
+            builder.add(BlockStateProperties.POWERED);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+            return super.getStateForPlacement(ctx).setValue(BlockStateProperties.POWERED, false);
+        }
+    }
+
+    /** 4 向水平朝向 + 4 档模式方块（悬挂车轮座）。 */
+    public static class HorizontalModeBlock extends HorizontalShapeBlock {
+        private final int defaultMode;
+
+        public HorizontalModeBlock(Properties props, VoxelShape shape, int defaultMode) {
+            super(props, shape);
+            this.defaultMode = defaultMode;
+            registerDefaultState(defaultBlockState().setValue(MODE, defaultMode));
+        }
+
+        @Override
+        protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+            super.createBlockStateDefinition(builder);
+            builder.add(MODE);
+        }
+
+        @Override
+        public BlockState getStateForPlacement(BlockPlaceContext ctx) {
+            return super.getStateForPlacement(ctx).setValue(MODE, defaultMode);
         }
     }
 

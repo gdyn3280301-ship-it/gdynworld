@@ -18,7 +18,11 @@ final class ScriptHost {
     private static final Attached[] NONE = new Attached[0];
 
     /** 一份挂载：类型、这一代的脚本对象、存档里的挂载实例（ID、参数、状态）。 */
-    record Attached(ScriptType type, ScriptBase script, AttachmentList.Rec rec) {}
+    record Attached(ScriptType type, ScriptBase script, AttachmentList.Rec rec, UpdateScheduler.State state) {
+        Attached(ScriptType type, ScriptBase script, AttachmentList.Rec rec) {
+            this(type, script, rec, type.updates.isEmpty() ? null : new UpdateScheduler.State(type));
+        }
+    }
 
     /** 一次挂载中的一个技能。{@code key} 使用 Script.effectId 格式，重复挂载使用同一个键。 */
     static final class SkillEntry {

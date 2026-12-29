@@ -1,142 +1,120 @@
-# GdynWorld (`docs/`) 文档总索引与项目状态看板
+# 领主纪元开发文档
 
-> **核心封口跟踪**（工作区 `0.5.8`）见 [五批封口与验收](CORE-CLOSURE.md)。下方历史看板以 `0.5.3` 为基线，保留原始结论。脚本薄钩子是独立子项。
-> **给所有参与开发的 AI（Claude / GPT / Gemini）**：开工前先扫一眼本页，明确**哪些正在做、哪些已经做完别返工、哪些已经否决严禁再做**。当前详细施工单永远以 **[GPT-HANDOFF.md](GPT-HANDOFF.md)** 为准。
+工作区版本以 [gradle.properties](../gradle.properties) 为准。本次按 `0.5.13` 源码整理，版本号不代表各项已验收或已发布。
 
----
+## 1　从任务开始
 
-## 一、正在处理 / 待做总表（Active & Pending）
+| 我想做什么 | 从哪里读起 | 需要留意什么 |
+| --- | --- | --- |
+| 原生计算加速 | [领主纪元：高性能](NATIVE-PERFORMANCE.md) | 可选附属，仅供核心内部计算 |
+| 接手核心开发 | [协作约定](../COLLABORATION.md) → [三层归属](LAYERING-REFACTOR.md) → [待验范围](CORE-CLOSURE.md) | 核心提供通用能力，基础规则放内置脚本，具体功能件和编辑器归附属 |
+| 写脚本或方块 | [接口与验收](CORE-HOOKS-QUICKSTART.md) · [协程](COROUTINES-QUICKSTART.md) | 先查实际签名和生命周期，旧方案中的伪代码可能已变化 |
+| 做薄板、长梁或落沙 | [现有盒子示例与落沙方案](PHYSICAL-BLOCKS.md) | 盒子支持非整数尺寸，原版逻辑仍使用整数方块格 |
+| 做车体压溃或船上工坊 | [双侧屈服与移动建筑](YIELD-AND-BUILDINGS.md) | 首版源码待验，保留既有建筑保护 |
+| 定位卡顿 | [测试入口](AI-TESTING.md) · [历史采样](TEST-RESULTS.md) · [物理与 NPC 对照](SABLE-AND-NPC-BENCH.md) | 对齐版本、硬件、视角与负载后再比较 |
+| 打包发版 | [发布指南](RELEASE-AND-BUILD-GUIDE.md) | 核对工作树和版本、发布附件及校验值 |
 
-| 优先级 | 归属层 | 事项 | 对应文档 / 关键文件 |
-| :---: | :---: | :--- | :--- |
-| **P0** | 核心 | **载具撞墙到处抽搐**（`World.java` `separateGround` 放错时机 + 地形 `IS=0` 去阻尼 + `budget` 过小；顺查 `Wheel` 阻尼） | [GPT-HANDOFF.md](GPT-HANDOFF.md) · `World.java` |
-| **P0** | 核心 | **碰撞瞬间客户端帧数暴跌**（实测 125~225ms：`PieceMesh.build/upload` 同步重编、`PieceSync` 同步光照/碰撞体、`DecorWorld` 逐块 `renderSingleBlock`） | [GPT-HANDOFF.md](GPT-HANDOFF.md) · `ClientPieces`/`PieceMesh`/`DecorWorld` |
-| **P1** | 核心 | **`BenchTest` 服务端每刻中位偏高**（`scene 2.77ms` / `bodies 2.22ms` vs `base 1.87/1.60ms`）& `CreationUiTest.files` 5x 核验 | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P1** | 核心 | **自定义 NPC 压测热点**：客户端 100 NPC 渲染纯 CPU 瓶颈（`NpcRenderer` 34.2% / `nglTexSubImage2D` 5.3%）；服务端 `TargetWatch.tick` 183ms 偶发尖峰 | [SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md) |
-| **P1** | 核心/运维 | **`ChunkTest.flight` 噪声与调度余量**（`PerlinNoise` 24.5% / `Unsafe.park` 63.2%）& 正式启动器推荐 Java 21 **分代 ZGC**（消除测试 `SerialGC` 380ms 停顿） | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P2** | 核心 | **地形接触有限支持力上限 `0 ≤ j_n ≤ j_max`（雪/沙/树叶极易陷穿不甩尾、土墙平滑陷落、压塌玻璃桥）+ 树木倾倒（含蜂巢/柱子）+ 碾压耕地甘蔗 + 接触研磨 + 3 档 LOD** | [GPT-HANDOFF.md](GPT-HANDOFF.md) · `World`/`Crash`/`Terrain` |
-| **P2** | 脚本+薄核心 | **车内撞击过载伤 + 通用「生物高速擦地摩擦」+ 部位牵动布娃娃瘫晕**（统一物理涌现，不写死跳车特判） | [GPT-HANDOFF.md](GPT-HANDOFF.md) · `BasicImpacts.java` |
-| **P2** | 核心 | **物理刚体高速撞水「水击冲击」+「表面张力」可选项**（玩家/生物保留 MC 跳水无伤特色） | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P2** | 脚本+核心 | 天穹光影剩余项：极致档**亚体素（Sub-Voxel）方块光真阴影**、**甘蔗摇摆 + 车/实体压弯草木**、选择框透明、树叶粒子、核验 `Acoustics` 出水 | [CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md) |
-| **P2** | 核心 | **协程框架 5 项实用升级**（`waitUntil` 超时、`awaitAny` 竞态、带返回值 `@Coroutine` 辅助方法、`launchChild` 结构化并发、活跃协程诊断） | [GPT-HANDOFF.md](GPT-HANDOFF.md) · `Co.java` / `internal/co/` |
-| **P2** | 脚本公共层 | **真电流网络（节点电压法 MNA）+ 电磁耦合**（焦耳热、电磁铁、安培/洛伦兹力、涡流刹车） | [CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md) |
-| **P2** | 核心/脚本 | **柱状导槽装填 + GPU 局部 `32³` 压力波定向爆炸 + 三层动态撞击音效（去塑料感）** | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P2** | 脚本层 | **工程综合检测仪**（手持多合一万用表：实时看空气/风速气室、热量温度、关节应力/承重、电能电压电流与磁场） | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P2** | 核心/脚本 | **类机械动力 1D 旋转传动网**（齿轮/传动轴/皮带/变速箱/离合器/飞轮，真实扭矩惯量耦合，2000 齿轮 `< 0.02 ms`） | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P2** | 待选池 | **服务器实用插件化功能（待用户拍板）**：防矿透（Anti-Xray）、轻量 CoreProtect 回滚、`/lagtop`、动态视距/模拟距离、死亡墓碑 | [GPT-HANDOFF.md](GPT-HANDOFF.md) |
-| **P3** | 核心/测试 | 剩余低优先项：FerriteCore `StateHolder` 压缩、`PieceMesh` GPU 光照与休眠合批、刚体延迟补偿、四元数俯仰、`test/run.py` 600s 超时与 `WinError 32` 重试、5 处 `--view` 首帧纯天空 | [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) |
+## 2　当前边界
 
----
+- **优先验收**　先核对物理片按页同步、跨维乘客恢复、脚本渲染状态、远处物理调度和碎片峰值。实施范围与回退条件见[核心封口](CORE-CLOSURE.md)。
+- **建筑保护**　不能整图扫描后自动提取既有房屋、建筑或蓝图。功能载具优先由方块和方块实体拼装。
+- **历史记录**　[旧任务看板](INDEX-HISTORY.md)与 [GPT 交接](GPT-HANDOFF.md)保留当时的样本和优先级。项目曾排除的路线与原因见旧看板第 3 节。已取消的 `vanilla-expansion` 不再接收新内容。
+- **状态含义**　“源码待验”只表明已有代码。“实测”保留原环境记录。“需求对照”可追溯旧设计，其中可能同时含已实现与未实现条目。“历史”和“停用”不作为施工单。
 
-## 二、已解决 / 已落地（Done — 无需重复施工）
+## 3　开始开发
 
-### `0.5.1` 刚完成并验收通过
-- ✅ **全部旧 P0 测试清零**：`IdleTest.stutter`（5/5）、`VanillaLoadTest.autosave`（5/5）、`ChunkTest.flight --bench`（1/1，生成 43~44 区块/秒）、`BatchTest.same`（4/4）、`CrashTest`（50/50，撞地最慢单刻 `21 → 6~8 ms`）、`SoakTest`（4/4，NPE 消除且 `Crew.help` 消失）。
-- ✅ **大批引擎级 Mixin 落地**：无边框全屏（`WindowMixin` 保住杜比视界/HDR）、`BlockCollisions`/`QueryShapes` 零分配、`BakedQuadMixin` 去重、`Unseen` 扩展方块实体与 `OcclusionQueue` 异步、`NpcRenderer`/`NpcVertices` 瘦身、`HudSprites` 合批、`Aero` 原生旋转气动、`CraftingMenuMixin`、`EarlySpawnMixin`、`ExitWaitMixin`、`CompressionEncoderMixin`、`glGetUniformLocation` 缓存。
-- ✅ **天穹光影升级（`CelestialTest` 13/13）**：新增 `3 极致 (Ultra)` 档、Beer-Lambert 深色写实水 + 48 步降噪 SSR 倒影、水下青绿阳光光柱与物理吸收雾、实时风向摆动、动态模糊独立开关。
-- ✅ **自动清理机器人（`CleanupTest` 1/1）**：`AutoCleanup.java`（17 项可配置参数，清掉落物/无主残骸/箭矢与**地图方块裂纹**，保护命名/附魔/建筑/载具，视野内派发清洁无人机）。
-- ✅ **双翼机飞控调稳（`AirTest` 18/18）**：`Biplane.java` 俯仰阻尼翻倍压平海豚跳。
-- ✅ **横向压测完成**：Lord Era vs Sable 2.0.6（Rust Rapier）6 场景对比 + 自定义 NPC 50/100/200 寻路、60/120 混战、2400 刻耐力、100 NPC 客户端渲染，见 [SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md)。
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [核心封口与验收](CORE-CLOSURE.md) | 源码待验 | 从现有脚本、物理和渲染能力查到还需验证的场景。新增的第四、五轮记录在文末。 |
+| [三层架构与代码归属](LAYERING-REFACTOR.md) | 规范 | 决定一项改动放在核心、内置规则还是附属。迁移清单保留当时的目录对照。 |
+| [打包、推送与发版](RELEASE-AND-BUILD-GUIDE.md) | 规范 | 准备发版时核对两处版本号、干净工作树、构建产物与线上附件。文中命令只在明确要求发版时执行。 |
+| [脚本接口与验收](CORE-HOOKS-QUICKSTART.md) | 源码待验 | 按事件、方块、容器、维度和界面查接口。联机验证要让两端使用同一套注册内容。 |
+| [脚本协程与启动缓存](COROUTINES-QUICKSTART.md) | 用法 | 先跑通挂起、返回值与取消，再看并发任务和缓存。示例依赖运行时脚本编译器。 |
+| [脚本包与开发环境](SCRIPT-PACKS.md) | 设计 | 梳理包的边界、资源组织、依赖和调试流程。加载器现状另见核心封口记录。 |
+| [客户端脚本发布与恢复](client-script-delivery.md) | 历史 | 保留早期脚本下发和失败恢复流程。旧版目录和操作步骤不作为当前发布指令。 |
+| [核心通用接口的原始需求](CORE-HOOKS-ROADMAP.md) | 需求对照 | 前五批已有源码说明。文中的缺口按提出时保留，后续两项见刚体屈服与移动建筑。 |
+| [协程与响应式框架的设计沿革](COROUTINE-DESIGN.md) | 需求对照 | 查状态机、协程生命周期和响应式取舍。写新脚本时优先使用快速入门中的签名。 |
 
-### `0.5.0` 及更早版本已落地
-- ✅ 自研物理引擎（SIMD `WideKernel`、刚体、关节、车轮、方块空间、断裂、软体、气动、热力、磁铁、外引力）、传送门、3D 声学与 32 声道、连接材质、动态环境（天空/音效/萤火虫）、拼音搜索与自动切输入法、后台无感换资源、自有 UI Kit、Spark 级内置 Profiler、脚本热重载与协程框架、自治转换图。
+## 4　物理、方块与载具
 
----
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [任意尺寸的物理方块与落沙](PHYSICAL-BLOCKS.md) | 首版待验 | 从一根可缩放长梁开始，区分方块外观、整数格逻辑与散装沙的归属。 |
+| [刚体对撞屈服与移动建筑](YIELD-AND-BUILDINGS.md) | 首版待验 | 设计双侧冲量上限、局部压溃和船上工坊。既有建筑仍受保护。 |
+| [物体、零件和方块空间](BLOCK-SPACE-DESIGN.md) | 参考 | 从局部格、模型零件、交互和拆分理解船上的真方块。先看后文的实现差异，再读早期方案。 |
+| [内置物理引擎与后端边界](PHYSICS-ENGINE-PLAN.md) | 设计 | 查求解器、刚体和第三方后端的分工。早期保留区设想已由独立方块空间方案接替。 |
+| [运动、力与场](PHYSICS-DESIGN.md) | 设计 | 用风场理解运动合成、单位和脚本职责，再对照内置刚体引擎的接口边界。 |
+| [气室、浮力、气动力与接触摩擦](AIR-DESIGN.md) | 参考 | 按站立、浸水、漏气和飞行场景查受力来源。远处稳定舱室的调度见核心封口记录。 |
+| [传送门与视图变换](PORTAL-DESIGN.md) | 参考 | 查门两端的坐标、朝向和视图关系。物理载体的跨维恢复另见核心验收。 |
+| [物理方块的渲染、同步与调度](PHYSICS-RENDER-OPT.md) | 需求对照 | 原方案给出了优化方向。GPU 适用范围、按页同步与降频开关按核心封口记录核对。 |
+| [物理求解算法与性能取舍](PHYSICS-RESEARCH.md) | 调研 | 查候选算法和适用条件。原生实现的性能结论要结合测试硬件与调用开销阅读。 |
+| [材料与结构破坏的设计沿革](PHYSICS-EMERGENCE-PLAN.md) | 历史 | 追溯材料参数、地形破坏与部件失效的原始需求。刚体间屈服见上方首版说明。 |
+| [物理涌现分批实施记录](PHYSICS-EMERGENCE-WORK.md) | 历史 | 按批次核对当时的完成状态和遗留项。验收数字只适用于记录中的版本。 |
+| [重力、重量与流体挂点](GRAVITY-HOOKS.md) | 历史 | 排查原版运动分支时参考这份清单。新增力和场先从通用运动接口设计入手。 |
+| [Sable 2.0.6 接口调查](SABLE-API-AUDIT.md) | 调研 | 核对当时的子空间和兼容边界。脚本公开能力以本项目的物理接口为准。 |
 
-## 三、已否决 / 明确不做（Rejected — 严禁再提或返工）
+## 5　渲染、模型与声音
 
-| 否决项 | 否决原因 |
-| :--- | :--- |
-| **区块无锁只读裸数组镜像**（`ENGINE-MIXIN-ROADMAP #1`） | 火焰图实测读取 `BlockState` 仅占几个百分点，投入产出比太低 |
-| **OIT 无序透明 & 纹理流式降采样**（`ENGINE-MIXIN-ROADMAP #9`） | 现阶段复杂度过高、与原版/光影管线冲突风险大，暂不做 |
-| **ThreatenGL / Nvidium / StarLight / GPUBooster RBO** | 分别因破坏线程安全、闭源 N 卡专用、1.21.1 原版已内置、与光影 FBO 冲突而排除 |
-| **Photon 桥接 & LDLib2 依赖** | 均已彻底移除，改用自研 UI Kit 与特效编辑器 |
-| **Valkyrien Skies（瓦尔基里）接入** | 已全面转向自研物理引擎，仅保留历史调研文档 |
-| **“跳车惩罚”单独写死特判** | 违反涌现原则，改用统一的「生物高速擦地摩擦 $\mu \times v_t$」规则 |
-| **玩家/生物高速落水摔伤** | 保留 Minecraft 经典的跳水无伤特色；水击冲击仅作用于物理刚体 |
-| **额外再做一个环境音效主界面开关** | 已有脚本参数入口且用户已找到，明确撤回 |
-| **兼容层代码** | 遵循 `AGENTS.md`，不做无意义兼容层 |
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [渲染管线与物理物体](RENDER-PLAN.md) | 参考 | 查渲染阶段、地形与移动物体怎样协作。涉及当前 GPU 缓冲和回退条件时看封口记录。 |
+| [模型制作与特效接入](model-pipeline.md) | 参考 | 按模型导出、节点、动画和材质查制作流程。早期蒙皮报告只用于定位版本差异。 |
+| [空间声音与创作流程](AUDIO-DESIGN.md) | 设计 | 查声音传播、遮挡和混音的职责划分，区分通用算法与脚本音效。 |
+| [天穹光影的画面问题与极致档](CELESTIAL-ULTRA-AND-FIXES.md) | 需求对照 | 按画面现象复查当时的修复目标。极致档预算与特定硬件的实测结果分开看。 |
+| [自定义光影的核心接口需求](CLAUDE-RENDER-HOOKS.md) | 需求对照 | 核对深度、材质、相机和渲染挂点的来源。具体效果归外部脚本及着色器。 |
+| [早期渲染优化调研](RENDER-RESEARCH.md) | 调研 | 了解原版瓶颈与早期优化候选项。是否采取某条路线要对照当前实现与测量。 |
+| [客户端渲染优化的早期路线](RENDER-OPTIMIZATION-ALL-IN-ONE.md) | 历史 | 追溯自有光影、地形绘制和兼容层的方案比较。旧优先级不再用于排期。 |
+| [GLB 蒙皮与手部挂点核对](GLB-SKIN-AUDIT.md) | 历史 | 记录 0.3.2 附近的关节格式、骨骼与导出问题。旧上限不能直接作为当前资产限制。 |
+| [同机位第二视图验证](same-camera-view.md) | 历史 | 保留第二视图最小实验，供排查嵌套视图与相机状态时对照。 |
 
----
+## 6　创造附属、玩法与界面
 
-## 四、全部 49 份 `docs/*.md` 状态总表
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [创造附属的材料、能源与动力标准](CREATION-ROADMAP.md) | 规划 | 查基础材料、传动与功能方块的归属。涉及脚本和核心边界时以三层规范为准。 |
+| [自有界面库与编辑器控件](UI-KIT-PLAN.md) | 参考 | 从窗口、布局和控件查到编辑器需求。代码链接指向仓库内的界面库与附属。 |
+| [特效编辑器](VFX-EDITOR-PLAN.md) | 规划 | 从创作者的操作顺序理解预览、参数编辑和资源保存。编辑器归创造附属。 |
+| [NPC 自治、职业与财产](AUTONOMY-DESIGN.md) | 设计 | 查需求、转换、任务分配和私人财产之间的关系。性能问题另看 NPC 压测。 |
+| [电流网络与电磁耦合](CIRCUIT-AND-EM.md) | 需求对照 | 保留电路求解、能量与物理耦合的设计。此页不列为当前开发任务。 |
+| [服务器自动清理规则](AUTO-CLEANUP-BOT.md) | 需求对照 | 核对触发条件、清理对象和保护范围。默认值以安装版本的脚本配置为准。 |
+| [游戏内助手](mc-agent.md) | 规划 | 从第一场演示查助手的观察范围与操作边界，避免把设想当作已开放的权限。 |
 
-> 状态图例：`🔥 活跃待办` · `📘 现行参考` · `📊 基准数据` · `✅ 已完成归档` · `❌ 已否决/废弃`
+## 7　测试、性能与排查
 
-### 1. 活跃施工单与未完设计（仅剩 3 份核心/附属封口文档）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [CORE-CLOSURE.md](CORE-CLOSURE.md) | 🔥 活跃待办 | **核心封口五批跟踪与验收单**（协程、物理接触/查询、TargetWatch/RestMeshes、RenderHooks、MCP 诊断，待编译与跑测验收） |
-| [CORE-HOOKS-QUICKSTART.md](CORE-HOOKS-QUICKSTART.md) | 🔥 活跃待办 | **五批核心薄钩子验收说明**（VanillaEvents、伪装/斜坡/1/16雕刻、容器/Capabilities、世界生成/主菜单 UI、体态/手部/ScriptEntity，待编译与跑测验收） |
-| [CREATION-ROADMAP.md](CREATION-ROADMAP.md) | 🔥 活跃待办 | **创造附属标准体系与能源动力总规划**（Stage 1~3 已落地，剩 Stage 4 全链路生存配方闭环与 Stage 5 扩展标准） |
-| [CORE-HOOKS-ROADMAP.md](CORE-HOOKS-ROADMAP.md) | 📘 现行参考 | 薄钩子原始对照表（前 5 批已入码；新增「物理结构变建筑」与「刚体间有限屈服 `j_max` 可选项」两个待选尾项） |
-| [VFX-EDITOR-PLAN.md](VFX-EDITOR-PLAN.md) | 📘 远期规划 | 简单特效编辑器方案（替代已移除的 Photon） |
-| [mc-agent.md](mc-agent.md) | 📘 远期规划 | 游戏内 Agent 设计草案（远期规划） |
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [自动化测试与调试](AI-TESTING.md) | 用法 | 查测试命令、运行槽、截图和性能采样。实际并发数和是否运行由当前任务决定。 |
+| [测试执行与交接](TEST-HANDOFF.md) | 参考 | 查测试交接、运行环境和结果汇报。旧任务列表不能替代当前验收范围。 |
+| [自动化测试与性能采样记录](TEST-RESULTS.md) | 实测 | 按场景查历史通过率、硬件和火焰图。保留失败样本，禁止把历史数字当作当前版本的验收结果。 |
+| [物理后端对比与 NPC 压测](SABLE-AND-NPC-BENCH.md) | 实测 | 查同场景下的物理后端差异、寻路和渲染热点。复测须对齐硬件、实体数和采样区间。 |
+| [万人战役与千人过门](LARGE-BATTLE-PATHING.md) | 服务端实测 | 分开看主线程与后台寻路，决定流场与 JPS 的适用范围。 |
+| [原生求解核与 Java 对照实验](NATIVE-SOLVER-BENCH-PLAN.md) | 实验 | 查原生库调用边界、对照组与记录的实验结果。不要仅凭内核耗时判断整刻收益。 |
+| [引擎优化与兼容性路线](ENGINE-MIXIN-ROADMAP.md) | 需求对照 | 按模块查原版挂点和优化开关。旧候选列表同时包含已做与不采纳的项目。 |
+| [性能排查与压测场景](PERF-AUDIT-PLAN.md) | 参考 | 按负载选取对照组、采样手段和硬件条件，再决定是否调整代码。 |
+| [内置性能分析器](PROFILER-DESIGN.md) | 设计 | 查采样、聚合和展示的设计边界。实际采样入口见测试手册。 |
+| [区块加载与生成](CHUNK-LOADING.md) | 参考 | 按生成、加载和调度区分瓶颈。旧速度数据只适用于当时的世界与机器。 |
+| [资源重载与画面连续性](RESOURCE-RELOAD-OPT.md) | 参考 | 查重载阶段、后台工作和渲染线程同步点。排查时区分资源重载与脚本重载。 |
 
-### 1.5 本轮已完工归档的 6 份原活跃文档（无需再返工）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [LAYERING-REFACTOR.md](LAYERING-REFACTOR.md) | ✅ 已完成归档 | 三层架构拆分已完成（已删 `vanilla-expansion`，`creation-expansion` 动态槽已清空） |
-| [CIRCUIT-AND-EM.md](CIRCUIT-AND-EM.md) | ✅ 已完成归档 | `core.electric` MNA 求解器 + 电网底座 + 创造附属 Stage 3 9 个正牌电气真方块全落地 |
-| [GPT-HANDOFF.md](GPT-HANDOFF.md) | ✅ 已完成归档 | 主体 P0/P1/P2 已落地，剩余核验项已并入 [CORE-CLOSURE.md](CORE-CLOSURE.md) |
-| [ENGINE-MIXIN-ROADMAP.md](ENGINE-MIXIN-ROADMAP.md) | ✅ 已完成归档 | ~90% 引擎 Mixin 优化已落地，核心优化满足封板标准 |
-| [CELESTIAL-ULTRA-AND-FIXES.md](CELESTIAL-ULTRA-AND-FIXES.md) | ✅ 已完成归档 | 极致档、深色水、SSR、水下光柱、风向摆动、动态模糊已落地 |
-| [PHYSICS-RENDER-OPT.md](PHYSICS-RENDER-OPT.md) | ✅ 已完成归档 | `DepthHierarchy` / `LocalMesh` / `RestMeshes` 等核心优化已合入 |
+## 8　历史任务与停用方案
 
-### 2. 基准测试、性能数据与工具手册（排查性能必查）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [SABLE-AND-NPC-BENCH.md](SABLE-AND-NPC-BENCH.md) | 📊 基准数据 | **最新**：Lord Era vs Sable 2.0.6 对比 & 自定义 NPC 长时压测与火焰图 |
-| [TEST-RESULTS.md](TEST-RESULTS.md) | 📊 基准数据 | 第一轮全量测试（A1–A8、B1–B3、C/D/E）与火焰图基线 |
-| [AI-TESTING.md](AI-TESTING.md) | 📘 现行参考 | AI 自动化测试命令、槽位与 `--bench`/`--profile`/`--view` 用法手册 |
-| [RELEASE-AND-BUILD-GUIDE.md](RELEASE-AND-BUILD-GUIDE.md) | 📘 现行参考 | 本地打包、干净 checkout 验收、代理推送与 GitHub Release 发版标准教程 |
-| [TEST-HANDOFF.md](TEST-HANDOFF.md) | 📘 现行参考 | 测试执行规范与多 Agent 并发注意事项 |
-| [PERF-AUDIT-PLAN.md](PERF-AUDIT-PLAN.md) | 📘 现行参考 | 6 大压测场景与多核 CPU / GPU / C++ 加速决策矩阵 |
-| [NATIVE-SOLVER-BENCH-PLAN.md](NATIVE-SOLVER-BENCH-PLAN.md) | 📘 现行参考 | C++ / Rust (FFM) 求解核纯性能对照测试方案（按需启动） |
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [旧版任务看板与结论](INDEX-HISTORY.md) | 历史 | 保留旧索引的待办、验收和否决记录，供追踪历史决策。当前入口见文档索引。 |
+| [0.5.3 核心任务交接](GPT-HANDOFF.md) | 历史 | 保存 2026-12-26 的任务顺序、旧失败样本与修复理由。当前待验收项见核心封口记录。 |
+| [早期核心审查与交接](CLAUDE-HANDOFF.md) | 历史 | 供协作记录追溯早期执行器、预约和任务语义。旧接口与工作区可能不同。 |
+| [早期核心重构设计](P0-design.md) | 历史 | 保留第二版重构的名词和责任划分。当前模块归属见三层规范。 |
+| [场景物品拼装与结构破坏](SCENE-ASSEMBLY.md) | 历史 | 保留连接器和局部断离的交互需求。新实现从物体、零件和方块片入手。 |
+| [场景物品的局部交互](SCENE-INTERACTION.md) | 历史 | 保留锁、滑槽和命名选区的交互案例。旧场景类名不作为当前脚本入口。 |
+| [组件拾取与放置](COMPONENT-PICKUP.md) | 历史 | 查从场景件到手持物品的状态转移。新方案需同时校验归属与材料守恒。 |
+| [角色、载具与视觉分工](VISUAL-VEHICLE-PLAN.md) | 历史 | 保留模型交付和驾驶表现需求。新功能载具优先用可拼装的方块零件。 |
+| [Valkyrien Skies 接入调查](MOVING-SPACES.md) | 停用 | 保留第三方后端调查，不作为当前接入计划。 |
+| [泰拉瑞亚移植设想](PORTING-TERRARIA.md) | 停用 | 保留跨游戏方案比较。世界观中的跨游戏设定不代表移植已排期。 |
 
-### 3. 现行系统架构参考（已落地，改相关模块时查阅）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [BLOCK-SPACE-DESIGN.md](BLOCK-SPACE-DESIGN.md) | 📘 现行参考 | 物体、零件与方块空间核心架构 |
-| [PHYSICS-DESIGN.md](PHYSICS-DESIGN.md) | 📘 现行参考 | 数学与物理模拟框架规范 |
-| [PHYSICS-ENGINE-PLAN.md](PHYSICS-ENGINE-PLAN.md) | 📘 现行参考 | 内置物理引擎与可选后端架构 |
-| [PHYSICS-RESEARCH.md](PHYSICS-RESEARCH.md) | 📘 现行参考 | 自研物理引擎算法调研（Box2D Soft-Step / SIMD） |
-| [AIR-DESIGN.md](AIR-DESIGN.md) | 📘 现行参考 | 气室、浮力、空气动力与脚下摩擦 |
-| [PORTAL-DESIGN.md](PORTAL-DESIGN.md) | 📘 现行参考 | 传送门架构与脚本写法 |
-| [AUDIO-DESIGN.md](AUDIO-DESIGN.md) | 📘 现行参考 | 3D 空间声音系统（回声/遮挡/多普勒/声道） |
-| [RENDER-PLAN.md](RENDER-PLAN.md) | 📘 现行参考 | 客户端渲染、物理物体与自有光影管线 |
-| [CLAUDE-RENDER-HOOKS.md](CLAUDE-RENDER-HOOKS.md) | 📘 现行参考 | 光影核心挂点接口清单 |
-| [UI-KIT-PLAN.md](UI-KIT-PLAN.md) | 📘 现行参考 | 自有界面库（UI Kit）架构与控件规范 |
-| [COROUTINE-DESIGN.md](COROUTINE-DESIGN.md) | 📘 现行参考 | 脚本协程与响应式框架设计 |
-| [SCRIPT-PACKS.md](SCRIPT-PACKS.md) | 📘 现行参考 | 脚本包规范与微开发环境 |
-| [AUTONOMY-DESIGN.md](AUTONOMY-DESIGN.md) | 📘 现行参考 | NPC 自治：转换图、意愿打分、自动职业与认领 |
-| [PROFILER-DESIGN.md](PROFILER-DESIGN.md) | 📘 现行参考 | 内置 Spark 级性能剖析器设计 |
-| [CHUNK-LOADING.md](CHUNK-LOADING.md) | 📘 现行参考 | 区块并行加载与生成设计 |
-| [RESOURCE-RELOAD-OPT.md](RESOURCE-RELOAD-OPT.md) | 📘 现行参考 | 后台无感资源重载与四层优化 |
-| [model-pipeline.md](model-pipeline.md) | 📘 现行参考 | 专业 GLB 模型与特效接入路线 |
-| [client-script-delivery.md](client-script-delivery.md) | 📘 现行参考 | 外置客户端脚本分发与断线恢复 |
+## 9　世界观
 
-### 4. 已完成归档 / 历史交接（无需再动）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [AUTO-CLEANUP-BOT.md](AUTO-CLEANUP-BOT.md) | ✅ 已完成归档 | 0.5.1 已实现 `AutoCleanup.java` 并通过 `CleanupTest` |
-| [PHYSICS-EMERGENCE-PLAN.md](PHYSICS-EMERGENCE-PLAN.md) | ✅ 已完成归档 | 物理涌现规划（主体已落地，新需求已合入 `GPT-HANDOFF.md`） |
-| [PHYSICS-EMERGENCE-WORK.md](PHYSICS-EMERGENCE-WORK.md) | ✅ 已完成归档 | 2026-12-24 物理涌现施工单（已完成） |
-| [RENDER-OPTIMIZATION-ALL-IN-ONE.md](RENDER-OPTIMIZATION-ALL-IN-ONE.md) | ✅ 已完成归档 | 一体式客户端优化调研（已合入 `ENGINE-MIXIN-ROADMAP.md`） |
-| [RENDER-RESEARCH.md](RENDER-RESEARCH.md) | ✅ 已完成归档 | 早期渲染优化调研 |
-| [GRAVITY-HOOKS.md](GRAVITY-HOOKS.md) | ✅ 已完成归档 | 重力、重量与流体挂点清单（已落地） |
-| [CLAUDE-HANDOFF.md](CLAUDE-HANDOFF.md) | ✅ 已完成归档 | 2026-12-11 早期核心交接记录 |
-| [P0-design.md](P0-design.md) | ✅ 已完成归档 | 2026-12-02 P0 底层重构设计稿（已完成） |
-| [GLB-SKIN-AUDIT.md](GLB-SKIN-AUDIT.md) | ✅ 已完成归档 | 0.3.2 GLB 蒙皮核对记录 |
-| [SABLE-API-AUDIT.md](SABLE-API-AUDIT.md) | ✅ 已完成归档 | Sable 2.0.6 接口调研（已完成对接与对比） |
-| [SCENE-ASSEMBLY.md](SCENE-ASSEMBLY.md) | ✅ 已完成归档 | 场景物品拼装与结构破坏早期草案 |
-| [SCENE-INTERACTION.md](SCENE-INTERACTION.md) | ✅ 已完成归档 | 3D 交互概念设计 |
-| [COMPONENT-PICKUP.md](COMPONENT-PICKUP.md) | ✅ 已完成归档 | 组件与手持物品转换草案 |
-| [VISUAL-VEHICLE-PLAN.md](VISUAL-VEHICLE-PLAN.md) | ✅ 已完成归档 | 早期视效与飞行载体分工 |
-| [same-camera-view.md](same-camera-view.md) | ✅ 已完成归档 | 同机位第二视图最小验证方案（已用于传送门） |
-
-### 5. 已否决 / 独立远期（不参与当前迭代）
-| 文档 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| [MOVING-SPACES.md](MOVING-SPACES.md) | ❌ 已否决/废弃 | 瓦尔基里（Valkyrien Skies）接入调研，已放弃改自研 |
-| [PORTING-TERRARIA.md](PORTING-TERRARIA.md) | ❌ 已否决/废弃 | 迁移到泰拉瑞亚（tModLoader）远期构想，当前不执行 |
+| 文档 | 状态 | 适用范围 |
+| --- | --- | --- |
+| [世界观设定集](worldbuilding/README.md) | 设定 | 从位面、阵营与神明三个入口查设定。内容设定与引擎实现分别维护。 |
+| [多元宇宙与位面](worldbuilding/multiverse.md) | 设定 | 查位面之间的关系及叙事规则。脚本维度接口另见通用接口说明。 |
+| [领主、流派与 NPC 社会](worldbuilding/factions_and_classes.md) | 设定 | 查身份、流派和阵营关系。职业调度与经济行为另见自治设计。 |
+| [神明与强敌档案](worldbuilding/pantheon.md) | 设定 | 查角色所属位面、职责和关系，具体可用内容以当前安装的内容包为准。 |

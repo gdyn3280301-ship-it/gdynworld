@@ -43,6 +43,19 @@ public final class Leaks {
         private static final List<WeakReference<ClassLoader>> MADE = new ArrayList<>();
 
         private Loaders() {}
+        public record Retired(String side,int classes,List<String> sample,long ageSeconds) {}
+        private record Mark(String side,int classes,List<String> sample,long time) {}
+        private static final Map<ClassLoader,Mark> OLD=new java.util.WeakHashMap<>();
+
+        public static synchronized void retire(ClassLoader loader,String side,int count,List<String> sample) {
+            OLD.put(loader,new Mark(side,count,List.copyOf(sample),System.nanoTime()));
+        }
+        public static synchronized void activate(ClassLoader loader) { OLD.remove(loader); }
+        public static synchronized List<Retired> retired() {
+            long now=System.nanoTime();
+            return OLD.values().stream().map(m->new Retired(m.side,m.classes,m.sample,(now-m.time)/1_000_000_000L))
+                    .sorted(java.util.Comparator.comparingLong(Retired::ageSeconds).reversed()).limit(64).toList();
+        }
 
         public static synchronized void add(ClassLoader loader) {
             MADE.removeIf(r -> r.get() == null);
@@ -91,7 +104,12 @@ public final class Leaks {
 
     /** 要看的类名。类没加载、没初始化就跳过，不会因为数一遍把它带起来。 */
     private static @Nullable List<String> names;
-    private static final Map<Class<?>, Field[]> STATICS = new ConcurrentHashMap<>(), FIELDS = new ConcurrentHashMap<>();
+    private static final ClassValue<Field[]> STATICS = cache(true), FIELDS = cache(false);
+    private static ClassValue<Field[]> cache(boolean statics) {
+        return new ClassValue<>() {
+            @Override protected Field[] computeValue(Class<?> type) { return fields(type,statics); }
+        };
+    }
 
     private static synchronized List<String> names() {
         if (names == null) {
@@ -112,7 +130,7 @@ public final class Leaks {
             if (client(name) != client) continue;
             Class<?> c = Raw.loaded(name);
             if (c == null) continue;
-            for (Field f : STATICS.computeIfAbsent(c, k -> fields(k, true))) {
+            for (Field f : STATICS.get(c)) {
                 try {
                     long[] n = {0};
                     walk(f.get(null), DEPTH, Collections.newSetFromMap(new IdentityHashMap<>()), n);
@@ -163,7 +181,7 @@ public final class Leaks {
                     if (deeper(x, depth)) walk(x, depth, seen, n);
                 }
             } else if (depth > 0 && ours(o.getClass()) && !(o instanceof Enum<?>)) {
-                for (Field f : FIELDS.computeIfAbsent(o.getClass(), k -> fields(k, false))) walk(f.get(o), depth - 1, seen, n);
+                for (Field f : FIELDS.get(o.getClass())) walk(f.get(o), depth - 1, seen, n);
             }
         } catch (RuntimeException | IllegalAccessException ignored) {
         }

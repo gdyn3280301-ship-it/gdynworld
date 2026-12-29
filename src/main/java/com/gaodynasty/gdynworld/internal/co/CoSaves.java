@@ -185,7 +185,9 @@ public final class CoSaves implements CoStore {
             Field locals = c.getDeclaredField(co + "$locals");
             shape.setAccessible(true);
             locals.setAccessible(true);
-            return new Target(new HandleBody(c, MethodHandles.lookup().unreflect(m)), shape.getLong(null), locals.getInt(null));
+            Field keys=c.getDeclaredField(co+"$keys");
+            keys.setAccessible(true);
+            return new Target(new HandleBody(c, MethodHandles.lookup().unreflect(m)), shape.getLong(null), locals.getInt(null),(String)keys.get(null));
         } catch (ReflectiveOperationException | RuntimeException e) {
             return null;
         }
@@ -205,6 +207,7 @@ public final class CoSaves implements CoStore {
         r.putLong("shape", t.f.shape);
         r.putInt("flags", t.f.flags);
         r.putInt("state", t.f.state);
+        r.putLong("checkpoint",t.f.checkpoint);
         CoFrame.Kind k = t.f.kind;
         r.putString("kind", k == null ? "TICK" : k.name());
         boolean timed = k == CoFrame.Kind.SLEEP || k == CoFrame.Kind.SIGNAL && t.f.ticks >= 0;
@@ -224,14 +227,16 @@ public final class CoSaves implements CoStore {
     private void revive(CompoundTag r, Object owner, ServerLevel level) {
         String method = r.getString("method");
         Target target = target(method);
-        if (target == null || target.shape() != r.getLong("shape")) {
+        int state=target==null ? -1 : target.state(r.getLong("shape"),r.getInt("state"),r.getLong("checkpoint"));
+        if (state<0) {
             LOGGER.warn("Saved coroutine {} ({}) no longer matches the script and was dropped", method, r.getString("key"));
             return;
         }
         String key = r.getString("key");
         if (CoTask.find(owner, key, false) != null) return;
         CoFrame f = new CoFrame(target.body(), method, target.shape(), target.locals(), r.getInt("flags"));
-        f.state = r.getInt("state");
+        f.state=state;
+        f.checkpoint=r.getLong("checkpoint");
         try {
             f.kind = CoFrame.Kind.valueOf(r.getString("kind"));
         } catch (IllegalArgumentException e) {

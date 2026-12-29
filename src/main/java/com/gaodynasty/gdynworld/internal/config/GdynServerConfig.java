@@ -59,11 +59,23 @@ public final class GdynServerConfig {
         SCRIPT_DECORATION = b.define("scriptDecoration", true);
         ASYNC_PATHFINDING = b.comment("Find NPC ground paths on worker threads (reads copies of chunk sections). Turn off to use vanilla synchronous pathfinding.")
                 .define("asyncPathfinding", true);
+        NPC_FAST_MOVEMENT = b.define("npcFastMovement", true);
+        MARCH_FIELDS = b.define("marchFields", true);
+        MARCH_GPU = b.define("marchGpu", false);
+        SHARED_SENSES = b.define("sharedSenses", true);
+        COMBAT_GROUPS = b.define("combatGroups", true);
+        REACTIVE_OPTIMIZATION = b.define("reactiveOptimization", false);
+        NPC_AIR_PROBE = b.define("npcAirProbe", true);
+        MOTION_REUSE = b.define("npcMotionReuse", true);
+        NPC_DESPAWN = b.define("npcDespawn", true);
+        BLOCK_TAG_CACHE = b.define("blockTagCache", true);
+        NPC_EMPTY_EQUIPMENT = b.define("npcEmptyEquipment", true);
+        NPC_FAST_SUPPORT = b.define("npcFastSupport", true);
         PUSH_LOD = b.comment("NPCs far from players or in crowds push each other less often (vanilla entity pushing). Rigid NPCs are unaffected.")
                 .define("pushLod", true);
         PUSH_BATCH = b.comment("Compute pushing between NPCs once per tick for the whole dimension, in parallel on worker threads (vanilla push formula). Off = vanilla per-entity pushing.")
                 .define("pushBatch", true);
-        GPU = b.comment("Optional: run batched computations on this machine's graphics card (OpenGL 4.3 compute, single player / LAN host only). Falls back to CPU threads when unavailable.")
+        GPU = b.comment("Optional: run batched computations on this machine's graphics card (OpenGL 4.3 on integrated servers, experimental OpenCL march fields on dedicated servers). Falls back to CPU threads when unavailable.")
                 .define("gpu", false);
         TARGET_BUDGET = b.defineInRange("targetSearchBudget",24,0,512);
         PUSH_CROWD = b.comment("How many entities an NPC must be touching before its pushing slows down").defineInRange("pushCrowd", 6, 2, 64);
@@ -87,6 +99,9 @@ public final class GdynServerConfig {
                 .define("observeMode", false);
         b.pop();
         b.push("physics");
+        PAIR_YIELD = b.define("pairYield", false);
+        FALL_PHYSICS = b.define("fallPhysics", false);
+        IDLE_SPACE_LOD = b.define("idleSpaceLod", true);
         ADAPTIVE_SOLVER = b.define("adaptiveSolver", true);
         PHYSICS_BACKEND = b.comment("Rigid body engine: builtin (default), sable (needs the Sable mod), valkyrienskies (not supported yet). Takes effect after the world restarts; falls back to builtin when missing.")
                 .defineInList("backend", "builtin", PHYSICS_BACKENDS);
@@ -110,7 +125,10 @@ public final class GdynServerConfig {
         PORTALS_MOST = b.comment("How many portals may be open in one dimension").defineInRange("most", 32, 0, 256);
         b.pop();
         b.push("vanilla");
+        VANILLA_FAST_MOVEMENT = b.define("vanillaFastMovement", false);
+        VANILLA_FAST_SUPPORT = b.define("vanillaFastSupport", false);
         LAZY_COLLISION_SHAPES = b.define("lazyCollisionShapes", true);
+        CRUISE_FACES = b.define("cruiseFaces", true);
         ROTOR_AERO = b.define("rotorAero", false);
         FLUID_SEARCH = b.define("fluidSearch", true);
         SNAPSHOT_PATHS = b.define("snapshotPaths", true);
@@ -139,53 +157,223 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue PORTALS;
     private static final ModConfigSpec.IntValue PORTALS_MOST;
 
-    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, ADAPTIVE_SOLVER, FLUID_SEARCH, SNAPSHOT_PATHS, FAST_COMPRESSION, ROTOR_AERO, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, ADAPTIVE_SOLVER, PAIR_YIELD, FALL_PHYSICS, IDLE_SPACE_LOD, FLUID_SEARCH, SNAPSHOT_PATHS, FAST_COMPRESSION, ROTOR_AERO, CRUISE_FACES, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
     private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
     private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
     private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
 
     private GdynServerConfig() {}
 
-    public static boolean lazyCollisionShapes() { return SPEC.isLoaded() && LAZY_COLLISION_SHAPES.get(); }
-    public static boolean rotorAero() { return SPEC.isLoaded() && ROTOR_AERO.get(); }
-    public static boolean adaptiveSolver() { return SPEC.isLoaded() && ADAPTIVE_SOLVER.get(); }
-    public static boolean fluidSearch() { return SPEC.isLoaded() && FLUID_SEARCH.get(); }
-    public static boolean snapshotPaths() { return SPEC.isLoaded() && SNAPSHOT_PATHS.get(); }
-    public static boolean fastCompression() { return SPEC.isLoaded() && FAST_COMPRESSION.get(); }
-    public static boolean earlySpawn() { return SPEC.isLoaded() && EARLY_SPAWN.get(); }
-    public static boolean lastCraft() { return SPEC.isLoaded() && LAST_CRAFT.get(); }
-    public static boolean yieldingTerrain() { return SPEC.isLoaded() && YIELDING_TERRAIN.get(); }
-    public static boolean saveSpread() { return SPEC.isLoaded() && SAVE_SPREAD.get(); }
+    private static final ModConfigSpec.BooleanValue MARCH_FIELDS, MARCH_GPU, SHARED_SENSES, COMBAT_GROUPS, REACTIVE_OPTIMIZATION, NPC_AIR_PROBE, MOTION_REUSE, NPC_EMPTY_EQUIPMENT, NPC_DESPAWN, BLOCK_TAG_CACHE, NPC_FAST_MOVEMENT, NPC_FAST_SUPPORT, VANILLA_FAST_MOVEMENT, VANILLA_FAST_SUPPORT;
 
-    public static boolean farMobs() { return SPEC.isLoaded() && FAR_MOBS.get(); }
+    // Hot paths run on both the server and path workers. No world or config references escape.
+    private static volatile boolean hotMarchFields;
+    private static volatile boolean hotSharedSenses;
+    private static volatile boolean hotCombatGroups;
+    private static volatile boolean hotReactiveOptimization;
+    private static volatile boolean hotNpcAirProbe;
+    private static volatile boolean hotMotionReuse;
+    private static volatile boolean hotNpcEmptyEquipment;
+    private static volatile boolean hotNpcDespawn;
+    private static volatile boolean hotBlockTagCache;
+    private static volatile boolean hotNpcFastMovement;
+    private static volatile boolean hotNpcFastSupport;
+    private static volatile boolean hotVanillaFastMovement;
+    private static volatile boolean hotVanillaFastSupport;
+    private static volatile boolean hotPushLod = true;
+    private static volatile boolean hotPushBatch = true;
+    private static volatile boolean hotAsyncPathfinding = true;
+    private static volatile boolean hotSnapshotPaths;
+    private static volatile boolean hotFarMobs;
+    private static volatile boolean[] hotRules = new boolean[PhysicsRule.values().length];
+    private static volatile boolean hotLazyCollisionShapes = false;
+    private static volatile boolean hotCruiseFaces = false;
+    private static volatile boolean hotRotorAero = false;
+    private static volatile boolean hotPairYield = false;
+    private static volatile boolean hotFallPhysics = false;
+    private static volatile boolean hotIdleSpaceLod = false;
+    private static volatile boolean hotAdaptiveSolver = false;
+    private static volatile boolean hotFluidSearch = false;
+    private static volatile boolean hotFastCompression = false;
+    private static volatile boolean hotEarlySpawn = false;
+    private static volatile boolean hotLastCraft = false;
+    private static volatile boolean hotYieldingTerrain = false;
+    private static volatile boolean hotSaveSpread = false;
+    private static volatile boolean hotFastRedstone = false;
+    private static volatile boolean hotMergeHeaps = false;
+    private static volatile boolean hotLagCompensation = true;
+    private static volatile boolean hotPortals = true;
+    private static volatile boolean hotFarGenerate = false;
+    private static volatile boolean hotScriptDecoration = false;
+    private static volatile boolean hotChunkLoading = true;
+    private static volatile boolean hotChunkRandomTicks = false;
+    private static volatile boolean hotGpu = false;
+    private static volatile boolean hotDevObserveMode = false;
+    private static volatile double hotPlayerMass = 2;
+    private static volatile double hotAir = 0.05;
+    private static volatile double hotSlam = 0;
+    private static volatile double hotTension = 0;
+    private static volatile double hotWater = 0.95;
+    private static volatile double hotFootGrip = 1;
+    private static volatile String hotPhysicsBackend = "builtin";
+    private static volatile int hotFarThreads = 1;
+    private static volatile double hotTntPower = 3.0;
+    private static volatile int hotCatchUp = 5;
+    private static volatile int hotTimeout = 90;
+    private static volatile int hotFastestMove = 40;
+    private static volatile int hotLagCompensationMost = 8;
+    private static volatile int hotPortalsMost = 32;
+    private static volatile int hotLodMediumChunks = 8;
+    private static volatile int hotLodHighChunks = 16;
+    private static volatile int hotLodMediumMultiplier = 2;
+    private static volatile int hotChunkBudget = 256;
+    private static volatile int hotChunkMargin = 4;
+    private static volatile int hotSlotSpare = 16;
+    private static volatile int hotLodHighMultiplier = 4;
+    private static volatile boolean hotMarchGpu = false;
+    private static volatile int hotCrowd = 6, hotBudget = 24;
 
-    public static boolean fastRedstone() { return SPEC.isLoaded() && FAST_REDSTONE.get(); }
+    public static void bindPerformance(net.neoforged.bus.api.IEventBus bus) {
+        bus.addListener((net.neoforged.fml.event.config.ModConfigEvent.Loading e) -> refreshEvent(e, true));
+        bus.addListener((net.neoforged.fml.event.config.ModConfigEvent.Reloading e) -> refreshEvent(e, true));
+        bus.addListener((net.neoforged.fml.event.config.ModConfigEvent.Unloading e) -> refreshEvent(e, false));
+    }
+
+    private static void refreshEvent(net.neoforged.fml.event.config.ModConfigEvent event, boolean loaded) {
+        if (event.getConfig().getSpec() == SPEC) refreshPerformance(loaded && SPEC.isLoaded());
+    }
+
+    private static void refreshPerformance(boolean loaded) {
+        hotMarchFields = loaded && MARCH_FIELDS.get();
+        hotSharedSenses = loaded && SHARED_SENSES.get();
+        hotCombatGroups = loaded && COMBAT_GROUPS.get();
+        hotReactiveOptimization = loaded && REACTIVE_OPTIMIZATION.get();
+        hotNpcAirProbe = loaded && NPC_AIR_PROBE.get();
+        hotMotionReuse = loaded && MOTION_REUSE.get();
+        hotNpcEmptyEquipment = loaded && NPC_EMPTY_EQUIPMENT.get();
+        hotNpcDespawn = loaded && NPC_DESPAWN.get();
+        hotBlockTagCache = loaded && BLOCK_TAG_CACHE.get();
+        hotNpcFastMovement = loaded && NPC_FAST_MOVEMENT.get();
+        hotNpcFastSupport = loaded && NPC_FAST_SUPPORT.get();
+        hotVanillaFastMovement = loaded && VANILLA_FAST_MOVEMENT.get();
+        hotVanillaFastSupport = loaded && VANILLA_FAST_SUPPORT.get();
+        hotPushLod = !loaded || PUSH_LOD.get();
+        hotPushBatch = !loaded || PUSH_BATCH.get();
+        hotAsyncPathfinding = !loaded || ASYNC_PATHFINDING.get();
+        hotSnapshotPaths = loaded && SNAPSHOT_PATHS.get();
+        hotFarMobs = loaded && FAR_MOBS.get();
+        hotCrowd = loaded ? PUSH_CROWD.get() : 6;
+        hotBudget = loaded ? TARGET_BUDGET.get() : 24;
+        hotLazyCollisionShapes = loaded ? LAZY_COLLISION_SHAPES.get() : false;
+        hotCruiseFaces = loaded ? CRUISE_FACES.get() : false;
+        hotRotorAero = loaded ? ROTOR_AERO.get() : false;
+        hotPairYield = loaded ? PAIR_YIELD.get() : false;
+        hotFallPhysics = loaded ? FALL_PHYSICS.get() : false;
+        hotIdleSpaceLod = loaded ? IDLE_SPACE_LOD.get() : false;
+        hotAdaptiveSolver = loaded ? ADAPTIVE_SOLVER.get() : false;
+        hotFluidSearch = loaded ? FLUID_SEARCH.get() : false;
+        hotFastCompression = loaded ? FAST_COMPRESSION.get() : false;
+        hotEarlySpawn = loaded ? EARLY_SPAWN.get() : false;
+        hotLastCraft = loaded ? LAST_CRAFT.get() : false;
+        hotYieldingTerrain = loaded ? YIELDING_TERRAIN.get() : false;
+        hotSaveSpread = loaded ? SAVE_SPREAD.get() : false;
+        hotFastRedstone = loaded ? FAST_REDSTONE.get() : false;
+        hotMergeHeaps = loaded ? MERGE_HEAPS.get() : false;
+        hotLagCompensation = loaded ? LAG_COMPENSATION.get() : true;
+        hotPortals = loaded ? PORTALS.get() : true;
+        hotFarGenerate = loaded ? FAR_GENERATE.get() : false;
+        hotScriptDecoration = loaded ? SCRIPT_DECORATION.get() : false;
+        hotChunkLoading = loaded ? CHUNK_LOADING.get() : true;
+        hotChunkRandomTicks = loaded ? CHUNK_RANDOM_TICKS.get() : false;
+        hotGpu = loaded ? GPU.get() : false;
+        hotDevObserveMode = loaded ? DEV_OBSERVE_MODE.get() : false;
+        hotPlayerMass = loaded ? PLAYER_MASS.get() : 2;
+        hotAir = loaded ? AIR.get() : 0.05;
+        hotSlam = loaded ? SLAM.get() : 0;
+        hotTension = loaded ? TENSION.get() : 0;
+        hotWater = loaded ? WATER.get() : 0.95;
+        hotFootGrip = loaded ? FOOT_GRIP.get() : 1;
+        hotPhysicsBackend = loaded ? PHYSICS_BACKEND.get() : "builtin";
+        hotFarThreads = loaded ? FAR_THREADS.get() : 1;
+        hotTntPower = loaded ? TNT_POWER.get() : 3.0;
+        hotCatchUp = loaded ? CATCH_UP.get() : 5;
+        hotTimeout = loaded ? TIMEOUT.get() : 90;
+        hotFastestMove = loaded ? FASTEST_MOVE.get() : 40;
+        hotLagCompensationMost = loaded ? LAG_COMPENSATION_MOST.get() : 8;
+        hotPortalsMost = loaded ? PORTALS_MOST.get() : 32;
+        hotLodMediumChunks = loaded ? LOD_MEDIUM_CHUNKS.get() : 8;
+        hotLodHighChunks = loaded ? LOD_HIGH_CHUNKS.get() : 16;
+        hotLodMediumMultiplier = loaded ? LOD_MEDIUM_MULTIPLIER.get() : 2;
+        hotChunkBudget = loaded ? CHUNK_BUDGET.get() : 256;
+        hotChunkMargin = loaded ? CHUNK_MARGIN.get() : 4;
+        hotSlotSpare = loaded ? SLOT_SPARE.get() : 16;
+        hotLodHighMultiplier = loaded ? LOD_HIGH_MULTIPLIER.get() : 4;
+        hotMarchGpu = loaded ? MARCH_GPU.get() : false;
+        var rules = new boolean[PhysicsRule.values().length];
+        if (loaded) for (var entry : RULES.entrySet()) rules[entry.getKey().ordinal()] = entry.getValue().get();
+        hotRules = rules;
+    }
+
+    public static boolean marchGpu() { return gpu() && hotMarchGpu && marchFields(); }
+    public static boolean marchFields() { return hotMarchFields; }
+    public static boolean sharedSenses() { return hotSharedSenses; }
+    public static boolean combatGroups() { return hotCombatGroups; }
+    public static boolean reactiveOptimization() { return hotReactiveOptimization; }
+    public static boolean npcAirProbe() { return hotNpcAirProbe; }
+    public static boolean motionReuse() { return hotMotionReuse; }
+    public static boolean fastNpcDespawn() { return hotNpcDespawn; }
+    public static boolean blockTagCache() { return hotBlockTagCache; }
+    public static boolean fastEmptyEquipment() { return hotNpcEmptyEquipment; }
+
+    public static boolean fastGround(boolean npc, boolean support) {
+        return npc ? (support ? hotNpcFastSupport : hotNpcFastMovement)
+                   : (support ? hotVanillaFastSupport : hotVanillaFastMovement);
+    }
+
+    public static boolean lazyCollisionShapes() { return hotLazyCollisionShapes; }
+    public static boolean cruiseFaces() { return hotCruiseFaces; }
+    public static boolean rotorAero() { return hotRotorAero; }
+    public static boolean pairYield() { return hotPairYield; }
+    public static boolean fallPhysics() { return hotFallPhysics; }
+    public static boolean idleSpaceLod() { return hotIdleSpaceLod; }
+    public static boolean adaptiveSolver() { return hotAdaptiveSolver; }
+    public static boolean fluidSearch() { return hotFluidSearch; }
+    public static boolean snapshotPaths() { return hotSnapshotPaths; }
+    public static boolean fastCompression() { return hotFastCompression; }
+    public static boolean earlySpawn() { return hotEarlySpawn; }
+    public static boolean lastCraft() { return hotLastCraft; }
+    public static boolean yieldingTerrain() { return hotYieldingTerrain; }
+    public static boolean saveSpread() { return hotSaveSpread; }
+
+    public static boolean farMobs() { return hotFarMobs; }
+
+    public static boolean fastRedstone() { return hotFastRedstone; }
 
     /** 只给测试对照用，不写进文件。 */
-    public static void setFastRedstone(boolean on) { FAST_REDSTONE.set(on); }
+    public static void setFastRedstone(boolean on) { FAST_REDSTONE.set(on); hotFastRedstone = FAST_REDSTONE.get(); }
 
-    public static boolean mergeHeaps() { return SPEC.isLoaded() && MERGE_HEAPS.get(); }
-
-    /** 只给测试对照用，不写进文件。 */
-    public static void setMergeHeaps(boolean on) { MERGE_HEAPS.set(on); }
-
-    public static int catchUp() { return get(CATCH_UP, 5); }
+    public static boolean mergeHeaps() { return hotMergeHeaps; }
 
     /** 只给测试对照用，不写进文件。 */
-    public static void setCatchUp(int ticks) { CATCH_UP.set(ticks); }
+    public static void setMergeHeaps(boolean on) { MERGE_HEAPS.set(on); hotMergeHeaps = MERGE_HEAPS.get(); }
+
+    public static int catchUp() { return hotCatchUp; }
+
+    /** 只给测试对照用，不写进文件。 */
+    public static void setCatchUp(int ticks) { CATCH_UP.set(ticks); hotCatchUp = CATCH_UP.get(); }
 
     /** 秒。客户端没有服务端设置时用默认值。 */
-    public static int timeout() { return get(TIMEOUT, 90); }
+    public static int timeout() { return hotTimeout; }
 
-    public static int fastestMove() { return get(FASTEST_MOVE, 40); }
+    public static int fastestMove() { return hotFastestMove; }
 
-    public static boolean lagCompensation() { return !SPEC.isLoaded() || LAG_COMPENSATION.get(); }
+    public static boolean lagCompensation() { return hotLagCompensation; }
 
-    public static int lagCompensationMost() { return get(LAG_COMPENSATION_MOST, 8); }
+    public static int lagCompensationMost() { return hotLagCompensationMost; }
 
-    public static boolean portals() { return !SPEC.isLoaded() || PORTALS.get(); }
+    public static boolean portals() { return hotPortals; }
 
-    public static int portalsMost() { return get(PORTALS_MOST, 32); }
+    public static int portalsMost() { return hotPortalsMost; }
 
     static void registerSettings() {
         page("realism", 0, page -> {
@@ -198,6 +386,9 @@ public final class GdynServerConfig {
             for (PhysicsRule r : PhysicsRule.values()) if (!page.has("gdynworld:realism." + r.key())) rules(page, "other", r);
         });
         page("physics", 1, page -> {
+            bool(page, "medium", "physics.pairYield", PAIR_YIELD);
+            bool(page, "medium", "physics.fallPhysics", FALL_PHYSICS);
+            bool(page, "medium", "physics.idleSpaceLod", IDLE_SPACE_LOD);
             bool(page, "medium", "physics.adaptiveSolver", ADAPTIVE_SOLVER);
             decimal(page, "player", "physics.playerMass", PLAYER_MASS, 0.1, 100, 0.5);
             decimal(page, "player", "physics.footGrip", FOOT_GRIP, 0, 10, 0.25);
@@ -219,6 +410,17 @@ public final class GdynServerConfig {
             integer(page, "lod", "lod.highChunks", LOD_HIGH_CHUNKS, 2, 512, 1);
             integer(page, "lod", "lod.highMultiplier", LOD_HIGH_MULTIPLIER, 1, 256, 1);
             bool(page, "npc", "performance.asyncPathfinding", ASYNC_PATHFINDING);
+            bool(page, "npc", "performance.npcFastMovement", NPC_FAST_MOVEMENT);
+            bool(page, "npc", "performance.marchFields", MARCH_FIELDS);
+            bool(page, "npc", "performance.sharedSenses", SHARED_SENSES);
+            bool(page, "npc", "performance.combatGroups", COMBAT_GROUPS);
+            bool(page, "vanilla", "performance.reactiveOptimization", REACTIVE_OPTIMIZATION);
+            bool(page, "npc", "performance.npcAirProbe", NPC_AIR_PROBE);
+            bool(page, "npc", "performance.npcMotionReuse", MOTION_REUSE);
+            bool(page, "npc", "performance.npcDespawn", NPC_DESPAWN);
+            bool(page, "npc", "performance.blockTagCache", BLOCK_TAG_CACHE);
+            bool(page, "npc", "performance.npcEmptyEquipment", NPC_EMPTY_EQUIPMENT);
+            bool(page, "npc", "performance.npcFastSupport", NPC_FAST_SUPPORT);
             bool(page, "npc", "performance.pushBatch", PUSH_BATCH);
             bool(page, "npc", "performance.pushLod", PUSH_LOD);
             integer(page,"npc","performance.targetSearchBudget",TARGET_BUDGET,0,512,1);
@@ -234,7 +436,10 @@ public final class GdynServerConfig {
             integer(page, "farTerrain", "farTerrain.threads", FAR_THREADS, 1, 16, 1);
             bool(page, "portals", "portals.enabled", PORTALS);
             integer(page, "portals", "portals.most", PORTALS_MOST, 0, 256, 2);
+            bool(page, "vanilla", "vanilla.vanillaFastMovement", VANILLA_FAST_MOVEMENT);
+            bool(page, "vanilla", "vanilla.vanillaFastSupport", VANILLA_FAST_SUPPORT);
             bool(page, "vanilla", "vanilla.lazyCollisionShapes", LAZY_COLLISION_SHAPES);
+            bool(page, "vanilla", "vanilla.cruiseFaces", CRUISE_FACES);
             bool(page, "vanilla", "vanilla.rotorAero", ROTOR_AERO);
             bool(page, "vanilla", "vanilla.fluidSearch", FLUID_SEARCH);
             bool(page, "vanilla", "vanilla.snapshotPaths", SNAPSHOT_PATHS);
@@ -252,6 +457,7 @@ public final class GdynServerConfig {
             bool(page, "combat", "combat.lagCompensation", LAG_COMPENSATION);
             integer(page, "combat", "combat.lagCompensationMost", LAG_COMPENSATION_MOST, 1, 15, 1);
             bool(page, "gpu", "performance.gpu", GPU);
+            bool(page, "gpu", "performance.marchGpu", MARCH_GPU);
         });
         page("manage", 3, page -> {
             integer(page, "packs", "packs.perPlayer", PACKS_PER_PLAYER, 0, 64, 1);
@@ -273,23 +479,23 @@ public final class GdynServerConfig {
 
     private static void bool(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.BooleanValue value) {
         page.boolField("gdynworld:" + path, section(section), label(path), hint(path),
-                false, server -> value.get(), (server, next) -> value.set(next));
+                false, server -> value.get(), (server, next) -> { value.set(next); refreshPerformance(SPEC.isLoaded()); });
     }
 
     private static void integer(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.IntValue value, int min, int max, int step) {
         page.intField("gdynworld:" + path, section(section), label(path), hint(path),
-                min, max, step, false, server -> value.get(), (server, next) -> value.set(next));
+                min, max, step, false, server -> value.get(), (server, next) -> { value.set(next); refreshPerformance(SPEC.isLoaded()); });
     }
 
     private static void decimal(ServerSettings.PageBuilder page, String section, String path, ModConfigSpec.DoubleValue value, double min, double max, double step) {
         page.doubleField("gdynworld:" + path, section(section), label(path), hint(path),
-                min, max, step, false, server -> value.get(), (server, next) -> value.set(next));
+                min, max, step, false, server -> value.get(), (server, next) -> { value.set(next); refreshPerformance(SPEC.isLoaded()); });
     }
 
     private static void choice(ServerSettings.PageBuilder page, String section, String path, List<String> options, boolean restart,
                                Supplier<String> get, Consumer<String> set) {
         page.enumField("gdynworld:" + path, section(section), label(path), hint(path),
-                options, restart, server -> get.get(), (server, next) -> set.accept(next));
+                options, restart, server -> get.get(), (server, next) -> { set.accept(next); refreshPerformance(SPEC.isLoaded()); });
     }
 
     private static Component section(String name) {
@@ -304,26 +510,22 @@ public final class GdynServerConfig {
         return Component.translatable("config.gdynworld.server.core." + path + ".hint");
     }
 
-    private static int get(ModConfigSpec.IntValue v, int fallback) {
-        return SPEC.isLoaded() ? v.get() : fallback;
-    }
-
     public static int lodMediumChunks() {
-        return get(LOD_MEDIUM_CHUNKS, 8);
+        return hotLodMediumChunks;
     }
 
     public static int lodHighChunks() {
-        return Math.max(lodMediumChunks() + 1, get(LOD_HIGH_CHUNKS, 16));
+        return Math.max(lodMediumChunks() + 1, hotLodHighChunks);
     }
 
     public static int lodMediumMultiplier() {
-        return get(LOD_MEDIUM_MULTIPLIER, 2);
+        return hotLodMediumMultiplier;
     }
 
     /** 用 {@link PhysicsRule#on}。测试进程里结构受力一直开着，别的要自己打开。 */
     public static boolean rule(PhysicsRule r) {
         if (r == PhysicsRule.STRESS && com.gaodynasty.gdynworld.internal.testing.TestMode.ON) return true;
-        return SPEC.isLoaded() && RULES.get(r).get();
+        return hotRules[r.ordinal()];
     }
 
     private static String preset() {
@@ -341,77 +543,77 @@ public final class GdynServerConfig {
     }
 
     public static double playerMass() {
-        return SPEC.isLoaded() ? PLAYER_MASS.get() : 2;
+        return hotPlayerMass;
     }
 
     public static double airWeight() {
-        return SPEC.isLoaded() ? AIR.get() : 0.05;
+        return hotAir;
     }
 
-    public static double waterSlam() { return SPEC.isLoaded() ? SLAM.get() : 0; }
-    public static double surfaceTension() { return SPEC.isLoaded() ? TENSION.get() : 0; }
+    public static double waterSlam() { return hotSlam; }
+    public static double surfaceTension() { return hotTension; }
 
     public static double waterWeight() {
-        return SPEC.isLoaded() ? WATER.get() : 0.95;
+        return hotWater;
     }
 
     public static double footGrip() {
-        return SPEC.isLoaded() ? FOOT_GRIP.get() : 1;
+        return hotFootGrip;
     }
 
     public static String physicsBackend() {
-        return SPEC.isLoaded() ? PHYSICS_BACKEND.get() : "builtin";
+        return hotPhysicsBackend;
     }
 
     public static boolean farGenerate() {
-        return SPEC.isLoaded() && FAR_GENERATE.get();
+        return hotFarGenerate;
     }
 
     public static int farThreads() {
-        return SPEC.isLoaded() ? FAR_THREADS.get() : 1;
+        return hotFarThreads;
     }
 
     public static double tntPower() {
-        return SPEC.isLoaded() ? TNT_POWER.get() : 3.0;
+        return hotTntPower;
     }
 
     public static boolean asyncPathfinding() {
-        return !SPEC.isLoaded() || ASYNC_PATHFINDING.get();
+        return hotAsyncPathfinding;
     }
 
     public static boolean pushLod() {
-        return !SPEC.isLoaded() || PUSH_LOD.get();
+        return hotPushLod;
     }
 
-    public static boolean scriptDecoration() { return SPEC.isLoaded() && SCRIPT_DECORATION.get(); }
+    public static boolean scriptDecoration() { return hotScriptDecoration; }
 
     public static boolean chunkLoading() {
-        return !SPEC.isLoaded() || CHUNK_LOADING.get();
+        return hotChunkLoading;
     }
 
     public static int chunkBudget() {
-        return get(CHUNK_BUDGET, 256);
+        return hotChunkBudget;
     }
 
     public static int chunkMargin() {
-        return get(CHUNK_MARGIN, 4);
+        return hotChunkMargin;
     }
 
     public static boolean chunkRandomTicks() {
-        return SPEC.isLoaded() && CHUNK_RANDOM_TICKS.get();
+        return hotChunkRandomTicks;
     }
 
     public static boolean gpu() {
-        return SPEC.isLoaded() && GPU.get();
+        return hotGpu;
     }
 
     public static boolean pushBatch() {
-        return !SPEC.isLoaded() || PUSH_BATCH.get();
+        return hotPushBatch;
     }
 
-    public static int targetSearchBudget() { return get(TARGET_BUDGET,24); }
+    public static int targetSearchBudget() { return hotBudget; }
     public static int pushCrowd() {
-        return get(PUSH_CROWD, 6);
+        return hotCrowd;
     }
 
     /** 每个空位池在已用之外留几个空的（下次启动按 已用 + 它 注册）。 */
@@ -421,14 +623,14 @@ public final class GdynServerConfig {
 
     /** 服务端「开发观测模式」：开启后通过 DevReports API 发送的对话框报告会抄送给所有在线 OP。 */
     public static boolean devObserveMode() {
-        return SPEC.isLoaded() && DEV_OBSERVE_MODE.get();
+        return hotDevObserveMode;
     }
 
     public static int slotSpare() {
-        return get(SLOT_SPARE, 16);
+        return hotSlotSpare;
     }
 
     public static int lodHighMultiplier() {
-        return get(LOD_HIGH_MULTIPLIER, 4);
+        return hotLodHighMultiplier;
     }
 }

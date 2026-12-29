@@ -19,6 +19,9 @@ public final class Stress {
     // 上一次算出来的最吃紧的截面
     /** 用掉了几成强度，超过 1 就是过载。 */
     public double worst;
+    long nativeAxes;
+    private double[] sectionScratch;
+    boolean javaOnly;
     private Axis worstAxis;
     private int worstNode;
 
@@ -338,7 +341,13 @@ public final class Stress {
             return u ? iu[p] : iv[p];
         }
 
+        private double[] structure;
+        private boolean ratiosDirty;
+        private final double[] frame = new double[12];
+
         void sides() {
+            // Only the material ratios change when heating or wearing a beam.
+            ratiosDirty=true;
             tens = comp = null;
             if (!split || stone.length != n) return;
             tens = new double[nodes];
@@ -562,6 +571,62 @@ public final class Stress {
             return !small(p);
         }
 
+        // Geometry is immutable until brittle/wear recomputes material ratios.
+        // Keep one row per traversal node to preserve parent sums and tie order.
+        private boolean sections(double[] d,double[] k) {
+            if (nodes<128 || nodes>8192 || javaOnly || World.dynamics()==null) return false;
+            if (structure==null) {
+                double[] data=new double[24*nodes];
+                for (int i=0;i<nodes;i++) {
+                    int p=order[nodes-1-i], o=i*24;
+                    data[o]=p; data[o+1]=parent[p];
+                    if (!bridge[p] || parent[p]<0) continue;
+                    data[o+2]=plane[p]==deep(p) ? 1 : -1;
+                    data[o+3]=m[p];
+                    System.arraycopy(s,p*3,data,o+4,3);
+                    System.arraycopy(r,p*6,data,o+7,6);
+                    data[o+13]=area[p]; data[o+14]=cu[p]; data[o+15]=cv[p];
+                    data[o+16]=iu[p]; data[o+17]=iv[p]; data[o+18]=eu[p]; data[o+19]=ev[p];
+                    data[o+20]=flex[p]; data[o+21]=plane[p];
+                    data[o+22]=tens==null ? -1 : tens[p];
+                    data[o+23]=comp==null ? -1 : comp[p];
+                }
+                structure=data;
+                ratiosDirty=false;
+            } else if (ratiosDirty) {
+                for (int i=0;i<nodes;i++) {
+                    int p=order[nodes-1-i];
+                    structure[i*24+22]=tens==null ? -1 : tens[p];
+                    structure[i*24+23]=comp==null ? -1 : comp[p];
+                }
+                ratiosDirty=false;
+            }
+            System.arraycopy(d,0,frame,0,9);
+            System.arraycopy(k,0,frame,9,3);
+            if (sectionScratch==null || sectionScratch.length<10*nodes) sectionScratch=new double[10*nodes];
+            System.arraycopy(load,0,sectionScratch,0,nodes*6);
+            try {
+                if ((int)World.dynamics()[0].invokeExact(frame,structure,strong,sectionScratch,axis,nodes)!=nodes)
+                    return false;
+            } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
+                javaOnly=true;
+                return false;
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Section solve failed",failure);
+            }
+            System.arraycopy(sectionScratch,0,load,0,nodes*6);
+            for (int i=0;i<nodes;i++) {
+                int p=order[nodes-1-i];
+                if (!bridge[p] || parent[p]<0) continue;
+                System.arraycopy(sectionScratch,6*nodes+p*3,turn,p*3,3);
+                double use=sectionScratch[9*nodes+i];
+                if (give[p]>0 && use>YIELD*scale) stay(p,use/scale);
+                if (use>worst) { worst=use; worstAxis=this; worstNode=p; }
+            }
+            nativeAxes++;
+            return true;
+        }
+
         void solve(double[] c, double[] a, double[] e, double[] w) {
             double ww = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
             // 相对质心的位置 q = p - c 的加速度 a + e×q + w(w·q) - q·ww = k + D·p
@@ -570,6 +635,7 @@ public final class Stress {
                     w[2] * w[0] - e[1], w[2] * w[1] + e[0], w[2] * w[2] - ww};
             double[] k = new double[3];
             for (int i = 0; i < 3; i++) k[i] = a[i] - d[i * 3] * c[0] - d[i * 3 + 1] * c[1] - d[i * 3 + 2] * c[2];
+            if (sections(d,k)) return;
             double[] f = new double[3], t = new double[3], o = new double[3];
             for (int i = nodes - 1; i >= 0; i--) {
                 int p = order[i], q = parent[p], l = p * 6;

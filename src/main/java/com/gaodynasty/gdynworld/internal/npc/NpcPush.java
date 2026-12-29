@@ -49,6 +49,8 @@ public final class NpcPush {
         List<GdynNpc> list = LEVELS.get(level);
         int i = npc.pushSlot;
         npc.pushSlot = -1;
+        npc.pushSeen = Long.MIN_VALUE;
+        npc.pushBox = null;
         if (list == null || i < 0 || i >= list.size() || list.get(i) != npc) {
             return;
         }
@@ -83,10 +85,79 @@ public final class NpcPush {
         }
     }
 
+    private static final Map<ServerLevel, Frame> FRAMES = PerLevel.map();
+
+    /** Reused only between completed worker barriers. The reference array is cleared even on failure. */
+    private static final class Frame {
+        GdynNpc[] units = new GdynNpc[0];
+        double[] x,z,minX,maxX,minY,maxY,minZ,maxZ,dx,dz;
+        int[] cellX,cellZ,next,first,crowd;
+        boolean[] custom,pushable,due,sleeping;
+        int[] dense = new int[0];
+        int originX, originZ, stride;
+        Long2IntOpenHashMap sparse;
+        boolean busy;
+
+        void reserve(int size) {
+            if (units.length >= size) return;
+            int n = Math.max(size, units.length + (units.length >> 1));
+            units = new GdynNpc[n];
+            x = new double[n]; z = new double[n]; dx = new double[n]; dz = new double[n];
+            minX = new double[n]; maxX = new double[n]; minY = new double[n]; maxY = new double[n];
+            minZ = new double[n]; maxZ = new double[n];
+            cellX = new int[n]; cellZ = new int[n]; next = new int[n]; first = new int[n]; crowd = new int[n];
+            custom = new boolean[n]; pushable = new boolean[n]; due = new boolean[n]; sleeping = new boolean[n];
+        }
+
+        boolean intersects(int i, int j) {
+            return minX[i] < maxX[j] && maxX[i] > minX[j] && minZ[i] < maxZ[j] && maxZ[i] > minZ[j]
+                    && minY[i] < maxY[j] && maxY[i] > minY[j];
+        }
+
+        void build(int n, int left, int right, int near, int far, boolean reactive) {
+            // One cell of padding removes all nine edge checks. Z is the inner loop.
+            long width = (long)right-left+3, depth = (long)far-near+3;
+            long budget = Math.min(1L << 20, Math.max(1024L, 32L*n));
+            if (reactive && width <= budget && depth <= budget / width) {
+                int length = (int)(width*depth);
+                if (dense.length < length) dense = new int[Math.min(1<<20, length + (length>>2))];
+                java.util.Arrays.fill(dense, 0, length, -1);
+                stride = (int)depth;
+                originX = left-1; originZ = near-1;
+                for (int i=0; i<n; i++) {
+                    int slot = (cellX[i]-originX)*stride + cellZ[i]-originZ;
+                    next[i] = dense[slot];
+                    dense[slot] = i;
+                }
+            } else {
+                stride = 0;
+                if (sparse == null) {
+                    sparse = new Long2IntOpenHashMap(n);
+                    sparse.defaultReturnValue(-1);
+                } else sparse.clear();
+                for (int i=0; i<n; i++) next[i] = sparse.put(cellKey(cellX[i],cellZ[i]), i);
+            }
+        }
+
+        int head(int gx,int gz) {
+            return stride == 0 ? sparse.get(cellKey(gx,gz)) : dense[(gx-originX)*stride + gz-originZ];
+        }
+    }
+
     private static void run(ServerLevel level, List<GdynNpc> all) {
-        // 1. 主线程拍快照（只拍进批处理的）
-        int cap = all.size();
-        GdynNpc[] npcs = new GdynNpc[cap];
+        Frame frame = FRAMES.computeIfAbsent(level, ignored -> new Frame());
+        if (frame.busy) frame = new Frame();
+        frame.reserve(all.size());
+        frame.busy = true;
+        try { run(level, all, frame); }
+        finally {
+            java.util.Arrays.fill(frame.units, null);
+            frame.busy = false;
+        }
+    }
+
+    private static void run(ServerLevel level, List<GdynNpc> all, Frame f) {
+        GdynNpc[] npcs = f.units;
         int n = 0;
         double cell = 1.0;
         for (GdynNpc npc : all) {
@@ -96,51 +167,111 @@ public final class NpcPush {
             }
         }
         lastCount = n;
-        if (n < 2) {
-            return;
-        }
-        double[] x = new double[n], z = new double[n], box = new double[n * 6];
-        boolean[] pushable = new boolean[n], due = new boolean[n];
-        long[] key = new long[n];
-        int[] next = new int[n];
-        Long2IntOpenHashMap head = new Long2IntOpenHashMap(n);
-        head.defaultReturnValue(-1);
+        if (n < 2) return;
+        double[] x = f.x, z = f.z;
+        boolean[] pushable = f.pushable, due = f.due, custom = f.custom;
+        int[] first = f.first, next = f.next;
+        int left = Integer.MAX_VALUE, right = Integer.MIN_VALUE, near = Integer.MAX_VALUE, far = Integer.MIN_VALUE;
         double inv = 1.0 / cell;
+        boolean reactive = com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization();
+        long tick = level.getGameTime();
+        // Isolated unchanged boxes need another scan only if a new or moving neighbour could overlap.
+        boolean[] sleeping = f.sleeping;
+        int changed = 0;
+        int sleepers = 0;
         for (int i = 0; i < n; i++) {
             GdynNpc npc = npcs[i];
             x[i] = npc.getX();
             z[i] = npc.getZ();
             AABB b = npc.getBoundingBox();
-            int o = i * 6;
-            box[o] = b.minX; box[o + 1] = b.minY; box[o + 2] = b.minZ;
-            box[o + 3] = b.maxX; box[o + 4] = b.maxY; box[o + 5] = b.maxZ;
-            pushable[i] = npc.isPushable();
-            due[i] = pushable[i] && npc.pushDue();
-            long k = cellKey((int) Math.floor(x[i] * inv), (int) Math.floor(z[i] * inv));
-            key[i] = k;
-            next[i] = head.put(k, i);   // 链表分桶：新的插在头上
+            f.minX[i] = b.minX; f.minY[i] = b.minY; f.minZ[i] = b.minZ;
+            f.maxX[i] = b.maxX; f.maxY[i] = b.maxY; f.maxZ[i] = b.maxZ;
+            int gx = f.cellX[i] = (int)Math.floor(x[i]*inv);
+            int gz = f.cellZ[i] = (int)Math.floor(z[i]*inv);
+            left = Math.min(left,gx); right = Math.max(right,gx);
+            near = Math.min(near,gz); far = Math.max(far,gz);
+            first[i] = 0;
+            due[i] = sleeping[i] = false;
+            custom[i] = npc.customPushQuery();
+            if (custom[i]) pushable[i] = npc.isPushable();
+            if (reactive) {
+                if (npc.pushSeen != tick - 1 || !b.equals(npc.pushBox)) {
+                    changed++;
+                    first[i] = -1;
+                    npc.pushIsolated = false;
+                } else if (npc.pushIsolated && !custom[i]) {
+                    sleeping[i] = true;
+                    sleepers++;
+                }
+                npc.pushSeen = tick;
+                npc.pushBox = b;
+            }
         }
 
+        if (reactive && sleepers == n) {
+            for (int i=0; i<n; i++) if (npcs[i].pushDue()) npcs[i].pushedCount(0);
+            return;
+        }
+        f.build(n, left, right, near, far, reactive);
+        // For dense motion the normal parallel pass is cheaper than maintaining a second grid.
+        boolean sparse = reactive && sleepers > 0 && changed * 8 < n;
+        var wake = sparse && changed > 0 ? new it.unimi.dsi.fastutil.longs.LongOpenHashSet(changed * 9) : null;
+        if (wake != null) {
+            for (int i=0; i<n; i++) if (first[i] == -1) {
+                int cx = f.cellX[i], cz = f.cellZ[i];
+                for (int gx=cx-1; gx<=cx+1; gx++) for (int gz=cz-1; gz<=cz+1; gz++) wake.add(cellKey(gx,gz));
+            }
+        }
         // 2. 计算线程：每个 NPC 只写自己那一格结果
-        double[] dx = new double[n], dz = new double[n];
-        int[] crowd = new int[n];
+        // Include off-cadence neighbours: their pushability still affects the other body's impulse.
+        Workers.parallelFor(n, i -> {
+            int cx = f.cellX[i], cz = f.cellZ[i];
+            first[i] = 0;
+            if (sparse && sleeping[i] && (wake == null || !wake.contains(cellKey(cx,cz)))) return;
+            for (int gx = cx - 1; gx <= cx + 1; gx++) {
+                for (int gz = cz - 1; gz <= cz + 1; gz++) {
+                    for (int j = f.head(gx, gz); j >= 0; j = next[j]) {
+                        if (i != j && f.intersects(i, j)) {
+                            first[i] = j + 1;
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        boolean any = false;
+        for (int i = 0; i < n; i++) {
+            GdynNpc npc = npcs[i];
+            if (reactive) npc.pushIsolated = first[i] == 0;
+            if (first[i] == 0) {
+                if ((!custom[i] || pushable[i]) && npc.pushDue()) npc.pushedCount(0);
+                continue;
+            }
+            if (!custom[i]) pushable[i] = npc.isPushable();
+            due[i] = pushable[i] && npc.pushDue();
+            any |= due[i];
+        }
+        if (!any) return;
+        double[] dx = f.dx, dz = f.dz;
+        int[] crowd = f.crowd;
         Workers.parallelFor(n, i -> {
             if (!due[i]) {
                 return;
             }
-            int cx = (int) Math.floor(x[i] * inv), cz = (int) Math.floor(z[i] * inv);
-            int o = i * 6;
+            int cx = f.cellX[i], cz = f.cellZ[i];
             double ax = 0, az = 0;
             int count = 0;
-            for (int gx = cx - 1; gx <= cx + 1; gx++) {
-                for (int gz = cz - 1; gz <= cz + 1; gz++) {
-                    for (int j = head.get(cellKey(gx, gz)); j >= 0; j = next[j]) {
+            // Resume the original traversal at the first contact; do not rescan empty buckets.
+            int hit = first[i] - 1;
+            int startX = f.cellX[hit], startZ = f.cellZ[hit];
+            for (int gx = startX; gx <= cx + 1; gx++) {
+                for (int gz = gx == startX ? startZ : cz - 1; gz <= cz + 1; gz++) {
+                    int begin = gx == startX && gz == startZ ? hit : f.head(gx, gz);
+                    for (int j = begin; j >= 0; j = next[j]) {
                         if (j == i) {
                             continue;
                         }
-                        int p = j * 6;
-                        if (box[o] >= box[p + 3] || box[o + 3] <= box[p] || box[o + 1] >= box[p + 4] || box[o + 4] <= box[p + 1]
-                                || box[o + 2] >= box[p + 5] || box[o + 5] <= box[p + 2]) {
+                        if (j != hit && !f.intersects(i, j)) {
                             continue;   // 碰撞箱不相交（和原版 AABB.intersects 一样是开区间）
                         }
                         count++;

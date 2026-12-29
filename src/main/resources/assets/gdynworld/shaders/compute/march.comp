@@ -1,0 +1,86 @@
+#version 430
+// One workgroup per 144x144 tile. The server replaces #version with #define MARCH_CL.
+#ifdef MARCH_CL
+#define SYNC() barrier(CLK_LOCAL_MEM_FENCE)
+#define FIRST(v) (31 - (int)clz((v) & (0u-(v))))
+__kernel void march(__global const uint *maskIn, __global int *dist) {
+    __local uint pass[720];
+    __local uint wave[1440];
+    int lane = (int)get_local_id(0);
+    int rounds = 128;
+#else
+layout(local_size_x = 256) in;
+layout(location = 0) uniform ivec4 params;
+layout(std430, binding = 0) readonly buffer Grid { uint maskIn[]; };
+layout(std430, binding = 1) writeonly buffer Result { int dist[]; };
+shared uint pass[720];
+shared uint wave[1440];
+#define SYNC() barrier()
+#define FIRST(v) findLSB(v)
+void main() {
+    int lane = int(gl_LocalInvocationID.x);
+    int rounds = params.x;
+#endif
+    // Rows have 5 words. The outer ring and the high 16 padding bits are always closed.
+    uint unused[3];
+    for (int a=0; a<3; a++) {
+        int w = lane + a*256;
+        if (w >= 720) continue;
+        int row = w/5, col = w%5;
+        uint cell = maskIn[w];
+        uint seed = (row >= 64 && row < 80 && col == 2) ? cell & 65535u : 0u;
+        pass[w] = cell;
+        wave[w] = seed;
+        wave[720+w] = 0u;
+        unused[a] = cell & ~seed;
+        for (int b=0; b<(col == 4 ? 16 : 32); b++) {
+            uint bit = 1u << b;
+            dist[row*144 + col*32 + b] = (cell & bit) == 0u ? -2 : ((seed & bit) != 0u ? 0 : -1);
+        }
+    }
+    // A work item owns each output cell for the whole dispatch. Only the two
+    // alternating frontier planes cross lanes; one shared-memory barrier per hop.
+    uint overflow = 0u;
+    for (int stepNo=1; stepNo<=rounds; stepNo++) {
+        SYNC();
+        int src = ((stepNo-1)&1)*720;
+        int dst = 720-src;
+        for (int a=0; a<3; a++) {
+            int w = lane + a*256;
+            if (w >= 720) continue;
+            uint reached = 0u;
+            if (unused[a] != 0u) {
+                int mid = src+w;
+                int north = mid-5, south = mid+5;
+                // Border rows contain no open cells. Do not fetch beyond their ends.
+                uint leftOpen = (pass[w]<<1) | (pass[w-1]>>31);
+                uint rightOpen = (pass[w]>>1) | (pass[w+1]<<31);
+                uint above = wave[north], below = wave[south];
+                uint side = (wave[mid]<<1) | (wave[mid-1]>>31) | (wave[mid]>>1) | (wave[mid+1]<<31);
+                uint diagonal = 0u;
+                if (w >= 10 && w < 710) {
+                    uint fromLeft = (((above<<1) | (wave[north-1]>>31)) & pass[w-5])
+                                  | (((below<<1) | (wave[south-1]>>31)) & pass[w+5]);
+                    uint fromRight = (((above>>1) | (wave[north+1]<<31)) & pass[w-5])
+                                   | (((below>>1) | (wave[south+1]<<31)) & pass[w+5]);
+                    diagonal = (fromLeft & leftOpen) | (fromRight & rightOpen);
+                } else {
+                    int adj = w < 10 ? south : north;
+                    diagonal = (((wave[adj]<<1) | (wave[adj-1]>>31)) & leftOpen
+                              | ((wave[adj]>>1) | (wave[adj+1]<<31)) & rightOpen) & pass[w < 10 ? w+5 : w-5];
+                }
+                reached = (above | below | side | diagonal) & unused[a];
+                unused[a] &= ~reached;
+                uint bits = reached;
+                while (bits != 0u) {
+                    dist[(w/5)*144 + (w%5)*32 + FIRST(bits)] = stepNo;
+                    bits &= bits-1u;
+                }
+            }
+            wave[dst+w] = reached;
+            if (stepNo == rounds) overflow |= reached;
+        }
+    }
+    // Never deliver a partial field for a long maze.
+    dist[20736+lane] = overflow == 0u ? 0 : 1;
+}

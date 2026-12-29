@@ -31,10 +31,11 @@ public abstract class PlayerAboardMixin {
     @WrapMethod(method = "useItemOn")
     private InteractionResult gdynworld$use(ServerPlayer p, Level level, ItemStack stack, InteractionHand hand, BlockHitResult hit, Operation<InteractionResult> vanilla) {
         BlockPos at = hit.getBlockPos();
-        var fine = Layers.take(p);
+        var fine = Layers.takeFine(p);
         if (fine != null && level == p.serverLevel() && stack.getItem() instanceof net.minecraft.world.item.BlockItem) {
+            if (fine.edit() != null) return hand == InteractionHand.MAIN_HAND ? fine.place(p,stack,hit) : InteractionResult.FAIL;
             Vec3 click = hit.getLocation(), real = FarZone.real(level, click.x, click.y, click.z);
-            return Layers.use(p, fine, real == null ? click : real, hit.getDirection(), to -> vanilla.call(p, p.level(), stack, hand, to));
+            return Layers.use(p, fine.at(), real == null ? click : real, hit.getDirection(), to -> vanilla.call(p, p.level(), stack, hand, to));
         }
         if (FarZone.ship(p.serverLevel(), at) instanceof PartCells.Cell part)
 {

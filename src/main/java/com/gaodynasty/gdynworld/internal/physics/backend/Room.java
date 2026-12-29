@@ -80,7 +80,7 @@ public final class Room {
     private static boolean hits(Pose at, Vec3 size, Pose body, List<Colliders.Box> boxes, double slack) {
         Pose local = new Pose(body.local(at.position()), body.rotation().conjugate().mul(at.rotation()));   // 只换算一次，盒子不用动
         Colliders.Box me = new Colliders.Box(ORIGIN, size);
-        for (var b : boxes) if (overlap(local, size, b.local(), b.size(), slack) && (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) == null || Probe.depth(local, me, ORIGIN, b) > SLACK)) return true;
+        for (var b : boxes) if (overlap(local, size, b.local(), b.size(), slack) && (com.gaodynasty.gdynworld.internal.physics.Forms.form(b) == null || Probe.depth(local, me, ORIGIN, b) > (slack < TIGHT ? slack : SLACK))) return true;
         return false;
     }
 
@@ -95,9 +95,14 @@ public final class Room {
     }
 
     private static boolean inBody(Building.Site b, @Nullable Pose at, Vec3 size, @Nullable Building.Patch own, boolean still) {
+        return inBody(b, at, size, own, still, false);
+    }
+
+    private static boolean inBody(Building.Site b, @Nullable Pose at, Vec3 size, @Nullable Building.Patch own,
+                                  boolean still, boolean fine) {
         double r = b.radius() + size.length() / 2;
         if (at == null || b.pose().position().distanceToSqr(at.position()) > r * r) return false;
-        double slack = still && b.still() ? TIGHT : SLACK;
+        double slack = fine ? 1e-5 : still && b.still() ? TIGHT : SLACK;
         if (hits(at, size, b.pose(), b.shape().boxes(), slack)) return true;
         for (Building.Patch p : b.pieces()) {
             if (p == own) continue;
@@ -117,6 +122,24 @@ public final class Room {
         for (VoxelShape s : level.getBlockCollisions(null, AABB.ofSize(at.position(), 2 * r, 2 * r, 2 * r)))
             for (AABB b : s.toAabbs()) if (overlap(at, size, new Pose(b.getCenter()), new Vec3(b.getXsize(), b.getYsize(), b.getZsize()), still ? TIGHT : SLACK)) return true;
         return false;
+    }
+
+    /** Full-cell transfer. Exclude only the disappearing source, never the receiving ship. */
+    public static boolean clearCell(ServerLevel level,Pose at,BodyBase source) {
+        Vec3 size=new Vec3(1,1,1);
+        if (inWorld(level,at,size,true)) return false;
+        for (var other : FarZone.bodies(level)) {
+            if (other==source || !there(other)) continue;
+            var fold=other.fold();
+            if (inBody(other,fold==null ? at : fold.near(at,false),size,null,true)
+                    || fold!=null && inBody(other,fold.near(at,true),size,null,true)) return false;
+        }
+        for (var entity : level.getEntities((Entity)null,AABB.ofSize(at.position(),1.74,1.74,1.74),
+                e -> e.isAlive() && !e.isSpectator() && e instanceof net.minecraft.world.entity.LivingEntity)) {
+            var box=entity.getBoundingBox();
+            if (overlap(at,size,new Pose(box.getCenter()),size(box),TIGHT)) return false;
+        }
+        return true;
     }
 
     /** 这些盒子摆在这里，碰不到世界的方块和别的刚体。 */
@@ -175,6 +198,27 @@ public final class Room {
     private static boolean still(Level level, Building.Patch piece) {
         for (Building.Site b : FarZone.bodies(level instanceof SpaceLevel s ? s.owner() : level)) if (b.still() && b.pieces().contains(piece)) return true;
         return false;
+    }
+
+    /** Fine parts can be thinner than normal solver slop. Check their actual oriented volume. */
+    public static boolean fitsFine(Level level, Pose pose, Vec3 size) {
+        double d = size.length();
+        var bounds = AABB.ofSize(pose.position(), d,d,d);
+        for (var shape : level.getBlockCollisions(null, bounds))
+            for (var box : shape.toAabbs())
+                if (overlap(pose,size,new Pose(box.getCenter()),size(box),1e-5)) return false;
+        for (var b : FarZone.bodies(level)) {
+            if (!there(b)) continue;
+            var fold = b.fold();
+            if (inBody(b,fold == null ? pose : fold.near(pose,false),size,null,true,true)
+                    || fold != null && inBody(b,fold.near(pose,true),size,null,true,true)) return false;
+        }
+        for (var e : level.getEntities((Entity)null,bounds,EntitySelector.NO_SPECTATORS)) {
+            if (!e.blocksBuilding || e.isRemoved()) continue;
+            var box = e.getBoundingBox();
+            if (overlap(pose,size,new Pose(box.getCenter()),size(box),1e-5)) return false;
+        }
+        return true;
     }
 
     /** 错开的一整格放在这里碰不碰得到别的。 */

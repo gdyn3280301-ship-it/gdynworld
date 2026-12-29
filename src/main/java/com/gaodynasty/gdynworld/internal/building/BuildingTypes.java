@@ -23,9 +23,15 @@ public final class BuildingTypes extends SavedData {
 
     private final Map<ResourceLocation, BuildingType> types = new LinkedHashMap<>();
 
+    private static final SavedData.Factory<BuildingTypes> FACTORY =
+            new SavedData.Factory<>(BuildingTypes::new, BuildingTypes::load, null);
+    private static final java.util.Map<net.minecraft.server.level.ServerLevel, BuildingTypes> LIVE =
+            com.gaodynasty.gdynworld.api.script.PerLevel.map();
+
     public static BuildingTypes get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(BuildingTypes::new, BuildingTypes::load, null), NAME);
+        var world = server.overworld();
+        if (!server.isSameThread()) return world.getDataStorage().computeIfAbsent(FACTORY, NAME);
+        return LIVE.computeIfAbsent(world, level -> level.getDataStorage().computeIfAbsent(FACTORY, NAME));
     }
 
     private static BuildingTypes load(CompoundTag tag, HolderLookup.Provider registries) {

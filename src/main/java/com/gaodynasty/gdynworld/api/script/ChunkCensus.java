@@ -3,6 +3,8 @@ package com.gaodynasty.gdynworld.api.script;
 import com.gaodynasty.gdynworld.api.script.PerLevel;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch;
+import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.faction.Factions;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import net.minecraft.server.level.ServerLevel;
@@ -34,14 +36,108 @@ import java.util.function.Predicate;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public final class ChunkCensus {
+    // A proof of a homogeneous NPC chunk is valid only for this membership and
+    // these ownership revisions. Never cache the result of a script predicate.
+    private static final class Bucket extends ArrayList<LivingEntity> {
+        private int membership = -1, diplomacy;
+        private long sides;
+        private String common;
+        private String sideA, sideB;
+        private List<LivingEntity> a, b;
+
+        void invalidate() {
+            a = b = null;
+            sideA = sideB = null;
+            membership = -1;
+        }
+
+        // At most two recurring factions per dense chunk. Preserve census order,
+        // and never cache eligibility, health, distance, visibility or target selection.
+        List<LivingEntity> candidates(String side) {
+            if (side == null) return view;
+            if (allFriendly(side)) return List.of();
+            if (common != null || size() < 16 || !side.startsWith("f:")) return view;
+            if (side.equals(sideA)) {
+                if (a == null) a = excluding(side);
+                return a;
+            }
+            if (side.equals(sideB)) {
+                if (b == null) b = excluding(side);
+                return b;
+            }
+            if (sideA == null) sideA = side;
+            else if (sideB == null) sideB = side;
+            return view;
+        }
+
+        private List<LivingEntity> excluding(String side) {
+            List<LivingEntity> out = new ArrayList<>();
+            for (int i = 0; i < size(); i++) {
+                LivingEntity unit = get(i);
+                if (unit.getClass() != GdynNpc.class || !side.equals(((GdynNpc)unit).ownerKey())) out.add(unit);
+            }
+            return out.size() == size() ? view : Collections.unmodifiableList(out);
+        }
+        private final List<LivingEntity> view = Collections.unmodifiableList(this);
+
+        Bucket() { super(4); }
+
+        boolean allFriendly(String side) {
+            if (membership != modCount || diplomacy != Factions.version() || sides != GdynNpc.sideRevision()) {
+                invalidate();
+                common = null;
+                membership = modCount;
+                diplomacy = Factions.version();
+                sides = GdynNpc.sideRevision();
+                String key = null;
+                for (int i = 0; i < size(); i++) {
+                    LivingEntity entity = get(i);
+                    if (entity.getClass() != GdynNpc.class) return false;
+                    String current = ((GdynNpc)entity).ownerKey();
+                    if (key != null && !key.equals(current)) return false;
+                    key = current;
+                }
+                common = key;
+            }
+            return side.equals(common);
+        }
+    }
+
+    private record Ring(long center, int radius, long version, long[] chunks) {}
     private static final class Index {
-        final Long2ObjectOpenHashMap<List<LivingEntity>> byChunk = new Long2ObjectOpenHashMap<>();
+        long occupancy;
+        final Ring[] rings = new Ring[256];
+        final Long2ObjectOpenHashMap<Bucket> byChunk = new Long2ObjectOpenHashMap<>();
         final Reference2LongOpenHashMap<LivingEntity> chunkOf = new Reference2LongOpenHashMap<>();
     }
 
     private static final Map<ServerLevel, Index> INDEX = PerLevel.map();
 
     private ChunkCensus() {}
+
+    // Cache only chunk coordinates, in the same x-major order as Targeting.Rings.
+    // Changes inside a non-empty bucket need no invalidation: its members are read live.
+    static long[] occupiedRing(ServerLevel level, int cx, int cz, int r) {
+        if (r <= 0 || r > 8) throw new IllegalArgumentException("ring radius");
+        Index idx = index(level);
+        long center = ChunkPos.asLong(cx, cz);
+        int slot = (int)(((center ^ ((long)r * 0x632BE59BD9B4E019L)) * 0x9E3779B97F4A7C15L) >>> 56);
+        Ring cached = idx.rings[slot];
+        if (cached != null && cached.center == center && cached.radius == r && cached.version == idx.occupancy)
+            return cached.chunks;
+        long[] keys = new long[8*r];
+        int n = 0;
+        for (int x = cx-r; x <= cx+r; x++) {
+            int step = Math.abs(x-cx) == r ? 1 : 2*r;
+            for (int z = cz-r; z <= cz+r; z += step) {
+                long key = ChunkPos.asLong(x, z);
+                if (idx.byChunk.containsKey(key)) keys[n++] = key;
+            }
+        }
+        if (n != keys.length) keys = java.util.Arrays.copyOf(keys, n);
+        idx.rings[slot] = new Ring(center, r, idx.occupancy, keys);
+        return keys;
+    }
 
     private static Index index(ServerLevel level) {
         return INDEX.computeIfAbsent(level, l -> new Index());
@@ -50,8 +146,14 @@ public final class ChunkCensus {
     /** 这个区块里的活体（只读；没有就是空列表）。 */
     public static List<LivingEntity> in(ServerLevel level, long chunk) {
         Index i = INDEX.get(level);
-        List<LivingEntity> list = i == null ? null : i.byChunk.get(chunk);
-        return list == null ? List.of() : Collections.unmodifiableList(list);
+        Bucket list = i == null ? null : i.byChunk.get(chunk);
+        return list == null ? List.of() : list.view;
+    }
+
+    static List<LivingEntity> candidates(ServerLevel level, long chunk, String friendlySide) {
+        Index index = INDEX.get(level);
+        Bucket bucket = index == null ? null : index.byChunk.get(chunk);
+        return bucket == null ? List.of() : bucket.candidates(friendlySide);
     }
 
     /** 这个区块里有没有活体（不分配对象，环形搜索跳空区块用）。 */
@@ -90,7 +192,12 @@ public final class ChunkCensus {
     // ---- 按事件维护 ----
 
     private static void put(Index i, LivingEntity e, long chunk) {
-        i.byChunk.computeIfAbsent(chunk, c -> new ArrayList<>(4)).add(e);
+        Bucket bucket = i.byChunk.get(chunk);
+        if (bucket == null) {
+            i.byChunk.put(chunk, bucket = new Bucket());
+            i.occupancy++;
+        }
+        bucket.add(e);
         i.chunkOf.put(e, chunk);
     }
 
@@ -99,11 +206,13 @@ public final class ChunkCensus {
             return;
         }
         long chunk = i.chunkOf.removeLong(e);
-        List<LivingEntity> list = i.byChunk.get(chunk);
+        Bucket list = i.byChunk.get(chunk);
         if (list != null) {
+            list.invalidate();
             list.remove(e);
             if (list.isEmpty()) {
                 i.byChunk.remove(chunk);
+                i.occupancy++;
             }
         }
     }

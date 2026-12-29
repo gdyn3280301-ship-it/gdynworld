@@ -1,12 +1,36 @@
-# 自有界面库方案（给 Gemini）
+# 自有界面库与编辑器控件
+
+[文档索引](INDEX.md) · 创造附属、玩法与界面 · 参考
+
+从窗口、布局和控件查到编辑器需求。代码链接指向仓库内的界面库与附属。
+
+相关文档　[特效编辑器](VFX-EDITOR-PLAN.md)
+
+**本页导航**
+
+- [0　规矩](#sec-1)
+- [1　LDLib2 有什么](#sec-2)
+- [2　比它强在哪](#sec-3)
+- [3　结构](#sec-4)
+- [4　各层怎么做](#sec-5)
+- [5　控件清单](#sec-6)
+- [6　外观](#sec-7)
+- [7　调试工具](#sec-8)
+- [8　怎么测](#sec-9)
+- [9　分批](#sec-10)
+- [10　可视化界面编辑器（第 7 批）](#sec-11)
+- [11　容易踩的坑](#sec-12)
+- [12　需要 Claude 配合的](#sec-13)
+- [13　交接记录](#sec-14)
+- [14　参考](#sec-15)
 
 2026-12-23，Claude 拟。目标：把 LDLib2 给我们用的能力做进主模组，创造附属去掉 LDLib2 依赖，同时让界面更好看、更好写、更快。
 
 **给 Gemini 的开工顺序：先读第 0 节的规矩，再按第 9 节一批一批做。每一批都能单独编译、单独验收，做完一批先停，写交接，不要一口气铺开。**
 
----
+<a id="sec-1"></a>
 
-## 0. 规矩
+## 0　规矩
 
 ### 可以改哪些文件
 
@@ -32,9 +56,9 @@
 5. 编译和测试前先占锁：`sh build/scratch/lock.sh gemini`，用完 `sh build/scratch/lock.sh -u gemini`。Claude 和它的子 agent 也在同一个目录里跑。
 6. 不提交。每批做完在本文末尾写交接：改了什么、怎么测的、哪些没测。
 
----
+<a id="sec-2"></a>
 
-## 1. LDLib2 有什么
+## 1　LDLib2 有什么
 
 调研的是本机装的 2.2.44 版 jar 的目录结构和官方文档。文档只读了界面总览、样式表、数据绑定、同步注解、编辑器总览几页；布局、XML、节点图、Configurable 各页没有细读，下表里这几项来自目录和说明文件。
 
@@ -60,9 +84,9 @@
 
 主模组自己的界面是手写坐标画的（`UiTheme`、`UiDraw`、`UiWindow`），总共约 7600 行。它们以后逐个迁过来，不在这次的必做范围。
 
----
+<a id="sec-3"></a>
 
-## 2. 比它强在哪
+## 2　比它强在哪
 
 不和它比控件数量，比这六件事。每一件都要能演示、能测。
 
@@ -75,9 +99,9 @@
 | **属性面板不用另写** | 要写它自己的注解 | 脚本里已有的 `Param` 直接变成属性面板，范围、步进、说明全都有 |
 | **放进世界里** | 有独立窗口，没查到世界内面板的文档 | 同一份界面可以贴在方块、船的仪表盘、NPC 头顶，能对着点 |
 
----
+<a id="sec-4"></a>
 
-## 3. 结构
+## 3　结构
 
 ```text
 脚本 / Java 写的界面函数
@@ -113,9 +137,9 @@ internal/uikit/net/  服务端界面会话
 
 公开接口里不能出现 `RenderSystem`、`BufferBuilder`、OpenGL 编号。以后渲染换 Vulkan 时只换 `render/`。
 
----
+<a id="sec-5"></a>
 
-## 4. 各层怎么做
+## 4　各层怎么做
 
 ### 4.1 写界面的样子
 
@@ -268,9 +292,9 @@ ui.inspector(target);     // 自动列出 target 的 Param
 - 有深度，会被墙挡住。12 格外不响应，32 格外不画，能改。
 - 离得近才按清晰度画进贴图；太远直接用低一档。
 
----
+<a id="sec-6"></a>
 
-## 5. 控件清单
+## 5　控件清单
 
 **第一档，第 2、3 批必须有：** 文字、富文本、图标、图片、按钮、图标按钮、开关、勾选、单选、滑块、数字框（能拖、能输算式）、单行和多行输入、下拉、分段选择、滚动区、虚拟列表、树、表格、选项卡、分栏、折叠、窗口、对话框、菜单、右键菜单、提示、通知条、进度条、徽章、分隔线、空状态、加载骨架。
 
@@ -278,9 +302,9 @@ ui.inspector(target);     // 自动列出 target 的 Param
 
 每个控件都要有这些状态，截图放一起检查：普通、悬停、按下、焦点、禁用、报错、超长文字、中英文。
 
----
+<a id="sec-7"></a>
 
-## 6. 外观
+## 6　外观
 
 风格：**安静、紧凑、层次靠明暗不靠粗边框**。游戏画面是主角，界面不抢戏。不要玻璃拟态堆满屏，不要到处发光，不要紫蓝渐变大按钮。
 
@@ -318,27 +342,27 @@ ui.inspector(target);     // 自动列出 target 的 Param
 - 长文字省略后悬停能看全。
 - 中文界面里不出现没翻译的键名。
 
----
+<a id="sec-8"></a>
 
-## 7. 调试工具
+## 7　调试工具
 
 - `Ctrl+Shift+I`：点哪个控件就显示它的盒子、内外边距、每条样式从哪个文件哪一行来的、这一帧为什么重建。
 - 能当场改样式，满意了一键写回样式文件。
 - 性能小窗：重建了几段、布局了几个节点、几次绘制调用、文字图集用了多少、各用多少毫秒。
 - 控件陈列室：`/lordera_client ui gallery`，所有控件的所有状态一页看完，能切主题、切语言、切缩放。**每批验收都看它。**
 
----
+<a id="sec-9"></a>
 
-## 8. 怎么测
+## 8　怎么测
 
 1. **离线测试**（不开游戏，几秒跑完）：布局、样式优先级、样式解析报错、状态追踪、节点对上、列表增删换序、撤销、对比度。写法照 `test/client-sync`，Gradle 任务登记请 Claude 加。
 2. **截图**：陈列室在 GUI 缩放 1、2、3、4，三套主题，中英文下各拍一张。用现有测试客户端（`python test/run.py --view`，说明在 `docs/AI-TESTING.md`）。交接时把图贴出来，自己先看过，不能只报「通过」。
 3. **真操作**：点击、拖动、滚动、键盘、输入法、热重载时保持状态、界面开着时断线和换维度。
 4. **不泄漏**：开关同一个界面 200 次，节点数、贴图数、监听数回到原来。
 
----
+<a id="sec-10"></a>
 
-## 9. 分批
+## 9　分批
 
 每批的「算完成」都要满足，才能开始下一批。
 
@@ -356,18 +380,18 @@ Photon（它强制要求 LDLib2）已经在 2026-12-23 移除，所以这一批�
 
 主模组的界面（设置页、脚本编辑页、控制模式）在第 6 批之后由 Claude 决定怎么迁。
 
----
+<a id="sec-11"></a>
 
-## 10. 可视化界面编辑器（第 7 批）
+## 10　可视化界面编辑器（第 7 批）
 
 - 左边控件库，中间画布，右边属性，下面样式文件。
 - 存成 `.ui.json`：只描述结构、样式类名、绑定的名字，不能写代码。脚本用 `Ui.load("mypack:shop").bind("buy", this::buy)` 接上逻辑。
 - 画布可以直接切语言、切缩放、切主题、塞超长文字看会不会撑破。
 - 能把现有脚本界面导入成只读预览；不做「从 Java 反推成可编辑文件」。
 
----
+<a id="sec-12"></a>
 
-## 11. 容易踩的坑
+## 11　容易踩的坑
 
 - **每帧新建大量小对象**：样式、布局、绘制数据用可复用的数组。列表滚动时不能触发垃圾回收卡顿。
 - **悬停一下整棵树重排**：悬停只改颜色时不许走布局。
@@ -378,9 +402,9 @@ Photon（它强制要求 LDLib2）已经在 2026-12-23 移除，所以这一批�
 - **在渲染线程读文件、解码字体**：放后台（`Workers.io()`）。
 - **别的模组也往界面里画**：打开时要发原版 `Screen` 该有的事件，`UiScreen` 继承原版 `Screen`。
 
----
+<a id="sec-13"></a>
 
-## 12. 需要 Claude 配合的
+## 12　需要 Claude 配合的
 
 Gemini 开工后把需要的写在这里，一行一条，写清要什么、为什么。
 
@@ -393,9 +417,9 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 | 界面会话的网络包登记和协议审查 | 4 | 已做（协议 28，写法见手册「数据在服务端的界面」） |
 | 去掉创造附属的 LDLib2 依赖声明 | 6 | 已做 |
 
----
+<a id="sec-14"></a>
 
-## 13. 交接记录
+## 13　交接记录
 
 ### 第 1 批（地基）— 2026-12-23，Gemini
 
@@ -421,15 +445,15 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 ### 第 2 批（控件和主题）— 2026-12-23，Gemini
 
 **已完成**：
-- **全部第一档控件**（[Build.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java)、[UiNode.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/tree/UiNode.java)、[UiInput.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java)、[UiPainter.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/UiPainter.java)）：
+- **全部第一档控件**（[Build.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java)、[UiNode.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/tree/UiNode.java)、[UiInput.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java)、[UiPainter.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/UiPainter.java)）：
   - `richText`、`icon`（自绘 16px 单色几何图标集 `UiIcons`，不借用 LDLib2 图标）、`image`、`toggle`（带 180ms 滑动动画）、`checkbox`、`radio`、`slider`（鼠标拖动 + 方向键步进）、`numberField`（横向拖拽改值 + 内置纯 Java 算术求值 `ExprEval` 支持如 `16*4`、`(10+5)/2`）、`textArea`（多行输入 + 换行 + 滚轮）、`dropdown`（顶层浮层菜单 + Esc 优先关闭浮层）、`segmented`、`tabs`、`collapsible`（点击标题栏折叠/展开）、`progress`（确定进度 + 不定进度条）、`badge`（`.good`/`.warn`/`.bad`/`.accent`）、`emptyState`（带原因说明与操作按钮）、`skeleton`（脉冲加载骨架）、`dialog`。
   - `NodeBuilder` 修饰符：`.tooltip(...)`（单行省略截断时悬停自动补全文提示）、`.error(...)`（红框 + 图标 + 错误文字，不单靠颜色提示）、`.fontSize(...)`；以及右上角通知条 `Ui.toast(...)` 与「减少动画」开关 `Ui.setReducedMotion(...)`。
-- **过渡动画引擎**（[UiAnimator.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/UiAnimator.java)）：标准三档时长（120ms / 180ms / 240ms）、ease-out cubic、ARGB 颜色与浮点插值、减少动画模式下立即完成。
-- **矢量字体与排版**（[VectorFontEngine.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/text/VectorFontEngine.java)、[TextLayout.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/text/TextLayout.java)）：
+- **过渡动画引擎**（[UiAnimator.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/UiAnimator.java)）：标准三档时长（120ms / 180ms / 240ms）、ease-out cubic、ARGB 颜色与浮点插值、减少动画模式下立即完成。
+- **矢量字体与排版**（[VectorFontEngine.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/text/VectorFontEngine.java)、[TextLayout.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/text/TextLayout.java)）：
   - 基于 LWJGL `STBTrueType` 后台线程按物理像素光栅化本机系统 CJK 字体（只读不打包不同步）装入动态图集，未就绪或无字体时无缝回退原版 `Font`；数字 `0-9` 等宽步进。
   - 五档标准字号（11/12/13/16/20，行高 1.4 倍）、中文避头标点换行、英文按单词换行、省略号截断。
-- **暮色主题补全与中英文语言键**：补全 [dusk.uss](src/main/resources/assets/gdynworld/uikit/themes/dusk.uss) 全部控件状态样式，全部配色通过 WCAG AA >= 4.5:1 校验；追加 `ui.gdynworld.gallery.*` 中英文键。
-- **控件陈列室**（[UiGalleryView.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/UiGalleryView.java)）：涵盖基础控件、输入与选择、1 万行虚拟列表、五档字号与空状态/省略号测试，待 Claude 接好 `/lordera_client ui gallery` 命令即可直接打开。
+- **暮色主题补全与中英文语言键**：补全 [dusk.uss](../src/main/resources/assets/gdynworld/uikit/themes/dusk.uss) 全部控件状态样式，全部配色通过 WCAG AA >= 4.5:1 校验；追加 `ui.gdynworld.gallery.*` 中英文键。
+- **控件陈列室**（[UiGalleryView.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/UiGalleryView.java)）：涵盖基础控件、输入与选择、1 万行虚拟列表、五档字号与空状态/省略号测试，待 Claude 接好 `/lordera_client ui gallery` 命令即可直接打开。
 
 **验证结果**：
 - `.\gradlew.bat compileJava`：**BUILD SUCCESSFUL**（0 错误，UIKit 0 警告）。
@@ -443,14 +467,14 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 
 **已完成**：
 - **公开编辑器 API（`src/main/java/com/gaodynasty/gdynworld/api/ui/`）**：
-  - [EditHistory.java](src/main/java/com/gaodynasty/gdynworld/api/ui/EditHistory.java)：统一撤销/重做栈（`Edit`、`ValueEdit`），支持同 `mergeKey` 在 600ms 窗口内自动合并（连续拖滑块算一次操作）与新编辑截断重做分支。
-  - [Field.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Field.java)：属性字段描述（数字/布尔/文本/选项），支持范围、步进、提示、`when()` 条件显示、`validate()` 校验红字、多选混合态（`Field.multi(...)` 值不同时显示「多个值」）与自动写入 `EditHistory`。
-  - [Dock.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Dock.java)：停靠与嵌套分栏布局模型（`splitH`/`splitV`/`tabs`、面板最大化/还原、轻量序列化/恢复 `serializeLayout`/`restoreLayout`、一键恢复默认 `resetLayout`）。
-  - [UiCommand.java](src/main/java/com/gaodynasty/gdynworld/api/ui/UiCommand.java)：命令模型与模糊搜索（支持前缀、子串、跳字与拼音首字母关键词）。
+  - [EditHistory.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/EditHistory.java)：统一撤销/重做栈（`Edit`、`ValueEdit`），支持同 `mergeKey` 在 600ms 窗口内自动合并（连续拖滑块算一次操作）与新编辑截断重做分支。
+  - [Field.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Field.java)：属性字段描述（数字/布尔/文本/选项），支持范围、步进、提示、`when()` 条件显示、`validate()` 校验红字、多选混合态（`Field.multi(...)` 值不同时显示「多个值」）与自动写入 `EditHistory`。
+  - [Dock.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Dock.java)：停靠与嵌套分栏布局模型（`splitH`/`splitV`/`tabs`、面板最大化/还原、轻量序列化/恢复 `serializeLayout`/`restoreLayout`、一键恢复默认 `resetLayout`）。
+  - [UiCommand.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/UiCommand.java)：命令模型与模糊搜索（支持前缀、子串、跳字与拼音首字母关键词）。
 - **编辑器控件与浮层**：
-  - [EditorWidgets.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/widgets/EditorWidgets.java) & [DockRenderer.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/dock/DockRenderer.java)：层级树 `ui.tree(...)`、可点击列头排序的虚拟化表格 `ui.table(...)`、属性检查器 `ui.inspector(...)`、停靠工作区 `ui.dock(...)`。
-  - [UiScreen.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/UiScreen.java) & [UiInspectorOverlay.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/UiInspectorOverlay.java)：内置 `Ctrl+P` 命令面板（模糊搜索 + 方向键/回车/Esc）、右键菜单 `Ui.contextMenu(...)`、全局 `Ctrl+Z` / `Ctrl+Y` 撤销重做、`Ctrl+Shift+I` 盒子模型高亮检查器与实时性能小窗（重建段数、布局节点数、绘制调用数、帧耗 ms）。
-- **验收示例**：[NpcParamEditorDemoView.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/NpcParamEditorDemoView.java)（「改 NPC 参数」小型编辑器，演示 Dock 停靠与布局记忆、层级树、属性面板、撤销历史与命令面板）。
+  - [EditorWidgets.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/widgets/EditorWidgets.java) & [DockRenderer.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/dock/DockRenderer.java)：层级树 `ui.tree(...)`、可点击列头排序的虚拟化表格 `ui.table(...)`、属性检查器 `ui.inspector(...)`、停靠工作区 `ui.dock(...)`。
+  - [UiScreen.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/UiScreen.java) & [UiInspectorOverlay.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/UiInspectorOverlay.java)：内置 `Ctrl+P` 命令面板（模糊搜索 + 方向键/回车/Esc）、右键菜单 `Ui.contextMenu(...)`、全局 `Ctrl+Z` / `Ctrl+Y` 撤销重做、`Ctrl+Shift+I` 盒子模型高亮检查器与实时性能小窗（重建段数、布局节点数、绘制调用数、帧耗 ms）。
+- **验收示例**：[NpcParamEditorDemoView.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/NpcParamEditorDemoView.java)（「改 NPC 参数」小型编辑器，演示 Dock 停靠与布局记忆、层级树、属性面板、撤销历史与命令面板）。
 
 **验证结果**：
 - `.\gradlew.bat compileJava`：**BUILD SUCCESSFUL**（0 错误，UIKit 0 警告）。
@@ -462,13 +486,13 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 
 **已完成**：
 - **纯 Java 数据模型（`src/main/java/com/gaodynasty/gdynworld/api/ui/`）**：
-  - [Curve.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Curve.java)：0..1 一维曲线模型（关键点增删改、线性插值、内置 `linear`/`easeOut`/`bell`/`fadeOut` 预设，后续特效编辑器直接复用）。
-  - [Gradient.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Gradient.java)：多色标 ARGB 渐变模型（色标增删拖移、平滑插值、内置 `fire`/`arcane` 预设）。
-  - [Graph.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Graph.java)：节点图模型（平移/缩放、带类型与颜色的输入输出端口、连线、分组框、Kahn 拓扑分层自动排版 `autoLayoutLayered`；只负责显示与编辑，不负责执行）。
+  - [Curve.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Curve.java)：0..1 一维曲线模型（关键点增删改、线性插值、内置 `linear`/`easeOut`/`bell`/`fadeOut` 预设，后续特效编辑器直接复用）。
+  - [Gradient.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Gradient.java)：多色标 ARGB 渐变模型（色标增删拖移、平滑插值、内置 `fire`/`arcane` 预设）。
+  - [Graph.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Graph.java)：节点图模型（平移/缩放、带类型与颜色的输入输出端口、连线、分组框、Kahn 拓扑分层自动排版 `autoLayoutLayered`；只负责显示与编辑，不负责执行）。
 - **语法高亮与绘制/交互**：
-  - [CodeHighlighter.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/widgets/CodeHighlighter.java)：纯 Java 的 Java / GLSL 分词高亮器（关键字、类型、数字、字符串、注释、注解/预处理指令）与行级错误诊断。
-  - [Batch5Painter.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/Batch5Painter.java) + [Build.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java) + [UiInput.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java)：新增 `ui.item`（原版物品图标与数量）、`ui.entityPreview`（拖动旋转+滚轮缩放实体 3D 预览）、`ui.colorPicker`（HSV 色盘+色相条）、`ui.curveEditor`（左键加/拖点、右键删点）、`ui.gradientEditor`、`ui.codeEditor`（行号+语法高亮+红线报错）、`ui.graphView`（点阵背景+分组框+三次贝塞尔连线+节点拖动/画布平移/滚轮缩放+右下角小地图）。
-- **验收示例**：[BehaviorTreeGraphDemoView.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/BehaviorTreeGraphDemoView.java)（行为树只读节点图查看器，带自动排版、节点选中、小地图及右侧颜色/曲线/渐变/代码框联动展示）。
+  - [CodeHighlighter.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/widgets/CodeHighlighter.java)：纯 Java 的 Java / GLSL 分词高亮器（关键字、类型、数字、字符串、注释、注解/预处理指令）与行级错误诊断。
+  - [Batch5Painter.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/Batch5Painter.java) + [Build.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java) + [UiInput.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java)：新增 `ui.item`（原版物品图标与数量）、`ui.entityPreview`（拖动旋转+滚轮缩放实体 3D 预览）、`ui.colorPicker`（HSV 色盘+色相条）、`ui.curveEditor`（左键加/拖点、右键删点）、`ui.gradientEditor`、`ui.codeEditor`（行号+语法高亮+红线报错）、`ui.graphView`（点阵背景+分组框+三次贝塞尔连线+节点拖动/画布平移/滚轮缩放+右下角小地图）。
+- **验收示例**：[BehaviorTreeGraphDemoView.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/BehaviorTreeGraphDemoView.java)（行为树只读节点图查看器，带自动排版、节点选中、小地图及右侧颜色/曲线/渐变/代码框联动展示）。
 
 **验证结果**：
 - `.\gradlew.bat compileJava`：**BUILD SUCCESSFUL**（0 错误）。
@@ -480,14 +504,14 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 
 **已完成**：
 - **全部 8 个创造附属客户端界面已迁移至自有界面库（`creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/`）**：
-  1. [AttachmentLightbox.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/AttachmentLightbox.java)（全屏附件大图浮层 + 系统打开）
-  2. [NpcStatsView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcStatsView.java)（身份/战斗数值、状态开关、快捷操作、实时同步与增量合入）
-  3. [NpcInventoryView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcInventoryView.java)（一体化原生容器打开、一键复制/清空装备、装备/背包/掉落摘要）
-  4. [NpcTreeView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcTreeView.java)（`ui.tree` 行为树层级展示 + 右侧节点详情检查器）
-  5. [NpcDisplayView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcDisplayView.java)（模型二级选择、碰撞宽高、阵营下拉、移动模式分段、6 项音效试听与二级选择、AI 简介/人设、右侧实时 3D 实体预览 `ui.entityPreview`）
-  6. [NpcBlueprintView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcBlueprintView.java)（基于自有 `Graph` + `ui.graphView` + `ui.codeEditor` 的蓝图画布、节点库、自动排版、保存/加载/转译部署与 Java 源码预览）
-  7. [CreationWorkbench.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/CreationWorkbench.java)（基于 `View` + `Dock` 的工作台与 NPC 五页签编辑器，保留 `open(@Nullable GdynNpc)` 与 `openAgent()` 入口）
-  8. [AgentView.java](creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/AgentView.java)（AI 创作对话面板：侧边栏会话管理、欢迎建议、对话流、交互提问卡、差异代码预览、附件粘贴/截图/拖拽与全屏大图查看）
+  1. [AttachmentLightbox.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/AttachmentLightbox.java)（全屏附件大图浮层 + 系统打开）
+  2. [NpcStatsView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcStatsView.java)（身份/战斗数值、状态开关、快捷操作、实时同步与增量合入）
+  3. [NpcInventoryView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcInventoryView.java)（一体化原生容器打开、一键复制/清空装备、装备/背包/掉落摘要）
+  4. [NpcTreeView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcTreeView.java)（`ui.tree` 行为树层级展示 + 右侧节点详情检查器）
+  5. [NpcDisplayView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcDisplayView.java)（模型二级选择、碰撞宽高、阵营下拉、移动模式分段、6 项音效试听与二级选择、AI 简介/人设、右侧实时 3D 实体预览 `ui.entityPreview`）
+  6. [NpcBlueprintView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/NpcBlueprintView.java)（基于自有 `Graph` + `ui.graphView` + `ui.codeEditor` 的蓝图画布、节点库、自动排版、保存/加载/转译部署与 Java 源码预览）
+  7. [CreationWorkbench.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/CreationWorkbench.java)（基于 `View` + `Dock` 的工作台与 NPC 五页签编辑器，保留 `open(@Nullable GdynNpc)` 与 `openAgent()` 入口）
+  8. [AgentView.java](../creation-expansion/src/main/java/com/gaodynasty/lordera/creation/client/AgentView.java)（AI 创作对话面板：侧边栏会话管理、欢迎建议、对话流、交互提问卡、差异代码预览、附件粘贴/截图/拖拽与全屏大图查看）
 - **主模组 `View` / `UiScreen` 补充生命周期**：新增 `View.onTick()` 与 `View.onFilesDrop(List<Path>)`，供所有轮询视图与文件拖拽上传使用。
 
 **验证结果**：
@@ -503,14 +527,14 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 
 **已完成**：
 - **三套内置主题与实时切换**：
-  - 新增浅色「纸」主题 [paper.uss](src/main/resources/assets/gdynworld/uikit/themes/paper.uss) 与原版方角主题 [vanilla.uss](src/main/resources/assets/gdynworld/uikit/themes/vanilla.uss)，与默认「暮色」主题 [dusk.uss](src/main/resources/assets/gdynworld/uikit/themes/dusk.uss) 共用同一套控件；
-  - [Themes.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/style/Themes.java) + `Ui.setTheme("dusk" | "paper" | "vanilla")` 支持界面打开时原地热切换；三套主题所有文字/底色/强调色/状态色均通过 WCAG AA >= 4.5:1 对比度单测。
+  - 新增浅色「纸」主题 [paper.uss](../src/main/resources/assets/gdynworld/uikit/themes/paper.uss) 与原版方角主题 [vanilla.uss](../src/main/resources/assets/gdynworld/uikit/themes/vanilla.uss)，与默认「暮色」主题 [dusk.uss](../src/main/resources/assets/gdynworld/uikit/themes/dusk.uss) 共用同一套控件；
+  - [Themes.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/style/Themes.java) + `Ui.setTheme("dusk" | "paper" | "vanilla")` 支持界面打开时原地热切换；三套主题所有文字/底色/强调色/状态色均通过 WCAG AA >= 4.5:1 对比度单测。
 - **世界内 3D 交互面板**：
-  - [WorldUiPanel.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/world/WorldUiPanel.java) + `Ui.world(...)`：通过 `Supplier<Pose>` 每帧采样跟随方块/物理船/NPC，内置纯 Java 射线-平面 UV 求交与点击分发（默认 12 格交互上限、32 格渲染上限，支持自定义与 `Ui.purge` 热重载清理）。
+  - [WorldUiPanel.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/world/WorldUiPanel.java) + `Ui.world(...)`：通过 `Supplier<Pose>` 每帧采样跟随方块/物理船/NPC，内置纯 Java 射线-平面 UV 求交与点击分发（默认 12 格交互上限、32 格渲染上限，支持自定义与 `Ui.purge` 热重载清理）。
 - **声明式 `.ui.json` 与可视化界面编辑器**：
-  - [UiBlueprint.java](src/main/java/com/gaodynasty/gdynworld/api/ui/UiBlueprint.java) + `Ui.loadJson(...)`：纯数据描述节点树与绑定名（不含代码），脚本可直接 `.bind("buy", this::buy).toView()` 打开。
-  - [VisualUiEditorView.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/VisualUiEditorView.java)：四区停靠编辑器（左控件库、中实时画布、右属性面板、下 `.ui.json` 源码），支持实时切三套主题、超长文字压力测试与一键运行预览。
-- **时间轴与折线图控件**：在 [Build.java](src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java)、[Batch5Painter.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/Batch5Painter.java) 和 [UiInput.java](src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java) 新增 `ui.timeline`（多轨色带 + 拖拽播放头）与 `ui.lineChart`（折线图/帧耗曲线）。
+  - [UiBlueprint.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/UiBlueprint.java) + `Ui.loadJson(...)`：纯数据描述节点树与绑定名（不含代码），脚本可直接 `.bind("buy", this::buy).toView()` 打开。
+  - [VisualUiEditorView.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/debug/VisualUiEditorView.java)：四区停靠编辑器（左控件库、中实时画布、右属性面板、下 `.ui.json` 源码），支持实时切三套主题、超长文字压力测试与一键运行预览。
+- **时间轴与折线图控件**：在 [Build.java](../src/main/java/com/gaodynasty/gdynworld/api/ui/Build.java)、[Batch5Painter.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/render/Batch5Painter.java) 和 [UiInput.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/uikit/input/UiInput.java) 新增 `ui.timeline`（多轨色带 + 拖拽播放头）与 `ui.lineChart`（折线图/帧耗曲线）。
 
 **验证结果**：
 - `.\gradlew.bat compileJava`：**BUILD SUCCESSFUL**（0 错误）。
@@ -552,8 +576,6 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 1. 在 `GdynNetwork.onRegisterPayloads(...)` 注册上述 4 个载荷（`playToClient`：`Open`/`Delta`/`Close`；`playToServer`：`Action`/`Close`），如需要同步递增协议版本号。
 2. 在服务端 tick 末尾（`ServerTickEvent.Post`）调用 `UiSessions.flushAll()`，并在玩家登出/切维度与服务端脚本热重载时调用 `UiSessions.closeForPlayer(...)` / `UiSessions.purge(stale)`。
 3. 离线验收计划：在 `UiKitCheck` 新增服务端会话单测，覆盖伪造 `sessionId`、他人 `sessionId` 越权、非 `@UiAction` 方法名、超长参数/超限参数个数、超速发包、过期会话、以及双玩家并发会话隔离。
-
----
 
 ### 第 4 批协议审阅 — 2026-12-23，Claude
 
@@ -597,7 +619,9 @@ Gemini 开工后把需要的写在这里，一行一条，写清要什么、为�
 - **测试。** 离线 `uikitCheck`；画面 `UiTest`、`CreationUiTest`。
 - **没做。** 脚本包 `ui/` 目录同步；第 4 批服务端界面会话还没有代码；绘制合批：量过了，静止的密集界面每帧 0.6～2.3 毫秒，不用做（`UiTest.cost`）。
 
-## 参考
+<a id="sec-15"></a>
+
+## 14　参考
 
 - LDLib2 仓库（LGPL-3.0）：<https://github.com/Low-Drag-MC/LDLib2>
 - 界面文档：<https://low-drag-mc.github.io/LowDragMC-Doc/en/ldlib2/ui/>

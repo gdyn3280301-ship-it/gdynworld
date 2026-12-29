@@ -104,7 +104,10 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
         }));
         Node leg = Nodes.id("lordera:move/leg", Nodes.run("", this::leg));
         Node route = Nodes.id("lordera:move/route", Nodes.run("", npc -> {
-            if (legGoal != null && !mode(npc).pathTo(npc, legGoal, legGoal == target ? (int) Math.ceil(reach) : 2, SPEED)) {
+            // Rounding up can end a ground route outside the requested arrival radius.
+            int accuracy = legGoal != target ? 2 : !clearSide && mode(npc) instanceof GroundMode
+                    ? (int)Math.floor(reach) : (int)Math.ceil(reach);
+            if (legGoal != null && !mode(npc).pathTo(npc, legGoal, accuracy, SPEED)) {
                 retryAt = npc.tickCount + RETRY;   // 没找到路：过一会儿再试（不每刻重找）
             }
             needPath = false;
@@ -207,6 +210,16 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
     }
 
     // ---- 步骤用的逻辑 ----
+
+    // Distant pursuit can share the approach. Keep close combat and custom movement independent.
+    public boolean groupedCombat() {
+        return follow instanceof com.gaodynasty.gdynworld.internal.npc.ai.CombatApproach approach && approach.grouped();
+    }
+
+    public boolean permitsMarchField() {
+        return modifiers.isEmpty() && request != null && request.malus.isEmpty()
+                && !request.swim && !request.dig && !request.place;
+    }
 
     void begin(GdynNpc npc) {
         lastPlan = -1;

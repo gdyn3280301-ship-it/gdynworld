@@ -8,6 +8,11 @@ public final class PathStats {
             NANOS = new AtomicLong(), SECTIONS = new AtomicLong();
 
     private PathStats() {}
+    private static final AtomicLong FIELDS = new AtomicLong(), ROUTES = new AtomicLong();
+    static void fieldBuilt() { FIELDS.incrementAndGet(); }
+    static void fieldUsed() { ROUTES.incrementAndGet(); }
+    public static long fields() { return FIELDS.get(); }
+    public static long routes() { return ROUTES.get(); }
 
     static void submitted(int sections) {
         SUBMITTED.incrementAndGet();
@@ -23,9 +28,11 @@ public final class PathStats {
         DROPPED.incrementAndGet();
     }
 
+    public static String gpuSummary() { return MarchGpu.summary(); }
+
     public static String summary() {
         long n = Math.max(1, FINISHED.get());
         return "paths submitted=" + SUBMITTED.get() + " finished=" + FINISHED.get() + " dropped=" + DROPPED.get()
-                + " avg=" + String.format("%.2f", NANOS.get() / 1e6 / n) + "ms sections/req=" + (SECTIONS.get() / Math.max(1, SUBMITTED.get()));
+                + " avg=" + String.format("%.2f", NANOS.get() / 1e6 / n) + "ms fields=" + fields() + " sharedRoutes=" + routes() + " sections/req=" + (SECTIONS.get() / Math.max(1, SUBMITTED.get())) + gpuSummary();
     }
 }

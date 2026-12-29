@@ -1,17 +1,23 @@
-# 重力、重量与流体挂点清单
+# 重力、重量与流体挂点
+
+[文档索引](INDEX.md) · 物理、方块与载具 · 历史
+
+排查原版运动分支时参考这份清单。新增力和场先从通用运动接口设计入手。
+
+相关文档　[运动、力与场](PHYSICS-DESIGN.md)
 
 实现顺序、运动所有权和脚本分层见[数学与物理模拟框架](PHYSICS-DESIGN.md)。本清单列出原版接入候选，两份文档共用一套运动调度。
 
 依据本项目 Minecraft 1.21.1、NeoForge 21.1.267 的本地映射源码和当前工作树。供 Claude 接手评估。本文是候选改动清单，未实施。行号按 build/moddev/artifacts/neoforge-21.1.267-sources.jar，版本更新后按方法和调用链重新核对。
 
-## 先定语义
+## 1　先定语义
 
 - **环境重力**决定自由落体加速度。原版各实体有不同基值。区域或维度优先按倍率修改，保留差异。首版建议只支持沿原版负 Y 的强弱变化和零重力。
 - **质量**决定同一外力造成的速度变化。重物在真空中不应仅因质量大而下落更快。若要金属沉、木头浮、羽毛飘，分别定义质量、排水体积、介质密度与阻力。需要玩法化的快慢可另设下坠倍率。
 - **介质与主动移动**分开处理。浮力、流体推力、阻力、游泳、飞行和跳跃各有来源。流体方块向哪里扩散属于独立的世界模拟。改变实体重力不要求重写液体扩散。
 - 核心提供原值、实体与介质上下文、可撤销修饰和同步。区域、装备、负重、技能、漂浮规则由分层脚本组合。无规则时返回原值。不要全局替换 0.08、0.04 或在 tick 末统一再扣一次 Y 速度。
 
-## P0　通用下坠与生物
+## 2　P0　通用下坠与生物
 
 | 优先级 | 入口 | 怎么做 |
 |---|---|---|
@@ -23,7 +29,7 @@
 | 先复用 | Entity.checkFallDamage 1192、Block.fallOn、LivingEntity.causeFallDamage / calculateFallDamage 1647、ServerPlayer.doCheckFallDamage | 原版常规摔伤依据累计距离。先用 SAFE_FALL_DISTANCE、FALL_DAMAGE_MULTIPLIER 和 NeoForge LivingFallEvent。若要按冲击速度或质量结算，需在碰撞消除竖直速度前记录，服务端只结算一次。保留水、干草块、床、史莱姆块和免疫逻辑。 |
 | 按需 | Entity.push(Entity)、LivingEntity.knockback、载具碰撞 | 质量影响推挤和惯性时才处理。区分冲量、主动运动和位置校正，不能对 setDeltaMovement 或 Entity.move 的所有调用统一除以质量。 |
 
-## P1　液体与浸没运动
+## 3　P1　液体与浸没运动
 
 | 对象 | 入口 | 重点 |
 |---|---|---|
@@ -35,7 +41,7 @@
 | 气泡柱与特殊方块 | Entity.onAboveBubbleCol / onInsideBubbleColumn、BubbleColumnBlock、HoneyBlock、PowderSnowBlock、CobwebBlock | 这些会主动设置速度、拖慢移动或清空下落距离。先保留原版，需要质量响应时分别提供局部修饰。 |
 | 水生与两栖动物 | AbstractFish、Dolphin、Squid、Turtle、Axolotl、Frog、Drowned、Guardian 的 travel 或 aiStep | 存在自行上浮、下沉、追踪和游动逻辑。仅在实际绕过通用入口时补挂点。另测 Strider 的熔岩站立、Chicken 的缓落、FlyingMob、Allay、蝙蝠和飞行控制器。 |
 
-## P1　非生物、载具与方块
+## 4　P1　非生物、载具与方块
 
 | 对象 | 入口 | 重点 |
 |---|---|---|
@@ -46,13 +52,13 @@
 | 矿车与骑乘 | AbstractMinecart.getDefaultGravity / applyGravity / moveAlongTrack、骑乘者 travel | 矿车水中 0.005、其他 0.04。区分轨道约束、斜坡、脱轨、乘客挂载和本地操控，不能让载具及乘客重复接受同一外力。 |
 | 客户端表现 | Particle.tick、项目 GPU 粒子脚本、下雨雪、模型摆动 | 粒子与天气有各自的视觉算法。按需让脚本读取同一环境场，纯视觉对象不要参加服务端物理或逐粒子联网。 |
 
-## P2　只有改变液体流向或重力方向时再做
+## 5　P2　只有改变液体流向或重力方向时再做
 
 1. **世界液体模拟**。FlowingFluid.tick、spread、spreadToSides、getNewLiquid、canSpreadTo、getSlopeDistance、getFlow 分别控制更新、向下优先、横向扩散、液位、流向和推力来源。检查 WaterFluid、LavaFluid 的 getTickDelay、getDropOff、getSlopeFindDistance、源头生成、水岩反应与含水方块。零重力时冻结扩散还是允许横向流动由玩法决定。不要逐刻扫描所有液体。
 2. **反重力或横向重力**。负的 GRAVITY 能改变加速度，但不会把天花板变成地面。完整方向切换还涉及 Entity.move / collide、onGround、碰撞箱、支撑方块、台阶、跳跃、梯子、眼高、相机、动画、流体液面、NPC 导航和方块放置。按独立工程评估，不能只改一个 Y 分量。
 3. **生物 AI**。重力变化明显影响跳跃或安全落差时，核对 Mob.getMaxFallDistance、WalkNodeEvaluator、JumpControl、MoveControl、FloatGoal、飞行和游泳导航。不要因为一次区域参数变化每刻全量重算路径。
 
-## 联机、性能与分批验收
+## 6　联机、性能与分批验收
 
 - 服务端决定物理规则，玩家客户端和本地操控载具需要相同的有效值。普通生物属性已有同步路径。脚本区域场若只在服务端存在，需同步紧凑规则或有效参数。核对 LocalPlayer、ServerPlayer.doCheckFallDamage、ServerGamePacketListenerImpl 的移动、载具和悬空判定。当前 getMaximumFlyingTicks 已读取 getGravity()，先验证，保留原版校验。
 - getGravity() 也会被非移动逻辑查询。查询必须无副作用，不允许每次读取就扣精力、施力、发包或遍历全部区域。按维度、区段索引候选区域，缓存环境系数，位置跨界、装备、姿态、介质或规则变化时更新。保持原版未命中快路径，拒绝非有限数和非法质量。

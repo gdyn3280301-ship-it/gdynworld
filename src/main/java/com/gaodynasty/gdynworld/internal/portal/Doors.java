@@ -146,6 +146,7 @@ public final class Doors {
                 com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.transfer(
                         b,dest.level(),way.rigid(b.position()),way);
             } catch (RuntimeException e) {
+                com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.rejected(b,from,in);
                 com.mojang.logging.LogUtils.getLogger().warn("Body {} could not cross door {} into {}",
                         b.id(),in.id(),dest.level().dimension().location(),e);
             }

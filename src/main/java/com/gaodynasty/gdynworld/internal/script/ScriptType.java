@@ -161,6 +161,7 @@ final class ScriptType {
     String icon = "";
     final Kind kind;
     final Class<? extends ScriptBase> type;
+    private final Constructor<? extends ScriptBase> constructor;
     @Nullable final ScriptDef.Definition definition;
     final String sourceId;
     Class<?> effectTarget;
@@ -169,7 +170,11 @@ final class ScriptType {
 
     /** 一个 {@link com.gaodynasty.gdynworld.api.script.Update} 方法。{@code elem} 是方法拿到的东西的种类。 */
     record UpdateDef(String id, com.gaodynasty.gdynworld.api.script.Update annotation, Method method, Elem elem, int interval,
-                     java.lang.reflect.Field @Nullable [] path) {
+                     java.lang.reflect.Field @Nullable [] path, ScriptInvoker invoker) {
+        UpdateDef(String id, com.gaodynasty.gdynworld.api.script.Update annotation, Method method,
+                  Elem elem, int interval, java.lang.reflect.Field[] path) {
+            this(id, annotation, method, elem, interval, path, ScriptInvoker.update(method));
+        }
         /** GLOBAL：规则 / 维度脚本，参数是服务器 / 维度。 */
         enum Elem { ENTITY, DATA_ONLY, DATA_OR_ENTITY, BUILDING, GLOBAL, CHUNK, SELF }
     }
@@ -183,7 +188,8 @@ final class ScriptType {
     final List<ScriptParams.Def> params;
 
     private ScriptType(String name, String id, String origin, boolean defaultOn, boolean multi, Kind kind, Class<? extends ScriptBase> type, int hooks, List<EffectDef> effects,
-                       List<UpdateDef> updates, List<ScriptParams.Def> params, List<ScriptInherit.PartRef> parts) {
+                       List<UpdateDef> updates, List<ScriptParams.Def> params, List<ScriptInherit.PartRef> parts) throws NoSuchMethodException {
+        constructor = type.getDeclaredConstructor();
         this.definition = null;
         this.sourceId = id;
         this.updates = updates;
@@ -217,6 +223,7 @@ final class ScriptType {
 
     ScriptType(ScriptDef.Definition def, String origin, String sourceId) throws NoSuchMethodException {
         this.sourceId = sourceId;
+        constructor = null;
         definition = def;
         name = id = def.id();
         this.origin = origin;
@@ -253,8 +260,8 @@ final class ScriptType {
 
     ScriptBase instantiate() throws ReflectiveOperationException {
         if (definition == null) {
-            ScriptBase script = type.getDeclaredConstructor().newInstance();
-            ScriptInherit.attachParts(type, script);
+            ScriptBase script = constructor.newInstance();
+            if (kind.content() || !parts.isEmpty()) ScriptInherit.attachParts(type, script);
             return script;
         }
         return kind == Kind.RULE ? new DefinedScripts.RuleInstance(definition) : new DefinedScripts.EntityInstance(definition);
@@ -315,7 +322,6 @@ final class ScriptType {
             hooks |= ATTACH | DETACH;
         }
         if (kind.content()) {
-            cls.getDeclaredConstructor();
             return new ScriptType(cls.getSimpleName(), id, origin, false, false, kind,
                     cls.asSubclass(ScriptBase.class), 0, List.of(), List.of(), List.of(), List.of());
         }

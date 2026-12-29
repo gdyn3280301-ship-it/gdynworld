@@ -59,7 +59,7 @@ public final class DecorWorld {
         /** 质心在物体坐标里的位置。 */
         final Vec3 middle;
         final double radius;
-        final List<Piece> tied = new ArrayList<>(0);
+        boolean remoteDebris;
         int index, left;
         boolean asleep;
         Colliders.Pose last, now;
@@ -95,6 +95,7 @@ public final class DecorWorld {
         Colliders.Pose held;
 
         @Override public void place(Colliders.Pose pose) {
+            if (!active()) return;
             if (held == null) LATER.add(() -> {
                 if (index != 0) solver.remove(index);
                 index = 0;
@@ -103,6 +104,7 @@ public final class DecorWorld {
         }
 
         @Override public void push(Vec3 j, Vec3 at) {
+            if (!active()) return;
             LATER.add(() -> {
                 if (index != 0) solver.impulse(index, j.x, j.y, j.z, at.x, at.y, at.z);
             });
@@ -161,7 +163,7 @@ public final class DecorWorld {
     private static double[] lift = new double[16 * 6];
     private static int wets;
     /** 平均每刻算多少毫秒，和出过几次错。 */
-    public static double ms;
+    public static volatile double ms;
     private static int failures;
 
     private DecorWorld() {}
@@ -186,7 +188,68 @@ public final class DecorWorld {
     public static void receive(DecorSync.Payload p) {
         var mc = Minecraft.getInstance();
         if (mc.level == null || !mc.level.dimension().location().equals(p.dimension())) return;
-        for (var o : p.list()) spawn(o.what(), o.at(), null);
+        use(mc.level);
+        int cap=GdynClientConfig.decor();
+        if (cap<=0 || failures>3) return;
+        boolean budget=GdynClientConfig.debrisAdmission();
+        Vec3 eye=mc.gameRenderer.getMainCamera().getPosition();
+        for (var o:p.list()) {
+            var d=o.what();
+            if (!budget || d.block==null || d.model!=null || !d.item.isEmpty() || d.shape.boxes().size()!=1) {
+                spawn(d,o.at(),null);
+                continue;
+            }
+            boolean near=o.at().position().distanceToSqr(eye)<=24*24;
+            if (nearby.size()+distant.size()>=Math.min(512,cap)) {
+                if (!near || distant.isEmpty()) continue;
+                distant.removeFirst();
+            }
+            (near ? nearby : distant).addLast(new Pending(o,ticks));
+        }
+        admit();
+    }
+
+    // Network decoration has no script handles or constraints. Do not delay scripted
+    // pieces: join/place/push must retain their original ordering in LATER.
+    private record Pending(DecorSync.One one,int born) {}
+    private static final ArrayDeque<Pending> nearby=new ArrayDeque<>(), distant=new ArrayDeque<>();
+    private static int admitted;
+
+    private static void admit() {
+        if (nearby.isEmpty() && distant.isEmpty()) return;
+        int cap=GdynClientConfig.decor();
+        int quota=GdynClientConfig.debrisAdmission() ? (ms>8 ? 32 : ms>4 ? 64 : 96) : Integer.MAX_VALUE;
+        if (cap<=0 || failures>3) {
+            nearby.clear();
+            distant.clear();
+            return;
+        }
+        // Evict only other network debris under burst pressure. A scripted ragdoll
+        // must never lose an individual limb to make room for an explosion.
+        int free=cap-PIECES.size();
+        int need=Math.min(quota-admitted,nearby.size()+distant.size())-free;
+        if (need>0 && admitted<quota) {
+            for (var it=PIECES.iterator(); it.hasNext() && need>0;) {
+                var p=it.next();
+                if (p.remoteDebris && p.index!=0 && (p.asleep || p.left<=10)) {
+                    it.remove();
+                    drop(p);
+                    --need;
+                }
+            }
+        }
+        while (admitted<quota && (!nearby.isEmpty() || !distant.isEmpty())) {
+            boolean near=!nearby.isEmpty();
+            Pending pending=(near ? nearby : distant).removeFirst();
+            int age=ticks-pending.born();
+            var o=pending.one();
+            if (age>3 || age>=o.what().life || PIECES.size()>=cap) continue;
+            var piece=(Piece)spawn(o.what(),o.at(),null);
+            if (piece==null) continue;
+            piece.remoteDebris=true;
+            piece.left-=age;
+            ++admitted;
+        }
     }
 
     public static ClientDecor.@Nullable Piece spawn(Decor what, Colliders.Pose at, ClientDecor.@Nullable Painter painter) {
@@ -220,8 +283,7 @@ public final class DecorWorld {
 
     public static void join(ClientDecor.Piece one, ClientDecor.Piece two, Vec3 at, Vec3 axis, double swing, double twist, double stiff) {
         if (!(one instanceof Piece a) || !(two instanceof Piece b) || a == b) return;
-        a.tied.add(b);
-        b.tied.add(a);
+        if (!a.active() || !b.active()) return;
         float s = (float) Math.toRadians(Math.clamp(swing, 0, 175)), t = (float) Math.toRadians(Math.clamp(twist, 0, 175));
         LATER.add(() -> {
             if (a.index == 0 || b.index == 0) return;
@@ -254,6 +316,7 @@ public final class DecorWorld {
     private static void drop(@Nullable Piece p) {
         if (p == null) return;
         p.left = 0;
+        if (p.index==0) return;
         LATER.add(() -> {
             if (p.index != 0) solver.remove(p.index);
             p.index = 0;
@@ -270,6 +333,10 @@ public final class DecorWorld {
         settle();
         for (Piece p : PIECES) p.left = p.index = 0;
         PIECES.clear();
+        ms=0;
+        nearby.clear();
+        distant.clear();
+        admitted=0;
         DECKS.clear();
         LATER.clear();
         solver = null;
@@ -301,15 +368,20 @@ public final class DecorWorld {
     static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.level != level) use(mc.level);
-        if (solver == null || mc.isPaused()) return;
+        if (mc.isPaused()) return;
+        if (solver == null && nearby.isEmpty() && distant.isEmpty()) return;
         if (!settle()) {
             clear();
             return;
         }
         ticks++;
-        read();
-        for (Runnable r : List.copyOf(LATER)) r.run();
-        LATER.clear();
+        admitted=0;
+        if (solver!=null) read();
+        admit();
+        int ready=LATER.size();
+        for (int i=0;i<ready;i++) LATER.get(i).run();
+        if (ready==LATER.size()) LATER.clear();
+        else LATER.subList(0,ready).clear();
         if (PIECES.isEmpty()) {
             clear();
             return;
@@ -456,6 +528,7 @@ public final class DecorWorld {
         boolean limit = com.gaodynasty.gdynworld.internal.config.GdynClientConfig.debrisBudget();
         int middle = 0, far = 0;
         for (Piece p : PIECES) {
+            if (!p.active()) continue;
             var pose = p.pose(partial);
             Vec3 c = pose.world(p.middle);
             double r = p.radius * 1.5;

@@ -386,6 +386,14 @@ public final class ClientBodies {
             at = clock + lead - Math.max(0, gap - 1);
             if (ahead != Vec3.ZERO) now = new Colliders.Pose(bare, now.x(), now.y(), now.z(), now.w());
             if (moving) play(at);
+            if (DriveReplay.pending()>0) {
+                var predicted=DriveReplay.replay(id,now);
+                if (predicted!=now && (surface==null || level.noCollision(surface.bounds().deflate(.05)
+                        .expandTowards(predicted.position().subtract(last.position()))))) {
+                    now=predicted;
+                    guessed=false;
+                }
+            }
             bare = now.position();
             if (guess != null) {
                 ahead = from.add(ahead).add(guess).subtract(bare);
@@ -715,6 +723,7 @@ public final class ClientBodies {
         stepped = ticked = false;
         carried = Vec3.ZERO;
         BodyDebug.clear();
+        DriveReplay.clear();
     }
 
     public static void receive(BodySync.Payload p) {
@@ -723,7 +732,10 @@ public final class ClientBodies {
         use(mc.level);
         if (p.time() < latest - 100) latest = clock = 0;   // 换了服务器
         latest = Math.max(latest, p.time());
-        for (int id : p.gone()) drop(BODIES.remove(id));
+        for (int id : p.gone()) {
+            DriveReplay.forget(id);
+            drop(BODIES.remove(id));
+        }
         for (var a : p.adds()) {
             var e = new Entry(a, p.time());
             var old = BODIES.put(a.id(), e);
@@ -791,6 +803,7 @@ public final class ClientBodies {
         var mc = Minecraft.getInstance();
         if (mc.level != level) use(mc.level);
         if (!ticked && mc.player != null && !mc.isPaused()) tick(mc.player);   // 骑着东西时玩家不走上面那个事件
+        DriveReplay.capture(mc);
         ticked = stepped = false;
         com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity.follow(id -> {
             var e = BODIES.get(id);
@@ -832,7 +845,7 @@ public final class ClientBodies {
     private static int latencyMs;
 
     public record Timeline(int bodies,int extrapolating,double delayTicks,double jitterTicks,
-                           int driverRttMs,double advanceTicks,double largestCorrectionBlocks) {}
+                           int driverRttMs,double advanceTicks,int pendingInputs,double largestCorrectionBlocks) {}
 
     public static Timeline timeline() {
         int predicted = 0;
@@ -841,7 +854,7 @@ public final class ClientBodies {
             if (e.guessed && e.moving) predicted++;
             correction = Math.max(correction,e.off.lengthSqr());
         }
-        return new Timeline(BODIES.size(),predicted,latest-clock,jitter,latencyMs,advance,Math.sqrt(correction));
+        return new Timeline(BODIES.size(),predicted,latest-clock,jitter,latencyMs,advance,DriveReplay.pending(),Math.sqrt(correction));
     }
 
     /** 每刻一次，在第一个用到位置的生物之前：所有刚体放到这一刻的画面位置。 */

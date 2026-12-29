@@ -1,10 +1,28 @@
-# AI 调试和测试
+# 自动化测试与调试
+
+[文档索引](INDEX.md) · 测试、性能与排查 · 用法
+
+查测试命令、运行槽、截图和性能采样。实际并发数和是否运行由当前任务决定。
+
+相关文档　[测试执行与交接](TEST-HANDOFF.md)
+
+**本页导航**
+
+- [1　一条命令](#sec-1)
+- [2　写测试](#sec-2)
+- [3　看画面](#sec-3)
+- [4　跑分和找卡顿](#sec-4)
+- [5　联机](#sec-5)
+- [6　用户正在玩的时候](#sec-6)
+- [7　不做的](#sec-7)
 
 状态：**已实现（2026-12-23）。** Claude、GPT、用户都用同一套。
 
 目标：AI 改完脚本，几秒内知道对不对；不对时拿到的信息够直接定位；能看见画面。
 
-## 1. 一条命令
+<a id="sec-1"></a>
+
+## 1　一条命令
 
 ```
 python test/run.py                     # 全部
@@ -46,7 +64,9 @@ python test/run.py --status            # 每个测试槽在干什么
 
 详情目录：`trace.csv`（跟踪的东西每刻的数）、`log.txt`（这条测试期间的日志）、图片。上一级的 `result.json` 是全部数值。保留最近 30 次。
 
-## 2. 写测试
+<a id="sec-2"></a>
+
+## 2　写测试
 
 放 `packs/<包>/tests/**.java`，继承 `ScriptTest`。普通游戏不编译、不加载。例子：`run/gdynworld/packs/local/tests/machines/`，接口说明见脚本手册「给脚本写测试」。
 
@@ -59,11 +79,15 @@ python test/run.py --status            # 每个测试槽在干什么
 
 创造附属的内置脚本也能测：测试进程会把 `creation-expansion/src/main/resources/lordera_scripts/physics` 当成一个装着的模组带上（系统属性 `lordera.extraScripts=模组ID=目录`，在 `build.gradle` 里），测试里直接用它的类。附属自己的语言文件不在里面，拍出来的界面显示键名是正常的。要测附属的 Java 部分就加 `--addon`（只和 `--view` 一起用）：真的把附属的 JAR 装进测试客户端。
 
-## 3. 看画面
+<a id="sec-3"></a>
+
+## 3　看画面
 
 测试里写 `t.shot("名字", 目标, 距离)` 拍一张，`t.film("名字", 每几刻, 几张, 从, 到)` 连拍拼成一张大图，`t.overlay(true)` 叠加碰撞箱、连接线（绿）和速度箭头（黄）。不带 `--view` 跑时自动跳过，不影响结果。
 
-## 4. 跑分和找卡顿
+<a id="sec-4"></a>
+
+## 4　跑分和找卡顿
 
 ```
 python test/run.py BenchTest --bench --view --save    # 改之前：存成基准（可以写名字，不写是 base）
@@ -91,13 +115,17 @@ python test/run.py CarTest --profile                  # 出火焰图和最费时
 - 热重载泄漏：`ReloadLeakTest` 连着重载几次，看旧脚本的类和各种登记表有没有越积越多。新加了会登记东西的接口就跑一次，两端都要跑（带和不带 `--view`）。
 - 游戏里的对应：`lordera_profile`、`lordera_check_script`、`lordera_recent_logs`（`digest=true`）三个 MCP 工具，说明见 [创造附属](../creation-expansion/README.md)。
 
-## 5. 联机
+<a id="sec-5"></a>
+
+## 5　联机
 
 `@Test(guests = 1)` 的测试只在 `--guest` 时跑。远程客户端是另一个不显示窗口的进程，走真的网络连接，可以加延迟和抖动；它每刻把自己画面里的位置报回来，测试直接拿服务端和它看到的作比较。写法见 `packs/local/tests/multi/MultiTest.java`。
 
 **乱撞**：`packs/local/tests/soak/SoakTest.java` 每个种子随机做 500 件事（造、炸、拆、连、瞬移、改方块、重读存档），每步检查没有非数、没有飞走、没有残留、日志没有报错。改了物理核心就多加几个种子跑一遍，带 `--view` 能同时查客户端。同一个种子每次不完全一样，它是用来找毛病的，不是用来复现的。
 
-## 6. 用户正在玩的时候
+<a id="sec-6"></a>
+
+## 6　用户正在玩的时候
 
 创造附属的 MCP 多了几个工具，沿用原来的开关和令牌。截图、查看、记录只对本机单人存档有效。
 
@@ -111,7 +139,9 @@ python test/run.py CarTest --profile                  # 出火焰图和最费时
 
 **标记问题**（默认 F8，可改键）：存下截图、准星指着的东西、身边 16 格内最近 10 秒的位置和速度，放在 `gdynworld/marks/<时间>/`，留最近 50 次。用户只要说「看我刚标的」。
 
-## 7. 不做的
+<a id="sec-7"></a>
+
+## 7　不做的
 
 - 不让 AI 用鼠标键盘操作用户正在玩的窗口。
 - 不替代实机手感。

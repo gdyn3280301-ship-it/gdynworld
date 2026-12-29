@@ -129,6 +129,7 @@ public final class ScriptParams {
 
     /** 挂上时：脚本和它的每个组件各分一个槽位，填默认值，再用存档里的值覆盖（组件的存档在 params 里按组件名分开）。 */
     static void restore(ScriptHost.Attached a, Object owner) {
+        if (a.type().params.isEmpty()) return;
         Runnable dirty = owner instanceof net.minecraft.server.MinecraftServer server ? ScriptState.get(server)::setDirty : null;
         java.util.Set<Object> done = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (Def d : a.type().params) {

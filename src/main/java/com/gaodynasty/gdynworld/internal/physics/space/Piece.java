@@ -47,6 +47,9 @@ public final class Piece implements BlockPiece, Building.Patch {
     private final Pose local;
     private final SpaceBlocks blocks;
     private final SpaceLevel space;
+    private java.util.UUID identity = java.util.UUID.randomUUID();
+    @Override public java.util.UUID pieceId() { return identity; }
+
     public final PieceShape shape = new PieceShape();
     /** 里面围出来的房间。 */
     public final com.gaodynasty.gdynworld.internal.physics.air.PieceAir air = new com.gaodynasty.gdynworld.internal.physics.air.PieceAir(this);
@@ -68,6 +71,7 @@ public final class Piece implements BlockPiece, Building.Patch {
     }
 
     private Piece(BodyBase body, Pose local, String on, SpaceBlocks blocks) {
+        shape.grid.owner = this;
         this.on = on;
         this.body = body;
         this.local = local;
@@ -121,6 +125,7 @@ public final class Piece implements BlockPiece, Building.Patch {
     public static Piece load(BodyBase body, Pose local, CompoundTag t) {
         var p = new Piece(body, local, t.getString("on"), SpaceBlocks.load(t, body.level().registryAccess().registryOrThrow(Registries.BIOME)));
         try {
+            if (t.hasUUID("pieceId")) p.identity = t.getUUID("pieceId");
             if (t.contains("decorative")) {
                 var types = new java.util.HashSet<Block>();
                 for (Tag tag : t.getList("decorative", Tag.TAG_STRING)) {
@@ -144,6 +149,7 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     public CompoundTag save() {
         CompoundTag t = blocks.save();
+        t.putUUID("pieceId",identity);
         if (!on.isEmpty()) t.putString("on", on);
         if (!shape.decorative.isEmpty()) {
             ListTag types = new ListTag();
@@ -392,8 +398,20 @@ public final class Piece implements BlockPiece, Building.Patch {
      * 两边都挨着的留下，没东西靠了原版会让它掉。摆过去的时候自己没了（TNT 点着了）就返回 null。
      */
     public @Nullable BodyBase sever(it.unimi.dsi.fastutil.longs.LongList part, com.gaodynasty.gdynworld.api.physics.Bodies.Builder spec) {
+        return sever(part,spec,false);
+    }
+
+    /** An explicit single-cell transfer must not take its neighbours or clear a failed spawn. */
+    public @Nullable BodyBase release(BlockPos cell, com.gaodynasty.gdynworld.api.physics.Bodies.Builder spec) {
+        if (closed() || !cells.contains(cell.asLong()) || !(shape.mass(cell) > 0)
+                || get(cell).hasBlockEntity() || !shape.strong.containsKey(cell.asLong())) return null;
+        return sever(it.unimi.dsi.fastutil.longs.LongLists.singleton(cell.asLong()),spec,true);
+    }
+
+    private @Nullable BodyBase sever(it.unimi.dsi.fastutil.longs.LongList part,
+            com.gaodynasty.gdynworld.api.physics.Bodies.Builder spec, boolean single) {
         var going = new LongLinkedOpenHashSet(part);
-        for (long c : part) for (Direction d : Direction.values()) {
+        if (!single) for (long c : part) for (Direction d : Direction.values()) {
             BlockPos n = BlockPos.of(c).relative(d);
             long k = n.asLong();
             if (!cells.contains(k) || shape.strong.containsKey(k) || going.contains(k)) continue;
@@ -427,16 +445,16 @@ public final class Piece implements BlockPiece, Building.Patch {
         } catch (IllegalArgumentException e) {
             made = null;
         }
-        if (made != null) {
-            Piece next = made.pieces().get(0);
-            hand(next, going, o);
-            if (skin != null) next.skin = skin.offset(o);
-            next.dents = dents.clone();
-            for (int i = 0; i < next.dents.length; i += 7) {
-                int a = (int) next.dents[i];
-                int[] off = {o.getX(), o.getY(), o.getZ()};
-                for (int d = 0; d < 3; d++) next.dents[i + 1 + d] -= off[(a + d) % 3];
-            }
+        if (made == null) return null;
+        body.inheritMotion(made);
+        Piece next = made.pieces().get(0);
+        hand(next, going, o);
+        if (skin != null) next.skin = skin.offset(o);
+        next.dents = dents.clone();
+        for (int i = 0; i < next.dents.length; i += 7) {
+            int a = (int) next.dents[i];
+            int[] off = {o.getX(), o.getY(), o.getZ()};
+            for (int d = 0; d < 3; d++) next.dents[i + 1 + d] -= off[(a + d) % 3];
         }
         // 先清掉方块实体再拆，箱子里的东西才不会撒两份
         for (long c : going) {
@@ -453,7 +471,15 @@ public final class Piece implements BlockPiece, Building.Patch {
             Blocks.AIR.defaultBlockState().updateNeighbourShapes(space, at(p), Block.UPDATE_ALL);
             space.blockUpdated(at(p), Blocks.AIR);
         }
+        transfer(next,BlockPos.ZERO.subtract(o),going);
         return made;
+    }
+
+    private void transfer(Piece next,BlockPos offset,it.unimi.dsi.fastutil.longs.LongSet cells) {
+        var signal=com.gaodynasty.gdynworld.api.physics.Bodies.PIECE_TRANSFER;
+        if (!signal.listened() || cells.isEmpty()) return;
+        signal.emit(new com.gaodynasty.gdynworld.api.physics.Bodies.PieceTransfer(this,next,offset,
+                cell -> cells.contains(cell.asLong())));
     }
 
     /** 全部搬进另一片，这里的第 (0,0,0) 格放到那边的 {@code by}。搬空了物体自己会没。 */
@@ -478,6 +504,7 @@ public final class Piece implements BlockPiece, Building.Patch {
                 space.blockUpdated(to.at(p), to.get(p).getBlock());
             }
         }
+        transfer(to,by,going);
     }
 
     /** 方块里的东西跟过去。 */
@@ -485,7 +512,10 @@ public final class Piece implements BlockPiece, Building.Patch {
         for (long c : going) {
             BlockPos p = BlockPos.of(c), from = at(p), to = next.at(p.subtract(o));
             BlockEntity e = space.getBlockEntity(from), f = e == null ? null : space.getBlockEntity(to);
-            if (f != null) f.loadWithComponents(e.saveWithFullMetadata(space.registryAccess()), space.registryAccess());
+            if (f != null) {
+                f.loadWithComponents(e.saveWithFullMetadata(space.registryAccess()), space.registryAccess());
+                f.setChanged();
+            }
             BlockState s = blocks.get(p);
             next.wear.set(p.subtract(o).asLong(), wear.get(c));
             com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.moved(space, from, to);
@@ -613,28 +643,25 @@ public final class Piece implements BlockPiece, Building.Patch {
         var next = new Piece(to, local, on);
         next.shape.decorative = shape.decorative;
         next.dents = dents;
-        var tags = new ArrayList<CompoundTag>();
+        var going = new LongLinkedOpenHashSet();
         for (var part : leaving) for (long c : part) {
+            going.add(c);
             BlockPos p = BlockPos.of(c);
-            BlockEntity e = space.getBlockEntity(at(p));
-            tags.add(e == null ? null : e.saveWithFullMetadata(space.registryAccess()));
+            var state = blocks.get(p);
+            if (!space.setBlock(next.at(p), state, QUIET) || next.blocks.get(p)!=state
+                    || (space.getBlockEntity(at(p))!=null && space.getBlockEntity(next.at(p))==null)) {
+                next.close();
+                return;
+            }
         }
-        int i = 0;
-        for (var part : leaving) for (long c : part) {
-            BlockPos p = BlockPos.of(c), at = next.at(p);
-            space.setBlock(at, blocks.get(p), QUIET);
-            next.wear.set(c, wear.get(c));
-            com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.moved(space, at(p), at);
-            CompoundTag t = tags.get(i++);
-            BlockEntity e = t == null ? null : space.getBlockEntity(at);
-            if (e != null) e.loadWithComponents(t, space.registryAccess());
-        }
+        hand(next,going,BlockPos.ZERO);
         // 先清掉方块实体再拆，箱子里的东西才不会撒两份
         for (var part : leaving) for (long c : part) {
             space.removeBlockEntity(at(BlockPos.of(c)));
             space.setBlock(at(BlockPos.of(c)), Blocks.AIR.defaultBlockState(), QUIET | Block.UPDATE_MOVE_BY_PISTON);
         }
         to.adopt(next);
-        for (var part : leaving) for (long c : part) next.support(BlockPos.of(c));
+        for (long c : going) next.support(BlockPos.of(c));
+        transfer(next,BlockPos.ZERO,going);
     }
 }

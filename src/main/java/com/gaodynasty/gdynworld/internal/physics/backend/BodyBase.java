@@ -37,6 +37,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
     /** 每个盒子属于哪个零件。 */
     protected String[] parts;
     private final List<Piece> pieces = new ArrayList<>(0);
+    private final List<Piece> pieceView = java.util.Collections.unmodifiableList(pieces);
     /** 盒子加上身上的方块，物体坐标。 */
     private List<Colliders.Box> boxes;
     private boolean buildable = true;
@@ -210,6 +211,8 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         require();
         dress(null, m);
     }
+
+    @Override public boolean hasData(String key) { return data!=null && data.contains(key); }
 
     @Override public net.minecraft.nbt.CompoundTag data() {
         return data == null ? data = new net.minecraft.nbt.CompoundTag() : data;
@@ -565,6 +568,88 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         dented = now() + 1;
     }
 
+    private boolean fixedGeometry(String part) {
+        var look = named.get(part);
+        if (look!=null && look.model()!=null || look==null && model!=null) return true;
+        return part.isEmpty() || pieces.stream().anyMatch(piece -> piece.on.equals(part))
+                || areas.stream().anyMatch(area -> area.part().equals(part))
+                || holds.stream().anyMatch(h -> h.on.equals(part));
+    }
+
+    protected final double indentBox(String part,Vec3 point,Vec3 push,double radius,double depth,double minimum) {
+        require();
+        if (!(radius>=.001 && depth>=0 && minimum>=.001 && push.lengthSqr()>1e-16
+                && Double.isFinite(radius+depth+minimum+point.lengthSqr()+push.lengthSqr())))
+            throw new IllegalArgumentException("Invalid indentation");
+        if (depth==0 || fixedGeometry(part)) return 0;
+        var old=shape.boxes();
+        var cut=Indentation.plan(old,parts,part,pose(),point,push.normalize(),radius,depth,minimum);
+        if (cut==null || old.size()+cut.pieces().size()-1>64) return 0;
+        double[] prior=boxMasses();
+        if (prior==null) prior=Forms.split(old,boxMass());
+        int count=old.size()+cut.pieces().size()-1;
+        double[] mass=new double[count];
+        String[] names=new String[count];
+        var boxes=new ArrayList<Colliders.Box>(count);
+        for (int i=0;i<old.size();i++) {
+            if (i==cut.index()) {
+                double left=prior[i];
+                for (var fragment : cut.pieces()) {
+                    int j=boxes.size();
+                    names[j]=part;
+                    mass[j]=fragment.pressed() ? left : prior[i]*fragment.fraction();
+                    if (!(mass[j]>0)) return 0;
+                    left-=mass[j];
+                    boxes.add(fragment.box());
+                }
+            } else {
+                names[boxes.size()]=parts[i];
+                mass[boxes.size()]=prior[i];
+                boxes.add(old.get(i));
+            }
+        }
+        shape=new Colliders.Shape(boxes);
+        parts(names,named,digs);
+        reform(shape,mass);
+        for (Piece piece : pieces) piece.rebacked();
+        blocksChanged();
+        return cut.travel();
+    }
+
+    protected final double compressBox(String part,net.minecraft.core.Direction face,double distance,double minimum) {
+        require();
+        if (!(distance>=0 && minimum>=.001 && Double.isFinite(distance+minimum)))
+            throw new IllegalArgumentException("Invalid compression");
+        if (distance==0 || fixedGeometry(part)) return 0;
+        int index=-1;
+        for (int i=0;i<parts.length;i++) if (part.equals(parts[i])) {
+            if (index>=0) return 0;
+            index=i;
+        }
+        if (index<0) return 0;
+        var boxes = new ArrayList<>(shape.boxes());
+        var original = boxes.get(index);
+        if (Forms.form(original)!=null) return 0;
+        Vec3 axis=Vec3.atLowerCornerOf(face.getNormal());
+        Vec3 size=original.size();
+        double extent=Math.abs(axis.dot(size));
+        double next=Math.max(minimum,extent-distance);
+        if (next>=extent) return 0;
+        double travel=extent-next;
+        var local=original.local();
+        var at=new Colliders.Pose(local.world(axis.scale(-travel*.5)),local.rotation());
+        Vec3 smaller=new Vec3(axis.x==0?size.x:next,axis.y==0?size.y:next,axis.z==0?size.z:next);
+        double[] masses=boxMasses();
+        if (masses==null) masses=Forms.split(boxes,boxMass());
+        boxes.set(index,Forms.make(at,smaller,null,Forms.skin(original)));
+        shape=new Colliders.Shape(boxes);
+        reform(shape,masses);
+        for (Piece piece : pieces) piece.rebacked();
+        blocksChanged();
+        redress();
+        return travel;
+    }
+
     @Override public final void shift(String part, Colliders.Pose by) {
         require();
         if (part.isEmpty() || !parts().contains(part) || pieces.stream().anyMatch(p -> p.on.equals(part))) return;
@@ -644,6 +729,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         spec.velocity(velocityAt(pose().world(c)), spin);
         spec.keep((tag.isEmpty() ? "lordera:part" : tag) + "#" + part);
         BodyBase out = (BodyBase) spec.spawn();
+        inheritMotion(out);
         out.dents(dents);   // 原点没变，坑还在原来的地方
         for (Piece p : List.copyOf(pieces)) if (kin.contains(p.on)) p.split(out, off::contains);
         out.blocksChanged();
@@ -663,6 +749,9 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         holds(holds.stream().filter(h -> !kin.contains(h.part)).toList(), tacked);
         return out;
     }
+
+    /** Called once after the child has its actual mass properties, before the parent is rebuilt. */
+    public void inheritMotion(BodyBase child) {}
 
     private static final ScriptBase NOBODY = new ScriptBase() {};
 
@@ -720,7 +809,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         parts(names, looks, dig);
         building(shut, open);
         var more = new ArrayList<>(holds);
-        for (Hold h : spec.holds) more.add(h.part.equals(name) ? h : new Hold(name, h.on, h.at, h.strength));
+        for (Hold h : spec.holds) more.add(h.part.equals(name) ? h : h.relocated(name,h.at));
         var tack = new java.util.HashMap<>(tacks);
         for (var t : spec.tacks.values()) tack.put(name, t);
         holds(more, tack);
@@ -735,7 +824,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
     // ---- 方块 ----
 
     @Override public List<Piece> pieces() {
-        return java.util.Collections.unmodifiableList(pieces);
+        return pieceView;
     }
 
     @Override public BlockPiece piece(Colliders.Pose local) {

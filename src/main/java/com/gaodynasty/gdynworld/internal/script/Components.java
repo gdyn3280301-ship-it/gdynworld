@@ -9,7 +9,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Collections;
@@ -127,9 +126,10 @@ public final class Components {
 
     // ---- 按签名调 ----
 
-    private static final ClassValue<Map<String, Optional<Method>>> METHODS = new ClassValue<>() {
+    private record PartCall(Method method, java.lang.invoke.MethodHandle invoke) {}
+    private static final ClassValue<Map<String, Optional<PartCall>>> METHODS = new ClassValue<>() {
         @Override
-        protected Map<String, Optional<Method>> computeValue(Class<?> type) {
+        protected Map<String, Optional<PartCall>> computeValue(Class<?> type) {
             return new ConcurrentHashMap<>();
         }
     };
@@ -137,6 +137,12 @@ public final class Components {
     /** 这个类（连同基类）有没有这个方法（基类是 {@code base} 时，要是在 base 以下声明的才算）。 */
     @Nullable
     public static Method find(Class<?> c, String name, Class<?>... types) {
+        PartCall call = resolve(c, name, types);
+        return call == null ? null : call.method();
+    }
+
+    @Nullable
+    private static PartCall resolve(Class<?> c, String name, Class<?>[] types) {
         StringBuilder key = new StringBuilder(name);
         for (Class<?> t : types) key.append('/').append(t.getName());
         return METHODS.get(c).computeIfAbsent(key.toString(), k -> {
@@ -145,7 +151,7 @@ public final class Components {
                     Method m = x.getDeclaredMethod(name, types);
                     if (Modifier.isStatic(m.getModifiers())) continue;
                     m.setAccessible(true);
-                    return Optional.of(m);
+                    return Optional.of(new PartCall(m, ScriptInvoker.part(m)));
                 } catch (NoSuchMethodException ignored) {
                     // 往基类找
                 }
@@ -156,14 +162,14 @@ public final class Components {
 
     /** 没继承基类的组件：按签名调一个方法，没有就跳过。 */
     public static void call(Object part, String name, Class<?>[] types, Object... args) {
-        Method m = find(part.getClass(), name, types);
-        if (m == null) return;
+        PartCall call = resolve(part.getClass(), name, types);
+        if (call == null) return;
         try (var span = CallbackProfiler.enter(part.getClass(), "part", name)) {
-            m.invoke(part, args);
-        } catch (InvocationTargetException e) {
-            throw e.getCause() instanceof RuntimeException re ? re : new RuntimeException(e.getCause());
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException(e);
+            try {
+                call.invoke().invokeExact(part, args);
+            } catch (Throwable cause) {
+                throw cause instanceof RuntimeException re ? re : new RuntimeException(cause);
+            }
         }
     }
 

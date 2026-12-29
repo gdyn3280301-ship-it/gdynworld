@@ -46,7 +46,7 @@ public final class GdynClientConfig {
     public static final ModConfigSpec SPEC;
     private static final ModConfigSpec.EnumValue<BasicButtons> BASIC_BUTTONS;
     private static final ModConfigSpec.EnumValue<TextureFiltering> GLB_TEXTURE_FILTERING;
-    private static final ModConfigSpec.BooleanValue SHOW_FPS, RENDER_PROFILE, AUTO_BUDGET, HITCH_LOG;
+    private static final ModConfigSpec.BooleanValue SHOW_FPS, PIECE_COMPUTE, PIECE_BATCH, PIECE_INDIRECT, RENDER_PROFILE, AUTO_BUDGET, HITCH_LOG;
     private static final ModConfigSpec.IntValue TARGET_FPS;
     private static final ModConfigSpec.BooleanValue SHOW_PAUSE_BUTTON;
     private static final ModConfigSpec.BooleanValue SELECT_MOBS;
@@ -65,7 +65,7 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.BooleanValue AUTO_SCALE;
     private static final ModConfigSpec.IntValue FAR_DISTANCE, FAR_DISK;
     private static final ModConfigSpec.EnumValue<FarQuality> FAR_QUALITY;
-    private static final ModConfigSpec.BooleanValue FAR_GENERATE, SMOOTH_BODY_MOTION, TERRAIN_BUDGET, LOCAL_MESH, DEPTH_CULL, PREDICT_RIDE, BURST_UPDATES, SECONDARY_CLOUDS, DEBRIS_BUDGET, ASYNC_PIECE_MESH, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
+    private static final ModConfigSpec.BooleanValue FAR_GENERATE, SMOOTH_BODY_MOTION, TERRAIN_BUDGET, LOCAL_MESH, DEPTH_CULL, PREDICT_RIDE, BURST_UPDATES, SECONDARY_CLOUDS, DEBRIS_BUDGET, DEBRIS_ADMISSION, ASYNC_PIECE_MESH, NPC_VERTEX_BATCH, LIGHT_QUIT, HUD_BATCH, FAST_NPC_MODELS, COMPACT_QUADS, ASYNC_OCCLUSION, BORDERLESS_FULLSCREEN, SKY_SAMPLES;
     private static final ModConfigSpec.BooleanValue ITEM_PHYSICS;
     private static final ModConfigSpec.BooleanValue IME_CONTROL, PINYIN_SEARCH, PINYIN_FUZZY;
 
@@ -77,6 +77,9 @@ public final class GdynClientConfig {
                 .defineEnum("glbTextureFiltering", TextureFiltering.ANISO_8X);
         AUTO_BUDGET = b.define("autoRenderBudget",false);
         TARGET_FPS = b.defineInRange("renderTargetFps",60,30,240);
+        PIECE_COMPUTE = b.define("pieceCompute",true);
+        PIECE_INDIRECT = b.define("pieceIndirect",false);
+        PIECE_BATCH = b.define("pieceBatch",true);
         RENDER_PROFILE = b.define("renderProfile",false);
         HITCH_LOG = b.comment("Keep samples of the last 30 seconds for the mark-a-problem key").define("hitchLog", false);
         SHOW_FPS = b.comment("Show FPS in the top-left corner of control mode").define("showFps", true);
@@ -130,6 +133,7 @@ public final class GdynClientConfig {
         LIGHT_QUIT = b.define("lightQuit", false);
         NPC_VERTEX_BATCH = b.define("npcVertexBatch", true);
         ASYNC_PIECE_MESH = b.define("asyncPieceMesh", true);
+        DEBRIS_ADMISSION = b.define("debrisAdmission", true);
         DEBRIS_BUDGET = b.define("debrisBudget", true);
         SECONDARY_CLOUDS = b.define("secondaryClouds", true);
         LOCAL_MESH = b.define("localMesh", false);
@@ -223,6 +227,7 @@ public final class GdynClientConfig {
     public static void setNpcVertexBatch(boolean value) { set(NPC_VERTEX_BATCH, value); }
     public static boolean asyncPieceMesh() { return get(ASYNC_PIECE_MESH, true); }
     public static void setAsyncPieceMesh(boolean value) { set(ASYNC_PIECE_MESH, value); }
+    public static boolean debrisAdmission() { return get(DEBRIS_ADMISSION,true); }
     public static boolean debrisBudget() { return get(DEBRIS_BUDGET, true); }
     public static void setDebrisBudget(boolean value) { set(DEBRIS_BUDGET, value); }
     public static boolean secondaryClouds() { return get(SECONDARY_CLOUDS, true); }
@@ -361,6 +366,12 @@ public final class GdynClientConfig {
 
     public static boolean hitchLog() { return get(HITCH_LOG, false); }
     public static void setHitchLog(boolean value) { set(HITCH_LOG, value); }
+    public static void setPieceCompute(boolean value) { set(PIECE_COMPUTE,value); }
+    public static boolean pieceIndirect() { return get(PIECE_INDIRECT,false); }
+    public static void setPieceIndirect(boolean value) { set(PIECE_INDIRECT,value); }
+    public static void setPieceBatch(boolean value) { set(PIECE_BATCH,value); }
+    public static boolean pieceCompute() { return get(PIECE_COMPUTE,true); }
+    public static boolean pieceBatch() { return get(PIECE_BATCH,true); }
     public static boolean renderProfile() { return get(RENDER_PROFILE,false); }
     public static void setRenderProfile(boolean value) { set(RENDER_PROFILE,value); }
 

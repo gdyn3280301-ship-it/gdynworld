@@ -249,6 +249,8 @@ public final class GlComputeBackend implements GpuBackend {
         }
         String path = "/assets/gdynworld/packs/local/shaders/compute/" + kernel + ".comp";
         String src;
+        if (GlComputeBackend.class.getResource(path) == null)
+            path = "/assets/gdynworld/shaders/compute/" + kernel + ".comp";
         try (InputStream in = GlComputeBackend.class.getResourceAsStream(path)) {
             if (in == null) {
                 throw new IOException("Missing compute kernel " + path);

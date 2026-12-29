@@ -4,6 +4,7 @@ import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
 import com.gaodynasty.gdynworld.api.script.ServerLoad;
 import com.gaodynasty.gdynworld.internal.building.BuildingManager;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
+import com.gaodynasty.gdynworld.internal.physics.backend.Materials;
 import com.gaodynasty.gdynworld.internal.physics.space.Piece;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -107,7 +108,7 @@ public final class Crash {
             if (far >= wide || !level.isLoaded(p)) continue;
             BlockState s = level.getBlockState(p);
             double cost = DamageStore.cost(s);
-            if (s.isAir() || !Double.isFinite(cost) || BuildingManager.get(level).at(p) != null) continue;
+            if (s.isAir() || Materials.penetrable(s,false) || !Double.isFinite(cost) || BuildingManager.get(level).at(p) != null) continue;
             boolean open = false;
             for (Direction d : Direction.values()) open |= !level.getBlockState(p.relative(d)).isSolidRender(level, p.relative(d));
             if (!open) continue;   // 埋着的看不见
@@ -178,7 +179,7 @@ public final class Crash {
                 double dx = cell.getX() + 0.5 - c.x, dy = cell.getY() + 0.5 - c.y, dz = cell.getZ() + 0.5 - c.z;
                 if (dx*dx + dy*dy + dz*dz > REACH*REACH + 1e-7) continue;
                 BlockState s = p.get(cell);
-                if (s.isAir()) continue;
+                if (s.isAir() || Materials.penetrable(s,true)) continue;
                 Vec3 w = p.world(cell);
                 double far = w.distanceTo(point);
                 if (far > REACH) continue;
@@ -208,7 +209,7 @@ public final class Crash {
     private static @Nullable Side world(ServerLevel level, Vec3 at) {
         BlockPos p = BlockPos.containing(at);
         BlockState s = level.getBlockState(p);
-        if (s.getCollisionShape(level, p).isEmpty()) return null;
+        if (Materials.penetrable(s,false) || s.getCollisionShape(level, p).isEmpty()) return null;
         double cost = DamageStore.cost(s);
         return DamageStore.fair(level, p) && Double.isFinite(cost) ? new Side(level, p, cost) : Side.FIRM;
     }
@@ -217,7 +218,7 @@ public final class Crash {
         for (Piece p : o.pieces()) {
             BlockPos c = p.cellAt(at);
             BlockState s = p.get(c);
-            if (!s.isAir()) return new Side(p.level(), p.at(c).immutable(), DamageStore.cost(s));
+            if (!s.isAir() && !Materials.penetrable(s,true)) return new Side(p.level(), p.at(c).immutable(), DamageStore.cost(s));
         }
         for (var x : o.shape().boxes()) {
             Vec3 q = x.local().local(o.pose().local(at)), h = x.size().scale(0.5);

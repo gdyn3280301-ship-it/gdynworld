@@ -1,12 +1,16 @@
-# 三层架构归属规范与代码调整清单（核心封版前整理）
+# 三层架构与代码归属
+
+[文档索引](INDEX.md) · 开始开发 · 规范
+
+决定一项改动放在核心、内置规则还是附属。迁移清单保留当时的目录对照。
+
+相关文档　[创造附属的材料、能源与动力标准](CREATION-ROADMAP.md)
 
 > **制定日期**：2026-12-26  
 > **适用范围**：主模组核心 Java（`src/main/java`）、主模组内置脚本（`src/main/resources/lordera_scripts/`）、创造附属（`creation-expansion`）、战斗附属（`combat-expansion`）、示例目录（`examples/`）。  
 > **前置决策**：已彻底取消并删除 `vanilla-expansion`（原版扩展模组），其定位并入 `creation-expansion`；主模组 `internal/item/` 下的 4 根核心法杖（`BuildingWandItem`、`NpcCopyWandItem`、`NpcWandItem`、`ScriptWandItem`）**为有意保留，不动**。
 
----
-
-## 一、三层归属红线（所有 Agent 与后续开发必须遵守）
+## 1　三层职责
 
 | 层级 | 目录位置 | 定位与准入标准 | 玩家使用方式 |
 | :--- | :--- | :--- | :--- |
@@ -19,9 +23,7 @@
 - **螺旋桨涌现原则**：不写特判螺旋桨，采用「通用转子方块 + 翼片方块（迎角 + `Wing.foil`）」自然涌现螺旋桨、旋翼、风车、刀盘。
 - **核心尽快封版原则**：核心 Java 接下来的收尾工作收敛到「修完明确小 Bug + 补齐脚本钩子 + 内置脚本字节码落盘缓存」，此后新玩法与具体内容全部落脚本层或附属。
 
----
-
-## 二、全仓库违背三层设计的逐项盘点与调整清单
+## 2　迁移前的归属问题
 
 ### A. 物理、冷热、电力与机械模块（当前重点）
 
@@ -68,9 +70,7 @@
 | **协程框架 5 项实用补齐（GPT 进行中）** | 核心 Java（`Co.java`） | `waitUntil` 超时、`awaitAny`、带返回值 `@Coroutine` 辅助方法、`launchChild`、活跃协程诊断。 | 进行中 |
 | **物理 60Hz 与逻辑 20Hz 时钟解耦** | 核心 Java（物理架构） | 独立固定步长物理时钟 + 双缓冲边界 + `pendingBroken` 跨步掩码 + 客户端 60Hz 姿态直推（`TestMode` 保留确定性锁步）。作为核心独立大项择期实施。 | 独立规划 |
 
----
-
-## 三、推荐执行顺序（低风险、不打断 GPT 当前协程工作）
+## 3　迁移顺序与检查项
 
 1. **第 1 步（等 GPT 完成协程提交后）**：
    - 把 `CircuitSolver.java` + `ElectricGrid.java` 上移到 `src/main/resources/lordera_scripts/electric/`，创造附属里的 `ElectricBlocks`/`ElectricTools`/`BuiltinParts` 改为引用主模组公共电力 API；

@@ -346,4 +346,9 @@ public final class Joints {
         if (!(d.lengthSqr() > 1e-12) || !Double.isFinite(d.lengthSqr())) throw new IllegalArgumentException("Invalid joint axis");
         return d.normalize();
     }
+
+    /** Server-thread snapshot in creation order. Reacquire handles after Bodies.TRANSFERRED. */
+    public static java.util.List<? extends Wheel> wheels(RigidBody body) {
+        return Backends.of(body.level()).wheels(body);
+    }
 }

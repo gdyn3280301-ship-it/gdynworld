@@ -5,6 +5,10 @@ import com.gaodynasty.gdynworld.internal.physics.Forms;
 import com.gaodynasty.gdynworld.internal.physics.solver.Cut;
 import com.gaodynasty.gdynworld.internal.physics.solver.Shape;
 import com.gaodynasty.gdynworld.internal.portal.Door;
+import com.gaodynasty.gdynworld.internal.portal.DoorNet;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.neoforged.neoforge.network.PacketDistributor;
 import com.gaodynasty.gdynworld.internal.portal.Doors;
 import com.gaodynasty.gdynworld.internal.portal.Way;
 import net.minecraft.core.BlockPos;
@@ -32,6 +36,62 @@ final class ExitTerrain {
         Door in, out;
         int frame, terrain;
         boolean blocked;
+        final Map<ServerPlayer,Boolean> viewers=new IdentityHashMap<>();
+        List<DoorNet.Part> mesh=List.of();
+        long version=Long.MIN_VALUE;
+
+        void stop(BuiltinBody b) {
+            for (var p:viewers.keySet()) if (!p.hasDisconnected() && !p.isRemoved())
+                PacketDistributor.sendToPlayer(p,new DoorNet.Slice(p.level().dimension().location(),
+                        b.net,0,false,b.pose(),List.of()));
+            viewers.clear();
+        }
+
+        void show(BuiltinBody b,ServerLevel target,Way way) {
+            if (blocked || b.pieces().isEmpty() || in.front(b.center())>b.radius+.25) {
+                if (!viewers.isEmpty()) stop(b);
+                return;
+            }
+            int size=0;
+            long key=1;
+            for (var piece:b.pieces()) {
+                size+=piece.size();
+                key=31*(key*31+piece.net)+piece.shape.version;
+                if (size>DoorNet.Slice.LIMIT) break;
+            }
+            if (size==0 || size>DoorNet.Slice.LIMIT) {
+                if (!viewers.isEmpty()) stop(b);
+                return;
+            }
+            boolean changed=version!=key;
+            if (changed) {
+                var next=new ArrayList<DoorNet.Part>();
+                for (var piece:b.pieces()) {
+                    var cells=new ArrayList<DoorNet.Cell>();
+                    piece.each((pos,state)->cells.add(new DoorNet.Cell(pos,state)));
+                    if (!cells.isEmpty()) next.add(new DoorNet.Part(piece.local(),cells));
+                }
+                mesh=List.copyOf(next);
+                version=key;
+            }
+            viewers.entrySet().removeIf(e->{
+                var p=e.getKey();
+                return p.isRemoved() || p.hasDisconnected() || p.level()!=(e.getValue()?target:b.level())
+                        || p.position().distanceToSqr((e.getValue()?out:in).at())>64*64;
+            });
+            send(b,b.level(),in,false,b.pose(),changed);
+            send(b,target,out,true,way.rigid(b.pose()),changed);
+        }
+
+        void send(BuiltinBody b, ServerLevel level, Door d,boolean remote,Colliders.Pose pose,boolean changed) {
+            for (var player:level.players()) {
+                if (player.position().distanceToSqr(d.at())>64*64) continue;
+                boolean first=viewers.put(player,remote)==null;
+                if (!remote && !first && level.getGameTime()%4!=0) continue;
+                PacketDistributor.sendToPlayer(player,new DoorNet.Slice(level.dimension().location(),b.net,d.id(),
+                        remote,pose,remote && (first || changed || level.getGameTime()%40==0) ? mesh : List.of()));
+            }
+        }
         List<AABB> boxes = List.of();
     }
 
@@ -41,6 +101,7 @@ final class ExitTerrain {
         if (slices.isEmpty()) return;
         var old=slices.remove(b);
         if (old==null) return;
+        old.stop(b);
         if (old.frame!=0) world.solver.remove(old.frame);
         if (old.terrain!=0) world.solver.remove(old.terrain);
         if (b.index!=0 && b.half==null) world.solver.cut(b.index,null);
@@ -59,10 +120,11 @@ final class ExitTerrain {
             for (var in:gates.list()) {
                 if (!gates.interdimensional(in.id())) continue;
                 double d=in.front(b.center());
-                if (d<0 || d>=distance || !Halves.near(b,in,2)) continue;
+                if (d<0 && b.arrivalDoor!=in.id() || d>=distance || !Halves.near(b,in,2)) continue;
                 nearest=in;
                 distance=d;
             }
+            if (nearest==null || nearest.id()!=b.arrivalDoor || distance>b.radius+.25) b.arrivalDoor=0;
             var exit=nearest==null ? null : gates.exit(nearest.id());
             if (exit==null) { drop(b); continue; }
             var out=exit.door();
@@ -94,6 +156,7 @@ final class ExitTerrain {
                 }
             }
             updateSlice(b,nearest,out,boxes,blocked);
+            slices.get(b).show(b,target,way);
             if (!blocked && !b.sleeping && b.gravityScale!=0 && Math.abs(way.turn.x())+Math.abs(way.turn.z())>1e-7)
                 world.halves.weigh(b,nearest,0,way);
         }

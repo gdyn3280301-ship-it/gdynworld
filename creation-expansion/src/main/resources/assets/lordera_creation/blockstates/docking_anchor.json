@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "facing=up,powered=false": {
+      "model": "lordera_creation:block/docking_anchor"
+    },
+    "facing=down,powered=false": {
+      "model": "lordera_creation:block/docking_anchor",
+      "x": 180
+    },
+    "facing=north,powered=false": {
+      "model": "lordera_creation:block/docking_anchor",
+      "x": 90
+    },
+    "facing=south,powered=false": {
+      "model": "lordera_creation:block/docking_anchor",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,powered=false": {
+      "model": "lordera_creation:block/docking_anchor",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,powered=false": {
+      "model": "lordera_creation:block/docking_anchor",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked"
+    },
+    "facing=down,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked",
+      "x": 180
+    },
+    "facing=north,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked",
+      "x": 90
+    },
+    "facing=south,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,powered=true": {
+      "model": "lordera_creation:block/docking_anchor_locked",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

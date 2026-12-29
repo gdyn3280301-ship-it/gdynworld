@@ -1,8 +1,31 @@
-# 测试结果报告（2026-12-25 · 第一轮自动测试完成）
+# 自动化测试与性能采样记录
+
+[文档索引](INDEX.md) · 测试、性能与排查 · 实测
+
+按场景查历史通过率、硬件和火焰图。保留失败样本，禁止把历史数字当作当前版本的验收结果。
+
+相关文档　[自动化测试与调试](AI-TESTING.md)
+
+原始记录　2026-12-25
+
+**本页导航**
+
+- [0　总览表](#sec-1)
+- [1　稳定必现失败项（优先修）](#sec-2)
+- [2　偶发 / 条件触发失败项](#sec-3)
+- [3　截图人工实看发现（共性坏图 + 细节记录）](#sec-4)
+- [4　附：测试工具本身发现的 2 个小问题（供 Claude 顺手修）](#sec-5)
+- [5　第二轮：跑分对比与火焰图（B1–B3，独占机器执行，Claude 冷却中无编译干扰）](#sec-6)
+- [6　用户实测补充问题（待 Claude 排查）](#sec-7)
+- [7　补充测试（C1–C4，填补跑图/联机火焰图与传送门/爆炸视觉）](#sec-8)
+- [8　深度视觉与泄漏补充测试（D1–D2 已完成，D3–D4 待构建空闲后补跑）](#sec-9)
+- [9　Claude 22:53 新批次专项验收（E1–E4）](#sec-10)
 
 > 执行环境：Windows 11（插电充电中 `PowerOnline = True`），全程 `$env:LORDERA_NO_COMPILE = "1"`，单条串行并带 `--close`，未改动任何 `src/main/java` 代码。
 
-## 总览表
+<a id="sec-1"></a>
+
+## 0　总览表
 
 | 编号 | 结果 | 说明 |
 |---|---|---|
@@ -19,11 +42,11 @@
 | B3 | **4/4** | `SoakTest --profile` 乱撞 4 组种子全过；服务端主热点为 `Crew.help` + `Thread.yield0`（合计 18%～48%）、`BlockCollisions.computeNext`、`Movement.advance`、`Solid.<init>`、`Heightmap.primeHeightmaps` |
 | 第三轮 1–7 | 没跑 | 按测试单要求，开真游戏手动验收前需先征得用户同意 |
 
----
+<a id="sec-2"></a>
 
-## 一、稳定必现失败项（优先修）
+## 1　稳定必现失败项（优先修）
 
-### 1. `local/npc/VanillaLoadTest.autosave`
+### 1　`local/npc/VanillaLoadTest.autosave`
 - **命令**：`$env:LORDERA_NO_COMPILE = "1"; python test/run.py VanillaLoadTest.autosave --times 5 --close`
 - **哪一项没过，实际是多少，要求是多少**：
   - `block in the file = false, expected true`
@@ -33,7 +56,7 @@
 - **图上看到什么**：无截图
 - **日志里相关的报错**：无 ERROR/WARN；`log.txt` 末尾显示服务端保存了区块，但测试从文件读回的方块检查仍为 `false`（猜测：分帧保存未在测试读盘前把目标脏区块落盘，或读的 region 文件尚未 flush）。
 
-### 2. `local/multi/MultiTest.session`
+### 2　`local/multi/MultiTest.session`
 - **命令**：`$env:LORDERA_NO_COMPILE = "1"; python test/run.py MultiTest.drives,MultiTest.session --guest --times 5 --close`
 - **哪一项没过，实际是多少，要求是多少**：
   - `opened = true`（要 true）
@@ -43,11 +66,11 @@
 - **图上看到什么**：无截图
 - **日志里相关的报错**：`log.txt` 无 ERROR/WARN（猜测：联机客端打开界面后在 40 刻内被服务端或客端意外关闭）。
 
----
+<a id="sec-3"></a>
 
-## 二、偶发 / 条件触发失败项
+## 2　偶发 / 条件触发失败项
 
-### 3. `creation-ui/creationui/CreationUiTest.files`
+### 3　`creation-ui/creationui/CreationUiTest.files`
 - **命令**：`$env:LORDERA_NO_COMPILE = "1"; python test/run.py CreationUiTest.files,CreationUiTest.hub,CreationUiTest.vfxEditor --view --addon --packs creation-expansion/test/packs --times 5 --close`
 - **哪一项没过，实际是多少，要求是多少**：
   - `found/opens/content/asks/nothing yet/push = true`
@@ -64,7 +87,7 @@
   ```
   （Windows 下目录重命名偶发被文件句柄/杀毒索引短暂占用报 `AccessDeniedException`，建议 `Files.move` 加短重试或拷贝回退。）
 
-### 4. `local/multi/MultiTest.drives`
+### 4　`local/multi/MultiTest.drives`
 - **命令**：`$env:LORDERA_NO_COMPILE = "1"; python test/run.py MultiTest.drives,MultiTest.session --guest --times 5 --close`
 - **哪一项没过，实际是多少，要求是多少**：
   - `sits = true`，`speed = 26.75`（要 `> 12`），`I sit in the car = 0.5670`（要 `< 1.600`）
@@ -74,45 +97,46 @@
 - **图上看到什么**：无截图
 - **日志里相关的报错**：`log.txt` 无 ERROR/WARN。
 
-### 5. `local/heat/HeatTest.smothers`（A8 专项 10 次）
+### 5　`local/heat/HeatTest.smothers`（A8 专项 10 次）
 - **命令**：`$env:LORDERA_NO_COMPILE = "1"; python test/run.py HeatTest.smothers --times 10 --close`
 - **哪一项没过，实际是多少，要求是多少**：
   - 第 3 次：`flashed over = 1, expected > 1`（其余均过：`sealed = true`，`fresh = 1`，`used the oxygen = 0.2917`，`got hot = 355.6`，`smoke gathered = 1`，`bales left = 2`，`opened = 1`，`fuel = 1`）
 - **10 次过几次**：**9 / 10**
 - **结果目录**：`build/test-slots/server-1/results/1225-061107-6683/local_heat_HeatTest.smothers#3`
 
-### 6. 首轮偶发失败、复测 5/5 全过的 4 项
+### 6　首轮偶发失败、复测 5/5 全过的 4 项
 - `creation-ui/creationui/CreationUiTest.hub`：A4 首次 `replaced = false, expected true`；复测 **5/5 过**；`hub.png` 显示左侧选中 `Test page`、右侧文字 `first page`，排版正常。
 - `creation-ui/creationui/CreationUiTest.vfxEditor`：A4 首次 `unsaved = false, expected true`；复测 **5/5 过**；`vfx sparks.png` 粒子编辑器画面与时间轴正常。
 - `local/render/FarTest.views`：A6 首次 `The test ground never finished loading`；复测 **5/5 过**。
 - `local/machines/RealPlayerTest.slimes`：A7 首次 `never flung = 30.11, expected < 30`（`never in the ground = 0` 通过，仅超阈值 `0.11`）；复测 **5/5 过**。
 
----
+<a id="sec-4"></a>
 
-## 三、截图人工实看发现（共性坏图 + 细节记录）
+## 3　截图人工实看发现（共性坏图 + 细节记录）
 
-### 1. 共性坏图（A5 / A6 / A7 各出现 1 张，同一根因模式）
+### 1　共性坏图（A5 / A6 / A7 各出现 1 张，同一根因模式）
 三张被自动检出「整张纯色」的图我都实际打开核验了，**现象完全一致**：
 - **A5 `LightTest.torch/wait for the chunks.png`**（`build/test-slots/client-1/results/1225-054900-58e8/local_render_LightTest.torch/wait for the chunks.png`）：整张只有夜空与零星几点星星（`#090B13`），完全看不见地面和火把。
 - **A6 `DropTest.land/ground.png`**（`build/test-slots/client-1/results/1225-060042-ed9a/local_render_DropTest.land/ground.png`）：整张纯浅蓝天空（`#B3CFFF`），无地面和掉落物（但紧接着拍的 `lying.png` 地面和所有躺地物品渲染完全正常）。
 - **A7 `CrashTest.ground[0]/before.png`**（`build/test-slots/client-1/results/1225-060715-dace/local_space_CrashTest.ground[0]/before.png`）：整张纯浅蓝天空（`#B3CFFF`），无地面和物体（后续碰撞帧均正常）。
 - **（猜测）原因**：刚切到新测试场地后，测试在客户端首帧区块网格完成上传前就拍了第一张图（或首帧镜头未等区块就绪）。
 
-### 2. A3 设置页极细微 UI 细节（非阻塞）
+### 2　A3 设置页极细微 UI 细节（非阻塞）
 - `SettingsTest.pages/client 0.png`（常规页）：悬停提示框换行把单独一个句号 `。` 折到了最末行。
 - `SettingsTest.pages/client 5.png`（光影页）：左侧标签 `光线追踪：灯有影子、墙会染色（...` 末尾略微截断。
 - `SettingsTest.pages/client 6.png`（外置脚本页）：悬停提示框 `点一下按步长往上调，范围 0 ~ 1（步长 0.10）` 右边缘紧贴/略裁于窗口右界。
 
----
+<a id="sec-5"></a>
 
-## 四、附：测试工具本身发现的 2 个小问题（供 Claude 顺手修）
+## 4　附：测试工具本身发现的 2 个小问题（供 Claude 顺手修）
+
 1. **`test/run.py` 600 秒硬超时不够跑全量 A1**：目前服务端全套已增长到 399 条，16GB 笔记本上跑满需约 670 秒，单次 `python test/run.py --close` 会在第 340 条被 600 秒超时掐断（拆成两半才完整跑完）。建议按测试数量动态放大超时，或默认 900~1200 秒。
 2. **槽位清理 `debug.log` 偶发 `WinError 32`**：前一个 `server-1` 刚退出后立刻重启时，`test/run.py` 的 `clear()` 删 `build/test-slots/server-1/run/logs/debug.log` 报 `PermissionError: [WinError 32]`（猜测为旧进程句柄尚未完全释放或另一进程占用）。
 3. **`test/run.py` `alone(pick.lock)` 并发释放偶发 `WinError 32`**：多 Agent 同时排队抢槽时，一个进程刚读 `pick.lock` 检查属主 PID，另一进程同时 `path.unlink(missing_ok=True)`（`test/run.py` L91）会在 Windows 下抛出 `PermissionError: [WinError 32]` 导致排队直接异常退出。建议给 `alone()` 的 `unlink` 加短重试循环。
 
----
+<a id="sec-6"></a>
 
-## 五、第二轮：跑分对比与火焰图（B1–B3，独占机器执行，Claude 冷却中无编译干扰）
+## 5　第二轮：跑分对比与火焰图（B1–B3，独占机器执行，Claude 冷却中无编译干扰）
 
 ### B1. `BenchTest --bench --view --close`（对比基准 `base` `3d92a88`，单位 ms）
 
@@ -128,8 +152,6 @@
 | `BenchTest.scene` | 显卡 整个世界 | 0.91 | **0.74** | -18% | **变快** |
 | `BenchTest.scene` | 显卡 `stage:effects` | 0.35 | **0.28** | -20% | **变快** |
 | `BenchTest.scene` | 每刻 中位 / P99 | 1.87 / 19.96 | 1.83 / **4.61** | -2% / -77% | 看不出差别 / 尖峰大降 |
-
----
 
 ### B2. `BenchTest --bench --profile --view --close` 火焰图前 10 方法
 
@@ -178,8 +200,6 @@
 - **客户端渲染线程 Top 10（self%）**：`nglDrawElements` 11.21%、`JNI.invokePV` 7.21%、`glUseProgram` 5.23%、`nglTexSubImage2D` 3.96%、`nglBufferData` 3.17%、`Level.getChunk` 2.86%、`nglGetUniformLocation` 2.46%、`glBindFramebuffer` 2.42%、`nglMultiDrawElementsBaseVertex` 2.37%、`EventBus.post` 2.24%。
 - **服务端线程 Top 10（self%）**：`ChunkMap.processUnloads` 5.02%、`Unsafe.allocateInstance` 4.60%、`EventBus.post` 4.60%、`MinecraftServer.runServer` 4.18%、`JNI.invokeD` 4.18%、`LevelReader.getMinBuildHeight` 3.77%、`IOUtil.write1` 3.35%、`ChunkMap.saveChunkIfNeeded` 2.51%、`SelectedSelectionKeySetSelector.wakeup` 1.67%、`ChunkSerializer.write` 1.67%。
 
----
-
 ### B3. `SoakTest --profile --close` 乱撞长测火焰图（4/4 全过，34.0 s）
 
 > 火焰图目录：`build/test-slots/server-1/results/1225-063137-b1e7/`
@@ -205,9 +225,9 @@
 3. **碰撞与移动热点**：`BlockCollisions.computeNext` + `Movement.advance` + `Solid.<init>` 合计占乱撞服务端 **12%～15%**，且伴随 380～440ms 的 GC 尖峰，正好对应 `ENGINE-MIXIN-ROADMAP.md` 里的区块无锁镜像与零分配碰撞。
 4. **`BenchTest.bodies` 显卡世界通道回退（0.32 → 0.54ms，+71%）**：建议 Claude 核查近期对刚体渲染或光影通道的改动。
 
----
+<a id="sec-7"></a>
 
-## 六、用户实测补充问题（待 Claude 排查）
+## 6　用户实测补充问题（待 Claude 排查）
 
 ### 天穹光影开启时，方块之间偶发出现「白缝」
 - **现象**：用户实机反馈，开启天穹光影后，有时相邻方块接缝处会出现细白缝。
@@ -218,7 +238,7 @@
 
 ### 出水音效发闷 & 水上/水下切换音效对比不够强烈
 - **现象**：用户实机反馈，浮出水面时的出水音效听起来像在水下播的、很闷；且入水/出水那一瞬间的听觉反差不够强烈。
-- **已定位根因（[Acoustics.java](file:///c:/Users/18109/Desktop/ComputerScience/Claude/GdynWorld/src/main/java/com/gaodynasty/gdynworld/internal/client/sound/Acoustics.java#L154-L246)）**：
+- **已定位根因（[Acoustics.java](../src/main/java/com/gaodynasty/gdynworld/internal/client/sound/Acoustics.java)）**：
   1. **出水音效被误判跨水气界面（L240）**：`float water = level.getFluidState(BlockPos.containing(to)).is(FluidTags.WATER) != wet ? 1.6F : wet ? 0.5F : 0;`。玩家头部刚浮出水面时 `wet = false`，但原版出水/溅水音效的播放位置 `to` 仍在脚下/水面水格里（`isWater == true`），触发了 `1.6F` 的跨介质重度低通惩罚（高频砍掉 80%），导致出水声比在水下还闷。
   2. **水下低通偏弱 + 切换反应慢**：水下本身仅给 `0.5F`（高频还剩 ~61%），且 `v.due = tick + 4`（每 4 刻才重算一次）+ `0.35F` 慢插值，导致入水/出水瞬间缺乏强烈反差。
 - **建议修复**：
@@ -226,11 +246,9 @@
   2. `wet` 状态翻转那一刻立即刷新所有活跃声源滤波，不再等 `due` 4 刻周期；
   3. 强化水上 ↔ 水下反差：水下时将高频大幅压低（如 `high ≈ 0.15~0.25`）并叠加浑厚水下混响；出水瞬间（~80ms 内）迅速拉回 `1.0` 全通透高频，配合清亮水花声做出强烈「闷住 ↔ 豁然开朗」对比。
 
+<a id="sec-8"></a>
 
-
----
-
-## 七、补充测试（C1–C4，填补跑图/联机火焰图与传送门/爆炸视觉）
+## 7　补充测试（C1–C4，填补跑图/联机火焰图与传送门/爆炸视觉）
 
 | 编号 | 命令 | 结果 | 说明 |
 |---|---|---|---|
@@ -239,9 +257,9 @@
 | C3 | `python test/run.py PortalTest,ReloadTest --view --close` | **20/20（1 张坏图）** | 实看传送门透视走廊、铁梁半身穿门、天穹光影下传送门与热重载图集截图均干净无闪屏；仅 `PortalTest.fallThrough/fall00.png` 复现同款首帧纯天空 `#B3CFFF` |
 | C4 | `python test/run.py BlastTest,EmitterTest --view --close` | **15/15（0 坏图）** | 实看天穹光影爆炸火球烟柱、战损持续冒烟、256 发射器/4920 粒子压力测试（核显 9.9ms）与火焰/落叶等全部 11 套粒子预设截图均清晰正常 |
 
----
+<a id="sec-9"></a>
 
-## 八、深度视觉与泄漏补充测试（D1–D2 已完成，D3–D4 待构建空闲后补跑）
+## 8　深度视觉与泄漏补充测试（D1–D2 已完成，D3–D4 待构建空闲后补跑）
 
 | 编号 | 命令 | 结果 | 说明 |
 |---|---|---|---|
@@ -249,9 +267,9 @@
 | D2 | `python test/run.py SteadyTest,HotContentTest,ZoomTest,CameraTest,LampTest --view --close` | **9/9（0 坏图）** | 实看双翼机视角、船底蓝/暖双色动态夜灯、后台无红屏重载时右上角消息小窗（`quiet reload 4.2s` vs 原版 `12.3s`）、狙击倍镜放大与天穹阴影稳定（`0.0296%/tick`）截图均干净无瑕 |
 | D3–D4 | 暂缓（槽位满载） | `client-1`、`server-1`、`server-2` 当前均有其他 Agent 正在活跃编译与跑测，且 D3 排队时触发了上述 `pick.lock` `WinError 32` 异常；为避免 16GB 笔记本争抢内存，暂先让出槽位，空闲后随时补跑 |
 
----
+<a id="sec-10"></a>
 
-## 九、Claude 22:53 新批次专项验收（E1–E4）
+## 9　Claude 22:53 新批次专项验收（E1–E4）
 
 > 验收范围：Claude 在 21:24–22:53 新实现的漏斗/容器休眠、NBT 批读、经验球/掉落物合并、红石加速、`ServerPaceMixin`、联机防超时、自然环境音效/视效（极光/萤火虫/雨声）、无缝连接材质、实体批处理、OpenAL 声道扩容与中文输入法/拼音搜索。
 

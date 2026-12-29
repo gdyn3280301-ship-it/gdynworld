@@ -103,10 +103,18 @@ public class NpcNavigation extends GroundPathNavigation {
     /** 正在后台找的那一单（null = 没有）。 */
     @Nullable
     private PathJob pending;
+    private boolean marchSharing = true;
+
+    /** Server thread. Applies to this navigator's future requests and pending deliveries.
+     * Does not interrupt a route already being walked. stop() still cancels an individual order. */
+    public void setMarchSharing(boolean enabled) { marchSharing = enabled; }
+    public boolean marchSharing() { return marchSharing; }
     private double pendingSpeed;
     @Nullable
     private BlockPos failedGoal;
     private long failedUntil;
+    boolean hasFailureBounds() { return failedGoal != null && level.getGameTime() < failedUntil; }
+    private net.minecraft.world.level.levelgen.structure.BoundingBox failedBounds;
 
     /**
      * 找路并开始走，路在后台线程找（{@link PathJob}）：下单后马上返回，NPC 原地等（一般就一刻），找到了下一刻开始走。
@@ -139,7 +147,12 @@ public class NpcNavigation extends GroundPathNavigation {
     }
 
     private void submit(ServerLevel server, BlockPos goal, int accuracy, double speed) {
+        submit(server, goal, accuracy, speed, marchSharing && getClass() == NpcNavigation.class);
+    }
+
+    private void submit(ServerLevel server, BlockPos goal, int accuracy, double speed, boolean share) {
         PathJob job = PathJob.create(npc, server, goal, accuracy, PATH_RANGE, MAX_NODES, evaluator);
+        if (share) job.trySharing(server);
         pending = job;
         pendingSpeed = speed;
         PathStats.submitted(job.sections());
@@ -178,6 +191,13 @@ public class NpcNavigation extends GroundPathNavigation {
 
     @Override
     public boolean shouldRecomputePath(BlockPos pos) {
+        // Vanilla already notifies navigations on collision shape changes. Also wake a failed search:
+        // no current path exists for vanilla to invalidate, and the obstruction may have disappeared.
+        if (failedGoal != null && failedBounds != null && failedBounds.isInside(pos)
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) {
+            failedGoal = null;
+            failedBounds = null;
+        }
         return !recomputeLater && super.shouldRecomputePath(pos);
     }
 
@@ -188,18 +208,26 @@ public class NpcNavigation extends GroundPathNavigation {
             return;
         }
         pending = null;
+        if (!job.validRoute((ServerLevel)level, marchSharing)) {
+            PathStats.dropped();
+            submit((ServerLevel)level, job.goal, job.accuracy, pendingSpeed, false);
+            return;
+        }
         Path found = job.path;
         if (found == null || found.getTarget() == null) {
+            NavigationIndex.changed(npc);
             failedGoal = job.goal;
+            failedBounds = job.searchBounds();
             failedUntil = level.getGameTime() + FAIL_BACKOFF;
             return;
         }
         failedGoal = null;
+        failedBounds = null;
         targetPos = found.getTarget();
         reachRange = job.accuracy;
         resetStuckTimeout();
         actions = new HashMap<>(job.actions);
-        super.moveTo(found, pendingSpeed);
+        if (super.moveTo(found, pendingSpeed) && job.usedField()) PathStats.fieldUsed();
     }
 
     /**

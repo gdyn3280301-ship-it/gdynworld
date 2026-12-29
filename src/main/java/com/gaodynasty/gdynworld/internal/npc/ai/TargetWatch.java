@@ -44,6 +44,8 @@ public final class TargetWatch {
     /** 每个 NPC 身上的状态。 */
     public static final class Watch {
         boolean registered, searching;
+        private Group group;
+        private long observed;
         long request;
         long reserved=Long.MIN_VALUE;
         long center;
@@ -56,7 +58,8 @@ public final class TargetWatch {
     private static final Map<ServerLevel,Budget> budgets=PerLevel.map();
     private static final class Budget {
         int tick, used;
-        final java.util.LinkedHashSet<GdynNpc> pending=new java.util.LinkedHashSet<>();
+        final com.gaodynasty.gdynworld.api.script.ReactiveQueue<GdynNpc> pending =
+                new com.gaodynasty.gdynworld.api.script.ReactiveQueue<>();
         boolean allow(ServerLevel level,GdynNpc npc) {
             int now=level.getServer().getTickCount();
             int limit=com.gaodynasty.gdynworld.internal.config.GdynServerConfig.targetSearchBudget();
@@ -65,15 +68,13 @@ public final class TargetWatch {
                 used=0;
                 // Reserve first, but only run a search in the NPC's own tick after eligibility checks.
                 if(limit==0) pending.clear();
-                while(used<limit && !pending.isEmpty()) {
-                    pending.removeFirst().targetWatch().reserved=now;
-                    used++;
-                }
+                else if (pending.size() != 0)
+                    used = pending.drain(limit, queued -> queued.targetWatch().reserved = now);
             }
             Watch watch=npc.targetWatch();
             if(watch.reserved==now) { watch.reserved=Long.MIN_VALUE; return true; }
             if(limit>0 && used>=limit) {
-                pending.add(npc);
+                pending.offer(npc);
                 return false;
             }
             pending.remove(npc);
@@ -82,7 +83,28 @@ public final class TargetWatch {
         }
     }
 
-    private static final Map<ServerLevel, Long2ObjectOpenHashMap<List<GdynNpc>>> WATCHERS = PerLevel.map();
+    // A group subscribes to the chunk square once. Members retain independent deadlines,
+    // async request tokens and budget positions. Entering a chunk only marks them awake.
+    private static final class Group {
+        final long center;
+        final int radius;
+        long signal;
+        int size;
+
+        Group(long center, int radius) {
+            this.center = center;
+            this.radius = radius;
+        }
+
+        void enter(Watch self) {
+            // Do not wake the entrant for its own event. Do not consume an earlier
+            // notification from someone else if it has not ticked since then.
+            long before = signal++;
+            if (self != null && self.group == this && self.observed == before) self.observed = signal;
+        }
+    }
+
+    private static final Map<ServerLevel, Long2ObjectOpenHashMap<List<Group>>> WATCHERS = PerLevel.map();
 
     // ---- 登记反应 ----
 
@@ -101,6 +123,7 @@ public final class TargetWatch {
         next.removeIf(h -> h.id.equals(id));
         handlers = List.copyOf(next);
         top = next.isEmpty() ? 0 : next.get(0).priority;
+        generation++;
     }
 
     /** 所有在等的 NPC 都重新找一次（寻敌策略换了）。 */
@@ -114,6 +137,14 @@ public final class TargetWatch {
     public static void tick(GdynNpc npc, ServerLevel level) {
         Watch w = npc.targetWatch();
         int t = top;
+        // Park only truly idle watchers. Policy timers, pending rays, changing orders,
+        // range audits and chunk/diplomacy notifications always take the full path.
+        if (w.registered && w.wakeAt == Long.MAX_VALUE && !w.searching && t > 0
+                && w.observed == w.group.signal && w.gen == generation && w.level == level
+                && w.factions == com.gaodynasty.gdynworld.internal.faction.Factions.version()
+                && w.center == ChunkPos.asLong(npc.getBlockX() >> 4, npc.getBlockZ() >> 4)
+                && npc.tickCount % 20 != 0 && !npc.exec().hasWork() && npc.isAlive() && !npc.obeying()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) return;
         if (t <= 0 || !npc.isAlive() || !npc.freeToReact() || !Autonomy.beats(t, npc.taskPriority())) {
             unregister(npc);
             return;
@@ -124,6 +155,10 @@ public final class TargetWatch {
             unregister(npc);
             register(npc, level, chunk, radiusOf(npc));
             w.wakeAt = Math.min(w.wakeAt, now);
+        }
+        if (w.observed != w.group.signal) {
+            w.observed = w.group.signal;
+            wake(w, now);
         }
         int fv = com.gaodynasty.gdynworld.internal.faction.Factions.version();
         if (w.gen != generation || w.factions != fv) {
@@ -180,9 +215,12 @@ public final class TargetWatch {
     public static void wake(GdynNpc npc) {
         Watch w = npc.targetWatch();
         if (w.registered && w.level != null) {
-            long now = w.level.getGameTime();
-            w.wakeAt = Math.min(w.wakeAt, Math.max(now, w.lastSearch + MIN_GAP));
+            wake(w, w.level.getGameTime());
         }
+    }
+
+    private static void wake(Watch w, long now) {
+        w.wakeAt = Math.min(w.wakeAt, Math.max(now, w.lastSearch + MIN_GAP));
     }
 
     /** 玩家切游戏模式（如创造切生存）：下一刻模式已更新，叫醒射程覆盖当前区块的 NPC 重新扫描。 */
@@ -201,16 +239,10 @@ public final class TargetWatch {
     /** 有活体进了这个区块（或在这里换了阵营）：叫醒射程覆盖这里的。 */
     public static void entered(ServerLevel level, LivingEntity who, long chunk) {
         var map = WATCHERS.get(level);
-        List<GdynNpc> list = map == null ? null : map.get(chunk);
-        if (list == null) {
-            return;
-        }
-        for (int i = 0; i < list.size(); i++) {
-            GdynNpc npc = list.get(i);
-            if (npc != who) {
-                wake(npc);
-            }
-        }
+        List<Group> groups = map == null ? null : map.get(chunk);
+        if (groups == null) return;
+        Watch self = who instanceof GdynNpc npc ? npc.targetWatch() : null;
+        for (int i = 0; i < groups.size(); i++) groups.get(i).enter(self);
     }
 
     public static void wakeAround(ServerLevel level, Vec3 pos, double radius) {
@@ -228,12 +260,31 @@ public final class TargetWatch {
     private static void register(GdynNpc npc, ServerLevel level, long chunk, int r) {
         Watch w = npc.targetWatch();
         var map = WATCHERS.computeIfAbsent(level, l -> new Long2ObjectOpenHashMap<>());
-        int cx = ChunkPos.getX(chunk), cz = ChunkPos.getZ(chunk);
-        for (int x = cx - r; x <= cx + r; x++) {
-            for (int z = cz - r; z <= cz + r; z++) {
-                map.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>(2)).add(npc);
+        // The center itself is always covered. Reuse that index instead of maintaining
+        // a second map. Neighbouring centers may cover this chunk too.
+        List<Group> here = map.get(chunk);
+        Group group = null;
+        if (here != null) {
+            for (int i = 0; i < here.size(); i++) {
+                Group candidate = here.get(i);
+                if (candidate.center == chunk && candidate.radius == r) {
+                    group = candidate;
+                    break;
+                }
             }
         }
+        if (group == null) {
+            group = new Group(chunk, r);
+            int cx = ChunkPos.getX(chunk), cz = ChunkPos.getZ(chunk);
+            for (int x = cx - r; x <= cx + r; x++) {
+                for (int z = cz - r; z <= cz + r; z++) {
+                    map.computeIfAbsent(ChunkPos.asLong(x, z), k -> new ArrayList<>(2)).add(group);
+                }
+            }
+        }
+        group.size++;
+        w.group = group;
+        w.observed = group.signal;
         w.registered = true;
         w.center = chunk;
         w.radius = r;
@@ -252,18 +303,21 @@ public final class TargetWatch {
         w.searching=false;
         w.request++;
         w.reserved=Long.MIN_VALUE;
-        var map = WATCHERS.get(w.level);
-        w.level=null;
-        if (map == null) {
-            return;
-        }
+        Group group = w.group;
+        w.group = null;
+        group.size--;
+        ServerLevel level = w.level;
+        w.level = null;
+        if (group.size != 0) return;
+        var map = WATCHERS.get(level);
+        if (map == null) return;
         int cx = ChunkPos.getX(w.center), cz = ChunkPos.getZ(w.center);
         for (int x = cx - w.radius; x <= cx + w.radius; x++) {
             for (int z = cz - w.radius; z <= cz + w.radius; z++) {
                 long k = ChunkPos.asLong(x, z);
-                List<GdynNpc> list = map.get(k);
+                List<Group> list = map.get(k);
                 if (list != null) {
-                    list.remove(npc);
+                    list.remove(group);
                     if (list.isEmpty()) {
                         map.remove(k);
                     }
@@ -277,8 +331,8 @@ public final class TargetWatch {
         var map = WATCHERS.get(level);
         int n = 0;
         if (map != null) {
-            for (List<GdynNpc> l : map.values()) {
-                n += l.size();
+            for (List<Group> groups : map.values()) {
+                for (Group group : groups) n += group.size;
             }
         }
         return n;

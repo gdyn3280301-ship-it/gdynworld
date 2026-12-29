@@ -20,6 +20,8 @@ import java.util.UUID;
 /** 内置引擎的刚体。读的是这一刻开头抄出来的数，改动排队到交出下一步之前做。 */
 final class BuiltinBody extends BodyBase {
     final BuiltinWorld world;
+    // Trailing members can still be behind the exit plane when the leading member crosses.
+    int arrivalDoor;
 
     ScriptBase transferOwner() { return owner; }
     final float friction, restitution, gravityScale;
@@ -62,13 +64,51 @@ final class BuiltinBody extends BodyBase {
     }
 
     /** 盒子加方块，拼出求解器的形状。什么都没剩下返回 false。 */
+    private boolean bentCollision, geometryDirty;
+
+    // A bent unit cell keeps its original mass. Do not expand an entire large ship into
+    // individual boxes, or detach a material cell from the pressure solver's grid.
+    private static boolean bendable(com.gaodynasty.gdynworld.internal.physics.space.Piece piece) {
+        return piece.dents.length!=0 && piece.bender()!=null && piece.size()<=128
+                && piece.shape.loose.isEmpty() && piece.shape.grid.cells()>0;
+    }
+
+    private boolean bentGrid(Shape target,com.gaodynasty.gdynworld.internal.physics.space.Piece piece) {
+        if (!bendable(piece)) return false;
+        var grid = piece.shape.grid;
+        int[] cells = piece.shape.strongCells();
+        if (cells.length != grid.cells()*3) return false;
+        for (int k=0;k<cells.length;k+=3) {
+            int x=cells[k], y=cells[k+1], z=cells[k+2];
+            if (!grid.solid(x,y,z) || grid.hasBearing(x,y,z)) return false;
+        }
+        var bend = piece.bender();
+        for (int k=0;k<cells.length;k+=3) {
+            int x=cells[k], y=cells[k+1], z=cells[k+2];
+            var cell = new net.minecraft.core.BlockPos(x,y,z);
+            var skin = com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.skin(piece.get(cell));
+            bend.boxes(new net.minecraft.world.phys.AABB(cell),(box,local) -> {
+                var pose = piece.local().then(local);
+                var center = pose.position();
+                target.add(center.x,center.y,center.z,.5,.5,.5,Forms.turn(pose),grid.mass(x,y,z)).skin(skin);
+            });
+        }
+        return true;
+    }
+
     private boolean form() {
+        bentCollision = false;
+        geometryDirty = false;
         solid = null;
         if (boxMass <= 0 && pieces().stream().allMatch(p -> p.shape.empty())) return false;
         Shape s = Shape.compound();
         double[] each = masses != null ? masses : Forms.split(shape.boxes(), boxMass);
         for (int i = 0; i < each.length; i++) Forms.add(s, shape.boxes().get(i), each[i]);
         for (var piece : pieces()) {
+            if (bentGrid(s,piece)) {
+                bentCollision = true;
+                continue;
+            }
             var l = piece.local();
             float[] r = Forms.turn(l);
             for (var one : piece.shape.loose.values()) {
@@ -110,7 +150,7 @@ final class BuiltinBody extends BodyBase {
             return;
         }
         if (frozen) for (var p : pieces()) p.sleep();
-        if (!any && !forced) return;
+        if (!any && !forced && !geometryDirty) return;
         world.halves.drop(this);
         double x = cx, y = cy, z = cz;
         if (!form()) {   // 方块挖光了
@@ -143,6 +183,10 @@ final class BuiltinBody extends BodyBase {
 
     /** 弯了：给生物站的表面跟着变。 */
     void measure() {
+        if (bentCollision || pieces().stream().anyMatch(BuiltinBody::bendable)) {
+            geometryDirty = true;
+            blocksChanged();
+        }
         remeasure();
     }
 
@@ -156,6 +200,22 @@ final class BuiltinBody extends BodyBase {
         if (!form() && !still) throw new IllegalArgumentException("A body needs at least one solid block or box");
         remeasure();
         reshape = false;
+    }
+
+    @Override public void inheritMotion(BodyBase child) {
+        if (!(child instanceof BuiltinBody fragment) || fragment.world!=world || !fragment.active()) return;
+        // The centroid of hulls, thin blocks or attached components need not be a cell center.
+        Vec3 v=velocityAt(fragment.center());
+        if (v.distanceToSqr(fragment.velocity())>1e-18) fragment.velocity(v,spin);
+        if (!still && !fragment.still) world.splitMotion.link(this,fragment);
+    }
+
+    @Override public double indent(String part,Vec3 point,Vec3 push,double radius,double depth,double minimum) {
+        return indentBox(part,point,push,radius,depth,minimum);
+    }
+
+    @Override public double compress(String part,net.minecraft.core.Direction face,double distance,double minimum) {
+        return compressBox(part,face,distance,minimum);
     }
 
     @Override protected void reform(Colliders.Shape shape, double @Nullable [] masses) {

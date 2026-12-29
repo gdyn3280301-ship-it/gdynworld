@@ -529,20 +529,22 @@ public final class CoTask extends CoDriver implements Task<Object> {
     /** 服务端脚本重载后：协程方法所在的类被换掉的，搬到新类上、重来或取消。 */
     public static void afterReload(Predicate<Class<?>> stale) {
         for (CoTask t : List.copyOf(SERVER.live)) {
-            if (t.finished || !t.f.stale(stale)) continue;
-            if (t.typedHandle || t.parent != null || t.children != null || t.resources != null || t.f.nested() || t.paused
-                    || t.completion != null || t.f.kind != CoFrame.Kind.SLEEP && t.f.kind != CoFrame.Kind.TICK) {
+            if (t.finished) continue;
+            boolean retiredOwner=t.owner!=null && stale.test(t.owner.getClass());
+            if (!retiredOwner && !t.f.stale(stale)) continue;
+            if (t.resources != null || t.f.nested()
+                    || t.f.kind != CoFrame.Kind.SLEEP && t.f.kind != CoFrame.Kind.TICK
+                    || retiredOwner || t.f.retains(stale)) {
                 t.cancel();
                 continue;
             }
             CoStore.Target target = (t.f.flags & CoFrame.STATIC) != 0 ? store.target(t.f.method) : null;
-            if (target != null && target.shape() == t.f.shape) {
-                CoTask moved = t.copyTo(target, false);
-                t.drop();
-                moved.register();
-                moved.rearm(t);
-            } else if (target != null && (t.f.flags & CoFrame.RESTART) != 0) {
-                CoTask fresh = t.copyTo(target, true);
+            if (target != null && target.state(t.f.shape,t.f.state,t.f.checkpoint)>=0) {
+                // Preserve timer, paused state, task identity, typed result and parent waiters.
+                t.f.migrate(target);
+            } else if (target != null && (t.f.flags & CoFrame.RESTART) != 0 && !t.typedHandle
+                    && t.parent==null && t.children==null && !t.paused && t.completion==null) {
+                CoTask fresh = t.restartAt(target);
                 t.cancel();
                 fresh.register();
                 fresh.advance();
@@ -563,37 +565,15 @@ public final class CoTask extends CoDriver implements Task<Object> {
     }
 
     /** 新类上的同一个协程（{@code fresh}：从头来）。 */
-    CoTask copyTo(CoStore.Target target, boolean fresh) {
-        CoFrame n = new CoFrame(target.body(), f.method, target.shape(), target.locals(), f.flags);
-        Object[] ir = f.initRefs();
-        long[] ip = f.initPrims();
-        if (fresh) {
-            if (ir != null) {
-                System.arraycopy(ir, 0, n.refs, 0, Math.min(ir.length, n.refs.length));
-                System.arraycopy(ip, 0, n.prims, 0, Math.min(ip.length, n.prims.length));
-            }
-        } else {
-            System.arraycopy(f.refs, 0, n.refs, 0, Math.min(f.refs.length, n.refs.length));
-            System.arraycopy(f.prims, 0, n.prims, 0, Math.min(f.prims.length, n.prims.length));
-            n.state = f.state;
-            n.kind = f.kind;
-            n.arg = f.arg;
-            n.ticks = f.ticks;
-            if (ir != null) n.initFrom(ir, ip);
+    private CoTask restartAt(CoStore.Target target) {
+        CoFrame n=new CoFrame(target.body(),f.method,target.shape(),target.locals(),f.flags);
+        if (f.initRefs()!=null) {
+            System.arraycopy(f.initRefs(),0,n.refs,0,Math.min(n.refs.length,f.initRefs().length));
+            System.arraycopy(f.initPrims(),0,n.prims,0,Math.min(n.prims.length,f.initPrims().length));
         }
-        return new CoTask(n, owner, level, key, client);
+        return new CoTask(n,owner,level,key,client);
     }
 
-    /** 搬过来以后接着等原来等的东西（计时按剩下的）。 */
-    void rearm(CoTask old) {
-        markStarted();
-        if (f.kind == CoFrame.Kind.SLEEP || f.kind == CoFrame.Kind.SIGNAL && f.ticks >= 0) {
-            f.ticks = (int) Math.max(0, old.wakeAt - old.now());
-        }
-        resumeWait();
-    }
-
-    /** 从存档恢复：计时接着数，等事件、值、后台结果的当作超时（结果 null）醒来。 */
     void restoreWait(int remaining) {
         markStarted();
         if (f.kind == CoFrame.Kind.SLEEP) {

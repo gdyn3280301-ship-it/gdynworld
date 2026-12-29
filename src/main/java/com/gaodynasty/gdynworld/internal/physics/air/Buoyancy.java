@@ -286,6 +286,7 @@ public final class Buoyancy {
         in = Math.clamp(in, -most * area * 0.5, most * area * 0.5);
         double was = air.water[r];
         air.water[r] = Math.clamp(was + in, 0, room.volume);
+        if (air.water[r] != was) air.waterChanged();
         if (Math.abs(air.water[r] - was) > 1e-4) air.busy = true;
         if (air.amount[r] > room.volume - air.water[r]) air.amount[r] = Math.max(0, room.volume - air.water[r]);
     }

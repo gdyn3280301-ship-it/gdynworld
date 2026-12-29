@@ -24,6 +24,8 @@ import java.util.function.BiConsumer;
  * 方块脚本不知道自己在不在船上时，用 {@link #real(Level, Vec3)} 和 {@link #realLevel}，在普通世界里原样返回。
  */
 public interface BlockPiece {
+    /** Stable across save and transfer. Newly fractured pieces get a fresh ID. */
+    java.util.UUID pieceId();
     RigidBody body();
 
     /** 格子坐标的原点（第 (0,0,0) 格的角）在物体上的位置和朝向。 */

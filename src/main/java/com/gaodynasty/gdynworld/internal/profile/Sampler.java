@@ -165,7 +165,8 @@ public final class Sampler {
         for (int i = 0; i < n; i++) {
             Thread t = all[i];
             String name = t.getName();
-            if (t != me && t != s && t != r && (name.startsWith("Lordera") || name.startsWith("Worker-") || name.startsWith("IO-Worker"))) out.add(t);
+            if (t != me && t != s && t != r && (name.startsWith("Lordera") || name.startsWith("Lord Era ")
+                    || name.startsWith("Worker-") || name.startsWith("IO-Worker"))) out.add(t);
         }
         return out;
     }

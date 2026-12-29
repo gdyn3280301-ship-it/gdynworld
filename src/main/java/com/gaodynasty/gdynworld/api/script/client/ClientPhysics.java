@@ -38,4 +38,11 @@ public final class ClientPhysics {
         var ship = level == null ? null : com.gaodynasty.gdynworld.internal.physics.space.FarZone.ship(level, pos);
         return ship == null ? at : ship.real(at);
     }
+
+    /** Client thread. Replay only your local seat's unconfirmed inputs. No world mutations in model. */
+    public static com.gaodynasty.gdynworld.api.script.Subscription drive(
+            com.gaodynasty.gdynworld.api.script.ManagedScript owner,int syncId,
+            com.gaodynasty.gdynworld.api.physics.Seats.Model model) {
+        return owner.own(com.gaodynasty.gdynworld.internal.client.physics.DriveReplay.bind(syncId,model));
+    }
 }

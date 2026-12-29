@@ -75,10 +75,12 @@ public final class Fight {
      * 与目标战斗：在到达时进行攻击，否则会靠近({@code mayMove = false}:只有攻击，从不接近——保持位置),在目标存在时进行跑步。从不自己成功。
      */
     public static Node engage(Target target, boolean mayMove) {
-        Node fallback = mayMove ? Moves.approach(target::get) : Moves.guard();
+        CombatApproach approach = mayMove ? new CombatApproach(target) : null;
+        Node fallback = mayMove ? com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree.follow(approach) : Moves.guard();
         var choices = new UtilitySelector<>(LivingEntity.class, target::get, fallback, 10, "lordera:combat/utility")
                 .withCandidate((npc, enemy) -> {
                     Weapons.Weapon weapon = Weapons.of(npc);
+                    if (approach != null) approach.selected(weapon, enemy);
                     return weapon.inReach(npc, enemy)
                             ? new UtilitySelector.Choice(1, () -> Nodes.uses(
                                     com.gaodynasty.gdynworld.api.script.BodyParts.HANDS.bit(), weapon.attack(target::get)))

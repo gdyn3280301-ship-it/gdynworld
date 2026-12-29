@@ -132,10 +132,98 @@ public final class Moving {
         return out;
     }
 
+    private static Piece single(RigidBody body) {
+        if (!(body instanceof BodyBase b) || !b.active() || !b.simulated() || b.still() || b.fold()!=null
+                || b.pieces().size()!=1 || !b.shape().boxes().isEmpty()) return null;
+        Piece p=b.pieces().getFirst();
+        if (p.closed() || p.size()!=1) return null;
+        BlockPos c=p.cellAt(b.center());
+        var state=p.get(c);
+        if (state.isAir() || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || !state.isCollisionShapeFullBlock(p.level(),p.at(c))) return null;
+        return p;
+    }
+
+    private static Rotation alignment(Piece src,Piece dst) {
+        if (src.direction(Direction.UP).dot(dst.direction(Direction.UP))<.995) return null;
+        Vec3 forward=src.direction(Direction.SOUTH);
+        for (var r : Rotation.values())
+            if (forward.dot(dst.direction(r.rotate(Direction.SOUTH)))>=.995) return r;
+        return null;
+    }
+
+    private static boolean supported(Piece src,Piece dst,BlockPos cell) {
+        if (dst.closed() || !dst.body().active() || !dst.body().simulated() || dst.body()==src.body()
+                || dst.body().level()!=src.body().level() || dst.body().fold()!=null) return false;
+        Vec3 center=dst.world(cell);
+        if (center.distanceToSqr(src.body().center())>.01
+                || dst.velocity(cell).distanceToSqr(src.body().velocityAt(center))>.0025
+                || dst.body().spin().distanceToSqr(src.body().spin())>.0025
+                || alignment(src,dst)==null) return false;
+        var space=dst.level();
+        var at=dst.at(cell);
+        if (space.isOutsideBuildHeight(at) || space.piece(at)!=dst || !space.isEmptyBlock(at)
+                || !dst.get(cell.below()).isFaceSturdy(space,at.below(),Direction.UP)) return false;
+        var level=src.body().level();
+        BlockPos real=BlockPos.containing(center);
+        return level.isLoaded(real) && !level.isOutsideBuildHeight(real) && level.getWorldBorder().isWithinBounds(real);
+    }
+
+    public static Bodies.LandingSite site(RigidBody body) {
+        var src=single(body);
+        if (src==null) return null;
+        Vec3 center=body.center();
+        Bodies.LandingSite found=null;
+        for (var candidate : FarZone.bodies(body.level())) {
+            if (!(candidate instanceof BodyBase other) || other==body || !other.active() || !other.simulated()) continue;
+            double reach=other.radius()+1;
+            if (center.distanceToSqr(other.position())>reach*reach) continue;
+            for (Piece dst : other.pieces()) {
+                BlockPos cell=dst.cellAt(center);
+                if (!supported(src,dst,cell)) continue;
+                if (found!=null) return null;
+                found=new Bodies.LandingSite(dst,cell);
+            }
+        }
+        return found;
+    }
+
+    public static Bodies.Landing dock(RigidBody body,Bodies.LandingSite site) {
+        var src=single(body);
+        if (src==null) return Bodies.Landing.MODEL;
+        if (site==null || !(site.piece() instanceof Piece dst) || !site.equals(Moving.site(body))) return Bodies.Landing.BLOCKED;
+        var target=new Pose(dst.world(site.cell()),dst.pose().rotation());
+        if (!com.gaodynasty.gdynworld.internal.physics.backend.Room.clearCell(body.level(),target,src.body()))
+            return Bodies.Landing.BLOCKED;
+        var space=src.level();
+        BlockPos from=src.at(src.cellAt(body.center())), to=dst.at(site.cell());
+        var old=read(space,from);
+        var rotation=alignment(src,dst);
+        if (rotation==null) return Bodies.Landing.TILTED;
+        var state=old.state.rotate(space,to,rotation);
+        if (!state.canSurvive(space,to) || !space.setBlock(to,state,QUIET)) return Bodies.Landing.BLOCKED;
+        if (space.getBlockState(to)!=state || space.getBlockState(from)!=old.state
+                || !space.setBlock(from,Blocks.AIR.defaultBlockState(),QUIET|Block.UPDATE_MOVE_BY_PISTON)) {
+            if (space.getBlockState(to)==state) space.setBlock(to,Blocks.AIR.defaultBlockState(),QUIET);
+            return Bodies.Landing.BLOCKED;
+        }
+        com.gaodynasty.gdynworld.internal.physics.heat.HeatStore.moved(space,from,to);
+        body.close();
+        fill(space,to,new Cell(state,null,old.waiting,old.damage));
+        dst.support(site.cell());
+        tell(space,Set.of(to));
+        return Bodies.Landing.DONE;
+    }
+
     public static Bodies.Landing land(RigidBody body) {
+        return land(body,null);
+    }
+
+    public static Bodies.Landing land(RigidBody body, BlockPos exact) {
         if (!body.active() || !body.shape().boxes().isEmpty()) return Bodies.Landing.MODEL;
         ServerLevel level = body.level();
         for (int[] off : new int[][]{{0, 0, 0}, {0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}) {
+            if (exact != null && (off[0] != 0 || off[1] != 0 || off[2] != 0)) break;
             Map<BlockPos, Cell> to = new LinkedHashMap<>();
             Map<Piece, List<BlockPos>> from = new HashMap<>();
             boolean fits = true;
@@ -168,9 +256,17 @@ public final class Moving {
                 if (!fits) break;
             }
             if (!fits) continue;
+            if (exact != null && (to.size() != 1 || !to.containsKey(exact) || !level.isEmptyBlock(exact)))
+                return Bodies.Landing.BLOCKED;
+            // For a single loose cell, a rejected world write must leave the original body intact.
+            if (exact != null && body instanceof BodyBase source &&
+                    (source.fold()!=null || !com.gaodynasty.gdynworld.internal.physics.backend.Room.clearCell(
+                            level,new Pose(Vec3.atCenterOf(exact)),source))) return Bodies.Landing.BLOCKED;
+            if (exact != null && !level.setBlock(exact,to.get(exact).state,QUIET))
+                return Bodies.Landing.BLOCKED;
             from.forEach((p, mine) -> clear(p.level(), mine.stream().map(p::at).toList()));
             body.close();
-            to.forEach((at, c) -> level.setBlock(at, c.state, QUIET));
+            if (exact == null) to.forEach((at, c) -> level.setBlock(at, c.state, QUIET));
             to.forEach((at, c) -> fill(level, at, c));
             tell(level, to.keySet());
             return Bodies.Landing.DONE;

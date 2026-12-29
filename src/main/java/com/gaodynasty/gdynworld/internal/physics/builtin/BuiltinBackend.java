@@ -44,6 +44,19 @@ public final class BuiltinBackend implements Backend {
         return WORLDS.computeIfAbsent(level, BuiltinWorld::new);
     }
 
+    /** A refused crossing must not strand the assembly behind the clipped entrance wall. */
+    public static void rejected(RigidBody body,Vec3 from,com.gaodynasty.gdynworld.internal.portal.Door in) {
+        if (!(body instanceof BuiltinBody root) || !root.active() || !root.world.alive()) return;
+        var group=BuiltinWorld.group(root);
+        for (var member:group) if (member.still() || member.half!=null || !member.active()) return;
+        Vec3 shift=from.subtract(root.center());
+        for (var member:group) {
+            Vec3 v=member.velocity();
+            member.teleport(member.position().add(shift),member.pose().rotation());
+            member.velocity(v.subtract(in.normal().scale(Math.min(0,v.dot(in.normal())))),member.spin());
+        }
+    }
+
     public static RigidBody transfer(RigidBody body,ServerLevel target,Vec3 at) {
         return transfer(body,target,at,null);
     }
@@ -186,6 +199,12 @@ public final class BuiltinBackend implements Backend {
         return new BuiltinWheel(b, owner, hub, radius, width);
     }
 
+    @Override public List<? extends Joints.Wheel> wheels(RigidBody body) {
+        var b=mine(body);
+        b.world.thread();
+        return List.copyOf(b.wheels);
+    }
+
     @Override public Collection<? extends Joints.Joint> joints(RigidBody body) {
         return List.copyOf(mine(body).joints);
     }
@@ -239,7 +258,9 @@ public final class BuiltinBackend implements Backend {
     @SubscribeEvent
     static void load(LevelEvent.Load event) {
         if (event.getLevel() instanceof ServerLevel level && Backends.current() instanceof BuiltinBackend
-                && level.getDataStorage().get(BodySaves.factory(), BodySaves.NAME) != null) world(level);
+                && !(level instanceof com.gaodynasty.gdynworld.internal.physics.space.SpaceLevel)
+                && (level.getDataStorage().get(BodySaves.factory(), BodySaves.NAME) != null
+                    || TransferLog.pending(level))) world(level);
     }
 
     @SubscribeEvent

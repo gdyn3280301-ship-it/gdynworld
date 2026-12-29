@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "facing=up,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt"
+    },
+    "facing=down,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt",
+      "x": 180
+    },
+    "facing=north,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt",
+      "x": 90
+    },
+    "facing=south,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,powered=false": {
+      "model": "lordera_creation:block/decoupler_bolt",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired"
+    },
+    "facing=down,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired",
+      "x": 180
+    },
+    "facing=north,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired",
+      "x": 90
+    },
+    "facing=south,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,powered=true": {
+      "model": "lordera_creation:block/decoupler_bolt_fired",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

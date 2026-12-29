@@ -100,6 +100,9 @@ public final class PieceShape {
             if (grid.solid(x, y, z) != full > 0 || full > 0) {
                 any |= grid.solid(x, y, z) != full > 0 || full != grid.mass(x, y, z);
                 grid.set(x, y, z, full);
+                if (full > 0 && level instanceof SpaceLevel)
+                    grid.bearing(x, y, z, !s.hasBlockEntity() && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pairYield()
+                            ? Materials.bearing(s) : null);
                 grid.surface(x, y, z, skin == null ? -1 : skin.friction(0), skin == null ? 0 : skin.bounce());
             }
         }

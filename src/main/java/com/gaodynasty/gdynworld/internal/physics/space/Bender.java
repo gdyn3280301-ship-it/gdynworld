@@ -134,7 +134,7 @@ public final class Bender {
     }
 
     /** 一个盒子弯成几个小盒子：弯得不多就整个转一点，对不齐了才从中间切开。 */
-    void boxes(AABB box, java.util.function.BiConsumer<AABB, Colliders.Pose> out) {
+    public void boxes(AABB box, java.util.function.BiConsumer<AABB, Colliders.Pose> out) {
         double[] low = {box.minX, box.minY, box.minZ}, high = {box.maxX, box.maxY, box.maxZ};
         int l = 0;
         for (int d = 1; d < 3; d++) if (high[d] - low[d] > high[l] - low[l]) l = d;

@@ -40,6 +40,25 @@ public final class PathJob implements PathWorld {
 
     final GdynNpc npc;
     final BlockPos goal;
+    private final BlockPos start;
+    private MarchField field;
+    private boolean shared;
+
+    void trySharing(ServerLevel level) {
+        if (buildings.length == 0 && policy == PathPolicy.NONE
+                && com.gaodynasty.gdynworld.api.script.Movement.current() instanceof com.gaodynasty.gdynworld.internal.npc.ai.move.MoveTree tree
+                && tree.permitsMarchField())
+            field = MarchField.request(level, npc, start, goal, range, tree.groupedCombat());
+    }
+
+    BoundingBox searchBounds() { return region.box(); }
+
+    boolean usedField() { return shared; }
+
+    boolean validRoute(ServerLevel level, boolean sharing) {
+        return !shared || (sharing && start.equals(npc.blockPosition()) && npc.pathPolicy() == policy
+                && npc.getBbWidth() <= .95f && npc.getBbHeight() <= 2 && field.current(level));
+    }
     final int accuracy;
     private final float range;
     private final SnapshotRegion region;
@@ -65,6 +84,7 @@ public final class PathJob implements PathWorld {
         this.range = range;
         this.maxNodes = maxNodes;
         BlockPos from = npc.blockPosition();
+        start = from.immutable();
         int reach = (int) range + 8;   // 原版的区域：起点四周 range + 8
         BoundingBox box = new BoundingBox(
                 Math.max(from.getX() - reach, Math.min(from.getX(), goal.getX()) - MARGIN_XZ),
@@ -116,6 +136,13 @@ public final class PathJob implements PathWorld {
     PathJob run() {
         CURRENT.set(this);
         try {
+            if (field != null) {
+                path = field.route(start, goal, range, accuracy);
+                if (path != null) {
+                    shared = true;
+                    return this;
+                }
+            }
             NpcNodeEvaluator evaluator = new NpcNodeEvaluator();
             evaluator.setCanPassDoors(canPassDoors);
             evaluator.setCanOpenDoors(canOpenDoors);

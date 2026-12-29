@@ -58,6 +58,7 @@ final class BuiltinWorld {
     final BodySaves saves;
     boolean transferring;
     void restored(java.util.Collection<BuiltinBody> incoming) {
+        ticking.clear();
         bodies.addAll(incoming);
         stale=true;
         changed();
@@ -254,6 +255,7 @@ final class BuiltinWorld {
             if (!b.strain.bends.isEmpty()) {
                 boolean any = false;
                 for (var e : b.strain.bends.entrySet()) {
+                    any |= (e.getKey().dents.length==0) != (e.getValue().dents().length==0);
                     e.getKey().dents = e.getValue().dents();
                     any |= e.getKey().bend(e.getValue().bend(), e.getValue().shape());
                 }
@@ -300,6 +302,7 @@ final class BuiltinWorld {
                 continue;
             }
             if (from != null) gates.crossing(b,from,events);
+            com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity.driving(b,true);
             if (b.sleeping && (tick + b.net) % 20 != 0) continue;
             dirty |= !b.tag().isEmpty();
             if (b.position().y < floor) {
@@ -350,6 +353,15 @@ final class BuiltinWorld {
 
     private void crash(List<Runnable> events) {
         plumeBudget = 5;
+        var localLoads = job.local;
+        if (localLoads != null) events.add(() -> localLoads.forEach((hit, damage) -> {
+            var piece = hit.piece();
+            if (piece.closed() || piece.shape.version != hit.version()) return;
+            var at = piece.at(hit.cell());
+            var space = piece.level();
+            if (space.getBlockState(at) == hit.state() && DamageStore.fair(space,at))
+                DamageStore.add(space,at,damage,1,true);
+        }));
         var loads = job.loads;
         // Existing impact damage and overload describe the same contact. Take the larger
         // damage delta, never sum them or refund the missing support impulse.
@@ -415,9 +427,14 @@ final class BuiltinWorld {
         return below.isAir() || below.is(net.minecraft.world.level.block.Blocks.WATER);
     }
 
+    final SplitMotion splitMotion = new SplitMotion();
+    private boolean pairYield;
+
     void end() {
         if (dead) return;
-        if (skins != com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.version()) {
+        boolean pairs = PhysicsRule.IMPACT.on() && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pairYield();
+        if (pairs != pairYield || skins != com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.version()) {
+            pairYield = pairs;
             skins = com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.version();
             for (BuiltinBody b : all()) for (var p : b.pieces()) p.reskin();
         }
@@ -425,6 +442,7 @@ final class BuiltinWorld {
             changed = false;
             for (BuiltinBody b : all()) if (b.reshape && b.active()) b.settle(false);
         }
+        splitMotion.finish();
         for (BuiltinBody b : all()) {
             if (b.index == 0 || b.still() || b.sleeping && tick % 100 != 0) continue;
             Vec3 c = b.center();
@@ -465,6 +483,7 @@ final class BuiltinWorld {
         next.steps = com.gaodynasty.gdynworld.internal.testing.TestMode.ON ? STEPS : Math.clamp((int) (BUDGET / Math.max(0.01, perStep)), 1, STEPS);
         for (BuiltinBody b : all()) {
             if (b.index != 0 && !b.still()) {
+                com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity.driving(b,false);
                 watch(b, next);
                 next.take(b);
             }
@@ -730,6 +749,13 @@ final class BuiltinWorld {
         int steps = STEPS;
         final CountDownLatch done = new CountDownLatch(1);
         private final AtomicBoolean claimed = new AtomicBoolean();
+        private record Local(com.gaodynasty.gdynworld.internal.physics.space.Piece piece, int version, BlockPos cell, BlockState state) {}
+        private java.util.Map<Local,Double> local;
+        private void crushCell(Object owner,int x,int y,int z,Object token,double damage) {
+            if (local == null) local = new java.util.LinkedHashMap<>();
+            var piece = (com.gaodynasty.gdynworld.internal.physics.space.Piece)owner;
+            local.merge(new Local(piece,piece.shape.version,new BlockPos(x,y,z),(BlockState)token),damage,Double::sum);
+        }
         java.util.Map<BlockPos, Crush> loads;
 
         private void overload(int x, int y, int z, Object token, double amount) {
@@ -824,6 +850,7 @@ final class BuiltinWorld {
             try {
                 solver.wear = wear;
                 solver.contactSink=contacts;
+                if (solver.yielding && pairYield) solver.pairOverload = this::crushCell;
                 if (solver.yielding) solver.overload = this::overload;
                 float[] v = new float[6], before = new float[hears * 6];
                 var slot = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(hears);
@@ -879,6 +906,7 @@ final class BuiltinWorld {
                 solver.restoreTerrain();
                 solver.contactSink=null;
                 solver.wear = null;
+                solver.pairOverload = null;
                 solver.overload = null;
                 nanos = System.nanoTime() - t;
                 crew.close();

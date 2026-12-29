@@ -153,7 +153,9 @@ final class ScriptLibrary {
     /** 候选编译只改副本。类字节数组只读，复用未变化的编译结果。 */
     ScriptLibrary fork() {
         var copy = new ScriptLibrary(server,identity);
+        copy.candidate=true;
         copy.epoch = epoch;
+        copy.langDirs.addAll(langDirs);
         copy.checkPacks = checkPacks;
         copy.slots = slots;
         copy.quiet = quiet;
@@ -169,6 +171,17 @@ final class ScriptLibrary {
         generation++;
         entries.clear();
         entries.putAll(snapshot.entries);
+        rewrites.clear();
+        rewrites.putAll(snapshot.rewrites);
+        langDirs.clear();
+        langDirs.addAll(snapshot.langDirs);
+        preloaded=null;
+        if (snapshot.identity==identity && snapshot.epoch==epoch) {
+            trackRetired(snapshot.classOwner);
+            classOwner=new HashMap<>(snapshot.classOwner);
+            loadedClasses=new HashMap<>(snapshot.loadedClasses);
+            lastAffected=snapshot.lastAffected;
+        }
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
@@ -209,6 +222,7 @@ final class ScriptLibrary {
             rewrites.putAll(prepared.compiled.rewrites);
             if (prepared.loader!=null && prepared.loader.getParent()==parent && prepared.compiled.epoch==epoch) {
                 preloaded=prepared.loader;   // 后台按副本的分代状态建好的：一起接过来
+                trackRetired(prepared.compiled.classOwner);
                 classOwner=prepared.compiled.classOwner;
                 loadedClasses=prepared.compiled.loadedClasses;
                 lastAffected=prepared.compiled.lastAffected;
@@ -498,6 +512,16 @@ final class ScriptLibrary {
     /** 上一次 {@link #newGeneration} 换了新类的脚本 ID。 */
     private Set<String> lastAffected = Set.of();
     /** {@link #forgetLoaded} 一次加一：后台按旧状态建的加载器不能接过来。 */
+    private boolean candidate;
+    private void trackRetired(Map<String,ScriptClassLoader> next) {
+        if (candidate) return;
+        var old=new java.util.HashSet<>(classOwner.values());
+        old.removeAll(new java.util.HashSet<>(next.values()));
+        for (var loader:old) com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.retire(loader,
+                server?"server":"client",loader.ownNames().size(),loader.ownNames().stream().limit(4).toList());
+        for (var current:new java.util.HashSet<>(next.values()))
+            com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.activate(current);
+    }
     private int epoch;
     /** 每份字节码表引用了哪些类（内部名换成点分），按表的引用缓存。 */
     private static final Map<Map<String, byte[]>, Set<String>> REFS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -532,7 +556,10 @@ final class ScriptLibrary {
 
     /** 换世界（服务器停了）：下一次全换，静态状态不带到别的存档。 */
     void forgetLoaded() {
+        generation++;
+        prepared=null;
         epoch++;
+        trackRetired(Map.of());
         classOwner = new HashMap<>();
         loadedClasses = new HashMap<>();
         lastAffected = Set.of();
@@ -649,6 +676,7 @@ final class ScriptLibrary {
         loader.libraryIdentity = identity;
         Map<String, ScriptClassLoader> owners = new HashMap<>(others);
         for (String n : own.keySet()) owners.put(n, loader);
+        trackRetired(owners);
         classOwner = owners;
         loadedClasses = new HashMap<>(now);
         lastAffected = Set.copyOf(affected);

@@ -37,6 +37,30 @@ public final class SeatEntity extends Entity {
         if (seats!=null) for (var seat:seats) if (!seat.isRemoved() && seat.isVehicle()) out.add(new Passage(seat));
     }
 
+    private int marked, consumed, simulated, sent;
+    private Seats.Input command, applied;
+
+    void mark(int sequence) {
+        if (sequence>marked && sequence-marked<=4096) marked=sequence;
+    }
+
+    /** Latch only inputs actually queried by a controller before a physics step. */
+    public static void driving(RigidBody body,boolean begin) {
+        if (SERVER.isEmpty()) return;
+        var seats=SERVER.get(body);
+        if (seats==null) return;
+        for (var seat:seats) {
+            if (!begin) {
+                seat.simulated=seat.consumed;
+                seat.applied=seat.command;
+            } else if (seat.simulated>seat.sent && seat.applied!=null && seat.getFirstPassenger() instanceof ServerPlayer p) {
+                seat.sent=seat.simulated;
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(p,new DriveSync.Ack(seat.getId(),
+                        body.syncId(),seat.sent,p.serverLevel().getServer().getTickCount(),body.pose(),body.velocity(),body.spin(),seat.applied));
+            }
+        }
+    }
+
     private BodyBase body;
     private Float heading;
     private boolean led;
@@ -50,6 +74,20 @@ public final class SeatEntity extends Entity {
         private final Vec3 velocity;
         private LivingEntity rider;
         private boolean moved;
+
+        private void checkRider() {
+            if (!rider.isAlive() || rider.isRemoved()
+                    || rider instanceof ServerPlayer player && player.hasDisconnected())
+                throw new IllegalStateException("Passenger unavailable during transfer");
+        }
+
+        public void checkDestination(BodyBase target) {
+            checkRider();
+            if (!(rider.getVehicle() instanceof SeatEntity now) || now.body!=target || now.isRemoved()
+                    || rider.level()!=target.level() || !target.active()
+                    || new Vec3(now.entityData.get(LOCAL)).distanceToSqr(local)>1e-6)
+                throw new IllegalStateException("Passenger left destination before commit");
+        }
 
         public Passage(SeatEntity seat) {
             if (seat.getPassengers().size()!=1 || !(seat.getFirstPassenger() instanceof LivingEntity who)
@@ -80,6 +118,8 @@ public final class SeatEntity extends Entity {
                 throw new IllegalStateException("Passenger dimension change denied");
             rider=result;
             moved=true;
+            checkRider();
+            if (rider.level()!=target.level()) throw new IllegalStateException("Passenger redirected during transfer");
             rider.setYRot(y);
             rider.setXRot(x);
             rider.setYHeadRot(y);
@@ -88,7 +128,8 @@ public final class SeatEntity extends Entity {
         }
 
         public void arrive(BodyBase target, com.gaodynasty.gdynworld.internal.portal.Way way) {
-            if (rider.getVehicle()!=seat || !rider.isAlive()) throw new IllegalStateException("Seat changed");
+            checkRider();
+            if (rider.getVehicle()!=seat) throw new IllegalStateException("Seat changed");
             float[] view=way==null ? new float[]{yaw,pitch} : way.look(yaw,pitch,0);
             detach(seat);
             travel(target,view[0],view[1],Vec3.ZERO);
@@ -96,6 +137,10 @@ public final class SeatEntity extends Entity {
         }
 
         public void rollback() {
+            if (rider instanceof ServerPlayer player) {
+                SeatRecovery.remember(player,seat.body,local);
+                if (player.hasDisconnected() || player.isRemoved()) return;
+            }
             if (rider.getVehicle()==seat || !rider.isAlive()) return;
             if (moved) {
                 if (rider.getVehicle() instanceof SeatEntity other) {
@@ -107,6 +152,10 @@ public final class SeatEntity extends Entity {
             if (!rider.startRiding(seat,true)) throw new IllegalStateException("Could not restore original seat");
         }
 
+        public void receipt(net.minecraft.nbt.ListTag out) {
+            if (rider instanceof ServerPlayer player) SeatRecovery.receipt(player,out);
+        }
+
         public void finish() { seat.discard(); }
     }
 
@@ -116,14 +165,17 @@ public final class SeatEntity extends Entity {
     }
 
     public static boolean sit(LivingEntity who, BodyBase body, Vec3 local) {
-        if (rider(body, local) != null) return false;
+        if (who.level()!=body.level() || !who.isAlive() || rider(body, local) != null) return false;
         var seat = new SeatEntity(GdynEntities.SEAT.get(), body.level());
         seat.body = body;
         seat.entityData.set(BODY, body.net);
         seat.entityData.set(LOCAL, local.toVector3f());
         seat.setPos(body.pose().world(local));
         if (!body.level().addFreshEntity(seat)) return false;
-        if (who.startRiding(seat, true)) return true;
+        if (who.startRiding(seat, true)) {
+            if (who instanceof ServerPlayer player) SeatRecovery.remember(player,body,local);
+            return true;
+        }
         seat.discard();
         return false;
     }
@@ -147,7 +199,12 @@ public final class SeatEntity extends Entity {
 
     public static Seats.Input input(LivingEntity who) {
         if (!(who instanceof ServerPlayer p)) return Seats.Input.NONE;
-        return new Seats.Input(Mth.clamp(p.zza, -1, 1), Mth.clamp(p.xxa, -1, 1), ((LivingInputAccessor) p).gdynworld$jumping());
+        var input=new Seats.Input(Mth.clamp(p.zza,-1,1),Mth.clamp(p.xxa,-1,1),((LivingInputAccessor)p).gdynworld$jumping());
+        if (p.getVehicle() instanceof SeatEntity seat && seat.marked>0) {
+            seat.command=input;
+            seat.consumed=seat.marked;
+        }
+        return input;
     }
 
     @Override protected void defineSynchedData(SynchedEntityData.Builder b) {
@@ -226,6 +283,8 @@ public final class SeatEntity extends Entity {
     @Override protected void removePassenger(Entity e) {
         super.removePassenger(e);
         if (transferring) return;
+        if (e instanceof ServerPlayer player && !player.hasDisconnected() && !player.isRemoved())
+            SeatRecovery.forget(player);
         if (!(e instanceof LivingEntity who) || !who.isAlive()) return;
         if (level().isClientSide) {
             com.gaodynasty.gdynworld.internal.physics.movement.Platforms.launch(who, position().subtract(xo, yo, zo));

@@ -39,6 +39,8 @@ public final class Crew {
     private volatile Throwable error;
     private final AtomicInteger helpers = new AtomicInteger();
 
+    int parallelism() { return 1 + helpers.get(); }
+
     // 只唤醒已登记的休眠线程。发布任务和登记后复查配对，避免丢失唤醒。
     private final AtomicReferenceArray<Thread> sleeping = new AtomicReferenceArray<>(4);
 

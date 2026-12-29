@@ -1,4 +1,10 @@
-# 迁移到泰拉瑞亚（tModLoader）
+# 泰拉瑞亚移植设想
+
+[文档索引](INDEX.md) · 历史任务与停用方案 · 停用
+
+保留跨游戏方案比较。世界观中的跨游戏设定不代表移植已排期。
+
+相关文档　[世界观设定集](worldbuilding/README.md)
 
 这份说明写给在泰拉瑞亚项目里工作的 agent：领主纪元（GdynWorld，Minecraft NeoForge 1.21.1）里哪些设计可以搬、为什么这样设计、踩过什么坑，以及在 tModLoader（C#）里大概对应什么。
 
@@ -7,9 +13,7 @@
 - **还要读的文档。** `docs/AUTONOMY-DESIGN.md`（自治）、`docs/CLAUDE-HANDOFF.md`（执行器审查）、`run/gdynworld/server_scripts/README.md`（脚本 API 全貌）。`COLLABORATION.md` 里的「Claude 交接 · 第 N 批」是每一批改了什么、为什么。
 - **标注说明。** 「待查实」表示我对 tModLoader 的说法没在代码里核对过，动手前先查 tModLoader 源码或文档。
 
----
-
-## 一、总原则（两边都一样）
+## 1　总原则（两边都一样）
 
 | 原则 | 意思 |
 |---|---|
@@ -21,11 +25,9 @@
 | 显示文字全进语言文件 | 中英两份。 |
 | 快捷键避开 E 和 R | Minecraft 的习惯。泰拉瑞亚的默认键位不同，重新确认用户的要求。 |
 
----
+## 2　可以搬的机制
 
-## 二、可以搬的机制
-
-### 1. 执行器：NPC 做的每件事都是一个分支
+### 1　执行器：NPC 做的每件事都是一个分支
 
 **源码：** `核心/internal/exec/Executor.java`、`Branch.java`、`Arbiter.java`、`Behavior.java`、`Behaviors.java`、`Exec.java`
 
@@ -37,7 +39,7 @@
 
 **为什么：** 玩家命令、技能、自主决策、调度派单以前是四套系统，互相抢 NPC。统一成分支后，谁能打断谁只看优先级和部位。
 
-### 2. 身体部位仲裁（手、腿……）
+### 2　身体部位仲裁（手、腿……）
 
 **源码：** `Executor.java` 的 `tickConcurrent` 部分、`Behavior.body() / fullBody() / plannedBody()`
 
@@ -52,7 +54,7 @@
 - 组合节点换下一步时，先按下一步的部位申请，**下一刻**拿到才 `start()`。
 - **未开始的分支被取消时不会调 `stop()`。** 挂在 `stop()` 里的清理会漏，要用 `Branch.onEnd`（开不开始都调）。第五十四批刚修了一个这样的 bug：玩家技能一直显示「正在施放」。
 
-### 3. 行为树节点
+### 3　行为树节点
 
 **源码：** `Behaviors.java`（通用）、`核心/internal/npc/ai/Nodes.java`（NPC 简写）
 
@@ -64,7 +66,7 @@
 
 **C# 建议：** 节点用类，但执行器、分支表、参数表这些高频的数据可以用 `struct` 数组。
 
-### 4. 技能：选择树 + 整批 `cast`
+### 4　技能：选择树 + 整批 `cast`
 
 **源码：** `核心/api/script/Skill.java`、`SelectionSpec.java`、`Select.java`、`Casters.java`、`核心/internal/script/SkillBatch.java`
 
@@ -77,7 +79,7 @@
 
 **为什么：** 以前每个 NPC 各自 `cast`，十个人放同一个技能会建十个任务，也没法表达「三人里一人会，就三人一起去」。
 
-### 5. 预告 `Intents`：画面、AI、命中一份定义
+### 5　预告 `Intents`：画面、AI、命中一份定义
 
 **源码：** `核心/api/script/Intents.java`、`Intent.java`、`IntentSpec.java`、`IntentShapes.java`、`核心/internal/script/IntentTable.java`、`IntentNet.java`、客户端 `核心/api/script/client/ClientIntents.java`、内置画法 `src/main/resources/lordera_scripts/BasicTelegraph.java`
 
@@ -89,7 +91,7 @@
 
 **泰拉瑞亚：** 这套几乎可以原样搬，而且和 Boss 弹幕预警的玩法很契合。形状判定换成 2D（矩形 `Hitbox`），时间轮照搬。
 
-### 6. 自治：转换、调度、打分
+### 6　自治：转换、调度、打分
 
 **源码：** `核心/api/script/Process.java`、`SupplyDemand.java`、`核心/internal/economy/Logistics.java`、`核心/api/script/Consider.java`、`Professions.java`、`Autonomy.java`、`Production.java`、`Holdings.java`、`Properties.java`；设计见 `docs/AUTONOMY-DESIGN.md`
 
@@ -101,7 +103,7 @@
 
 **已知短板：** 资源是精确匹配，「任意食物」「任意燃料」要一条条写，资源类别还没做。没有「缺设施就规划去建」。
 
-### 7. 脚本、挂载、修改点
+### 7　脚本、挂载、修改点
 
 **源码：** `核心/internal/script/ScriptRuntime.java`、`ScriptHost.java`、`ScriptRewriter.java`、`Patches.java`、`核心/api/script/HookPoints.java`、`Mounts.java`
 
@@ -112,7 +114,7 @@
 
 **泰拉瑞亚：** 运行时编译 C# 要另外评估（tModLoader 自带模组的构建和重载，运行时编译单个脚本是否可行待查实）。第一版可以先不做运行时脚本：「脚本」就是附属模组里的类，修改点用 C# 委托链实现。先把**挂载实例 + 预绑定回调链**这个结构做对，编译方式以后再换。
 
-### 8. 数据与性能
+### 8　数据与性能
 
 | 机制 | 源码 | 说明 |
 |---|---|---|
@@ -124,9 +126,7 @@
 | 线程池 | `核心/internal/concurrent/Workers.java` | 池子里不碰世界、不跑脚本：主线程拍快照，计算线程算，下一刻交回主线程（每刻最多花 2 毫秒应用）。 |
 | 批量推挤 | `核心/internal/npc/NpcPush.java` | 网格分桶、并行算、主线程统一应用。 |
 
----
-
-## 三、tModLoader 对照（大多待查实）
+## 3　tModLoader 对照（大多待查实）
 
 | 领主纪元 | tModLoader 里大概用什么 |
 |---|---|
@@ -147,16 +147,12 @@
 - 委托、事件、泛型约束都比 Java 方便，修改点链可以直接是委托数组。
 - 但是**先测再优化**的原则不变。
 
----
-
-## 四、不用搬的
+## 4　不用搬的
 
 - Minecraft 专属：原版寻路适配、区块加载票、区块段快照、方块状态调色板、GPU 视线批处理、NPC 渲染合批、模型和皮肤、披风、多体节（泰拉瑞亚的多节蠕虫有原版做法）。
 - 运行时 Java 编译、源码改写（`ScriptRewriter`）。
 
----
-
-## 五、建议的起步顺序
+## 5　建议的起步顺序
 
 1. NPC 数据表和稳定 ID（解决槽位复用）。
 2. 执行器、分支、部位仲裁、行为树节点（不带脚本，先用 C# 类写节点）。

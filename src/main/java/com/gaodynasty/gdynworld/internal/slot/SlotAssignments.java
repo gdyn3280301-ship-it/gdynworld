@@ -19,8 +19,15 @@ public final class SlotAssignments extends SavedData {
     private final Map<String, Map<String, Integer>> byId = new HashMap<>();
     private final Map<String, Map<Integer, String>> byIndex = new HashMap<>();
 
+    private static final SavedData.Factory<SlotAssignments> FACTORY =
+            new SavedData.Factory<>(SlotAssignments::new, SlotAssignments::load, null);
+    private static final java.util.Map<net.minecraft.server.level.ServerLevel, SlotAssignments> LIVE =
+            com.gaodynasty.gdynworld.api.script.PerLevel.map();
+
     public static SlotAssignments get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(new SavedData.Factory<>(SlotAssignments::new, SlotAssignments::load, null), NAME);
+        var world = server.overworld();
+        if (!server.isSameThread()) return world.getDataStorage().computeIfAbsent(FACTORY, NAME);
+        return LIVE.computeIfAbsent(world, level -> level.getDataStorage().computeIfAbsent(FACTORY, NAME));
     }
 
     /** 这个 ID 在这个池子里的位，没占过返回 -1。 */

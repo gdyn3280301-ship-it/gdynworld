@@ -24,7 +24,37 @@ import java.util.List;
 public final class PieceSync {
     private PieceSync() {}
 
-    public record Section(long at, PalettedContainer<BlockState> states) {}
+    public static final class Section {
+        private final long at;
+        private final PalettedContainer<BlockState> states;
+        private volatile byte[] wire;
+
+        public Section(long at,PalettedContainer<BlockState> states) {
+            this.at=at;
+            this.states=states;
+        }
+        public long at() { return at; }
+        public PalettedContainer<BlockState> states() { return states; }
+
+        // A copied palette is immutable here, but vanilla write() still acquires its
+        // thread detector. Never let two connection encoders enter it concurrently.
+        public byte[] encoded() {
+            byte[] bytes=wire;
+            if (bytes!=null) return bytes;
+            synchronized (this) {
+                if (wire==null) {
+                    var buf=new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer(states.getSerializedSize()));
+                    try {
+                        states.write(buf);
+                        bytes=new byte[buf.readableBytes()];
+                        buf.readBytes(bytes);
+                        wire=bytes;
+                    } finally { buf.release(); }
+                }
+                return wire;
+            }
+        }
+    }
 
     /** 一格的方块实体，内容是原版同步给客户端的那份。 */
     public record Data(long cell, CompoundTag tag) {}
@@ -92,7 +122,7 @@ public final class PieceSync {
             b.writeVarInt(p.sections.size());
             for (Section s : p.sections) {
                 b.writeLong(s.at);
-                s.states.write(b);
+                b.writeBytes(s.encoded());
             }
             PieceSync.data(b, p.data);
         }, b -> {
@@ -117,6 +147,31 @@ public final class PieceSync {
         @Override public Type<Full> type() {
             return TYPE;
         }
+    }
+
+    // Templates live only for one ordered snapshot. Block entity data is never shared.
+    public record Page(Full part, boolean first, boolean last, int slot, long at) implements CustomPacketPayload {
+        public static final Type<Page> TYPE = PieceSync.type("piece_page");
+        public static final StreamCodec<RegistryFriendlyByteBuf,Page> CODEC = StreamCodec.of((b,p) -> {
+            b.writeBoolean(p.first);
+            b.writeBoolean(p.last);
+            b.writeByte(p.slot);
+            b.writeLong(p.at);
+            Full.CODEC.encode(b,p.part);
+        }, b -> {
+            boolean first=b.readBoolean(), last=b.readBoolean();
+            int slot=b.readByte();
+            long at=b.readLong();
+            var part=Full.CODEC.decode(b);
+            if(slot < -1 || slot >= 32 || part.sections().size()>1)
+                throw new IllegalArgumentException("Invalid piece page");
+            return new Page(part,first,last,slot,at);
+        });
+        @Override public Type<Page> type() { return TYPE; }
+    }
+
+    public static void handle(Page p, net.neoforged.neoforge.network.handling.IPayloadContext ctx) {
+        ctx.enqueueWork(() -> ClientPieces.receive(p));
     }
 
     public record Delta(int piece, long[] cells, int[] states, List<Data> data, List<Event> events) implements CustomPacketPayload {

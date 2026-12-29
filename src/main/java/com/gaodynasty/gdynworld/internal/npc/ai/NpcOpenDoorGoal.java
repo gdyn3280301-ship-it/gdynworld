@@ -22,6 +22,8 @@ public final class NpcOpenDoorGoal extends OpenDoorGoal {
 
     @Override
     public boolean canUse() {
+        if (!npc.horizontalCollision && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
+            return false;
         return super.canUse() && mayOpen();
     }
 

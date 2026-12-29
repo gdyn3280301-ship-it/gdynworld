@@ -1,0 +1,64 @@
+{
+  "variants": {
+    "facing=north,mode=0": {
+      "model": "lordera_creation:block/ballast_tank"
+    },
+    "facing=north,mode=1": {
+      "model": "lordera_creation:block/ballast_tank"
+    },
+    "facing=north,mode=2": {
+      "model": "lordera_creation:block/ballast_tank"
+    },
+    "facing=north,mode=3": {
+      "model": "lordera_creation:block/ballast_tank"
+    },
+    "facing=south,mode=0": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 180
+    },
+    "facing=south,mode=1": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 180
+    },
+    "facing=south,mode=2": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 180
+    },
+    "facing=south,mode=3": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 180
+    },
+    "facing=east,mode=0": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 90
+    },
+    "facing=east,mode=1": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 90
+    },
+    "facing=east,mode=2": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 90
+    },
+    "facing=east,mode=3": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 90
+    },
+    "facing=west,mode=0": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 270
+    },
+    "facing=west,mode=1": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 270
+    },
+    "facing=west,mode=2": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 270
+    },
+    "facing=west,mode=3": {
+      "model": "lordera_creation:block/ballast_tank",
+      "y": 270
+    }
+  }
+}

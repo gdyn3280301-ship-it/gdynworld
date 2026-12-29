@@ -110,7 +110,12 @@ public final class Hooks {
     /** {@code target} 是原版回调（钩子）；{@code key} 是脚本改写的点（改写）。两者只有一个。 */
     /** {@code path}：写在组件里的（{@link ScriptInherit.PartRef}），回调发给那个组件对象。 */
     record Def(Op op, @Nullable Spec target, String key, @Nullable Method method, int priority,
-               @Nullable ScriptDef.Hook callback, java.lang.reflect.Field @Nullable [] path) {
+               @Nullable ScriptDef.Hook callback, java.lang.reflect.Field @Nullable [] path, @Nullable ScriptInvoker invoker) {
+        Def(Op op, Spec target, String key, Method method, int priority, ScriptDef.Hook callback,
+            java.lang.reflect.Field[] path) {
+            this(op, target, key, method, priority, callback, path, ScriptInvoker.hook(method));
+        }
+
         Def(Op op, Spec target, String key, Method method, int priority) {
             this(op, target, key, method, priority, null, null);
         }
@@ -120,7 +125,7 @@ public final class Hooks {
         }
 
         Def in(ScriptInherit.PartRef part) {
-            return new Def(op, target, key, method, priority, callback, part.path());
+            return new Def(op, target, key, method, priority, callback, part.path(), invoker);
         }
     }
 
@@ -282,7 +287,8 @@ public final class Hooks {
         boolean removeDecision(Object owner) {
             Method m = links[0].def.method();
             try {
-                Object r = m.getParameterCount() == 0 ? m.invoke(links[0].script) : m.invoke(links[0].script, owner);
+                ScriptInvoker invoker = links[0].def.invoker();
+                Object r = invoker.arity == 0 ? invoker.call(links[0].script) : invoker.call(links[0].script, owner);
                 return m.getReturnType() != boolean.class || (Boolean) r;
             } catch (ReflectiveOperationException e) {
                 return false;
@@ -290,8 +296,16 @@ public final class Hooks {
         }
 
         Object run(int i, Object self, Object[] args, Function<Object[], Object> orig) {
+            return dispatch(i, self, args, orig);
+        }
+
+        @SuppressWarnings("unchecked")
+        private Object dispatch(int i, Object self, Object[] args, Object orig) {
             if (i == links.length) {
-                return orig.apply(args);
+                if (orig instanceof Void0 action) { action.run((GdynNpc)self); return null; }
+                if (orig instanceof Bool0 test) return test.run((GdynNpc)self);
+                if (orig instanceof Double0 value) return value.run((GdynNpc)self);
+                return ((Function<Object[], Object>)orig).apply(args);
             }
             Link l = links[i];
             var callback = l.def.callback();
@@ -301,44 +315,42 @@ public final class Hooks {
                         Args a = new Args(args);
                         try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
                             if (callback != null) callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, a, null);
-                            else l.def.method().invoke(l.script, self, a);
+                            else l.def.invoker().call(l.script, self, a);
                         }
-                        return a.cancelled() ? a.result() : run(i + 1, self, a.values(), orig);
+                        return a.cancelled() ? a.result() : dispatch(i + 1, self, a.values(), orig);
                     }
                     case AFTER -> {
-                        Object r = run(i + 1, self, args, orig);
+                        Object r = dispatch(i + 1, self, args, orig);
                         try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
                             if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), r);
-                            if (l.def.method().getParameterCount() == 3) {
-                                return l.def.method().invoke(l.script, self, new Args(args), r);   // 能改返回值
+                            if (l.def.invoker().arity == 3) {
+                                return l.def.invoker().call(l.script, self, new Args(args), r);   // 能改返回值
                             }
-                            l.def.method().invoke(l.script, self, new Args(args));                // void 目标
+                            l.def.invoker().call(l.script, self, new Args(args));                // void 目标
                             return r;
                         }
                     }
                     case AROUND -> {
                         Args a = new Args(args);
                         Orig<Object> next = new Orig<>() {
-                            @Override public Object call() { return run(i + 1, self, a.values(), orig); }
-                            @Override public Object call(Object... newArgs) { return run(i + 1, self, newArgs, orig); }
+                            @Override public Object call() { return dispatch(i + 1, self, a.values(), orig); }
+                            @Override public Object call(Object... newArgs) { return dispatch(i + 1, self, newArgs, orig); }
                             @Override public Args args() { return a; }
                         };
                         try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
                             if (callback != null) return callback.around().apply((ScriptBase) l.script, (LivingEntity) self, next);
-                            return l.def.method().invoke(l.script, self, next);
+                            return l.def.invoker().call(l.script, self, next);
                         }
                     }
                     default -> {
                         try (var span = CallbackProfiler.enter(l.script.getClass(), l.def.op().name(), l.def.key())) {
                             if (callback != null) return callback.invoke().apply((ScriptBase) l.script, (LivingEntity) self, new Args(args), null);
-                            return l.def.method().invoke(l.script, self, new Args(args));
+                            return l.def.invoker().call(l.script, self, new Args(args));
                         }
                     }
                 }
             } catch (InvocationTargetException e) {
                 throw e.getCause() instanceof RuntimeException re ? re : new RuntimeException(e.getCause());
-            } catch (IllegalAccessException e) {
-                throw new RuntimeException(e);
             }
         }
     }
@@ -360,6 +372,27 @@ public final class Hooks {
             kept.add(l);
         }
         return new Chain(kept.toArray(new Link[0]));
+    }
+
+    private static final Object[] EMPTY = new Object[0];
+    @FunctionalInterface public interface Void0 { void run(GdynNpc npc); }
+    @FunctionalInterface public interface Bool0 { boolean run(GdynNpc npc); }
+
+    public static void callVoid0(GdynNpc self, int id, Void0 action) {
+        Chain c = self.hookChains == null ? null : (Chain)self.hookChains[id];
+        if (c == null) action.run(self);
+        else c.dispatch(0, self, EMPTY, action);
+    }
+
+    public static boolean callBool0(GdynNpc self, int id, Bool0 test) {
+        Chain c = self.hookChains == null ? null : (Chain)self.hookChains[id];
+        return c == null ? test.run(self) : (Boolean)c.dispatch(0, self, EMPTY, test);
+    }
+
+    @FunctionalInterface public interface Double0 { double run(GdynNpc npc); }
+    public static double callDouble0(GdynNpc self, int id, Double0 value) {
+        Chain c = self.hookChains == null ? null : (Chain)self.hookChains[id];
+        return c == null ? value.run(self) : (Double)c.dispatch(0, self, EMPTY, value);
     }
 
     /** NPC 实体的回调里调：有钩子走链，没有走原来的实现。 */

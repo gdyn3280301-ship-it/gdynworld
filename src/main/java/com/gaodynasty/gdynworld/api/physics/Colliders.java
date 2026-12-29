@@ -135,6 +135,7 @@ public final class Colliders {
     }
     public record Nearest(int part, Vec3 point, double distance) {}
     public record Shape(List<Box> boxes,List<Mesh> meshes) {
+        public static final int MAX_PARTS = 64;
         /** World-space projection on solid parts. Interior points have distance zero. Empty returns null. */
         public Nearest nearest(Pose at,Vec3 point) {
             var parts=com.gaodynasty.gdynworld.internal.physics.Forms.solid(this).boxes();
@@ -160,7 +161,7 @@ public final class Colliders {
         public Shape {
             boxes=List.copyOf(boxes);
             meshes=List.copyOf(meshes);
-            if(boxes.size()+meshes.size()>64 ||
+            if(boxes.size()+meshes.size()>MAX_PARTS ||
                     meshes.stream().mapToInt(s->s.points.size()).sum()>8192 ||
                     meshes.stream().mapToInt(s->s.faces.size()).sum()>8192)
                 throw new IllegalArgumentException("Shape budget: 64 parts, 8192 points and 8192 triangles");

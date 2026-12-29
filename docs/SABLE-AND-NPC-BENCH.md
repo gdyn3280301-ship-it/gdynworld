@@ -1,12 +1,16 @@
-# Lord Era vs Sable 物理性能对比 & 自定义 NPC 长时压测报告
+# 物理后端对比与 NPC 压测
+
+[文档索引](INDEX.md) · 测试、性能与排查 · 实测
+
+查同场景下的物理后端差异、寻路和渲染热点。复测须对齐硬件、实体数和采样区间。
+
+相关文档　[性能排查与压测场景](PERF-AUDIT-PLAN.md)
 
 > **测试日期**：2026-12-26 00:40–00:52  
 > **测试环境**：Windows 11 笔记本（AC 供电），NeoForge 1.21.1，模组版本 `0.5.0`，Sable 版本 `2.0.6`（内置 Rust Rapier 原生引擎），每项测试均独立串行运行并带 `--profile` 采样火焰图。  
 > **测试脚本**：[SableCompareTest.java](../run/gdynworld/packs/local/tests/bench/SableCompareTest.java)、[NpcStressTest.java](../run/gdynworld/packs/local/tests/bench/NpcStressTest.java)
 
----
-
-## 一、Lord Era (`builtin`) vs Sable (`sable`, Rust Rapier) 同场景性能对比
+## 1　Lord Era (`builtin`) vs Sable (`sable`, Rust Rapier) 同场景性能对比
 
 只使用双后端 100% 共同支持的原语（居中盒体 + 体对体铰链 + 冲量），消除特性差异干扰。每项均先预热再连续测 200～260 刻。
 
@@ -26,11 +30,9 @@
    - **更激进的休眠策略**：300 箱里 Sable 睡掉 200 个，而 Builtin 保持 243 个活跃（且 `Unsafe.park` 同步等待占主线程 42.9%）。
 3. **功能维度**：Sable 2.0.6 仅支持居中盒体与简单铰链，**不支持**方块空间、断块破坏、马达、气动、软体、热力、车轮、声学。
 
----
+## 2　自定义 NPC 性能专项压测（巡逻 / 大混战 / 2400 刻耐力 / 100 NPC 渲染）
 
-## 二、自定义 NPC 性能专项压测（巡逻 / 大混战 / 2400 刻耐力 / 100 NPC 渲染）
-
-### 1. 服务端规模扩展与混战数据
+### 1　服务端规模扩展与混战数据
 
 | 压测项 | 规模与内容 | avg | med | p95 | p99 | max | 堆内存 | 备注 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
@@ -40,7 +42,7 @@
 | **`battle[60]`** | 30v30 红蓝全甲混战 + 补员（500 刻） | 5.88 ms | 4.98 ms | 11.12 ms | 17.61 ms | 48.48 ms | 376 MB | 阵亡补员 46 次 |
 | **`battle[120]`** | 60v60 红蓝全甲混战 + 补员（500 刻） | 6.28 ms | 4.90 ms | 9.41 ms | 14.19 ms | 403.61 ms* | 368 MB | 阵亡补员 71 次（*含 1 次 397ms GC） |
 
-### 2. 长时耐力跑（`NpcStressTest.soak`：100 混合 NPC × 2,400 刻，共 145 次阵亡补员）
+### 2　长时耐力跑（`NpcStressTest.soak`：100 混合 NPC × 2,400 刻，共 145 次阵亡补员）
 
 | 时间段（每段 400 刻） | avg | med | p95 | p99 | max | 累计补员 | 堆内存 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -53,7 +55,7 @@
 
 > **耐力结论**：**无内存泄漏、无性能衰减**。历经 2,400 刻高强度混战与 145 次死亡/补员循环，堆内存稳定在 `313～424 MB` 区间锯齿震荡，中位耗时稳定在 **`1.8～2.4 ms/刻`**。唯一毛刺是第 4 段的 1 次 `377 ms` Full GC（测试服使用 `-XX:+UseSerialGC`）。
 
-### 3. 客户端 100 名活动 NPC 同屏渲染压测（`NpcStressTest.render100 --bench --profile --view`）
+### 3　客户端 100 名活动 NPC 同屏渲染压测（`NpcStressTest.render100 --bench --profile --view`）
 
 | 指标 | 实测数值 | 说明 |
 |---|---:|---|
@@ -63,9 +65,7 @@
 | **显卡（整个世界）** | **0.88 ms** | GPU 几乎空闲 |
 | **服务端每刻中位 / P99** | 16.18 ms / 62.80 ms | 含客户端同机集成服开销 |
 
----
-
-## 三、火焰图精准热点与优化靶点（给 Claude / GPT）
+## 3　火焰图精准热点与优化靶点（给 Claude / GPT）
 
 1. **服务端 NPC 热点（占全服 55%～71%）**
    - **`BlockCollisions.computeNext`（5.5%～10.7%）+ `Level.getChunk`（3.9%～4.4%）+ `updateFluidHeightAndDoFluidPushing`（2.6%）**：原版碰撞/区块查询是 NPC 移动最大头（推进零分配碰撞体缓存可直砍 30%+）。

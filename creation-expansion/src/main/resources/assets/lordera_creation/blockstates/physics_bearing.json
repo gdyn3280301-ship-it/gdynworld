@@ -1,0 +1,108 @@
+{
+  "variants": {
+    "facing=up,mode=0": {
+      "model": "lordera_creation:block/physics_bearing"
+    },
+    "facing=down,mode=0": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 180
+    },
+    "facing=north,mode=0": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90
+    },
+    "facing=south,mode=0": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,mode=0": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,mode=0": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,mode=1": {
+      "model": "lordera_creation:block/physics_bearing"
+    },
+    "facing=down,mode=1": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 180
+    },
+    "facing=north,mode=1": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90
+    },
+    "facing=south,mode=1": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,mode=1": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,mode=1": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,mode=2": {
+      "model": "lordera_creation:block/physics_bearing"
+    },
+    "facing=down,mode=2": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 180
+    },
+    "facing=north,mode=2": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90
+    },
+    "facing=south,mode=2": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,mode=2": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,mode=2": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,mode=3": {
+      "model": "lordera_creation:block/physics_bearing"
+    },
+    "facing=down,mode=3": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 180
+    },
+    "facing=north,mode=3": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90
+    },
+    "facing=south,mode=3": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,mode=3": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,mode=3": {
+      "model": "lordera_creation:block/physics_bearing",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

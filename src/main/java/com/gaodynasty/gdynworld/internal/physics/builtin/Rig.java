@@ -39,6 +39,25 @@ final class Rig {
     private final List<Link> links = new ArrayList<>();
     private final List<Solid> solids = new ArrayList<>();
     private int version = -1;
+    private int[] order = {};
+    private double[] near = {};
+    private final double[] sample = new double[9], faceA = new double[9], faceB = new double[9];
+    private final double[][] stiffness = new double[6][7];
+    private final double[] solution = new double[6];
+
+    // Compute child-before-parent order only when the assembly changes.
+    private void orderLinks() {
+        int n = links.size(), count=0;
+        int[] children = new int[n], sorted = new int[n];
+        for (Link l : links) if (l.on>=0) children[l.on]++;
+        for (int i=0;i<n;i++) if (children[i]==0) sorted[count++]=i;
+        for (int i=0;i<count;i++) {
+            int parent=links.get(sorted[i]).on;
+            if (parent>=0 && --children[parent]==0) sorted[count++]=parent;
+        }
+        order = count==n ? sorted : java.util.Arrays.copyOf(sorted,count);
+        near = new double[n];
+    }
     private Object shape;
     /** 断了的，主线程取走。 */
     final List<Hold> snapped = new ArrayList<>(0);
@@ -68,6 +87,7 @@ final class Rig {
         }
         // 装在谁上面；谁在上面谁先算
         for (Link l : links) l.on = index.getOrDefault(l.holds.getFirst().on, -1);
+        orderLinks();
         var all = b.shape().boxes();
         double[] masses = b.eachMass();
         for (int i = 0; i < all.size(); i++) {
@@ -129,9 +149,9 @@ final class Rig {
     void solve(Loads loads, double[] acc, double[] turn, double[] spin, Vec3 center, double mass, double strength, boolean sudden) {
         use = 0;
         if (links.isEmpty()) return;
-        double[] l = new double[9];
+        double[] l = sample;
         int n = links.size();
-        double[] near = new double[n];
+        java.util.Arrays.fill(near,0);
         double total = 0;
         double all = 0, gentle = 1;
         for (int i = 0; i < loads.count(); i++) {
@@ -167,17 +187,7 @@ final class Rig {
                     m * (acc[2] + turn[0] * y - turn[1] * x + spin[0] * sy - spin[1] * sx), 0, 0, 0);
         }
         // 从最外面的往里传
-        boolean[] done = new boolean[n];
-        for (int left = n; left > 0; left--) {
-            int at = -1;
-            for (int i = 0; i < n && at < 0; i++) {
-                if (done[i]) continue;
-                boolean leaf = true;
-                for (int j = 0; j < n; j++) if (!done[j] && j != i && links.get(j).on == i) leaf = false;
-                if (leaf) at = i;
-            }
-            if (at < 0) return;   // 互相装在对方身上，画圈了
-            done[at] = true;
+        for (int at : order) {
             Link k = links.get(at);
             if (k.on >= 0) {
                 Link o = links.get(k.on);
@@ -189,8 +199,8 @@ final class Rig {
     }
 
     /** 一整面撞上去，求解器可能把力全记在一个角上（合起来是对的）；这里摊回同一面上的每个接触点。 */
-    private static double spread(Loads loads, int at) {
-        double[] a = new double[9], b = new double[9];
+    private double spread(Loads loads, int at) {
+        double[] a = faceA, b = faceB;
         loads.get(at, a);
         double sum = 0, l = Math.sqrt(a[3] * a[3] + a[4] * a[4] + a[5] * a[5]);
         int n = 0;
@@ -226,12 +236,14 @@ final class Rig {
             for (Hold h : k.holds) {
                 double x = u[0] + u[4] * h.at.z - u[5] * h.at.y, y = u[1] + u[5] * h.at.x - u[3] * h.at.z, z = u[2] + u[3] * h.at.y - u[4] * h.at.x;
                 double s = Math.sqrt(x * x + y * y + z * z + PAD * PAD * (u[3] * u[3] + u[4] * u[4] + u[5] * u[5])) / strength + crush;
+                if (first && h.cycles>0) h.cycle(s);
+                if (h.left<=0) s = Math.max(s,2);
                 if (s > most) {
                     most = s;
                     worst = h;
                 }
                 // 撞得狠但没断的，也松了一点，多来几下就掉
-                if (first && sudden && s > 0.5) h.left -= h.strength * 0.4 * Math.min(1, s - 0.5);
+                if (first && sudden && s > 0.5) h.left = Math.max(0,h.left-h.strength * 0.4 * Math.min(1, s - 0.5));
             }
             if (worst == null) return;
             if (first) {
@@ -240,6 +252,7 @@ final class Rig {
                 if (k.spent < 1 && worst.left > 0) return;
             } else if (most < 2) return;
             first = false;
+            k.spent = 0;
             k.holds.remove(worst);
             snapped.add(worst);
         }
@@ -247,8 +260,9 @@ final class Rig {
     }
 
     /** 几处连接怎么分：零件当成硬的，连接当成弹簧，越结实越硬。返回零件挪了多少、转了多少，一处的位移就是它用掉了几成。 */
-    private static double[] share(Link k) {
-        double[][] a = new double[6][7];
+    private double[] share(Link k) {
+        double[][] a = stiffness;
+        for (double[] row : a) java.util.Arrays.fill(row,0);
         for (Hold h : k.holds) {
             double s = Math.max(h.left, h.strength * 0.01), x = h.at.x, y = h.at.y, z = h.at.z, p = PAD * PAD;
             for (int i = 0; i < 3; i++) a[i][i] += s;
@@ -259,15 +273,15 @@ final class Rig {
             a[3][4] -= s * x * y; a[3][5] -= s * x * z; a[4][5] -= s * y * z;
         }
         for (int i = 0; i < 6; i++) for (int j = 0; j < i; j++) a[i][j] = a[j][i];
-        double[] r = {k.fx, k.fy, k.fz, k.tx, k.ty, k.tz};
-        for (int i = 0; i < 6; i++) a[i][6] = r[i];
+        a[0][6]=k.fx; a[1][6]=k.fy; a[2][6]=k.fz;
+        a[3][6]=k.tx; a[4][6]=k.ty; a[5][6]=k.tz;
         for (int i = 0; i < 6; i++) {   // 对称正定，不用选主元
             for (int j = i + 1; j < 6; j++) {
                 double f = a[j][i] / a[i][i];
                 for (int c = i; c < 7; c++) a[j][c] -= f * a[i][c];
             }
         }
-        double[] u = new double[6];
+        double[] u = solution;
         for (int i = 5; i >= 0; i--) {
             double v = a[i][6];
             for (int j = i + 1; j < 6; j++) v -= a[i][j] * u[j];

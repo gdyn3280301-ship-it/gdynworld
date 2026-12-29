@@ -110,7 +110,7 @@ public final class CoroutineCheck {
                 static List<String> log = new ArrayList<>();
                 @Coroutine
                 public Behavior<Object> mid(Signal<Integer> s) {
-                    log.add("x" + await(s));
+                    log.add(new StringBuilder(String.valueOf(await(s))).toString());
                     return null;
                 }
                 public void plain() { sleep(2); }
@@ -197,7 +197,7 @@ public final class CoroutineCheck {
 
         // 编译期报错
         List<String> errors = errors("co.test.Bad", BAD);
-        check(errors.stream().anyMatch(e -> e.contains("middle of an expression")), "expression error " + errors);
+        check(errors.stream().anyMatch(e -> e.contains("cannot suspend while constructing an object")), "constructor suspend error " + errors);
         check(errors.stream().anyMatch(e -> e.contains("directly inside a @Coroutine")), "plain method error " + errors);
         check(errors.stream().anyMatch(e -> e.contains("persist = true only allows")), "persist type error " + errors);
 

@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "facing=up,extended=false": {
+      "model": "lordera_creation:block/physics_piston"
+    },
+    "facing=down,extended=false": {
+      "model": "lordera_creation:block/physics_piston",
+      "x": 180
+    },
+    "facing=north,extended=false": {
+      "model": "lordera_creation:block/physics_piston",
+      "x": 90
+    },
+    "facing=south,extended=false": {
+      "model": "lordera_creation:block/physics_piston",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,extended=false": {
+      "model": "lordera_creation:block/physics_piston",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,extended=false": {
+      "model": "lordera_creation:block/physics_piston",
+      "x": 90,
+      "y": 270
+    },
+    "facing=up,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended"
+    },
+    "facing=down,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended",
+      "x": 180
+    },
+    "facing=north,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended",
+      "x": 90
+    },
+    "facing=south,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,extended=true": {
+      "model": "lordera_creation:block/physics_piston_extended",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

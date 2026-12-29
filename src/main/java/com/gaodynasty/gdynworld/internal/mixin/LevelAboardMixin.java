@@ -19,6 +19,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** 别的模组拿船上方块的坐标直接改玩家所在的世界：转给隐藏世界去改，邻居、同步、碰撞才都对。 */
 @Mixin(Level.class)
 public abstract class LevelAboardMixin implements net.minecraft.world.level.LevelAccessor {
+    @Inject(method = "getChunk(II)Lnet/minecraft/world/level/chunk/LevelChunk;", at = @At("HEAD"), cancellable = true, require = 0)
+    private void gdynworld$recentChunk(int x, int z, CallbackInfoReturnable<net.minecraft.world.level.chunk.LevelChunk> cir) {
+        if ((Object)this instanceof net.minecraft.server.level.ServerLevel server
+                && server.getClass() == net.minecraft.server.level.ServerLevel.class
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) {
+            var chunk = ((com.gaodynasty.gdynworld.internal.concurrent.NpcChunks)server.getChunkSource()).gdynworld$recent(x,z);
+            if (chunk != null) cir.setReturnValue(chunk);
+        }
+    }
+
     /** 放方块时有没有东西挡着：物体和实体一样算。 */
     @Override
     public boolean isUnobstructed(Entity except, net.minecraft.world.phys.shapes.VoxelShape shape) {

@@ -257,6 +257,10 @@
 
 ### 接口请求
 
+- Codex · [万人战服务端实测](docs/LARGE-BATTLE-PATHING.md)。已完成平地支撑、索敌分组登记和注销、染色阵营键与装备槽数组复用。用户另授权修改 `Targeting` 和 `ChunkCensus` 的内部扫描，已对默认策略跳过全同阵营区块。自定义策略仍逐个判断。新增归属变更入口时须使阵营缓存失效。
+
+- Codex · [领主纪元：高性能](docs/NATIVE-PERFORMANCE.md) 独立附属与 `internal/physics/solver/World.java` 可选接触求解入口。仅供核心，默认关闭。独立对照用 `performance-expansion/bench.ps1`，与原 FFM 实验分开。
+
 **2026-12-24 新增专项设计文档索引（供 Claude 统筹排期）**
 - **【当前接力单 · 给 GPT】Claude 5h 限额后未完项、5 个失败测试、E4 跑分回退核查与后续优先级**：[GPT-HANDOFF.md](docs/GPT-HANDOFF.md)
 - **【优先】内置 Spark 级性能剖析器（JFR 火焰图 / 尖峰抓取 / 区块与业务排行 / `lordera_profile` MCP 工具）**：[PROFILER-DESIGN.md](docs/PROFILER-DESIGN.md)（用户建议先做，方便后续所有优化做量化性能测试）

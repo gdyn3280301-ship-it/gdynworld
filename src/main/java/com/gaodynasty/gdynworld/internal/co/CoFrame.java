@@ -22,15 +22,15 @@ public final class CoFrame {
     /** 正在跑的帧（挂起函数靠它找到自己的帧）。 */
     private static final ThreadLocal<CoFrame> CURRENT = new ThreadLocal<>();
 
-    final CoBody body;
+    CoBody body;
     /** {@code 类名#方法名描述符}（存档、日志用）。 */
     final String method;
     /** 形状哈希（挂起点和每个点的局部变量类型）：热重载、读档时对得上才接着跑。 */
-    final long shape;
+    long shape;
     final int flags;
     int state;
-    final Object[] refs;
-    final long[] prims;
+    Object[] refs;
+    long[] prims;
     /** 第一次跑之前的参数（重新开始用）。 */
     @Nullable
     private Object[] initRefs;
@@ -90,7 +90,9 @@ public final class CoFrame {
         armed = true;
     }
 
-    public void suspendAt(int state) {
+    long checkpoint;
+    public void suspendAt(int state,long checkpoint) {
+        this.checkpoint=checkpoint;
         this.state = state;
         suspending = true;
     }
@@ -261,6 +263,54 @@ public final class CoFrame {
         cancelled = false;
     }
 
+    boolean retains(java.util.function.Predicate<Class<?>> stale) {
+        return retains(refs,stale) || initRefs!=null && retains(initRefs,stale);
+    }
+
+    private static boolean retains(Object[] values,java.util.function.Predicate<Class<?>> stale) {
+        var pending=new java.util.ArrayDeque<Object>();
+        for (var value:values) if (value!=null) pending.add(value);
+        if (pending.isEmpty()) return false;
+        var seen=new java.util.IdentityHashMap<Object,Boolean>();
+        while (!pending.isEmpty()) {
+            Object v=pending.removeLast();
+            if (seen.put(v,Boolean.TRUE)!=null) continue;
+            Class<?> type=v instanceof Class<?> c ? c : v.getClass();
+            while (type.isArray()) type=type.componentType();
+            if (!type.isPrimitive() && stale.test(type) || v instanceof ClassLoader) return true;
+            // Never iterate arbitrary script objects or unbounded user collections on reload.
+            if (seen.size()+pending.size()>512) return true;
+            if (v instanceof Object[] array) {
+                if (array.length>512) return true;
+                for (var x:array) if (x!=null) pending.add(x);
+            } else if (v.getClass().getClassLoader()==null && v instanceof java.util.Collection<?> list) {
+                if (list.size()>512) return true;
+                for (var x:list) if (x!=null) pending.add(x);
+            } else if (v.getClass().getClassLoader()==null && v instanceof java.util.Map<?,?> map) {
+                if (map.size()>256) return true;
+                for (var e:map.entrySet()) {
+                    if (e.getKey()!=null) pending.add(e.getKey());
+                    if (e.getValue()!=null) pending.add(e.getValue());
+                }
+            }
+        }
+        return false;
+    }
+
+    void migrate(CoStore.Target target) {
+        int next=target.state(shape,state,checkpoint);
+        if (next<0) throw new IllegalArgumentException("Incompatible coroutine frame");
+        state=next;
+        body=target.body();
+        shape=target.shape();
+        if (target.locals()!=refs.length) {
+            refs=java.util.Arrays.copyOf(refs,target.locals());
+            prims=java.util.Arrays.copyOf(prims,target.locals());
+            if (initRefs!=null) initFrom(initRefs,initPrims);
+        }
+        sourceLine=0;
+    }
+
     boolean started() {
         return initRefs != null;
     }
@@ -276,7 +326,7 @@ public final class CoFrame {
     }
 
     void initFrom(Object[] refs0, long[] prims0) {
-        initRefs = refs0.clone();
-        initPrims = prims0.clone();
+        initRefs = java.util.Arrays.copyOf(refs0,refs.length);
+        initPrims = java.util.Arrays.copyOf(prims0,prims.length);
     }
 }

@@ -43,7 +43,19 @@ final class PieceMesh {
 
     private static final class Layer {
         final VertexBuffer buffer;
+        final PieceCompute compute = new PieceCompute();
+        final PieceArena.Slot slot = new PieceArena.Slot();
+        boolean uploaded;
+
+        void close() {
+            slot.release();
+            compute.close();
+            buffer.close();
+        }
         final byte[] vertices, order;
+        // Only UV2 changes in the CPU copy. One value for uniform meshes, one per
+        // vertex otherwise. GPU packing always reads the original, never baked light.
+        int[] ownLight;
         final MeshData.DrawState draw;
         /** 一个顶点多长。光影包开着时它会在后面多接几样，前面的位置、光还在原处。 */
         final int stride;
@@ -84,7 +96,8 @@ final class PieceMesh {
 
     /** 画成从 {@code from} 到 {@code to} 走了 {@code t} 的样子。 */
     void bend(@Nullable Bender from, @Nullable Bender to, float t, BlockPos corner) {
-        boolean other = from != this.from || to != this.to;
+        boolean other = from != this.from || to != this.to || !corner.equals(this.corner);
+        if (!other && (along == t || from == null && to == null)) return;
         this.from = from;
         this.to = to;
         this.corner = corner;
@@ -98,6 +111,7 @@ final class PieceMesh {
     }
 
     private void aim(Layer l) {
+        l.compute.invalidate();
         if (from == null && to == null) {
             l.place = l.a = l.b = null;
             return;
@@ -108,12 +122,13 @@ final class PieceMesh {
             var b = java.nio.ByteBuffer.wrap(l.vertices).order(java.nio.ByteOrder.nativeOrder());
             for (int i = 0; i < n; i++) for (int d = 0; d < 3; d++) l.place[i * 3 + d] = b.getFloat(i * l.stride + d * 4);
         }
-        l.a = moves(from, l.place);
-        l.b = moves(to, l.place);
+        l.a = moves(from, l.place, l.a);
+        l.b = moves(to, l.place, l.b);
     }
 
-    private float[] moves(@Nullable Bender b, float[] place) {
-        float[] out = new float[place.length];
+    private float[] moves(@Nullable Bender b, float[] place, float[] previous) {
+        float[] out = previous == null ? new float[place.length] : previous;
+        if (b == null && previous != null) java.util.Arrays.fill(out,0);
         if (b != null) for (int i = 0; i < out.length; i += 3) {
             b.at(corner.getX() + place[i], corner.getY() + place[i + 1], corner.getZ() + place[i + 2], moved);
             System.arraycopy(moved, 0, out, i, 3);
@@ -172,7 +187,12 @@ final class PieceMesh {
         float ox = (float) at.x, oy = (float) at.y, oz = (float) at.z;
         for (var e : layers.entrySet()) {
             Layer l = e.getValue();
-            if (clear(e.getKey()) || l.lit == null) continue;
+            if (clear(e.getKey())) continue;
+            ensureLit(l);
+            // A resting aggregate owns the main draw. Its ordinary VBO remains for
+            // shadows, but the optional compute input and indirect page can be rebuilt.
+            l.compute.close();
+            l.slot.release();
             long p = to.reserve(e.getKey(), l.draw.format(), l.lit.length);
             MemoryUtil.memByteBuffer(p, l.lit.length).put(l.lit);
             for (int i = 0, n = l.lit.length / l.stride; i < n; i++, p += l.stride) {
@@ -253,7 +273,7 @@ final class PieceMesh {
                 upload(layer);
             }
         } catch (RuntimeException | Error fail) {
-            next.values().forEach(l -> l.buffer.close());
+            next.values().forEach(Layer::close);
             throw fail;
         } finally {
             VertexBuffer.unbind();
@@ -268,7 +288,7 @@ final class PieceMesh {
 
     void close() {
         pending = null;
-        for (Layer l : layers.values()) l.buffer.close();
+        for (Layer l : layers.values()) l.close();
         layers.clear();
     }
 
@@ -287,7 +307,10 @@ final class PieceMesh {
         Map<RenderType, byte[]> old = null;
         if (leaving) {
             old = new IdentityHashMap<>();
-            for (var l : layers.entrySet()) if (l.getValue().lit != null) old.put(l.getKey(), l.getValue().lit);
+            for (var l : layers.entrySet()) {
+                ensureLit(l.getValue());
+                old.put(l.getKey(), l.getValue().lit);
+            }
         }
         leaving = false;
         fade = 1;
@@ -433,14 +456,43 @@ final class PieceMesh {
 
     private final float[] moved = new float[3];
 
+    private void ensureLit(Layer l) {
+        if (l.lit != null) return;
+        l.lit = l.vertices;
+        if (!lit || l.vertices.length == 0) return;
+        var b = java.nio.ByteBuffer.wrap(l.vertices).order(java.nio.ByteOrder.nativeOrder());
+        int n = l.vertices.length / l.stride;
+        boolean capture = l.ownLight == null;
+        if (capture) l.ownLight = new int[]{b.getInt(UV2)};
+        for (int i=0, offset=0; i<n; ++i,offset+=l.stride) {
+            int own;
+            if (capture) {
+                own=b.getInt(offset+UV2);
+                if (l.ownLight.length==1 && own!=l.ownLight[0]) {
+                    int first=l.ownLight[0];
+                    l.ownLight=new int[n];
+                    java.util.Arrays.fill(l.ownLight,0,i,first);
+                }
+                if (l.ownLight.length>1) l.ownLight[i]=own;
+            } else own=l.ownLight[l.ownLight.length==1 ? 0 : i];
+            b.putInt(offset+UV2,mix(own,world(b.getFloat(offset),b.getFloat(offset+4),b.getFloat(offset+8))));
+        }
+    }
+
     private void upload(Layer l) {
+        l.slot.changed();
+        if (l.uploaded && rest == null && !still && lit && l.was == null && l.draw.format() == DefaultVertexFormat.BLOCK
+                && l.stride == 32 && UV2 == 24 && l.vertices.length % 32 == 0) {
+            l.buffer.bind();
+            if (l.compute.update(l.vertices,l.ownLight,l.a,l.b,along,low,high,lamps)) {
+                l.lit = null;
+                return;
+            }
+            l.compute.close();
+        }
         try (var memory = new ByteBufferBuilder(l.vertices.length); var order = l.order == null ? null : new ByteBufferBuilder(l.order.length)) {
             long at = memory.reserve(l.vertices.length);
-            if (l.lit == null) {
-                l.lit = l.vertices.clone();
-                var b = java.nio.ByteBuffer.wrap(l.lit).order(java.nio.ByteOrder.nativeOrder());
-                for (int p = 0; p < l.lit.length; p += l.stride) b.putInt(p + UV2, mix(b.getInt(p + UV2), world(b.getFloat(p), b.getFloat(p + 4), b.getFloat(p + 8))));
-            }
+            ensureLit(l);
             MemoryUtil.memByteBuffer(at, l.lit.length).put(l.lit);
             if (l.was != null) for (int p = 0; p < l.lit.length; p += l.stride) {
                 for (int i = 0; i < 4; i++) MemoryUtil.memPutByte(at + p + COLOR + i, (byte) Math.round((l.was[p + COLOR + i] & 255) * (1 - fade) + (l.lit[p + COLOR + i] & 255) * fade));
@@ -457,6 +509,7 @@ final class PieceMesh {
             var mesh = new MeshData(memory.build(), l.draw);
             l.buffer.bind();
             l.buffer.upload(mesh);
+            l.uploaded = true;
             if (order != null) {
                 MemoryUtil.memByteBuffer(order.reserve(l.order.length), l.order.length).put(l.order);
                 l.buffer.uploadIndexBuffer(order.build());
@@ -529,6 +582,77 @@ final class PieceMesh {
         RenderSystem.setShaderFogEnd(fogEnd - near);
         l.buffer.bind();
         l.buffer.drawWithShader(view, projection, RenderSystem.getShader());
+    }
+
+    // Small opaque fragments share a bounded camera-relative stream. Sorted or extended
+    // vertex layouts, live bends and departure fades keep their own buffers.
+    static final class Stream implements AutoCloseable {
+        private static final int MAX = 128 * 1024;
+        private final ByteBufferBuilder data = new ByteBufferBuilder(MAX);
+        private final VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+        private final Matrix4f identity = new Matrix4f();
+        private final org.joml.Vector3f v = new org.joml.Vector3f();
+        private int bytes;
+
+        boolean append(PieceMesh mesh, RenderType type, Matrix4f at) {
+            Layer l = mesh.layers.get(type);
+            if (l == null || l.order != null || l.place != null || l.was != null || l.lit == null
+                    || l.lit.length > 2048 || l.lit.length % 128 != 0 || bytes + l.lit.length > MAX) return false;
+            long ptr = data.reserve(l.lit.length);
+            MemoryUtil.memByteBuffer(ptr,l.lit.length).put(l.lit);
+            bytes += l.lit.length;
+            for (long end = ptr + l.lit.length; ptr < end; ptr += 32) {
+                v.set(MemoryUtil.memGetFloat(ptr),MemoryUtil.memGetFloat(ptr+4),MemoryUtil.memGetFloat(ptr+8));
+                at.transformPosition(v);
+                MemoryUtil.memPutFloat(ptr,v.x);
+                MemoryUtil.memPutFloat(ptr+4,v.y);
+                MemoryUtil.memPutFloat(ptr+8,v.z);
+                v.set(MemoryUtil.memGetByte(ptr+NORMAL),MemoryUtil.memGetByte(ptr+NORMAL+1),MemoryUtil.memGetByte(ptr+NORMAL+2));
+                at.transformDirection(v);
+                for (int d=0; d<3; ++d) MemoryUtil.memPutByte(ptr+NORMAL+d,(byte)Math.clamp(Math.round(v.get(d)),-127,127));
+            }
+            return true;
+        }
+
+        void flush(ShaderInstance shader) {
+            if (bytes == 0) return;
+            int count = bytes / 32;
+            bytes = 0;
+            var mode = VertexFormat.Mode.QUADS;
+            var state = new MeshData.DrawState(DefaultVertexFormat.BLOCK,count,mode.indexCount(count),mode,
+                    VertexFormat.IndexType.least(count));
+            var body = shader.getUniform("BodyMat");
+            body.set(identity);
+            body.upload();
+            buffer.bind();
+            buffer.upload(new MeshData(data.build(),state));
+            buffer.draw();
+        }
+
+        void discard() {
+            if (bytes != 0) {
+                bytes = 0;
+                data.clear();
+            }
+        }
+
+        @Override public void close() {
+            data.close();
+            buffer.close();
+        }
+    }
+
+    boolean indirect(RenderType type, Matrix4f pose, boolean collect) {
+        Layer l = layers.get(type);
+        if (l == null || l.lit == null || l.place != null || l.was != null || l.order != null
+                || l.lit.length == 0 || l.lit.length > PieceArena.PAGE || l.lit.length % 128 != 0) return false;
+        return !collect || PieceArena.add(l.slot,l.lit,pose);
+    }
+
+    boolean batchable(RenderType type) {
+        Layer l = layers.get(type);
+        return l == null || l.draw.mode() == com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS
+                && l.draw.format() == DefaultVertexFormat.BLOCK && l.stride == 32;
     }
 
     /** 用地形通道的程序画：姿态交给 {@code BodyMat}，雾由着色器按相对相机的位置算，不用挪。 */

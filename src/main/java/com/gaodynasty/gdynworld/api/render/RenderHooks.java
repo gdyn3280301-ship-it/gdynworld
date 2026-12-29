@@ -60,10 +60,7 @@ public final class RenderHooks {
         Objects.requireNonNull(draw);
         return STAGES.on((frame,value)->{
             if(frame.event().getStage()==stage && frame.view()==view) {
-                var pose=frame.event().getPoseStack();
-                pose.pushPose();
-                try { draw.accept(frame); }
-                finally { pose.popPose(); }
+                com.gaodynasty.gdynworld.internal.client.fx.ScriptDrawState.draw(frame,draw);
             }
             return value;
         });

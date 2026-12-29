@@ -514,13 +514,22 @@ public final class ClientPieces {
         };
     }
 
+    private static PieceMesh.Stream fragments;
+
     static void use(@Nullable ClientLevel level) {
+        if (fragments != null) {
+            fragments.close();
+            fragments = null;
+        }
         for (Piece p : PIECES.values()) p.close();
         PIECES.clear();
         LANDS.clear();
         ON.clear();
         StillMeshes.clear();
         RestMeshes.clear();
+        PieceCompute.reset();
+        incoming.clear();
+        PieceArena.reset();
         Shades.clear();
         SHIPS.clear();
         MOVING.clear();
@@ -597,17 +606,84 @@ public final class ClientPieces {
         if (e != null) e.measure();
     }
 
-    public static void receive(PieceSync.Full f) {
+    private static final class Inbox {
+        final java.util.ArrayDeque<PieceSync.Page> pages = new java.util.ArrayDeque<>();
+        final java.util.ArrayDeque<Runnable> after = new java.util.ArrayDeque<>();
+        boolean complete;
+        int id;
+        final PieceSync.Section[] templates = new PieceSync.Section[32];
+    }
+    private static final java.util.LinkedHashMap<Integer,Inbox> incoming = new java.util.LinkedHashMap<>();
+
+    public static void receive(PieceSync.Page page) {
+        var f = page.part();
         if (space == null || !ClientBodies.BODIES.containsKey(f.body())) return;
-        if (draft != null && draft.body == f.body()) undraft();
-        drop(PIECES.remove(f.piece()));
-        space.forget(f.land());
-        var p = new Piece(f, PieceSync.base(space, f.land()));
-        PIECES.put(p.id, p);
-        ON.computeIfAbsent(p.body, k -> new ArrayList<>(1)).add(p);
-        LANDS.put(p.land, p);
-        SHIPS.add(p);
-        if (!p.still) MOVING.add(p);
+        if (page.first()) incoming.put(f.piece(),new Inbox());
+        Inbox box=incoming.get(f.piece());
+        if (box==null) return;
+        box.pages.add(page);
+        if (box.pages.size()>24) applyPage(box);
+    }
+
+    private static void applyPage(Inbox box) {
+        if (box.complete) {
+            box.after.remove().run();
+            if (box.after.isEmpty()) incoming.remove(box.id,box);
+            return;
+        }
+        var page=box.pages.remove();
+        var f=page.part();
+        if (page.slot()>=0) {
+            if (!f.sections().isEmpty()) box.templates[page.slot()]=f.sections().getFirst();
+            else {
+                var template=box.templates[page.slot()];
+                if (template==null) throw new IllegalStateException("Missing piece template");
+                f=new PieceSync.Full(f.body(),f.piece(),f.land(),f.local(),f.on(),f.skin(),f.decorative(),
+                        List.of(new PieceSync.Section(page.at(),template.states())),f.data());
+            }
+        }
+        apply(f,page.first(),page.last());
+        if (page.last()) {
+            box.id=f.piece();
+            box.complete=true;
+            if (box.after.isEmpty()) incoming.remove(box.id,box);
+        }
+    }
+
+    private static void advancePages() {
+        if (incoming.isEmpty()) return;
+        long until=System.nanoTime()+1_500_000L;
+        for (int i=0; i<4; ++i) {
+            Inbox ready=null;
+            for (Inbox box:incoming.values()) if (box.complete || !box.pages.isEmpty()) { ready=box; break; }
+            if (ready==null) break;
+            applyPage(ready);
+            if (System.nanoTime()>=until) break;
+        }
+    }
+
+    public static void receive(PieceSync.Full f) {
+        incoming.remove(f.piece());
+        apply(f,true,true);
+    }
+
+    private static void apply(PieceSync.Full f, boolean first, boolean last) {
+        if (space == null || !ClientBodies.BODIES.containsKey(f.body())) return;
+        Piece p;
+        if (first) {
+            if (draft != null && draft.body == f.body()) undraft();
+            drop(PIECES.remove(f.piece()));
+            space.forget(f.land());
+            p = new Piece(f, PieceSync.base(space, f.land()));
+            PIECES.put(p.id, p);
+            ON.computeIfAbsent(p.body, k -> new ArrayList<>(1)).add(p);
+            LANDS.put(p.land, p);
+            SHIPS.add(p);
+            if (!p.still) MOVING.add(p);
+        } else {
+            p=PIECES.get(f.piece());
+            if (p==null || p.land!=f.land() || p.body!=f.body() || LANDS.get(p.land)!=p) return;
+        }
         p.beginBatch();
         try {
             for (var s : f.sections()) {
@@ -633,11 +709,16 @@ public final class ClientPieces {
         } finally { p.finishBatch(); }
         for (var d : f.data()) data(p, d);
         p.settle();
-        p.arrive();
-        p.inherit();
+        if (last) { p.arrive(); p.inherit(); }
     }
 
     public static void receive(PieceSync.Delta d) {
+        Inbox box=incoming.get(d.piece());
+        if (box!=null) { box.after.add(() -> apply(d)); return; }
+        apply(d);
+    }
+
+    private static void apply(PieceSync.Delta d) {
         Piece p = PIECES.get(d.piece());
         if (p == null) return;
         if (d.cells().length > 1) p.beginBatch();
@@ -654,17 +735,29 @@ public final class ClientPieces {
     }
 
     public static void receive(PieceSync.Bend b) {
+        Inbox box=incoming.get(b.piece());
+        if (box!=null) { box.after.add(() -> apply(b)); return; }
+        apply(b);
+    }
+
+    private static void apply(PieceSync.Bend b) {
         Piece p = PIECES.get(b.piece());
         if (p != null) p.bend(b.bend());
     }
 
     public static void receive(PieceSync.Air a) {
+        Inbox box=incoming.get(a.piece());
+        if (box!=null) { box.after.add(() -> apply(a)); return; }
+        apply(a);
+    }
+
+    private static void apply(PieceSync.Air a) {
         Piece p = PIECES.get(a.piece());
         if (p != null) p.air.receive(a);
     }
 
     public static void receive(PieceSync.Gone g) {
-        for (int id : g.pieces()) drop(PIECES.remove(id));
+        for (int id : g.pieces()) { incoming.remove(id); drop(PIECES.remove(id)); }
     }
 
     /** 不更新邻居：服务端算好的样子都会发过来。 */
@@ -738,6 +831,7 @@ public final class ClientPieces {
     /** 挖到一半的裂纹，自己的和别人的。 */
     @SubscribeEvent
     static void beginFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        advancePages();
         RestMeshes.beginFrame();
     }
 
@@ -782,6 +876,7 @@ public final class ClientPieces {
     // ---- 每刻 ----
 
     static void tick() {
+        advancePages();
         var mc = Minecraft.getInstance();
         if (space == null || PIECES.isEmpty() || mc.isPaused() || mc.player == null || !space.tickRateManager().runsNormally()) return;
         if (draft != null && --draftLeft <= 0) undraft();
@@ -928,7 +1023,37 @@ public final class ClientPieces {
                 TerrainPasses.beginDraw();
                 try {
                     RestMeshes.blocks(rested, type, shader, view, event.getProjectionMatrix(), cam);
-                    for (Seen s : seen) s.mesh.draw(type, shader, view, event.getProjectionMatrix(), s.at);
+                    if (seen.size() > 1 && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.pieceBatch()
+                            && seen.stream().allMatch(s -> s.mesh.batchable(type))) {
+                        var body = shader.getUniform("BodyMat");
+                        shader.setDefaultUniforms(com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS,
+                                view, event.getProjectionMatrix(), net.minecraft.client.Minecraft.getInstance().getWindow());
+                        try {
+                            shader.apply();
+                            boolean merge = solid && seen.size() >= 12 && type == RenderType.solid();
+                            int submitted = 0;
+                            if (merge && seen.size() >= 24 && PieceArena.begin(shader)) {
+                                for (Seen s : seen) if (s.mesh.indirect(type,s.at,true)) ++submitted;
+                                if (submitted < 12 || !PieceArena.flush()) submitted = 0;
+                            }
+                            if (merge && fragments == null) fragments = new PieceMesh.Stream();
+                            for (Seen s : seen) if (s.mesh.has(type)) {
+                                if (submitted > 0 && s.mesh.indirect(type,s.at,false)) {
+                                    --submitted;
+                                    continue;
+                                }
+                                if (merge && fragments.append(s.mesh,type,s.at)) continue;
+                                body.set(s.at);
+                                body.upload();
+                                s.mesh.draw(type);
+                            }
+                            if (merge) fragments.flush(shader);
+                        } finally {
+                            PieceArena.discard();
+                            if (fragments != null) fragments.discard();
+                            shader.clear();
+                        }
+                    } else for (Seen s : seen) s.mesh.draw(type, shader, view, event.getProjectionMatrix(), s.at);
                 } finally {
                     shader.getUniform("BodyMat").set(new Matrix4f());
                     TerrainPasses.endDraw();

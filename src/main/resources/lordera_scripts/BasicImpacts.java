@@ -196,12 +196,45 @@ public class BasicImpacts extends RuleScript {
     private static final double FIRM = 4;
 
     /** 模型外壳撞凹：按两边轻的那个的速度变化算深浅，撞上硬的更深。只改画面。 */
+    private static final String PLASTIC = "core:plasticParts";
+
+    /** Server thread. Register an opt-in box part. Pass zero radius to remove its rule.
+     * Radius and minimum thickness are in blocks, yield speed in blocks/s of impulse per mass. */
+    public static void plastic(RigidBody body,String part,double radius,double minimum,double yieldSpeed) {
+        if (part.isEmpty() || !(radius>=0 && minimum>=.001 && yieldSpeed>=0
+                && Double.isFinite(radius+minimum+yieldSpeed))) throw new IllegalArgumentException("Invalid plastic part");
+        var rules=body.data().getCompound(PLASTIC);
+        if (radius==0) rules.remove(part);
+        else {
+            if (!body.parts().contains(part) || radius<.001) throw new IllegalArgumentException("Unknown part or invalid radius");
+            var rule=new net.minecraft.nbt.CompoundTag();
+            rule.putDouble("radius",radius);
+            rule.putDouble("minimum",minimum);
+            rule.putDouble("yield",yieldSpeed);
+            rules.put(part,rule);
+        }
+        if (rules.isEmpty()) body.data().remove(PLASTIC);
+        else body.data().put(PLASTIC,rules);
+    }
+
     private void dent(RigidBody.Hit h) {
         double times = DENTS.get(this);
         if (times <= 0) return;
         RigidBody b = h.body();
         for (var p : b.pieces()) if (!p.get(p.cellAt(h.point().add(h.normal().scale(0.2)))).isAir()) return;   // 撞的是身上的方块，不是外壳
         double small = h.other() == null ? b.mass() : Math.min(b.mass(), h.other().mass()), over = h.impulse() / small - FIRM;
+        if (b.hasData(PLASTIC)) {
+            String part=b.partAt(h.point());
+            var rules=b.data().getCompound(PLASTIC);
+            if (rules.contains(part)) {
+                var rule=rules.getCompound(part);
+                double radius=rule.getDouble("radius"), minimum=rule.getDouble("minimum");
+                double travel=Math.min(.45,(h.impulse()/small-rule.getDouble("yield"))*.022*times);
+                if (travel>=.01 && radius>=.001 && minimum>=.001 && h.normal().lengthSqr()>.5)
+                    b.indent(part,h.point(),h.normal(),radius,travel,minimum);
+                return;
+            }
+        }
         if (over <= 0) return;
         BlockState hit = h.other() != null ? made(h.other(), h.point().subtract(h.normal().scale(0.2))) : b.level().getBlockState(BlockPos.containing(h.point().subtract(h.normal().scale(0.2))));
         double hard = hit.isAir() ? 1 : Math.clamp(0.3 + hit.getDestroySpeed(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO) * 0.5, 0.3, 1);

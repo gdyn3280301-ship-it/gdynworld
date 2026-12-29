@@ -262,9 +262,12 @@ public final class Targeting {
             done.accept(null, nearMiss);
             return;
         }
-        BlockSnapshot snap = Async.snapshot(level, new net.minecraft.world.level.levelgen.structure.BoundingBox(
+        var bounds = new net.minecraft.world.level.levelgen.structure.BoundingBox(
                 (int) Math.floor(minX) - 1, (int) Math.floor(minY) - 1, (int) Math.floor(minZ) - 1,
-                (int) Math.floor(maxX) + 1, (int) Math.floor(maxY) + 1, (int) Math.floor(maxZ) + 1));
+                (int) Math.floor(maxX) + 1, (int) Math.floor(maxY) + 1, (int) Math.floor(maxZ) + 1);
+        BlockSnapshot snap = com.gaodynasty.gdynworld.internal.config.GdynServerConfig.sharedSenses()
+                ? com.gaodynasty.gdynworld.internal.npc.ai.path.SectionSnapshots.sight(level, bounds)
+                : Async.snapshot(level, bounds);
         java.util.function.IntConsumer back = i -> {
             LivingEntity e = i >= 0 ? picked.get(i) : null;
             LivingEntity ok = e != null && e.isAlive() && !e.isRemoved() && policy.candidate(npc, e) ? e : null;
@@ -320,6 +323,25 @@ public final class Targeting {
             this.last = (int) Math.ceil(b / 16.0) + 1;
         }
 
+        private void collect(long chunk, String friendly) {
+            List<LivingEntity> candidates = ChunkCensus.candidates(level, chunk, friendly);
+            if (candidates.isEmpty()) return;
+            for (LivingEntity e : candidates) {
+                if (e == npc || !e.isAlive() || e.isRemoved()) {
+                    continue;
+                }
+                double d2 = e.distanceToSqr(px, py, pz);
+                if (d2 > band2 || !policy.candidate(npc, e)) {
+                    continue;
+                }
+                if (d2 <= range2) {
+                    held.add(e);
+                } else {
+                    band = true;
+                }
+            }
+        }
+
         /** 处理下一环，把可以确定顺序的候选（按距离）加到 {@code out}。没有更多环了返回 false。 */
         boolean next(List<LivingEntity> out) {
             if (ring > last) {
@@ -331,30 +353,17 @@ public final class Targeting {
                 held.clear();
                 return true;
             }
+            // Only the built-in policy excludes a whole friendly chunk by construction.
+            String friendly = policy == DEFAULT ? npc.ownerKey() : null;
             int r = ring++;
-            for (int x = cx - r; x <= cx + r; x++) {
-                for (int z = cz - r; z <= cz + r; z++) {
-                    if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) != r) {
-                        continue;
-                    }
-                    long chunk = net.minecraft.world.level.ChunkPos.asLong(x, z);
-                    if (!ChunkCensus.any(level, chunk)) {
-                        continue;
-                    }
-                    for (LivingEntity e : ChunkCensus.in(level, chunk)) {
-                        if (e == npc || !e.isAlive() || e.isRemoved()) {
-                            continue;
-                        }
-                        double d2 = e.distanceToSqr(px, py, pz);
-                        if (d2 > band2 || !policy.candidate(npc, e)) {
-                            continue;
-                        }
-                        if (d2 <= range2) {
-                            held.add(e);
-                        } else {
-                            band = true;
-                        }
-                    }
+            if (policy == DEFAULT && r > 0 && r <= 8
+                    && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.sharedSenses()) {
+                for (long chunk : ChunkCensus.occupiedRing(level, cx, cz, r)) collect(chunk, friendly);
+            } else {
+                for (int x = cx - r; x <= cx + r; x++) {
+                    int step = Math.abs(x-cx) == r ? 1 : 2*r;
+                    for (int z = cz - r; z <= cz + r; z += step)
+                        collect(net.minecraft.world.level.ChunkPos.asLong(x, z), friendly);
                 }
             }
             // 下一环里的实体离得至少有 r * 16 格（水平）：比这近的已经全部见过了，可以按距离交出去

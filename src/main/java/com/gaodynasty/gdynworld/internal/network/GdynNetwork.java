@@ -37,6 +37,12 @@ public final class GdynNetwork {
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.heat.HeatPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.damage.WearPayload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.air.WindPayload.TYPE, com.gaodynasty.gdynworld.internal.physics.air.WindPayload.CODEC, com.gaodynasty.gdynworld.internal.physics.air.WindPayload::handle)
+                .playToServer(com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Marker.TYPE,
+                        com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Marker.CODEC,
+                        com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Marker::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Ack.TYPE,
+                        com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Ack.CODEC,
+                        com.gaodynasty.gdynworld.internal.physics.seat.DriveSync.Ack::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.backend.DebugLines.TYPE,
                         com.gaodynasty.gdynworld.internal.physics.backend.DebugLines.CODEC,
                         com.gaodynasty.gdynworld.internal.physics.backend.DebugLines::handle)
@@ -44,6 +50,7 @@ public final class GdynNetwork {
                         com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload.CODEC,
                         com.gaodynasty.gdynworld.internal.physics.backend.BodySync.Payload::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Full.TYPE, com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Full.CODEC, com.gaodynasty.gdynworld.internal.physics.space.PieceSync::handle)
+                .playToClient(com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Page.TYPE, com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Page.CODEC, com.gaodynasty.gdynworld.internal.physics.space.PieceSync::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Delta.TYPE, com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Delta.CODEC, com.gaodynasty.gdynworld.internal.physics.space.PieceSync::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Bend.TYPE, com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Bend.CODEC, com.gaodynasty.gdynworld.internal.physics.space.PieceSync::handle)
                 .playToClient(com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Air.TYPE, com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Air.CODEC, com.gaodynasty.gdynworld.internal.physics.space.PieceSync::handle)

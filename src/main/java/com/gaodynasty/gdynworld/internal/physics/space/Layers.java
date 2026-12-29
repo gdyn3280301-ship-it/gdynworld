@@ -132,32 +132,47 @@ public final class Layers {
     // ---- 玩家按着微调键放 ----
 
     /** 下一次右键放在这里。紧跟着就是原版的右键包。 */
-    public record Fine(Spot at) implements CustomPacketPayload {
-        public static final Type<Fine> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "fine_place"));
-        public static final StreamCodec<ByteBuf, Fine> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_LONG, f -> f.at.x, ByteBufCodecs.VAR_LONG, f -> f.at.y, ByteBufCodecs.VAR_LONG, f -> f.at.z,
-                (x, y, z) -> new Fine(new Spot(x, y, z)));
-
-        @Override public Type<Fine> type() {
-            return TYPE;
+    public record Fine(@Nullable Spot at, @Nullable FineTransform edit) implements CustomPacketPayload {
+        public Fine(Spot at) { this(at,null); }
+        public Fine(FineTransform edit) { this(null,edit); }
+        public Fine {
+            if ((at == null) == (edit == null)) throw new IllegalArgumentException("Expected exactly one target");
         }
 
+        public static final Type<Fine> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "fine_place"));
+        public static final StreamCodec<ByteBuf, Fine> CODEC = StreamCodec.of((buf,f) -> {
+            buf.writeBoolean(f.edit != null);
+            if (f.edit != null) f.edit.write(buf);
+            else {
+                ByteBufCodecs.VAR_LONG.encode(buf,f.at.x);
+                ByteBufCodecs.VAR_LONG.encode(buf,f.at.y);
+                ByteBufCodecs.VAR_LONG.encode(buf,f.at.z);
+            }
+        }, buf -> buf.readBoolean() ? new Fine(FineTransform.read(buf)) :
+                new Fine(new Spot(ByteBufCodecs.VAR_LONG.decode(buf),ByteBufCodecs.VAR_LONG.decode(buf),
+                        ByteBufCodecs.VAR_LONG.decode(buf))));
+
+        @Override public Type<Fine> type() { return TYPE; }
         public static void handle(Fine f, IPayloadContext ctx) {
-            ctx.enqueueWork(() -> wish((ServerPlayer) ctx.player(), f.at));
+            ctx.enqueueWork(() -> remember((ServerPlayer)ctx.player(),f));
+        }
+        public InteractionResult place(ServerPlayer p, net.minecraft.world.item.ItemStack stack, BlockHitResult hit) {
+            return edit == null ? InteractionResult.FAIL : edit.place(NOBODY,p,stack,hit);
         }
     }
 
-    private record Wish(Spot at, int tick) {}
-
+    private record Wish(Fine fine, int tick, net.minecraft.resources.ResourceKey<Level> dimension) {}
     private static final Map<ServerPlayer, Wish> NEXT = new WeakHashMap<>();
 
-    public static void wish(ServerPlayer p, Spot at) {
-        NEXT.put(p, new Wish(at, p.tickCount));
+    private static void remember(ServerPlayer p, Fine fine) {
+        NEXT.put(p,new Wish(fine,p.tickCount,p.level().dimension()));
     }
 
-    /** 这一下右键要放到错开的地方，取走就没了。 */
-    public static @Nullable Spot take(ServerPlayer p) {
+    public static void wish(ServerPlayer p, Spot at) { remember(p,new Fine(at)); }
+
+    public static @Nullable Fine takeFine(ServerPlayer p) {
         Wish w = NEXT.isEmpty() ? null : NEXT.remove(p);
-        return w == null || p.tickCount - w.tick > 2 ? null : w.at;
+        return w == null || p.tickCount - w.tick > 2 || w.dimension != p.level().dimension() ? null : w.fine;
     }
 
     /** 服务端：放到这里。{@code vanilla} 拿换算好的落点接着走原版。 */

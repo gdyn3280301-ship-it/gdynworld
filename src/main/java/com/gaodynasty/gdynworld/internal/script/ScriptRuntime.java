@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import com.gaodynasty.gdynworld.api.script.ActiveSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -113,7 +114,7 @@ public final class ScriptRuntime {
 
     private record Due(long at, ScriptHost host, ScriptHost.SkillEntry entry) {}
 
-    private static final Map<ServerLevel, Set<ScriptHost>> TICKERS = PerLevel.map();
+    private static final Map<ServerLevel, ActiveSet<ScriptHost>> TICKERS = PerLevel.map();
     private static final Map<ServerLevel, PriorityQueue<Due>> QUEUE = PerLevel.map();
     private static final Map<ServerLevel, Map<UUID, ScriptHost>> BUILDINGS = PerLevel.map();
     /** 记录构建建筑脚本宿主时使用的脚本列表，以检测建筑类型的配置变化。 */
@@ -281,6 +282,7 @@ public final class ScriptRuntime {
         ENTRY_TYPES.putAll(entryTypes);
         types = Map.copyOf(loaded);
         errors = Map.copyOf(problems);
+        COST_ITEMS.clear();
         generation++;
         if (full) {
             com.gaodynasty.gdynworld.internal.fx.FxLibrary.clearCustom(); // 脚本挂载时重新注册视觉效果
@@ -522,9 +524,9 @@ public final class ScriptRuntime {
         host.bindSites();
         UpdateScheduler.register(host);
         if (host.has(ScriptType.TICK)) {
-            TICKERS.computeIfAbsent(host.level, l -> new LinkedHashSet<>()).add(host);
+            TICKERS.computeIfAbsent(host.level, l -> new ActiveSet<>()).add(host);
         } else {
-            Set<ScriptHost> tickers = TICKERS.get(host.level);
+            ActiveSet<ScriptHost> tickers = TICKERS.get(host.level);
             if (tickers != null) tickers.remove(host);
         }
         if (host.owner instanceof LivingEntity e) setChains(e, host);
@@ -620,7 +622,7 @@ public final class ScriptRuntime {
         host.bindSites();
         UpdateScheduler.register(host);
         if (host.has(ScriptType.TICK)) {
-            TICKERS.computeIfAbsent(level, l -> new LinkedHashSet<>()).add(host);
+            TICKERS.computeIfAbsent(level, l -> new ActiveSet<>()).add(host);
         }
         long now = level.getGameTime();
         for (ScriptHost.SkillEntry entry : host.skills) {
@@ -699,6 +701,7 @@ public final class ScriptRuntime {
             ScriptHost.Attached attached = new ScriptHost.Attached(type, script, rec);
             host.attached.add(attached);
             ScriptParams.restore(attached, host.owner); // 存档里调过的参数
+            if (type.effects.isEmpty()) return attached;
             for (ScriptType.EffectDef def : type.effects) {
                 Skill<Object> skill = makeSkill(script, def);
                 skill.resolve(def.effect(), def.written());   // 注解写了的项（按类文件，写成默认值也算）用注解，没写的调方法
@@ -974,7 +977,7 @@ public final class ScriptRuntime {
         if (host.owner instanceof LivingEntity e) ModelSync.refresh(e, null);
         indexSkills(host, false);
         UpdateScheduler.unregister(host);
-        Set<ScriptHost> tickers = TICKERS.get(host.level);
+        ActiveSet<ScriptHost> tickers = TICKERS.get(host.level);
         if (tickers != null) {
             tickers.remove(host);
         }
@@ -1004,6 +1007,19 @@ public final class ScriptRuntime {
             s.onDetach(body);
         }
         detachParts(a, host);
+    }
+
+    private static void tickBuilding(ScriptHost h) {
+        if (!h.alive || !(h.owner instanceof BuildingInstance building)) return;
+        for (ScriptHost.Attached a : h.hook(ScriptType.TICK)) {
+            if (!(a.script() instanceof BuildingScript script)) continue;
+            try {
+                script.onTick(h.level, building);
+            } catch (Throwable failure) {
+                LOGGER.error("Script {} failed in onTick; that hook is now off for this attachment", a.type().name, failure);
+                h.disable(ScriptType.TICK, a);
+            }
+        }
     }
 
     /** 只调用实际重写该方法的挂载回调。某个回调抛出异常后关闭该实例的此回调。 */
@@ -1965,6 +1981,19 @@ public final class ScriptRuntime {
         return null;
     }
 
+    // Item registry is frozen during gameplay. Restrict keys to the current script generation.
+    private static final java.util.Map<String, net.minecraft.world.item.Item> COST_ITEMS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static net.minecraft.world.item.Item costItem(String key) {
+        var item = COST_ITEMS.get(key);
+        if (item != null) return item;
+        var id = net.minecraft.resources.ResourceLocation.tryParse(key.substring(Skill.ITEM.length()));
+        item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(id);
+        if (item != null && COST_ITEMS.size() < 4096) COST_ITEMS.put(key, item);
+        return item;
+    }
+
     /**
      * 消耗够不够：不够返回原因（语言键）。三种来源：NPC 的数据列、发动者的物品（NPC 背包 / 建筑仓储）、建筑库存。
      * 先全部检查，{@link #payCosts} 再一起扣，不会只扣一部分。
@@ -1986,7 +2015,7 @@ public final class ScriptRuntime {
     /** 发动者现在有多少（NaN = 这种发动者没有这种来源）。 */
     private static double available(ScriptHost host, String key) {
         if (key.startsWith(Skill.ITEM)) {
-            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.tryParse(key.substring(Skill.ITEM.length())));
+            var item = costItem(key);
             if (host.owner instanceof GdynNpc npc) {
                 long n = 0;
                 for (int i = 0; i < npc.backpack().getSlots(); i++) {
@@ -2026,7 +2055,7 @@ public final class ScriptRuntime {
             String key = e.getKey();
             long whole = (long) Math.ceil(e.getValue());
             if (key.startsWith(Skill.ITEM)) {
-                var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.tryParse(key.substring(Skill.ITEM.length())));
+                var item = costItem(key);
                 if (host.owner instanceof GdynNpc npc) {
                     long left = whole;
                     for (int i = 0; i < npc.backpack().getSlots() && left > 0; i++) {
@@ -2122,16 +2151,8 @@ public final class ScriptRuntime {
         if (!(event.getLevel() instanceof ServerLevel level) || com.gaodynasty.gdynworld.internal.npc.NpcClock.paused()) {   // OP 暂停了 NPC 时间
             return;
         }
-        Set<ScriptHost> tickers = TICKERS.get(level);
-        if (tickers != null && !tickers.isEmpty()) {
-            for (ScriptHost h : tickers.toArray(new ScriptHost[0])) {
-                call(h, ScriptType.TICK, a -> {
-                    if (h.owner instanceof BuildingInstance b && a.script() instanceof BuildingScript s) { // NPC 的每刻用 @After("tick")
-                        s.onTick(level, b);
-                    }
-                });
-            }
-        }
+        ActiveSet<ScriptHost> tickers = TICKERS.get(level);
+        if (tickers != null && tickers.size() != 0) tickers.forEach(ScriptRuntime::tickBuilding);
         if (!BODY_WAITING.isEmpty() && generation > 0) attachBodies();
         processWakes(level);   // 区块脚本：有动静的区块
         PriorityQueue<Due> queue = QUEUE.get(level);
@@ -2562,6 +2583,7 @@ public final class ScriptRuntime {
         LIBRARY.forgetLoaded();
         com.gaodynasty.gdynworld.api.script.Param.bindGlobalStore(null, null);
         TICKERS.clear();
+        COST_ITEMS.clear();
         QUEUE.clear();
         BUILDINGS.clear();
         BODY_HOSTS.clear();

@@ -21,6 +21,7 @@ public final class DoorNet {
         to.playToClient(All.TYPE, All.CODEC, All::handle)
                 .playToClient(Moved.TYPE, Moved.CODEC, Moved::handle)
                 .playToClient(Crossed.TYPE, Crossed.CODEC, Crossed::handle)
+                .playToClient(Slice.TYPE, Slice.CODEC, Slice::handle)
                 .playToClient(Body.TYPE, Body.CODEC, Body::handle)
                 .playToServer(Aim.TYPE, Aim.CODEC, Aim::handle)
                 .playToServer(Through.TYPE, Through.CODEC, Through::handle);
@@ -88,6 +89,66 @@ public final class DoorNet {
     }
 
     /** 这个刚体的重心刚穿过这扇门：客户端把记着的旧位置也换到那边，接着放。 */
+    public record Cell(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {}
+    public record Part(com.gaodynasty.gdynworld.api.physics.Colliders.Pose local,List<Cell> cells) {}
+
+    /** A visual cut only. No remote chunk address, inventory or block entity NBT. Door zero retires it. */
+    public record Slice(ResourceLocation dimension,int id,int door,boolean remote,
+                        com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose,List<Part> parts) implements CustomPacketPayload {
+        public static final Type<Slice> TYPE=DoorNet.type("door_slice");
+        public static final int LIMIT=1024;
+        public static final StreamCodec<FriendlyByteBuf,Slice> CODEC=StreamCodec.of((b,m)->{
+            b.writeResourceLocation(m.dimension);
+            b.writeVarInt(m.id);
+            b.writeVarInt(m.door);
+            b.writeBoolean(m.remote);
+            put(b,m.pose);
+            b.writeVarInt(m.parts.size());
+            for (var part:m.parts) {
+                put(b,part.local);
+                b.writeVarInt(part.cells.size());
+                for (var cell:part.cells) {
+                    b.writeBlockPos(cell.pos);
+                    b.writeVarInt(net.minecraft.world.level.block.Block.getId(cell.state));
+                }
+            }
+        },Slice::read);
+
+        private static void put(FriendlyByteBuf b,com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose) {
+            b.writeVec3(pose.position());
+            b.writeQuaternion(new org.joml.Quaternionf(pose.rotation()));
+        }
+
+        private static com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose(FriendlyByteBuf b) {
+            return new com.gaodynasty.gdynworld.api.physics.Colliders.Pose(b.readVec3(),new org.joml.Quaterniond(b.readQuaternion()));
+        }
+
+        private static Slice read(FriendlyByteBuf b) {
+            var dimension=b.readResourceLocation();
+            int id=b.readVarInt(), door=b.readVarInt();
+            boolean remote=b.readBoolean();
+            var pose=pose(b);
+            int n=b.readVarInt(),left=LIMIT;
+            if (n<0 || n>LIMIT) throw new IllegalArgumentException("Invalid slice count");
+            var parts=new java.util.ArrayList<Part>(n);
+            for (int i=0;i<n;i++) {
+                var local=pose(b);
+                int count=b.readVarInt();
+                if (count<1 || count>left) throw new IllegalArgumentException("Invalid slice size");
+                left-=count;
+                var cells=new java.util.ArrayList<Cell>(count);
+                for (int j=0;j<count;j++) cells.add(new Cell(b.readBlockPos(),net.minecraft.world.level.block.Block.stateById(b.readVarInt())));
+                parts.add(new Part(local,cells));
+            }
+            return new Slice(dimension,id,door,remote,pose,parts);
+        }
+
+        @Override public Type<Slice> type() { return TYPE; }
+        static void handle(Slice data,IPayloadContext context) {
+            com.gaodynasty.gdynworld.internal.client.physics.ClientSlices.receive(data);
+        }
+    }
+
     public record Body(int body, int door) implements CustomPacketPayload {
         public static final Type<Body> TYPE = DoorNet.type("portal_body");
         public static final StreamCodec<FriendlyByteBuf, Body> CODEC = StreamCodec.of((b, m) -> b.writeVarInt(m.body).writeVarInt(m.door), b -> new Body(b.readVarInt(), b.readVarInt()));

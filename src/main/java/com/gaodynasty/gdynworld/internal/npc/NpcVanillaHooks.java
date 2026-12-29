@@ -416,6 +416,11 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     abstract boolean hooked(int id);
 
+    public final boolean customEquipmentCheck() { return hooked(HOOK_EQUIPMENT_HAS_CHANGED); }
+    public final boolean customMeleeReach() {
+        return hooked(HOOK_GET_ATTACK_BOUNDING_BOX) || hooked(HOOK_IS_WITHIN_MELEE_ATTACK_RANGE);
+    }
+
     abstract <R> R hook(int id, Object[] args, java.util.function.Function<Object[], Object> orig);
 
     @Override
@@ -1098,6 +1103,13 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
     @Override
     public boolean onClimbable() {
         if (!hooked(HOOK_ON_CLIMBABLE)) {
+            if (this instanceof GdynNpc npc && getClass() == GdynNpc.class && !level().isClientSide
+                    && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()
+                    && net.neoforged.neoforge.common.NeoForgeConfig.SERVER.fullBoundingBoxLadders.get()
+                    && com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.onlyAir(npc, getBoundingBox())
+                    && !net.minecraft.world.level.block.Blocks.AIR.defaultBlockState().is(net.minecraft.tags.BlockTags.CLIMBABLE)
+                    && !net.minecraft.world.level.block.Blocks.CAVE_AIR.defaultBlockState().is(net.minecraft.tags.BlockTags.CLIMBABLE)
+                    && !net.minecraft.world.level.block.Blocks.VOID_AIR.defaultBlockState().is(net.minecraft.tags.BlockTags.CLIMBABLE)) return false;
             return super.onClimbable();
         }
         return this.<Boolean>hook(HOOK_ON_CLIMBABLE, new Object[0], args -> super.onClimbable());
@@ -1130,8 +1142,15 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     /** 在维度的 NPC 列表（{@link NpcPush}）里的位置。 */
     int pushSlot = -1;
+    long pushSeen = Long.MIN_VALUE;
+    net.minecraft.world.phys.AABB pushBox;
+    boolean pushIsolated;
 
     /** 推挤相关的脚本钩子有没有挂（挂了就照原版每个实体自己推，让钩子按原来的方式生效）。 */
+    boolean customPushQuery() {
+        return hooked(HOOK_ON_CLIMBABLE);
+    }
+
     boolean pushHooked() {
         return hooked(HOOK_PUSH_ENTITIES) || hooked(HOOK_DO_PUSH);
     }
@@ -1645,6 +1664,15 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
     @Override
     public void checkDespawn() {
         if (!hooked(HOOK_CHECK_DESPAWN)) {
+            // Preserve peaceful removal, script overrides and late bus registrations.
+            if (getClass() == GdynNpc.class && !level().isClientSide
+                    && level().getDifficulty() != net.minecraft.world.Difficulty.PEACEFUL
+                    && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.fastNpcDespawn()
+                    && !com.gaodynasty.gdynworld.internal.concurrent.FastEvents.DESPAWN.hasListeners()
+                    && isPersistenceRequired()) {
+                noActionTime = 0;
+                return;
+            }
             super.checkDespawn();
             return;
         }
@@ -2761,6 +2789,7 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     public void onEquipItem(EquipmentSlot slot, ItemStack stack, ItemStack stack2) {
+        if (this instanceof GdynNpc npc && !level().isClientSide) npc.dirtyState().dirty();
         if (!hooked(HOOK_ON_EQUIP_ITEM)) {
             super.onEquipItem(slot, stack, stack2);
             return;
@@ -3107,6 +3136,7 @@ public abstract class NpcVanillaHooks extends PathfinderMob {
 
     @Override
     public void setItemSlot(EquipmentSlot slot, ItemStack stack) {
+        if (this instanceof GdynNpc npc && !level().isClientSide) npc.dirtyState().dirty();
         if (!hooked(HOOK_SET_ITEM_SLOT)) {
             super.setItemSlot(slot, stack);
             return;

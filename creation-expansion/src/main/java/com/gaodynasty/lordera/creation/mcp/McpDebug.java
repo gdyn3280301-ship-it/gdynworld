@@ -154,6 +154,7 @@ final class McpDebug {
                 for(var pool:com.gaodynasty.gdynworld.internal.slot.SlotPool.all()) pools.put(pool.key,pool.size());
                 out.add("slotCapacities",json.toJsonTree(pools));
                 out.addProperty("java",Runtime.version().feature());
+                out.add("retiredScriptLoaders",json.toJsonTree(com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.retired()));
                 out.addProperty("processLiveScriptLoaders",com.gaodynasty.gdynworld.internal.profile.Leaks.Loaders.alive());
                 out.addProperty("taskCount",tasks.size());
                 out.addProperty("listenerCount",listeners.stream().mapToInt(v->v.count()).sum());

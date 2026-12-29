@@ -22,8 +22,11 @@ public abstract class ClientAboardMixin {
     @WrapMethod(method = "useItemOn")
     private InteractionResult gdynworld$use(LocalPlayer p, InteractionHand hand, BlockHitResult hit, Operation<InteractionResult> vanilla) {
         // 点的是模型：原样告诉服务端点了哪个零件的哪里，放的那一格两边各自算
-        if (FarZone.ship(p.level(), hit.getBlockPos()) instanceof PartCell part)
+        if (FarZone.ship(p.level(), hit.getBlockPos()) instanceof PartCell part) {
+            if (hand == InteractionHand.MAIN_HAND && FinePlace.transforming(hit))
+                return FinePlace.use(p, hand, hit, () -> vanilla.call(p, hand, FarZone.inside(part, hit)));
             return part.feels() || ClientBodies.takes(part, p, hand) ? vanilla.call(p, hand, FarZone.inside(part, hit)) : InteractionResult.PASS;
+        }
         return FinePlace.use(p, hand, hit, () -> ClientAboard.on(hit.getBlockPos(), ship -> vanilla.call(p, hand, ship == null ? hit : FarZone.inside(ship, hit))));
     }
 

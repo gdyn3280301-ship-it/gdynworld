@@ -36,7 +36,11 @@ public final class Platforms {
     long clock() { return level.isClientSide ? clientTick : level.getGameTime(); }
 
     // ClientLevel has saved xo/yo/zo here. Carry and player travel now share one camera interval.
-    @SubscribeEvent
+    @EventBusSubscriber(modid="gdynworld", value=net.neoforged.api.distmarker.Dist.CLIENT)
+    public static final class ClientTick {
+        @SubscribeEvent static void before(net.neoforged.neoforge.event.tick.EntityTickEvent.Pre event) { beforeTravel(event); }
+    }
+
     static void beforeTravel(net.neoforged.neoforge.event.tick.EntityTickEvent.Pre event) {
         if(!(event.getEntity() instanceof net.minecraft.world.entity.player.Player player)
                 || !player.level().isClientSide || !player.isLocalPlayer()) return;

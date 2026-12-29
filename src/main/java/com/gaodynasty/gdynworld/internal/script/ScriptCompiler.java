@@ -170,7 +170,12 @@ public final class ScriptCompiler {
             List<String> errs = new ArrayList<>();
             for (Map.Entry<String, byte[]> c : e.getValue().entrySet()) {
                 try {
+                    int first=errs.size();
                     c.setValue(com.gaodynasty.gdynworld.internal.co.CoTransform.transform(c.getValue(), lookup, errs));
+                    for (int k=first;k<errs.size();k++) {
+                        var problem=Problem.parse(errs.get(k));
+                        errs.set(k,Problem.at(problem.line(),c.getKey()+": "+problem.message()).text());
+                    }
                 } catch (RuntimeException ex) {
                     errs.add(c.getKey() + ": coroutine rewrite failed: " + ex);
                 }

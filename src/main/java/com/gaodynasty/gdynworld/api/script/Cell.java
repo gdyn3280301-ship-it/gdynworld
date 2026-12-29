@@ -27,7 +27,20 @@ public class Cell<T> {
     }
 
     private void publish(Object initial) {
-        if(raw.listened() && !Objects.equals(initial,value)) raw.emit(value);
+        if (raw.listened()) {
+            T current = stored();
+            if (!Objects.equals(initial, current)) raw.emit(current);
+        }
+    }
+
+    T stored() { return value; }
+    final boolean observed() { return raw.listened(); }
+    final void primitiveChanged(T previous) {
+        version++;
+        if (!raw.listened()) return;
+        var batch = BATCH.get();
+        if (batch == null) raw.emit(stored());
+        else if (!batch.containsKey(this)) batch.put(this, previous);
     }
 
     private final Signal<T> raw;

@@ -68,6 +68,10 @@ public interface Backend {
     }
 
     /** 这个刚体上的连接。 */
+    default java.util.List<? extends Joints.Wheel> wheels(RigidBody body) {
+        return java.util.List.of();
+    }
+
     default Collection<? extends Joints.Joint> joints(RigidBody body) {
         return java.util.List.of();
     }

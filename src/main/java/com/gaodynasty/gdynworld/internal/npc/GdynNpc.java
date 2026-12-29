@@ -51,6 +51,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     /** Lang 步骤的密钥，当前的任务正在展开。 */
     private static final EntityDataAccessor<String> DATA_PHASE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.STRING);
     /** 在排队的订单引领 ({@code "p"}:包装方块位置),用于路径点链。 */
+    // Only the initial value is shared. Its map rejects every mutation; copy() yields a mutable tag.
+    private static final CompoundTag EMPTY_SYNC = new CompoundTag(java.util.Map.of()) {};
     private static final EntityDataAccessor<CompoundTag> DATA_QUEUE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.COMPOUND_TAG);
     private static final EntityDataAccessor<Integer> DATA_BACKPACK_USED = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_BACKPACK_SIZE = SynchedEntityData.defineId(GdynNpc.class, EntityDataSerializers.INT);
@@ -105,11 +107,34 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Nullable
     public Object[] hookChains;
 
+    // Mob may initialize the observed equipment lists before subclass fields are initialized.
+    private NpcDirty dirtyState;
+    public final com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof airProof =
+            new com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof();
+    public final com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof floorProof =
+            new com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof();
+    public com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof sweepProof;
+    public final NpcDirty dirtyState() {
+        if (dirtyState == null) dirtyState = new NpcDirty();
+        return dirtyState;
+    }
+
+    @Override
+    public double getAttributeValue(net.minecraft.core.Holder<net.minecraft.world.entity.ai.attributes.Attribute> key) {
+        int bit = key == Attributes.FOLLOW_RANGE ? 1 : key == Attributes.MOVEMENT_SPEED ? 2 : key == Attributes.MAX_HEALTH ? 4 : 0;
+        if (bit != 0 && getClass() == GdynNpc.class && level() instanceof net.minecraft.server.level.ServerLevel server
+                && server.getServer().isSameThread() && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
+            return dirtyState().attribute(getAttributes(), key, bit);
+        return super.getAttributeValue(key);
+    }
+
+    private static final EquipmentSlot[] EQUIPMENT_SLOTS = EquipmentSlot.values();
+
     public GdynNpc(EntityType<? extends GdynNpc> type, Level level) {
         super(type, level);
         setPersistenceRequired();
         // NPC齿轮永远不会在死亡时丢失(原版暴徒只把它丢掉并损坏)。
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
+        for (EquipmentSlot slot : EQUIPMENT_SLOTS) {
             setDropChance(slot, 2.0F);
         }
     }
@@ -136,7 +161,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
         builder.define(DATA_PHASE, "");
-        builder.define(DATA_QUEUE, new CompoundTag());
+        builder.define(DATA_QUEUE, EMPTY_SYNC);
         builder.define(DATA_BACKPACK_USED, 0);
         builder.define(DATA_BACKPACK_SIZE, 9);
         builder.define(DATA_ACTIVITY, (byte) NpcActivity.IDLE.ordinal());
@@ -148,7 +173,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         builder.define(DATA_MODEL, "");
         builder.define(DATA_SKIN, "");
         builder.define(DATA_CAPE, "");
-        builder.define(DATA_BODY, new CompoundTag());
+        builder.define(DATA_BODY, EMPTY_SYNC);
         builder.define(DATA_TAGS, "");
         builder.define(DATA_WIDTH, 0.0F);
         builder.define(DATA_HEIGHT, 0.0F);
@@ -261,11 +286,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             super.jumpFromGround();
             return;
         }
-        hook(H_JUMP_FROM_GROUND, new Object[0], a -> {
-            super.jumpFromGround();
-            return null;
-        });
+        Hooks.callVoid0(this, H_JUMP_FROM_GROUND, GdynNpc::originalJumpFromGround);
     }
+
+    private void originalJumpFromGround() { super.jumpFromGround(); }
 
     @Override
     public boolean hasLineOfSight(Entity target) {
@@ -288,8 +312,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!hooked(H_CAN_BE_COLLIDED_WITH)) {
             return super.canBeCollidedWith();
         }
-        return this.<Boolean>hook(H_CAN_BE_COLLIDED_WITH, new Object[0], a -> super.canBeCollidedWith());
+        return Hooks.callBool0(this, H_CAN_BE_COLLIDED_WITH, GdynNpc::originalCanBeCollidedWith);
     }
+
+    private boolean originalCanBeCollidedWith() { return super.canBeCollidedWith(); }
 
     @Override
     public boolean canCollideWith(Entity other) {
@@ -304,8 +330,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!hooked(H_CAN_BE_HIT_BY_PROJECTILE)) {
             return super.canBeHitByProjectile();
         }
-        return this.<Boolean>hook(H_CAN_BE_HIT_BY_PROJECTILE, new Object[0], a -> super.canBeHitByProjectile());
+        return Hooks.callBool0(this, H_CAN_BE_HIT_BY_PROJECTILE, GdynNpc::originalCanBeHitByProjectile);
     }
+
+    private boolean originalCanBeHitByProjectile() { return super.canBeHitByProjectile(); }
 
     @Override
     public boolean canTrample(BlockState state, BlockPos pos, float fallDistance) {
@@ -353,11 +381,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             super.stopUsingItem();
             return;
         }
-        hook(H_STOP_USING_ITEM, new Object[0], a -> {
-            super.stopUsingItem();
-            return null;
-        });
+        Hooks.callVoid0(this, H_STOP_USING_ITEM, GdynNpc::originalStopUsingItem);
     }
+
+    private void originalStopUsingItem() { super.stopUsingItem(); }
 
     @Override
     protected void completeUsingItem() {
@@ -365,11 +392,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             super.completeUsingItem();
             return;
         }
-        hook(H_COMPLETE_USING_ITEM, new Object[0], a -> {
-            super.completeUsingItem();
-            return null;
-        });
+        Hooks.callVoid0(this, H_COMPLETE_USING_ITEM, GdynNpc::originalCompleteUsingItem);
     }
+
+    private void originalCompleteUsingItem() { super.completeUsingItem(); }
 
     @Override
     public void releaseUsingItem() {
@@ -377,11 +403,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             super.releaseUsingItem();
             return;
         }
-        hook(H_RELEASE_USING_ITEM, new Object[0], a -> {
-            super.releaseUsingItem();
-            return null;
-        });
+        Hooks.callVoid0(this, H_RELEASE_USING_ITEM, GdynNpc::originalReleaseUsingItem);
     }
+
+    private void originalReleaseUsingItem() { super.releaseUsingItem(); }
 
     @Override
     public boolean canStandOnFluid(FluidState state) {
@@ -416,8 +441,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!hooked(H_FOLLOW_LEASH_SPEED)) {
             return super.followLeashSpeed();
         }
-        return this.<Double>hook(H_FOLLOW_LEASH_SPEED, new Object[0], a -> super.followLeashSpeed());
+        return Hooks.callDouble0(this, H_FOLLOW_LEASH_SPEED, GdynNpc::originalFollowLeashSpeed);
     }
+
+    private double originalFollowLeashSpeed() { return super.followLeashSpeed(); }
 
     @Override
     public float getWalkTargetValue(BlockPos pos) {
@@ -448,29 +475,35 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!hooked(H_IS_PANICKING)) {
             return super.isPanicking();
         }
-        return this.<Boolean>hook(H_IS_PANICKING, new Object[0], a -> super.isPanicking());
+        return Hooks.callBool0(this, H_IS_PANICKING, GdynNpc::originalIsPanicking);
     }
+
+    private boolean originalIsPanicking() { return super.isPanicking(); }
 
     @Override
     public boolean isPathFinding() {
         if (!hooked(H_IS_PATH_FINDING)) {
             return super.isPathFinding();
         }
-        return this.<Boolean>hook(H_IS_PATH_FINDING, new Object[0], a -> super.isPathFinding());
+        return Hooks.callBool0(this, H_IS_PATH_FINDING, GdynNpc::originalIsPathFinding);
     }
+
+    private boolean originalIsPathFinding() { return super.isPathFinding(); }
 
     @Override
     protected boolean shouldStayCloseToLeashHolder() {
         if (!hooked(H_SHOULD_STAY_CLOSE_TO_LEASH_HOLDER)) {
             return super.shouldStayCloseToLeashHolder();
         }
-        return this.<Boolean>hook(H_SHOULD_STAY_CLOSE_TO_LEASH_HOLDER, new Object[0], a -> super.shouldStayCloseToLeashHolder());
+        return Hooks.callBool0(this, H_SHOULD_STAY_CLOSE_TO_LEASH_HOLDER, GdynNpc::originalShouldStayCloseToLeashHolder);
     }
+
+    private boolean originalShouldStayCloseToLeashHolder() { return super.shouldStayCloseToLeashHolder(); }
 
     @Override
     public void aiStep() {
         if (!hooked(H_AI_STEP)) { aiStepCore(); return; }
-        hook(H_AI_STEP, new Object[0], a -> { aiStepCore(); return null; });
+        Hooks.callVoid0(this, H_AI_STEP, GdynNpc::aiStepCore);
     }
 
     @Override
@@ -481,7 +514,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (!hooked(H_TICK)) {
             tickCore();
         } else {
-            hook(H_TICK, new Object[0], a -> { tickCore(); return null; });
+            Hooks.callVoid0(this, H_TICK, GdynNpc::tickCore);
         }
         if (body != null && !isRemoved()) {
             body.tick(this);   // 两端各排一次节
@@ -493,7 +526,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     /** 驱动 NPC 主手、副手及护甲槽中脚本物品的 {@code onTick} 回调。 */
     private void tickEquippedScriptItems() {
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
+        if (dirtyState != null && dirtyState.skipScriptItems()) return;
+        for (EquipmentSlot slot : EQUIPMENT_SLOTS) {
             ItemStack st = getItemBySlot(slot);
             if (!st.isEmpty() && st.getItem() instanceof com.gaodynasty.gdynworld.internal.slot.content.SlotItem) {
                 st.inventoryTick(level(), this, slot.ordinal(), slot == EquipmentSlot.MAINHAND);
@@ -516,14 +550,16 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
         if (level().isClientSide) {
             return;
         }
-        CompoundTag t = new CompoundTag();
-        if (!kind.isEmpty()) {
-            int n = Math.min(64, com.gaodynasty.gdynworld.api.script.NpcBody.create(kind, params).segments().size());
-            if (n > 0) {
-                t.putString("kind", kind);
-                t.put("params", params);
-                t.putInt("base", ENTITY_COUNTER.getAndAdd(n) + 1);
-            }
+        if (kind.isEmpty()) {
+            if (!entityData.get(DATA_BODY).isEmpty()) entityData.set(DATA_BODY, EMPTY_SYNC);
+            return;
+        }
+        int n = Math.min(64, com.gaodynasty.gdynworld.api.script.NpcBody.create(kind, params).segments().size());
+        CompoundTag t = n == 0 ? EMPTY_SYNC : new CompoundTag();
+        if (n > 0) {
+            t.putString("kind", kind);
+            t.put("params", params);
+            t.putInt("base", ENTITY_COUNTER.getAndAdd(n) + 1);
         }
         entityData.set(DATA_BODY, t);
     }
@@ -696,6 +732,11 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     @Override
+    boolean customPushQuery() {
+        return getClass() != GdynNpc.class || hooked(H_PUSHABLE) || super.customPushQuery();
+    }
+
+    @Override
     boolean pushHooked() {
         return super.pushHooked() || hooked(H_PUSH);
     }
@@ -703,8 +744,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Override
     public boolean isPushable() {
         if (!hooked(H_PUSHABLE)) return super.isPushable();
-        return this.<Boolean>hook(H_PUSHABLE, new Object[0], a -> super.isPushable());
+        return Hooks.callBool0(this, H_PUSHABLE, GdynNpc::originalIsPushable);
     }
+
+    private boolean originalIsPushable() { return super.isPushable(); }
 
     @Override
     public void remove(RemovalReason reason) {
@@ -719,7 +762,12 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     private void tickCore() {
-        super.tick();
+        if (level() instanceof net.minecraft.server.level.ServerLevel server && server.getServer().isSameThread()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) {
+            var chunks = (com.gaodynasty.gdynworld.internal.concurrent.NpcChunks)server.getChunkSource();
+            chunks.gdynworld$scope(1);
+            try { super.tick(); } finally { chunks.gdynworld$scope(-1); }
+        } else super.tick();
         if (!level().isClientSide) {
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.tickNpc(this);
             NpcChunkLoader.update(this, (net.minecraft.server.level.ServerLevel) level());   // 有活干的时候区块一直加载
@@ -920,6 +968,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     private void actuallyHurtCore(DamageSource source, float amount) {
         super.actuallyHurt(source, amount);
         if (!level().isClientSide) {
+            if (com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
+                com.gaodynasty.gdynworld.internal.npc.ai.TargetWatch.wake(this);
             com.gaodynasty.gdynworld.api.script.Chunks.wake(this);   // 受伤：叫醒所在区块的区块脚本
         }
         if (!level().isClientSide && source.getEntity() instanceof net.minecraft.world.entity.LivingEntity attacker) {
@@ -1034,8 +1084,14 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     /** 任务栏和路线：命令区第一层分支（当前的 + 后面排着的）。常驻区不显示。 */
     private void syncQueue() {
         var current = exec.current();
+        var commands = exec.commands();
+        if (current == null && commands.isEmpty()) {
+            if (!entityData.get(DATA_QUEUE).isEmpty()) entityData.set(DATA_QUEUE, EMPTY_SYNC);
+            if (entityData.get(DATA_TASK_COLOR) != 0) entityData.set(DATA_TASK_COLOR, 0);
+            return;
+        }
         java.util.List<com.gaodynasty.gdynworld.internal.exec.Branch<GdynNpc>> rest = new java.util.ArrayList<>();
-        for (var b : exec.commands()) {
+        for (var b : commands) {
             if (b != current) {
                 rest.add(b);
             }
@@ -1117,7 +1173,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     public void setModelId(String id) {
-        entityData.set(DATA_MODEL, id == null ? "" : id);
+        String value = id == null ? "" : id;
+        if (!value.equals(entityData.get(DATA_MODEL))) entityData.set(DATA_MODEL, value);
     }
 
     /** 皮肤贴图 ID（空 = 默认）。 */
@@ -1126,7 +1183,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     public void setSkinId(String id) {
-        entityData.set(DATA_SKIN, id == null ? "" : id);
+        String value = id == null ? "" : id;
+        if (!value.equals(entityData.get(DATA_SKIN))) entityData.set(DATA_SKIN, value);
     }
 
     /** 披风贴图 ID（空 = 没有）。 */
@@ -1135,7 +1193,8 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     }
 
     public void setCapeId(String id) {
-        entityData.set(DATA_CAPE, id == null ? "" : id);
+        String value = id == null ? "" : id;
+        if (!value.equals(entityData.get(DATA_CAPE))) entityData.set(DATA_CAPE, value);
     }
 
     /** 自定义碰撞箱（宽、高）；{@code width <= 0} 恢复默认。原版的碰撞、寻路宽度、选取都按它。 */
@@ -1182,6 +1241,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     /** 移动方式装上自己的导航和移动控制（原版的 {@code navigation} / {@code moveControl}）。 */
     public void useMotion(net.minecraft.world.entity.ai.navigation.PathNavigation navigation, net.minecraft.world.entity.ai.control.MoveControl control) {
+        com.gaodynasty.gdynworld.internal.npc.ai.path.NavigationIndex.changed(this);
         this.navigation = navigation;
         this.moveControl = control;
     }
@@ -1247,7 +1307,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Override
     public boolean canPickUpLoot() {
         return !hooked(H_CAN_PICK_UP_LOOT)
-                || this.<Boolean>hook(H_CAN_PICK_UP_LOOT, new Object[0], args -> true);
+                || Hooks.callBool0(this, H_CAN_PICK_UP_LOOT, npc -> true);
     }
 
     @Override
@@ -1391,8 +1451,13 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
                 ? sl.getServer().getPlayerList().getPlayer(owner) : null;
     }
 
+    // Local ownership changes do not change the world's Factions.version().
+    private static final java.util.concurrent.atomic.AtomicLong SIDE_REVISION = new java.util.concurrent.atomic.AtomicLong();
+    public static long sideRevision() { return SIDE_REVISION.get(); }
+
     public void setOwner(@Nullable java.util.UUID owner) {
         this.owner = owner;
+        if (!level().isClientSide) SIDE_REVISION.incrementAndGet();
         refreshFaction();
     }
 
@@ -1408,6 +1473,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     public void setTemporaryFaction(boolean set, @Nullable net.minecraft.world.item.DyeColor color) {
         this.temporaryFactionSet = set;
         this.temporaryFaction = set ? color : null;
+        if (!level().isClientSide) SIDE_REVISION.incrementAndGet();
         refreshFaction();
     }
 
@@ -1431,6 +1497,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     public void setFactionOverride(boolean set, @Nullable net.minecraft.world.item.DyeColor color) {
         this.factionOverrideSet = set;
         this.factionOverride = set ? color : null;
+        if (!level().isClientSide) SIDE_REVISION.incrementAndGet();
         refreshFaction();
     }
 
@@ -1446,10 +1513,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
      */
     public String ownerKey() {
         if (temporaryFactionSet) {   // 临时阵营：敌友按它（主人不变）
-            return temporaryFaction != null ? "f:" + temporaryFaction.getName() : "";
+            return temporaryFaction != null ? com.gaodynasty.gdynworld.internal.faction.Factions.sideOf(temporaryFaction) : "";
         }
         if (factionOverrideSet) {
-            return factionOverride != null ? "f:" + factionOverride.getName() : (owner != null ? "p:" + owner : "");
+            return factionOverride != null ? com.gaodynasty.gdynworld.internal.faction.Factions.sideOf(factionOverride) : (owner != null ? "p:" + owner : "");
         }
         if (owner == null || getServer() == null) {
             return "";
@@ -1512,6 +1579,10 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        if (dirtyState != null) {
+            dirtyState.dirty();
+            dirtyState.effectsChanged();
+        }
         keepLoaded = tag.getBoolean("KeepLoaded");
         if (tag.contains("Backpack")) {
             backpack.deserializeNBT(registryAccess(), tag.getCompound("Backpack"));
@@ -1541,6 +1612,7 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             factionOverride = null;
         }
         entityData.set(DATA_OBEYING, tag.getBoolean("Obeying"));
+        if (!level().isClientSide) SIDE_REVISION.incrementAndGet();
     }
 
     // ---- 配件 (两侧有效) ----

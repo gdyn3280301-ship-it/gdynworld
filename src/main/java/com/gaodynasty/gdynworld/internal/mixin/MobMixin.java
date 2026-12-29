@@ -15,12 +15,43 @@ import org.spongepowered.asm.mixin.injection.At;
 
 /** {@code Mob} 才有的回调入口（{@code MobScript} 能用）。 */
 @Mixin(Mob.class)
-public abstract class MobMixin {
+public abstract class MobMixin implements com.gaodynasty.gdynworld.internal.npc.NpcDirty.Equipment {
+    @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final
+    private net.minecraft.core.NonNullList<net.minecraft.world.item.ItemStack> handItems, armorItems;
+
+    @Override public boolean gdynworld$observeGear(com.gaodynasty.gdynworld.internal.npc.NpcDirty owner) {
+        if (handItems.getClass() != net.minecraft.core.NonNullList.class
+                || armorItems.getClass() != net.minecraft.core.NonNullList.class) return false;
+        ((com.gaodynasty.gdynworld.internal.npc.NpcDirty.Slots)handItems).gdynworld$observe(owner);
+        ((com.gaodynasty.gdynworld.internal.npc.NpcDirty.Slots)armorItems).gdynworld$observe(owner);
+        return true;
+    }
+
+    @WrapOperation(method = "aiStep", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/neoforged/neoforge/event/EventHooks;canEntityGrief(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/Entity;)Z"))
+    private boolean gdynworld$grief(net.minecraft.world.level.Level level, Entity entity, Operation<Boolean> original) {
+        if (entity instanceof com.gaodynasty.gdynworld.internal.npc.GdynNpc && !level.isClientSide
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()
+                && !com.gaodynasty.gdynworld.internal.concurrent.FastEvents.GRIEF.hasListeners())
+            return level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);
+        return original.call(level, entity);
+    }
+
     /** 原版隔一刻挑一次新目标，远处又忙时隔得更久，见 {@link com.gaodynasty.gdynworld.internal.npc.FarMobs}。 */
     @WrapOperation(method = "serverAiStep", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/goal/GoalSelector;tick()V"))
     private void gdynworld$choose(GoalSelector goals, Operation<Void> vanilla) {
+        if (goals.getClass() == GoalSelector.class && goals.getAvailableGoals().isEmpty()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()
+                && ((com.gaodynasty.gdynworld.internal.concurrent.IdleGoals)goals).gdynworld$unlocked()) return;
         if (com.gaodynasty.gdynworld.internal.npc.FarMobs.skips((Mob) (Object) this, 2)) goals.tickRunningGoals(true);
         else vanilla.call(goals);
+    }
+
+    @WrapOperation(method = "serverAiStep", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/goal/GoalSelector;tickRunningGoals(Z)V"))
+    private void gdynworld$runGoals(GoalSelector goals, boolean all, Operation<Void> vanilla) {
+        if (goals.getClass() == GoalSelector.class && goals.getAvailableGoals().isEmpty()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) return;
+        vanilla.call(goals, all);
     }
 
     @WrapMethod(method = "doHurtTarget")

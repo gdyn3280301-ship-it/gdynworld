@@ -23,7 +23,6 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,7 +46,8 @@ public final class GpuSight {
     /** 一个 NPC 的一次请求：按顺序的几条射线，回调第一条看得见的下标（-1 = 都看不见）。 */
     private record Request(Entity owner, Vec3 from, List<Vec3> to, BlockSnapshot snap, IntConsumer done) {}
 
-    private static final Map<ServerLevel, List<Request>> PENDING = new HashMap<>();
+    private static Map<ServerLevel, List<Request>> pending = PerLevel.map();
+    private static Map<ServerLevel, List<Request>> draining = PerLevel.map();
     private static final Map<ServerLevel, Cache> CACHES = PerLevel.map();
 
     private static final AtomicLong BATCHES = new AtomicLong(), RAYS = new AtomicLong(), EXACT = new AtomicLong();
@@ -55,7 +55,7 @@ public final class GpuSight {
 
     /** 主线程：排进这一刻的批。 */
     public static void request(ServerLevel level, Entity owner, Vec3 from, List<Vec3> to, BlockSnapshot snap, IntConsumer done) {
-        PENDING.computeIfAbsent(level, l -> new ArrayList<>()).add(new Request(owner, from, List.copyOf(to), snap, done));
+        pending.computeIfAbsent(level, l -> new ArrayList<>()).add(new Request(owner, from, List.copyOf(to), snap, done));
     }
 
     public static String summary() {
@@ -65,15 +65,18 @@ public final class GpuSight {
 
     @SubscribeEvent
     static void onTick(ServerTickEvent.Post event) {
-        if (PENDING.isEmpty()) {
-            return;
-        }
-        for (var e : PENDING.entrySet()) {
-            if (!e.getValue().isEmpty()) {
-                flush(e.getKey(), e.getValue());
+        if (pending.isEmpty()) return;
+        // Requests originating in a callback belong to the following tick.
+        var batch = pending;
+        pending = draining;
+        draining = batch;
+        try {
+            for (var e : batch.entrySet()) {
+                if (!e.getValue().isEmpty()) flush(e.getKey(), e.getValue());
             }
+        } finally {
+            batch.clear();
         }
-        PENDING.clear();
     }
 
     // ---- 一批 ----

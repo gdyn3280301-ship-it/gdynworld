@@ -40,6 +40,20 @@ public final class Wheel {
     }
     float limit = Float.POSITIVE_INFINITY, excess;
 
+    float sinkDepth() { return Math.max(0,x0-travel); }
+    float normalLoad() { return js+jb; }
+
+    void resist(World world,float pull,float drag) {
+        for (int axis=0;axis<3;axis++) {
+            float[] d = axis==0 ? n : axis==1 ? f : t;
+            float v = rate(world,axis*6,d);
+            if (axis==0 && v<=0) continue;
+            float k = s[18+axis];
+            if (k>0) push(world,axis*6,d,-Math.copySign(Math.min(Math.abs(v)/k,
+                    (axis==0 ? pull : 0)+drag*Math.abs(v)),v));
+        }
+    }
+
     float approach(World w) { return Math.max(0, -rate(w, 0, n)); }
 
     void cap(float value) {
@@ -59,6 +73,11 @@ public final class Wheel {
     }
 
     /** 转了多快（弧度/秒）、转到哪了（弧度）、弹簧压进去多少（格）。 */
+    public void restoreRotation(float speed, float phase) {
+        spin=speed;
+        angle=phase;
+    }
+
     public float spin() { return spin; }
     public float angle() { return angle; }
     public float compression() { return press; }
@@ -102,7 +121,7 @@ public final class Wheel {
         int body = -1;
         for (int e = 0; e < 2; e++) for (int k = 0; k < RAYS; k++) {
             float th = (k - RAYS / 2) * 0.3F, fo = radius * (float) Math.sin(th), low = radius * (float) Math.cos(th), si = e == 0 ? -side : side;
-            float d = w.ray(px + ox + f[0] * fo + t[0] * si, py + oy + f[1] * fo + t[1] * si, pz + oz + f[2] * fo + t[2] * si,
+            float d = w.ray(a, px + ox + f[0] * fo + t[0] * si, py + oy + f[1] * fo + t[1] * si, pz + oz + f[2] * fo + t[2] * si,
                     -u[0], -u[1], -u[2], travel + low + drop, count, hit);
             if (d < 0 || d - low >= best[e]) continue;
             boolean first = d - low < Math.min(best[0], best[1]);

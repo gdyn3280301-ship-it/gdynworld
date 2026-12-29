@@ -102,7 +102,7 @@ public final class Bodies {
         for (var b : in.blocks) out.blocks(at.then(b.local()), b.cells());
         out.digs.putAll(in.digs);
         out.closed.addAll(in.closed);
-        for (var h : in.holds) out.holds.add(new com.gaodynasty.gdynworld.internal.physics.backend.Hold(name, h.on, at.world(h.at), h.strength));
+        for (var h : in.holds) out.holds.add(h.relocated(name,at.world(h.at)));
         in.tacks.forEach((k, t) -> out.tack(at.world(t.center()), t.mass()));
         for (var a : in.areas) out.buildArea(at.then(a.at()), a.width(), a.depth());
         return out.builder(new com.gaodynasty.gdynworld.internal.physics.backend.BodySpec(null, level, new Colliders.Shape(out.boxes, List.of())));
@@ -202,6 +202,31 @@ public final class Bodies {
     }
 
     /** {@link #land} 的结果。 */
+    /** Server-thread interception after vanilla has established that a block will fall. */
+    public static final com.gaodynasty.gdynworld.api.script.Signal<Fall> FALL =
+            new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:fall");
+    public record Fall(ServerLevel level, net.minecraft.core.BlockPos pos, BlockState state) {}
+
+    /** Server thread. Release one physical cell with its point velocity, never its neighbours. */
+    public static @Nullable RigidBody release(ScriptBase owner, BlockPiece piece, net.minecraft.core.BlockPos cell, String tag) {
+        if (!(piece instanceof com.gaodynasty.gdynworld.internal.physics.space.Piece source)
+                || !piece.body().active() || !backend(piece.body().level()).equals("builtin")) return null;
+        return source.release(cell,create(owner,piece.body().level()).keep(tag));
+    }
+
+    /** Candidate for a loose full cube. Positions are in the destination piece frame. */
+    public record LandingSite(BlockPiece piece, net.minecraft.core.BlockPos cell) {}
+
+    /** Server thread. Returns null for misalignment, moving contacts, or ambiguous supports. */
+    public static @Nullable LandingSite landingSite(RigidBody loose) {
+        return com.gaodynasty.gdynworld.internal.physics.space.Moving.site(loose);
+    }
+
+    /** Revalidates a candidate and transfers a single ordinary solid cell, without copying inventories. */
+    public static Landing landOn(RigidBody loose, LandingSite site) {
+        return com.gaodynasty.gdynworld.internal.physics.space.Moving.dock(loose,site);
+    }
+
     public enum Landing {
         DONE,
         /** 歪得太厉害，先扶正。 */
@@ -217,6 +242,11 @@ public final class Bodies {
         return com.gaodynasty.gdynworld.internal.physics.space.Moving.land(body);
     }
 
+    /** Single cell only, no adjacent fallback. Caller checks support and ownership. */
+    public static Landing landExactly(RigidBody body, net.minecraft.core.BlockPos target) {
+        return com.gaodynasty.gdynworld.internal.physics.space.Moving.land(body, Objects.requireNonNull(target));
+    }
+
     /**
      * 身上的方块断开，分成了两个物体。脚本、连接、座位留在 {@code from} 上，要搬过去的自己搬；声音和碎屑由规则脚本决定，内置的是 {@code core:BasicImpacts}。
      *
@@ -226,6 +256,15 @@ public final class Bodies {
      * @param overloaded true 是受力太大断的，false 是中间被挖掉、炸掉了
      */
     public record Split(RigidBody from, RigidBody to, Vec3 at, boolean overloaded) {}
+
+    /** Server thread, after an actual cell transfer. Coordinates are local, never hidden-world positions.
+     * Inspect during dispatch only. The old piece may be empty. Do not mutate either layout here. */
+    public record PieceTransfer(BlockPiece from, BlockPiece to, net.minecraft.core.BlockPos offset,
+                                java.util.function.Predicate<net.minecraft.core.BlockPos> moved) {
+        public net.minecraft.core.BlockPos map(net.minecraft.core.BlockPos cell) { return cell.offset(offset); }
+    }
+    public static final com.gaodynasty.gdynworld.api.script.Signal<PieceTransfer> PIECE_TRANSFER =
+            new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:piece_transfer");
 
     public static final com.gaodynasty.gdynworld.api.script.Signal<Split> SPLIT = new com.gaodynasty.gdynworld.api.script.Signal<>("lordera:body_split");
 
@@ -302,6 +341,11 @@ public final class Bodies {
      */
     public static Handle bearing(ScriptBase owner, net.minecraft.world.level.block.Block block, double force, double drag) {
         return com.gaodynasty.gdynworld.internal.physics.backend.Materials.bearing(owner, block, force, drag);
+    }
+
+    /** Register on the server thread. Last active material rule wins, removed on script unload. */
+    public static Handle penetration(ScriptBase owner, Block block, Penetration profile) {
+        return com.gaodynasty.gdynworld.internal.physics.backend.Materials.penetration(owner,block,profile);
     }
 
     /** 这种方块放在物体身上一整格多重，石头是 1，所有维度一起改，跟着 {@code owner} 撤掉。没改过的按原版硬度算：硬度的平方根，泥土约 0.6，铁块约 1.8，黑曜石约 5.8。 */

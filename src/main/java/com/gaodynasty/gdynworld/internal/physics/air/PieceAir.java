@@ -32,6 +32,8 @@ public final class PieceAir implements AirView {
     double[] warm = {}, air = {}, oxygen = {}, fuel = {};
     /** 正在进水、漏气，睡着也要接着算。 */
     public boolean busy;
+    boolean calmClimate;
+    int deferredClimate;
     private boolean wet;
 
     private int version = -1, up = 2;
@@ -82,8 +84,13 @@ public final class PieceAir implements AirView {
     }
 
     /** 哪根轴最朝上。差得多了才换，不会在两个之间来回跳。 */
+    // A stationary hull can still leak, change shape or receive a completed room build.
+    // Only memoize the six-axis test, including the hysteresis input.
+    private Pose lastPose;
+    private int lastUp, lastSide;
     private int side() {
         Pose p = pose();
+        if (lastPose == p && lastUp == up) return lastSide;
         double best = 0;
         int out = up;
         for (int d = 0; d < 6; d++) {
@@ -92,11 +99,16 @@ public final class PieceAir implements AirView {
             best = y;
             out = d;
         }
+        lastPose = p;
+        lastUp = up;
+        lastSide = out;
         return out;
     }
 
     /** 水和气按格子分到新房间里；没围住的就流掉了。 */
     private void swap(AirMap next, Consumer<Bodies.Leak> opened) {
+        calmClimate=false;
+        deferredClimate=0;
         AirMap old = map;
         int n = next.rooms.size();
         double[] w = new double[n], a = new double[n], l = new double[n];
@@ -234,11 +246,15 @@ public final class PieceAir implements AirView {
     // ---- 给客户端 ----
 
     private boolean changed;
+    private boolean waterDirty = true;
+    void waterChanged() { waterDirty = true; }
     private double[] told = {};
 
     /** 房间里的水变了，没变是 null。 */
     public @Nullable PieceSync.Air delta() {
         if (map == null || map.rooms.isEmpty() && told.length == 0) return null;
+        if (!changed && !waterDirty && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()) return null;
+        waterDirty = false;
         boolean any = changed || told.length != water.length;
         for (int r = 0; !any && r < told.length; r++) any = Math.abs(told[r] - water[r]) > 0.004 * map.rooms.get(r).volume + 0.02 || told[r] > 0 != water[r] > 0;
         if (!any) return null;
@@ -304,10 +320,12 @@ public final class PieceAir implements AirView {
         @Override public double fuel() { return rules() ? fuel[r] : 0; }
 
         @Override public void heat(double degrees) {
+            calmClimate=false;
             if (rules() && Double.isFinite(degrees)) warm[r] = Math.clamp(warm[r] + degrees, -200, 1400);
         }
 
         @Override public double pumpAir(double cells) {
+            calmClimate=false;
             if (!rules() || !Double.isFinite(cells)) return 0;
             double was = air[r];
             air[r] = Math.max(0, was + cells);
@@ -324,6 +342,7 @@ public final class PieceAir implements AirView {
             if (!live() || !Double.isFinite(cells)) return 0;
             double was = water[r];
             water[r] = Math.clamp(was + cells, 0, room.volume);
+            if (was != water[r]) waterChanged();
             busy = true;
             return water[r] - was;
         }

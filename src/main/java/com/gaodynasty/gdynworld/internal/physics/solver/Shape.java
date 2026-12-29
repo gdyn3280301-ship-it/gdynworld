@@ -43,7 +43,7 @@ public final class Shape {
     final double[] com = new double[3];
     double mass;
     public final double[] inertia = new double[6];
-    float thin, radius;
+    float thin, radius, sweepThin;
     /** 物体坐标里的包围盒。 */
     final float[] lo = new float[3], hi = new float[3];
 
@@ -163,6 +163,25 @@ public final class Shape {
         if (best < 0 || best >= skins.length || skins[best] == null) return;
         out[0] = skins[best].friction(side);
         out[1] = skins[best].bounce();
+    }
+
+    /** Probe a body-local contact against the occupied cells, including corner contacts. */
+    void press(Pressure pressure, int first, int second, int offset, int point, int manifold,
+               float x, float y, float z, float nx, float ny, float nz) {
+        double px = x - nx * IN + com[0], py = y - ny * IN + com[1], pz = z - nz * IN + com[2];
+        for (Part p : parts) {
+            if (p.grid.owner == null) continue;
+            double a = px - p.at[0], b = py - p.at[1], c = pz - p.at[2];
+            float[] r = p.rot;
+            double u = r == null ? a : r[0] * a + r[3] * b + r[6] * c, v = r == null ? b : r[1] * a + r[4] * b + r[7] * c, w = r == null ? c : r[2] * a + r[5] * b + r[8] * c;
+            // 接触点多半正好在角上，取整会取到外面那一格，往八个方向各挪一点找
+            for (int k = -1; k < 8; k++) {
+                int gx = (int) Math.floor(k < 0 ? u : u + ((k & 1) == 0 ? IN : -IN)), gy = (int) Math.floor(k < 0 ? v : v + ((k & 2) == 0 ? IN : -IN)), gz = (int) Math.floor(k < 0 ? w : w + ((k & 4) == 0 ? IN : -IN));
+                if (!p.grid.solid(gx, gy, gz)) continue;
+                pressure.pair(p.grid,gx,gy,gz,first,second,offset,point,manifold);
+                return;
+            }
+        }
     }
 
     /** 往里探多深去认是哪一块；地毯只有 0.06 厚，不能探穿。 */
@@ -311,6 +330,9 @@ public final class Shape {
                     : (float) Math.sqrt(x * x + y * y + z * z) + h);
         }
         // 有方块的按半格算，甲板上一张地毯不该让整艘船变成薄片
+        // Block grids keep their coarse margin. An explicitly authored thin blade on a grid
+        // must still participate in narrow-phase CCD at its own thickness.
+        sweepThin=Math.max(.00025F,Math.min(thin,parts.length>0 ? .5F : Float.MAX_VALUE));
         if (parts.length > 0) thin = Math.max(0.1F, Math.min(0.5F, thin));
     }
 }

@@ -23,6 +23,7 @@ public abstract class LevelChunkMixin {
                 && !(level instanceof com.gaodynasty.gdynworld.internal.physics.space.SpaceLevel)) {   // 船上的方块不是地形
             com.gaodynasty.gdynworld.internal.world.BlastCache.changed();
             SectionSnapshots.changed(level, pos);
+            com.gaodynasty.gdynworld.internal.concurrent.BlockSignals.changed(level, pos);
             com.gaodynasty.gdynworld.internal.physics.builtin.BuiltinBackend.blockChanged(level, pos);
             com.gaodynasty.gdynworld.internal.building.BuildingManager.blockChanged(level, pos);   // 建筑完整度按通知复核
             com.gaodynasty.gdynworld.internal.far.FarServer.blockChanged(level, pos);

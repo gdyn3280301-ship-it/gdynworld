@@ -30,6 +30,12 @@ public final class Seats {
     }
 
     /** 往前 -1～1（W、S），往左 -1～1（A、D），空格按没按。没坐着都是 0。 */
+    public record Motion(com.gaodynasty.gdynworld.api.physics.Colliders.Pose pose,Vec3 velocity,Vec3 spin) {}
+    /** Pure one-tick motion in blocks, seconds and radians. May be called repeatedly for the same input. */
+    @FunctionalInterface public interface Model {
+        Motion step(Motion state, Input input, double seconds);
+    }
+
     public record Input(double forward, double left, boolean jump) {
         public static final Input NONE = new Input(0, 0, false);
     }

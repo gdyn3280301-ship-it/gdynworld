@@ -66,6 +66,35 @@ public final class AirMap {
     final List<Room> rooms = new ArrayList<>();
     final List<Lump> hull = new ArrayList<>();
     final List<Face> faces = new ArrayList<>();
+    private List<Face> cruise;
+
+    // Parallel faces in uniform translational flow have identical pressure per unit area.
+    // Their area-weighted centroid preserves both force and moment.
+    List<Face> cruiseFaces() {
+        if (cruise != null) return cruise;
+        if (faces.size() < 32) return faces;
+        double[][] sums = new double[6][4];
+        var other = new ArrayList<Face>();
+        for (Face f : faces) {
+            int axis = Math.abs(f.nx) == 1 ? 0 : Math.abs(f.ny) == 1 ? 1 : Math.abs(f.nz) == 1 ? 2 : -1;
+            if (axis < 0 || Math.abs(f.nx)+Math.abs(f.ny)+Math.abs(f.nz) != 1) {
+                other.add(f);
+                continue;
+            }
+            double[] s = sums[2*axis + (f.nx+f.ny+f.nz > 0 ? 1 : 0)];
+            s[0] += f.x*f.area;
+            s[1] += f.y*f.area;
+            s[2] += f.z*f.area;
+            s[3] += f.area;
+        }
+        for (int i=0; i<6; ++i) {
+            double[] s = sums[i];
+            double a = s[3], sign = (i&1)==0 ? -1 : 1;
+            if (a > 0) other.add(new Face(s[0]/a,s[1]/a,s[2]/a,
+                    i/2==0 ? sign : 0,i/2==1 ? sign : 0,i/2==2 ? sign : 0,a,null));
+        }
+        return cruise = other.size() < faces.size() ? List.copyOf(other) : faces;
+    }
     final List<Plate> plates = new ArrayList<>();
     private int x0, y0, z0, sx, sy, sz;
     /** 每格是哪间，0 是没有，从 1 数。 */

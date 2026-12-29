@@ -429,10 +429,47 @@ public final class SpaceLevel extends ServerLevel {
 
     // ---- 推进 ----
 
+    // Explicit opt-in: one tick per interval, no catch-up. Never mark clocks, redstone,
+    // inventories, propulsion or any machine that needs fixed-time simulation.
+    private static final net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block> SLOW_TICK =
+            net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.BLOCK,
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID,"idle_space_tick"));
+    private int slowInterval;
+    private final java.util.IdentityHashMap<com.gaodynasty.gdynworld.internal.physics.backend.BodyBase,Boolean>
+            distances=new java.util.IdentityHashMap<>();
+
+    @Override public void addBlockEntityTicker(TickingBlockEntity ticker) {
+        super.addBlockEntityTicker(new TickingBlockEntity() {
+            @Override public BlockPos getPos() { return ticker.getPos(); }
+            @Override public boolean isRemoved() { return ticker.isRemoved(); }
+            @Override public String getType() { return ticker.getType(); }
+            @Override public void tick() {
+                if (slowInterval>1) {
+                    var pos=getPos();
+                    int phase=pos.getX()*31+pos.getY()*17+pos.getZ();
+                    if (((owner.getServer().getTickCount()+phase)&(slowInterval-1))!=0 && getBlockState(pos).is(SLOW_TICK)) {
+                        var part=piece(pos);
+                        if (part!=null && !part.air.busy && distances.computeIfAbsent(part.body(),
+                                b -> SpaceLod.remote(owner,b))) return;
+                    }
+                }
+                ticker.tick();
+            }
+        });
+    }
+
     private void run() {
         if (chunks.count() <= (parts == null ? 0 : 1)) return;   // 只有模型零件，或者全都闲着收起来了
         resetEmptyTime();   // 没有玩家的世界原版 300 刻后就不推进方块实体了
-        tick(() -> true);
+        if (com.gaodynasty.gdynworld.internal.config.GdynServerConfig.idleSpaceLod()
+                && net.minecraft.core.registries.BuiltInRegistries.BLOCK.getTag(SLOW_TICK).isPresent())
+            slowInterval=SpaceLod.period();
+        try {
+            tick(() -> true);
+        } finally {
+            slowInterval=0;
+            distances.clear();
+        }
     }
 
     @EventBusSubscriber(modid = GdynWorld.MOD_ID)

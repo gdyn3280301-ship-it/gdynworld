@@ -5,6 +5,7 @@ import com.gaodynasty.gdynworld.api.physics.Heat;
 import com.gaodynasty.gdynworld.api.physics.PhysicsRule;
 import com.gaodynasty.gdynworld.internal.physics.air.Aero;
 import com.gaodynasty.gdynworld.internal.physics.air.Climate;
+import com.gaodynasty.gdynworld.internal.physics.space.SpaceLod;
 import com.gaodynasty.gdynworld.internal.physics.backend.Backends;
 import com.gaodynasty.gdynworld.internal.physics.backend.BodyBase;
 import com.gaodynasty.gdynworld.internal.physics.backend.Materials;
@@ -254,16 +255,24 @@ public final class HeatStore {
 
     /** 开进火里、岩浆里的船：每步随便抽几格看看外面是什么。 */
     private static void bodies(ServerLevel level, boolean on, boolean rooms) {
-        for (BodyBase b : Backends.of(level).all(level)) for (Piece p : b.pieces()) {
-            if (rooms) Climate.step(p);
-            int n = p.shape.strong.size();
-            if (!on || n == 0) continue;
-            var random = level.random;
-            for (int i = 0; i < 4; i++) {
-                BlockPos c = p.sample(random);
-                if (c == null) break;
-                BlockPos out = BlockPos.containing(p.world(c));
-                if (level.isLoaded(out) && Thermal.source(level.getBlockState(out)) > 0) warm(p.level(), p.at(c));
+        boolean lod=com.gaodynasty.gdynworld.internal.config.GdynServerConfig.idleSpaceLod();
+        int period=SpaceLod.period();
+        for (BodyBase b : Backends.of(level).all(level)) {
+            if (b.pieces().isEmpty()) continue;
+            boolean distant=lod && SpaceLod.remote(level,b);
+            for (Piece p : b.pieces()) {
+                boolean defer=distant && !p.air.busy && ((tick/EVERY+p.net)&(period-1))!=0;
+                if (rooms) Climate.step(p,defer);
+                if (defer) continue;
+                int n = p.shape.strong.size();
+                if (!on || n == 0) continue;
+                var random = level.random;
+                for (int i = 0; i < 4; i++) {
+                    BlockPos c = p.sample(random);
+                    if (c == null) break;
+                    BlockPos out = BlockPos.containing(p.world(c));
+                    if (level.isLoaded(out) && Thermal.source(level.getBlockState(out)) > 0) warm(p.level(), p.at(c));
+                }
             }
         }
     }

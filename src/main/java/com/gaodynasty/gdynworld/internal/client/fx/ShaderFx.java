@@ -384,7 +384,13 @@ public final class ShaderFx {
 
     /** 热编译一份服务端着色器。成功替换旧版；失败留着旧版。 */
     private static void compileServer(ResourceLocation id, com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src, int kind) {
+        compileServer(id,src,kind,kind == BLOCK && com.gaodynasty.gdynworld.internal.client.physics.PieceArena.enabled());
+    }
+
+    private static void compileServer(ResourceLocation id, com.gaodynasty.gdynworld.internal.fx.ShaderSync.Source src,
+                                      int kind, boolean indirect) {
         boolean model = kind == MODEL;
+        String vertex = indirect ? com.gaodynasty.gdynworld.internal.client.physics.PieceArena.variant(src.vsh()) : src.vsh();
         int version = VERSIONS.merge(src.name(), 1, Integer::sum);
         String program = id.getPath() + (kind == MODEL ? "__m" : kind == BLOCK ? "__b" : kind == PARTICLE ? "__p" : "__v") + version;
         Map<ResourceLocation, ShaderInstance> cache = kind == MODEL ? MODEL_CACHE : kind == BLOCK ? BLOCK_CACHE : kind == PARTICLE ? PARTICLE_CACHE : CACHE;
@@ -412,7 +418,7 @@ public final class ShaderFx {
                     String path = loc.getPath();
                     String text = path.equals("shaders/core/" + program + ".json") ? json
                             : path.equals("shaders/core/" + program + ".fsh") ? src.fsh()
-                            : path.equals("shaders/core/" + program + ".vsh") && !src.vsh().isBlank() ? src.vsh() : null;
+                            : path.equals("shaders/core/" + program + ".vsh") && !vertex.isBlank() ? vertex : null;
                     if (text == null) {
                         return java.util.Optional.empty();
                     }
@@ -447,6 +453,11 @@ public final class ShaderFx {
             failed.remove(id);
             LOGGER.info("Script shader {} compiled (version {}{})", id, version, model ? ", model" : kind == BLOCK ? ", terrain" : "");
         } catch (Exception e) {
+            if (indirect && !vertex.equals(src.vsh())) {
+                LOGGER.warn("Terrain instance variant unavailable for {}, retrying ordinary shader", id);
+                compileServer(id,src,kind,false);
+                return;
+            }
             LOGGER.error("Script shader {} failed to compile; keeping the previous version: {}", id, reason(id, e), e);
             if (mc.player != null && mc.player.hasPermissions(2)) {
                 com.gaodynasty.gdynworld.api.script.client.ClientNotices.say(com.gaodynasty.gdynworld.api.script.Notices.SHADERS, net.minecraft.network.chat.Component.translatable("shader.gdynworld.compile_failed",

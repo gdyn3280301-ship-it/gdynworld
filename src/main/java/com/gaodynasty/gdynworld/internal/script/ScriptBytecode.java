@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 /** Whole-library cache after source rewriting and coroutine lowering. No Class, loader,
  * instances, permissions or diagnostics are persisted. Incremental builds bypass it. */
 final class ScriptBytecode {
-    private static final int FORMAT = 1, MAX = 128 << 20;
+    private static final int FORMAT = 2, MAX = 128 << 20;
     private static final org.slf4j.Logger LOG = LogUtils.getLogger();
     private static volatile byte[] environment;
 

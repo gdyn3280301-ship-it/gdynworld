@@ -96,6 +96,16 @@ public final class CreationExpansion {
                     output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.VECTOR_THRUSTER_ITEM.get());
                     output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.GYRO_STABILIZER_ITEM.get());
                     output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.TURBINE_CORE_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.PHYSICS_BEARING_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.TORSION_BEARING_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.PHYSICS_PISTON_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.WHEEL_MOUNT_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.DOCKING_ANCHOR_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.AIRFOIL_WING_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.BALLOON_FABRIC_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.HOT_AIR_BURNER_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.BALLAST_TANK_ITEM.get());
+                    output.accept(com.gaodynasty.lordera.creation.block.AviationBlocks.DECOUPLER_BOLT_ITEM.get());
                 })
                 .build());
     }

@@ -170,16 +170,18 @@ public final class CoTransform {
 
     private record Saved(int slot, Type type) {}
 
-    private record Point(MethodInsnNode call, List<Saved> saved) {}
+    private record Point(MethodInsnNode call, List<Saved> saved, List<Saved> operands, long key) {}
 
     private static boolean transformMethod(ClassNode cn, MethodNode m, AnnotationNode ann, Hierarchy h, List<String> errors) {
         String where = line(m) + "@Coroutine " + m.name + ": ";
+        List<?> checkpoints = List.of();
         boolean persist = false;
         boolean restart = false;
         if (ann.values != null) {
             for (int i = 0; i + 1 < ann.values.size(); i += 2) {
                 String k = (String) ann.values.get(i);
                 Object v = ann.values.get(i + 1);
+                if ("checkpoints".equals(k) && v instanceof List<?> names) checkpoints=names;
                 if ("persist".equals(k)) persist = Boolean.TRUE.equals(v);
                 if ("onReload".equals(k) && v instanceof String[] e) restart = "RESTART".equals(e[1]);
             }
@@ -249,9 +251,14 @@ public final class CoTransform {
         BitSet[] live = liveness(insns, succ, m.maxLocals);
 
         List<Point> points = new ArrayList<>();
-        StringBuilder shapeKey = new StringBuilder(m.desc);
+        StringBuilder shapeKey = new StringBuilder(m.desc).append(persist).append(restart);
+        int locals=m.maxLocals;
+        int constructing=0;
+        var labels=new java.util.HashSet<String>();
         for (int idx = 0; idx < n; idx++) {
+            if (insns[idx].getOpcode()==Opcodes.NEW) constructing++;
             if (!(insns[idx] instanceof MethodInsnNode mi)) continue;
+            if ("<init>".equals(mi.name) && constructing>0) constructing--;
             boolean helper = !isSuspend(mi) && h.helper(mi);
             if (!helper && !isSuspend(mi)) continue;
             if (persist && (helper || mi.name.equals("awaitAny") || mi.name.equals("awaitAll")
@@ -263,13 +270,29 @@ public final class CoTransform {
             if (fr == null) continue;   // 走不到的代码
             MethodInsnNode call = (MethodInsnNode) insns[idx];
             int argc = Type.getArgumentTypes(call.desc).length + (call.getOpcode()==Opcodes.INVOKESTATIC ? 0 : 1);
-            if (fr.getStackSize() != argc) {
-                errors.add(at(call) + "Co." + call.name + " cannot be used in the middle of an expression: assign it to a variable first "
-                        + "(e.g. 'var v = await(x);') and use the variable");
+            if (constructing>0 || fr.getStackSize()<argc) {
+                errors.add(at(call)+m.name+" cannot suspend while constructing an object. Evaluate "+call.name+" into a local before new.");
                 return false;
             }
-            List<Saved> saved = new ArrayList<>();
-            shapeKey.append('|').append(points.size() + 1).append(call.owner).append(call.name).append(call.desc);
+            List<Saved> saved = new ArrayList<>(), operands = new ArrayList<>();
+            int slot=m.maxLocals;
+            for (int k=0;k<fr.getStackSize()-argc;k++) {
+                Type t=fr.getStack(k).getType();
+                if (t==null || persist && !storable(h,t)) {
+                    errors.add(at(call)+m.name+" cannot preserve expression operand "+(k+1)+" across "+call.name+"; assign the result to a local first");
+                    return false;
+                }
+                operands.add(new Saved(slot,t));
+                slot+=t.getSize();
+            }
+            locals=Math.max(locals,slot);
+            String label=points.size()<checkpoints.size() ? checkpoints.get(points.size()).toString() : "";
+            if (!checkpoints.isEmpty() && (label.isBlank() || !labels.add(label))) {
+                errors.add(at(call)+m.name+" requires a distinct nonblank checkpoint for "+call.name+" (point "+(points.size()+1)+")");
+                return false;
+            }
+            int start=shapeKey.length();
+            shapeKey.append('|').append(label.length()).append(':').append(label).append(call.owner).append(call.name).append(call.desc);
             BitSet lv = live[idx];
             for (int s = lv.nextSetBit(0); s >= 0; s = lv.nextSetBit(s + 1)) {
                 if (!isStatic && s == 0) continue;   // this 由 lambda 捕获
@@ -285,11 +308,17 @@ public final class CoTransform {
                 saved.add(new Saved(s, t));
                 shapeKey.append(':').append(s).append('=').append(t.getDescriptor());
             }
-            points.add(new Point(call, saved));
+            for (Saved op:operands) shapeKey.append('@').append(op.slot).append('=').append(op.type.getDescriptor());
+            saved.addAll(operands);
+            long key=label.isEmpty() ? 0 : fnv(m.desc+persist+restart+shapeKey.substring(start));
+            points.add(new Point(call,saved,operands,key));
         }
         long shape = fnv(shapeKey.toString());
         int flags = (persist ? CoFrame.PERSIST : 0) | (restart ? CoFrame.RESTART : 0) | (isStatic ? CoFrame.STATIC : 0);
-        int locals = m.maxLocals;
+        if (!checkpoints.isEmpty() && checkpoints.size()!=points.size()) {
+            errors.add(where+"expected "+points.size()+" checkpoint names, found "+checkpoints.size());
+            return false;
+        }
 
         // 每个挂起点落在哪些 try 范围里（按原来的顺序算）
         Map<AbstractInsnNode, Integer> order = new IdentityHashMap<>();
@@ -384,17 +413,24 @@ public final class CoTransform {
             InsnList post = new InsnList();
             boolean voidCall = Type.getReturnType(p.call.desc).getSort() == Type.VOID;
             if (!voidCall) post.add(new InsnNode(Type.getReturnType(p.call.desc).getSize()==2 ? Opcodes.POP2 : Opcodes.POP));
+            for (int i=p.operands.size()-1;i>=0;i--) {
+                Saved op=p.operands.get(i);
+                post.add(new VarInsnNode(op.type.getOpcode(Opcodes.ISTORE),map(op.slot,fslot)));
+            }
             post.add(new VarInsnNode(Opcodes.ALOAD, fslot));
             post.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "clearRefs", "()V", false));
             for (Saved s : p.saved) save(post, fslot, s.slot, map(s.slot, fslot), s.type);
             post.add(new VarInsnNode(Opcodes.ALOAD, fslot));
             post.add(push(state));
-            post.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "suspendAt", "(I)V", false));
+            post.add(new LdcInsnNode(p.key));
+            post.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, FRAME, "suspendAt", "(IJ)V", false));
             post.add(new InsnNode(Opcodes.RETURN));
             resume[k] = new LabelNode();
             restoreStart[k] = resume[k];
             post.add(resume[k]);
             for (Saved s : p.saved) restore(post, fslot, s.slot, map(s.slot, fslot), s.type);
+            for (Saved op:p.operands)
+                post.add(new VarInsnNode(op.type.getOpcode(Opcodes.ILOAD),map(op.slot,fslot)));
             restoreEnd[k] = new LabelNode();
             post.add(restoreEnd[k]);
             post.add(new VarInsnNode(Opcodes.ALOAD, fslot));
@@ -505,6 +541,8 @@ public final class CoTransform {
         cn.methods.add(cn.methods.indexOf(m), factory);
         int access = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC;
         cn.fields.add(new FieldNode(access, coName + "$shape", "J", null, shape));
+        String keys=checkpoints.isEmpty() ? "" : points.stream().map(point->Long.toString(point.key)).collect(java.util.stream.Collectors.joining(","));
+        cn.fields.add(new FieldNode(access,coName+"$keys","Ljava/lang/String;",null,keys));
         cn.fields.add(new FieldNode(access, coName + "$locals", "I", null, locals));
         return true;
     }

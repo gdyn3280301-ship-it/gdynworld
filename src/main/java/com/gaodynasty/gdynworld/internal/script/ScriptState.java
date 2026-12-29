@@ -23,8 +23,15 @@ public final class ScriptState extends SavedData {
     /** 单独编辑过的区块的挂载（维度 → 区块 → 列表）；没编辑过的区块用默认启用的区块脚本，不存。 */
     private final Map<String, Map<Long, AttachmentList>> chunks = new HashMap<>();
 
+    private static final SavedData.Factory<ScriptState> FACTORY =
+            new SavedData.Factory<>(ScriptState::new, ScriptState::load, null);
+    private static final java.util.Map<net.minecraft.server.level.ServerLevel, ScriptState> LIVE =
+            com.gaodynasty.gdynworld.api.script.PerLevel.map();
+
     public static ScriptState get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(new SavedData.Factory<>(ScriptState::new, ScriptState::load, null), NAME);
+        var world = server.overworld();
+        if (!server.isSameThread()) return world.getDataStorage().computeIfAbsent(FACTORY, NAME);
+        return LIVE.computeIfAbsent(world, level -> level.getDataStorage().computeIfAbsent(FACTORY, NAME));
     }
 
     long nextId() {

@@ -20,11 +20,42 @@ import java.util.UUID;
 public final class Factions extends SavedData {
     private static final String NAME = GdynWorld.MOD_ID + "_factions";
 
+    private static final SavedData.Factory<Factions> FACTORY = new SavedData.Factory<>(Factions::new, Factions::load, null);
+    private static final String[] SIDES = new String[DyeColor.values().length];
+    private static final String[][] PAIRS = new String[SIDES.length][SIDES.length];
+    private static final Map<String, DyeColor> COLORS = new HashMap<>();
+    static {
+        for (DyeColor color : DyeColor.values()) {
+            String key = "f:" + color.getName();
+            SIDES[color.ordinal()] = key;
+            COLORS.put(key, color);
+        }
+        for (int i = 0; i < SIDES.length; i++) {
+            for (int j = 0; j <= i; j++) {
+                PAIRS[i][j] = PAIRS[j][i] = orderedPair(SIDES[i], SIDES[j]);
+            }
+        }
+    }
+
     private final Map<UUID, DyeColor> members = new HashMap<>();
 
+    // Cache the live SavedData, never relation results. A new overworld owns a different storage.
+    private record Loaded(java.lang.ref.WeakReference<net.minecraft.world.level.storage.DimensionDataStorage> storage,
+                          java.lang.ref.WeakReference<Factions> data) {}
+    private static volatile Loaded current;
+
     public static Factions get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(Factions::new, Factions::load, null), NAME);
+        var storage = server.overworld().getDataStorage();
+        if (!com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
+            return storage.computeIfAbsent(FACTORY, NAME);
+        var hit = current;
+        if (hit != null && hit.storage.refersTo(storage)) {
+            Factions cached = hit.data.get();
+            if (cached != null) return cached;
+        }
+        Factions data = storage.computeIfAbsent(FACTORY, NAME);
+        current = new Loaded(new java.lang.ref.WeakReference<>(storage), new java.lang.ref.WeakReference<>(data));
+        return data;
     }
 
     private static Factions load(CompoundTag tag, HolderLookup.Provider registries) {
@@ -81,7 +112,7 @@ public final class Factions extends SavedData {
         if (a == null || b == null || a.isEmpty() || b.isEmpty() || a.equals(b)) {
             return 0;
         }
-        return scores.getOrDefault(pair(a, b), DEFAULT_SCORE);
+        return lookup(a, b);
     }
 
     /** 设两方的分数（夹在 -100～100）。所有改外交的都走这里。 */
@@ -103,7 +134,16 @@ public final class Factions extends SavedData {
         setScore(a, b, score(a, b) + delta);
     }
 
+    private int lookup(String a, String b) {
+        return scores.isEmpty() ? DEFAULT_SCORE : scores.getOrDefault(pair(a, b), DEFAULT_SCORE);
+    }
+
     private static String pair(String a, String b) {
+        DyeColor left = COLORS.get(a), right = COLORS.get(b);
+        return left != null && right != null ? PAIRS[left.ordinal()][right.ordinal()] : orderedPair(a, b);
+    }
+
+    private static String orderedPair(String a, String b) {
         return a.compareTo(b) <= 0 ? a + "|" + b : b + "|" + a;
     }
 
@@ -125,7 +165,7 @@ public final class Factions extends SavedData {
         if (a.startsWith("p:") && b.startsWith("p:")) {
             return com.gaodynasty.gdynworld.api.script.Relation.NEUTRAL;   // 两个都没加入阵营的玩家之间：中立
         }
-        return ofScore(scores.getOrDefault(pair(a, b), DEFAULT_SCORE));
+        return ofScore(lookup(a, b));
     }
 
     /** 直接设成某种关系（OP 命令）：同盟 50、中立 0、敌对 -50。 */
@@ -146,7 +186,7 @@ public final class Factions extends SavedData {
 
     /** 阵营的归属键。 */
     public static String sideOf(DyeColor color) {
-        return "f:" + color.getName();
+        return SIDES[color.ordinal()];
     }
 
     @Nullable
@@ -181,7 +221,7 @@ public final class Factions extends SavedData {
      */
     public String ownerKey(@Nullable UUID player) {
         DyeColor c = of(player);
-        return c != null ? "f:" + c.getName() : "p:" + player;
+        return c != null ? sideOf(c) : "p:" + player;
     }
 
     public static Component name(DyeColor color) {

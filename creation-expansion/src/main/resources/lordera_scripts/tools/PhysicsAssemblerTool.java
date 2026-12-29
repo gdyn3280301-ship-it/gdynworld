@@ -53,6 +53,40 @@ public final class PhysicsAssemblerTool extends ItemScript {
         BlockPos pos = ctx.getClickedPos();
         BlockPiece piece = BlockPiece.of(level, pos);
 
+        if (player.isShiftKeyDown() && ctx.getHand() == InteractionHand.MAIN_HAND) {
+            var held = player.getOffhandItem();
+            String result = null;
+            if (piece != null && held.is(net.minecraft.world.item.Items.CRAFTING_TABLE)) {
+                result = ShipWorkshop.select(player,piece,piece.cell(pos));
+            } else if (held.getItem() instanceof net.minecraft.world.item.BlockItem item && player.isCreative() && player.hasPermissions(2)) {
+                var state = item.getBlock().defaultBlockState();
+                result = "invalid";
+                if (!state.hasBlockEntity() && state.isCollisionShapeFullBlock(level,pos)
+                        && com.gaodynasty.gdynworld.internal.physics.backend.Materials.weight(state)>0
+                        && Bodies.available(piece == null ? level : piece.body().level())) {
+                    var size = new com.gaodynasty.gdynworld.api.physics.SizedBlocks(state,1,held.getCount()/16.0,1,
+                            com.gaodynasty.gdynworld.internal.physics.backend.Materials.weight(state));
+                    var face = size.onFace(ctx.getClickLocation(),Vec3.atLowerCornerOf(ctx.getClickedFace().getNormal()),0);
+                    if (piece == null) {
+                        var builder = size.prepare(this,level,face);
+                        if (builder != null) {
+                            builder.keep("lordera_creation:sized").spawn();
+                            result = "placed";
+                        }
+                    } else if (size.mount(piece.body(),"sized",piece.pose().then(new com.gaodynasty.gdynworld.api.physics.Colliders.Pose(
+                            face.position().subtract(Vec3.atLowerCornerOf(piece.at(BlockPos.ZERO))),face.rotation()))) != null) result = "placed";
+                }
+            }
+            if (result != null) {
+                player.displayClientMessage(Component.translatable("message.lordera_creation.assembler."+result),true);
+                return InteractionResult.SUCCESS;
+            }
+        }
+        if (piece != null && !ShipWorkshop.sites(piece.body()).isEmpty()) {
+            player.displayClientMessage(Component.translatable("message.lordera_creation.assembler.busy"),true);
+            return InteractionResult.SUCCESS;
+        }
+
         // 1. 直接右键物理刚体：停靠落回静态世界（无需潜行）
         if (piece != null) {
             RigidBody body = piece.body();

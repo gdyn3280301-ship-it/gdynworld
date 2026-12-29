@@ -18,11 +18,29 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(EntitySection.class)
 public abstract class EntitySectionMixin<T extends EntityAccess> {
     @Unique private int gdynworld$hard, gdynworld$stores;
+    @Unique private int gdynworld$items, gdynworld$players;
+
+    // Vanilla creates and maintains a class-specific list even on the first negative
+    // query. Keep empty sections out of that path for item vacuuming and player sensors.
+    @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(
+            method = "getEntities(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;",
+            require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/util/ClassInstanceMultiMap;find(Ljava/lang/Class;)Ljava/util/Collection;"))
+    private java.util.Collection<?> gdynworld$typed(net.minecraft.util.ClassInstanceMultiMap<?> storage, Class<?> type,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<java.util.Collection<?>> vanilla) {
+        if ((type == net.minecraft.world.entity.item.ItemEntity.class && gdynworld$items == 0
+                || (type == net.minecraft.world.entity.player.Player.class || type == net.minecraft.server.level.ServerPlayer.class)
+                && gdynworld$players == 0) && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
+            return java.util.List.of();
+        return vanilla.call(storage, type);
+    }
 
     @Inject(method = "add", at = @At("HEAD"))
     private void gdynworld$in(T entity, CallbackInfo ci) {
         if (Hard.counts(entity)) gdynworld$hard++;
         if (Stores.counts(entity)) gdynworld$stores++;
+        if (entity instanceof net.minecraft.world.entity.item.ItemEntity) gdynworld$items++;
+        if (entity instanceof net.minecraft.world.entity.player.Player) gdynworld$players++;
     }
 
     @Inject(method = "remove", at = @At("RETURN"))
@@ -30,6 +48,8 @@ public abstract class EntitySectionMixin<T extends EntityAccess> {
         if (!cir.getReturnValueZ()) return;
         if (Hard.counts(entity)) gdynworld$hard--;
         if (Stores.counts(entity)) gdynworld$stores--;
+        if (entity instanceof net.minecraft.world.entity.item.ItemEntity) gdynworld$items--;
+        if (entity instanceof net.minecraft.world.entity.player.Player) gdynworld$players--;
     }
 
     @Inject(method = "getEntities(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/AbortableIterationConsumer$Continuation;", at = @At("HEAD"), cancellable = true)

@@ -20,9 +20,15 @@ public final class ScriptAssignments extends SavedData {
 
     private final Map<ResourceLocation, List<String>> byType = new HashMap<>();
 
+    private static final SavedData.Factory<ScriptAssignments> FACTORY =
+            new SavedData.Factory<>(ScriptAssignments::new, ScriptAssignments::load, null);
+    private static final java.util.Map<net.minecraft.server.level.ServerLevel, ScriptAssignments> LIVE =
+            com.gaodynasty.gdynworld.api.script.PerLevel.map();
+
     public static ScriptAssignments get(MinecraftServer server) {
-        return server.overworld().getDataStorage().computeIfAbsent(
-                new SavedData.Factory<>(ScriptAssignments::new, ScriptAssignments::load, null), NAME);
+        var world = server.overworld();
+        if (!server.isSameThread()) return world.getDataStorage().computeIfAbsent(FACTORY, NAME);
+        return LIVE.computeIfAbsent(world, level -> level.getDataStorage().computeIfAbsent(FACTORY, NAME));
     }
 
     private static ScriptAssignments load(CompoundTag tag, HolderLookup.Provider registries) {

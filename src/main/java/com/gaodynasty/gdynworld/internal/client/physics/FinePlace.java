@@ -5,6 +5,8 @@ import com.gaodynasty.gdynworld.internal.physics.backend.Room;
 import com.gaodynasty.gdynworld.internal.physics.space.Building;
 import com.gaodynasty.gdynworld.internal.physics.space.FarZone;
 import com.gaodynasty.gdynworld.internal.physics.space.Layers;
+import com.gaodynasty.gdynworld.internal.physics.space.FineTransform;
+import net.minecraft.client.gui.screens.Screen;
 import com.gaodynasty.gdynworld.internal.physics.space.Layers.Spot;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
@@ -46,7 +48,45 @@ public final class FinePlace {
     public static final KeyMapping KEY = new KeyMapping("key." + GdynWorld.MOD_ID + ".fine_place", KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, "key.categories." + GdynWorld.MOD_ID);
     /** 差这么多就吸齐，单位 1/16 格。 */
     private static final int SNAP = 2;
-    private static int gap;
+    private static int gap, selected;
+    // Gap, translation, dimensions, intrinsic rotation. Sizes stay positive.
+    private static final int[] values = {0,0,0,0,16,16,16,0,0,0};
+    private static FineTransform pending;
+
+    private static FineTransform adjustment(LocalPlayer player) {
+        return new FineTransform(values[1],values[2],values[3],values[4],values[5],values[6],
+                values[7],values[8],values[9],gap,!player.isShiftKeyDown());
+    }
+
+    public static boolean transforming(BlockHitResult hit) {
+        var mc = Minecraft.getInstance();
+        if (!on(mc)) return false;
+        if (values[4]!=16 || values[5]!=16 || values[6]!=16 || values[7]!=0 || values[8]!=0 || values[9]!=0)
+            return true;
+        if (selected == 0 && values[1]==0 && values[2]==0 && values[3]==0) return false;
+        var ship = FarZone.ship(mc.level,hit.getBlockPos());
+        if (ship == null) return false;
+        var entry = ClientBodies.BODIES.get(ship.owner());
+        return ship instanceof com.gaodynasty.gdynworld.internal.physics.space.PartCell || entry != null && !entry.still;
+    }
+
+    private static void reset() {
+        java.util.Arrays.fill(values,0);
+        values[4] = values[5] = values[6] = 16;
+        selected = gap = 0;
+    }
+
+    @SubscribeEvent static void leave(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
+        reset();
+    }
+
+    @SubscribeEvent static void resetInput(InputEvent.InteractionKeyMappingTriggered e) {
+        if (e.isPickBlock() && on(Minecraft.getInstance())) {
+            reset();
+            e.setCanceled(true);
+            e.setSwingHand(false);
+        }
+    }
 
     private FinePlace() {}
 
@@ -100,7 +140,7 @@ public final class FinePlace {
             }
             if (best != Long.MAX_VALUE) out[d] = best;
         }
-        return new Spot(out[0], out[1], out[2]);
+        return new Spot(out[0]+values[1], out[1]+values[2], out[2]+values[3]);
     }
 
     /** 和 {@code to} 错开得一样、离 {@code v} 最近的。 */
@@ -119,6 +159,16 @@ public final class FinePlace {
 
     /** 右键前：按着微调键就先告诉服务端放在哪，再照常发原版的右键包。 */
     public static InteractionResult use(LocalPlayer p, InteractionHand hand, BlockHitResult hit, java.util.function.Supplier<InteractionResult> vanilla) {
+        if (hand == InteractionHand.MAIN_HAND && transforming(hit)) {
+            FineTransform edit = adjustment(p);
+            var pose = edit.pose(p.level(),hit);
+            if (!p.isCreative() || !p.hasPermissions(2) || pose == null || !edit.fits(p.level(),held(p),pose))
+                return InteractionResult.FAIL;
+            PacketDistributor.sendToServer(new Layers.Fine(edit));
+            pending = edit;
+            try { return vanilla.get(); }
+            finally { pending = null; }
+        }
         Spot at = hand == InteractionHand.MAIN_HAND ? spot(hit) : null;
         if (at == null) return vanilla.get();
         if (!fits(p, at, held(p))) return InteractionResult.FAIL;
@@ -133,11 +183,12 @@ public final class FinePlace {
 
     /** 正在往错开的地方放。 */
     public static boolean placing() {
-        return now != null;
+        return now != null || pending != null;
     }
 
     /** 客户端先放一遍。要新开一层的等服务端，只出声音和挥手。 */
     public static InteractionResult perform(LocalPlayer p, BlockHitResult hit, Function<BlockHitResult, InteractionResult> vanilla) {
+        if (pending != null) return InteractionResult.SUCCESS; // Server owns the transformed part and its sound.
         Spot at = now;
         Vec3 click = hit.getLocation(), real = FarZone.real(p.level(), click.x, click.y, click.z);
         Vec3 on = real == null ? click : real;
@@ -159,7 +210,12 @@ public final class FinePlace {
     @SubscribeEvent
     static void scroll(InputEvent.MouseScrollingEvent event) {
         if (!on(Minecraft.getInstance()) || event.getScrollDeltaY() == 0) return;
-        gap = Math.clamp(gap + (event.getScrollDeltaY() > 0 ? 1 : -1), 0, 15);
+        int step = event.getScrollDeltaY() > 0 ? 1 : -1;
+        if (Screen.hasControlDown()) selected = Math.floorMod(selected + step, values.length);
+        else if (selected == 0) gap = Math.clamp(gap+step,0,15);
+        else if (selected <= 3) values[selected] = Math.clamp(values[selected]+step,-32,32);
+        else if (selected <= 6) values[selected] = Math.clamp(values[selected]+step,1,64);
+        else values[selected] = Math.floorMod(values[selected]+step+12,24)-12;
         event.setCanceled(true);
     }
 
@@ -172,6 +228,33 @@ public final class FinePlace {
             gap = 0;
             return;
         }
+        if (!on(mc)) return;
+        if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK && transforming(hit)) {
+            FineTransform edit = adjustment(mc.player);
+            var pose = edit.pose(mc.level,hit);
+            if (pose == null) return;
+            boolean allowed = mc.player.isCreative() && mc.player.hasPermissions(2);
+            var ship = FarZone.ship(mc.level,hit.getBlockPos());
+            var entry = ship == null ? null : ClientBodies.BODIES.get(ship.owner());
+            boolean capacity = entry == null || entry.still || entry.shape().boxes().size()
+                    < com.gaodynasty.gdynworld.api.physics.Colliders.Shape.MAX_PARTS;
+            boolean ok = allowed && capacity && edit.fits(mc.level,held(mc.player),pose);
+            var stack = event.getPoseStack();
+            var buffers = mc.renderBuffers().bufferSource();
+            Vec3 c = pose.position().subtract(event.getCamera().getPosition());
+            var size = edit.size();
+            stack.pushPose();
+            try {
+                stack.translate(c.x,c.y,c.z);
+                stack.mulPose(new org.joml.Quaternionf(pose.rotation()));
+                LevelRenderer.renderLineBox(stack,buffers.getBuffer(RenderType.lines()),
+                        AABB.ofSize(Vec3.ZERO,size.x,size.y,size.z).inflate(.002),
+                        ok ? .55F : 1,ok ? .9F : .25F,ok ? 1 : .2F,.9F);
+            } finally { stack.popPose(); }
+            buffers.endBatch(RenderType.lines());
+            show(mc, allowed);
+            return;
+        }
         Spot at = spot(mc.hitResult);
         if (at == null) return;
         BlockState s = held(mc.player);
@@ -182,6 +265,19 @@ public final class FinePlace {
         for (AABB b : shape.isEmpty() ? java.util.List.of(new AABB(0, 0, 0, 1, 1, 1)) : shape.toAabbs())
             LevelRenderer.renderLineBox(event.getPoseStack(), buffers.getBuffer(RenderType.lines()), b.move(c).inflate(0.002), ok ? 0.55F : 1, ok ? 0.9F : 0.25F, ok ? 1 : 0.2F, 0.9F);
         buffers.endBatch(RenderType.lines());
-        mc.gui.setOverlayMessage(Component.translatable("message.gdynworld.fine_place", at.x() & 15, at.y() & 15, at.z() & 15, gap), false);
+        if (selected != 0 || values[1]!=0 || values[2]!=0 || values[3]!=0) show(mc,true);
+        else mc.gui.setOverlayMessage(Component.translatable("message.gdynworld.fine_place", at.x() & 15, at.y() & 15, at.z() & 15, gap), false);
+    }
+
+    private static void show(Minecraft mc, boolean allowed) {
+        if (!allowed) {
+            mc.gui.setOverlayMessage(Component.translatable("message.gdynworld.fine_admin"),false);
+            return;
+        }
+        var mode = Component.translatable("message.gdynworld.fine_axis." + selected)
+                .withStyle(net.minecraft.ChatFormatting.AQUA);
+        mc.gui.setOverlayMessage(Component.translatable("message.gdynworld.fine_values",mode,gap,
+                values[1],values[2],values[3],values[4],values[5],values[6],
+                values[7]*15,values[8]*15,values[9]*15),false);
     }
 }

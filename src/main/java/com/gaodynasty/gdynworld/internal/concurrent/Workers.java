@@ -144,13 +144,16 @@ public final class Workers {
 
     /**
      * 把 {@code [0, n)} 切块在计算线程上并行做完再返回（主线程也参与）。{@code body} 只能写自己那个下标的结果（比如 SoA 的一格），
-     * 不碰世界、不互相依赖。量小（不到两块）时直接在当前线程做。
+     * 不碰世界、不互相依赖。量小或共享池正积压后台任务时直接在当前线程做。
      */
     public static void parallelFor(int n, IntConsumer body) {
         if (n <= 0) {
             return;
         }
-        if (n < MIN_GRAIN * 2 || THREADS <= 1) {
+        // The caller needs the result this tick. Don't enqueue a blocking invoke
+        // behind a burst of asynchronous jobs (e.g. simultaneous path requests).
+        if (n < MIN_GRAIN * 2 || THREADS <= 1 || COMPUTE.hasQueuedSubmissions()
+                || COMPUTE.getActiveThreadCount() >= THREADS) {
             for (int i = 0; i < n; i++) {
                 body.accept(i);
             }

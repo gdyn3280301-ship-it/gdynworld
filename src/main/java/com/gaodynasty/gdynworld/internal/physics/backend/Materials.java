@@ -17,13 +17,29 @@ import java.util.Map;
 
 /** 一格方块多重、多容易弯、弯了回不回得来。默认全从原版属性推出来，模组方块不用配；脚本可以改。 */
 public final class Materials {
-    private record Rule(double value, double drag) {}
+    private record Rule(double value, double drag, com.gaodynasty.gdynworld.api.physics.Penetration medium) {
+        Rule(double value, double drag) { this(value,drag,null); }
+    }
+
+    public static Handle penetration(ScriptBase owner, Block block, com.gaodynasty.gdynworld.api.physics.Penetration profile) {
+        return set(owner,SUPPORT,block,new Rule(profile.yieldStrength(),profile.viscosity(),profile));
+    }
 
     private static final Map<Block, List<Rule>> WEIGHTS = new IdentityHashMap<>(), BENDS = new IdentityHashMap<>(), GIVES = new IdentityHashMap<>();
 
     private static final Map<Block, List<Rule>> SUPPORT = new IdentityHashMap<>();
 
     private Materials() {}
+
+    /** Generic impact scans must not pay fracture damage a second time for this cell. */
+    public static boolean penetrable(BlockState state,boolean moving) {
+        var r = rule(SUPPORT,state);
+        return r != null && r.medium != null && !state.hasBlockEntity()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.yieldingTerrain()
+                && (!moving || com.gaodynasty.gdynworld.internal.config.GdynServerConfig.pairYield())
+                && com.gaodynasty.gdynworld.api.physics.PhysicsRule.IMPACT.on()
+                && com.gaodynasty.gdynworld.api.physics.PhysicsRule.TERRAIN.on();
+    }
 
     public static Handle bearing(ScriptBase owner, Block block, double force, double drag) {
         if (!(force >= 0.01 && force <= 1e9 && drag >= 0 && drag <= 1e6))
@@ -61,7 +77,8 @@ public final class Materials {
             else if (s.is(net.minecraft.tags.BlockTags.PLANKS)) { force = 3000; drag = 35; }
             else return null;
         }
-        return new com.gaodynasty.gdynworld.internal.physics.solver.Grid.Bearing((float) force, (float) drag, s, unsupported, brittle);
+        return new com.gaodynasty.gdynworld.internal.physics.solver.Grid.Bearing((float) force, (float) drag, s, unsupported, brittle,
+                custom == null ? null : custom.medium);
     }
 
     public static boolean snow(BlockState state) {

@@ -429,6 +429,15 @@ public class GdynSettingsScreen extends Screen {
         page.toggle("npc_vertex_batch", Component.translatable(P + "npc_vertex_batch"),
                 Component.translatable(P + "npc_vertex_batch.desc"),
                 GdynClientConfig::npcVertexBatch, GdynClientConfig::setNpcVertexBatch);
+        page.toggle("piece_compute", Component.translatable(P + "piece_compute"),
+                Component.translatable(P + "piece_compute.desc"),
+                GdynClientConfig::pieceCompute, GdynClientConfig::setPieceCompute);
+        page.toggle("piece_indirect", Component.translatable(P + "piece_indirect"),
+                Component.translatable(P + "piece_indirect.desc"),
+                GdynClientConfig::pieceIndirect, GdynClientConfig::setPieceIndirect);
+        page.toggle("piece_batch", Component.translatable(P + "piece_batch"),
+                Component.translatable(P + "piece_batch.desc"),
+                GdynClientConfig::pieceBatch, GdynClientConfig::setPieceBatch);
         page.toggle("async_piece_mesh", Component.translatable(P + "async_piece_mesh"),
                 Component.translatable(P + "async_piece_mesh.desc"),
                 GdynClientConfig::asyncPieceMesh, GdynClientConfig::setAsyncPieceMesh);

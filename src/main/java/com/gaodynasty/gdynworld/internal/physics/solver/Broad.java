@@ -191,6 +191,34 @@ final class Broad {
         previousRevision = revision;
     }
 
+    // Keep the existing neighbour cache for stable trees. On overflow, regenerate
+    // the entire chunk in Java before processing any pair or waking any body.
+    boolean batch(java.lang.invoke.MethodHandle query, double[] boxes, int[] awake, int first, int count, World.Out out) {
+        if (stable || count<8 || count>128 || root<0) return false;
+        int capacity=count*48+1;
+        if (out.candidates==null || out.candidates.length<capacity) out.candidates=new int[capacity];
+        try {
+            int end=(int)query.invokeExact(b,left,right,boxes,awake,out.candidates,root,first,count);
+            return end>=count+1 && end<=out.candidates.length && out.candidates[count]==end;
+        } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
+            return false;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("BVH batch failed",failure);
+        }
+    }
+
+    boolean swept(java.lang.invoke.MethodHandle op,double[] boxes,double[] queries,int first,int n,int[] out) {
+        if (root<0) return false;
+        try {
+            int size=(int)op.invokeExact(b,left,right,boxes,queries,out,root,first,n);
+            return size>=n+1 && size<=out.length && out[n]==size;
+        } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
+            return false;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Swept BVH batch failed",failure);
+        }
+    }
+
     int candidates(int id, double[] boxes, int[][] out) {
         int p = id * 6;
         if (!stable) return query(boxes, boxes[p], boxes[p+1], boxes[p+2], boxes[p+3], boxes[p+4], boxes[p+5], out);

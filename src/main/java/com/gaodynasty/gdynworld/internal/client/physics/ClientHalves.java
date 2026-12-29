@@ -30,7 +30,7 @@ final class ClientHalves {
         List<Door> doors = e.still ? List.of() : frame < 0 ? ClientDoors.all() : ClientDoors.shown();
         if (doors.isEmpty()) return null;
         var v = of(e, frame < 0 ? e.now : e.shown(frame), doors);
-        if (v == null) return null;
+        if (v == null || ClientSlices.localDoor(e.id)!=0) return null;
         Door out = v.getLast().door;
         return new com.gaodynasty.gdynworld.internal.portal.Fold(ClientDoors.exit(doors, out), out);
     }
@@ -68,6 +68,8 @@ final class ClientHalves {
     }
 
     private static @Nullable List<View> of(ClientBodies.Entry e, Colliders.Pose pose, List<Door> doors) {
+        int local=ClientSlices.localDoor(e.id);
+        if (local!=0) for (Door d:doors) if (d.id()==local) return List.of(new View(pose,d));
         Vec3 c = pose.world(e.low.add(e.high).scale(0.5)), h = e.high.subtract(e.low).scale(0.5);
         for (Door d : doors) {
             Door out = d.to() == 0 ? null : ClientDoors.exit(doors, d);

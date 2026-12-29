@@ -38,6 +38,7 @@ public final class GdynWorld {
         GdynMenus.REGISTER.register(modBus);
         GdynCreativeTabs.REGISTER.register(modBus);
         container.registerConfig(ModConfig.Type.CLIENT, GdynClientConfig.SPEC);
+        com.gaodynasty.gdynworld.internal.config.GdynServerConfig.bindPerformance(modBus);
         container.registerConfig(ModConfig.Type.SERVER, com.gaodynasty.gdynworld.internal.config.GdynServerConfig.SPEC);
         if (FMLEnvironment.dist.isClient()) {
             com.gaodynasty.gdynworld.internal.client.GdynClientEntry.register(container);

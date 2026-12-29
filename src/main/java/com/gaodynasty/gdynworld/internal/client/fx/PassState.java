@@ -1,5 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client.fx;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import static org.lwjgl.opengl.GL32C.*;
 
 /** Snapshot only the state touched by the private framebuffer passes. */
@@ -20,12 +21,18 @@ public final class PassState implements AutoCloseable {
 
     PassState() { this(2); }
 
-    public PassState(int textureUnits) {
+    public PassState(int textureUnits) { this(textureUnits,true); }
+
+    PassState(int textureUnits, boolean prepare) {
         bound = new int[textureUnits];
         glGetIntegerv(GL_VIEWPORT,viewport);
         for(int i=bound.length-1;i>=0;i--) {
             glActiveTexture(GL_TEXTURE0+i);
             bound[i]=glGetInteger(GL_TEXTURE_BINDING_2D);
+        }
+        if (!prepare) {
+            glActiveTexture(unit);
+            return;
         }
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER,0);
         glDisable(GL_BLEND);
@@ -34,6 +41,22 @@ public final class PassState implements AutoCloseable {
     }
 
     private static void toggle(int cap,boolean on) { if(on) glEnable(cap); else glDisable(cap); }
+
+    // Reconcile Minecraft's cached state as well as the actual driver bindings.
+    void restoreRenderSystem() {
+        if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
+        if (depth) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
+        if (cull) RenderSystem.enableCull(); else RenderSystem.disableCull();
+        RenderSystem.depthMask(write);
+        RenderSystem.depthFunc(func);
+        RenderSystem.blendFuncSeparate(src,dst,srcA,dstA);
+        RenderSystem.viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+        for (int i=0; i<bound.length; i++) {
+            RenderSystem.activeTexture(GL_TEXTURE0+i);
+            RenderSystem.bindTexture(bound[i]);
+        }
+        RenderSystem.activeTexture(unit);
+    }
 
     public void close() {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER,target);

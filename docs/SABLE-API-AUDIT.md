@@ -1,8 +1,14 @@
 # Sable 2.0.6 接口调查
 
+[文档索引](INDEX.md) · 物理、方块与载具 · 调研
+
+核对当时的子空间和兼容边界。脚本公开能力以本项目的物理接口为准。
+
+相关文档　[物理后端对比与 NPC 压测](SABLE-AND-NPC-BENCH.md)
+
 核对了 [NeoForge 发布包](https://modrinth.com/mod/sable/version/fg9dTRz9) 的 SHA-512、公开 Java 签名、模组元数据和对应 [版本源码](https://github.com/ryanhcode/sable/tree/mc1.21.1-2.0.6-neoforge)。除下列实测项目外，接口结论来自静态调查。
 
-## 机械动力航空学联调
+## 1　机械动力航空学联调
 
 旧场景脚本和 `MovingSpaces` 已删（2026-12-23），这里留的是接口调查。自动测试只在隔离目录使用测试方块，不对日常世界或既有建筑做装配、转移或刚体转换。
 
@@ -38,7 +44,7 @@ Minecraft 1.21.1，NeoForge 21.1.267。使用 [Create 6.0.10](https://modrinth.c
 
 场景物品示例采用独立盒体，未自动获得方块子世界的桨和机翼行为。脚本实现连续推进时按物理步长计算冲量 J = F Δt，统一到接口所需的坐标系。避免对同一份推力既调用物理接口又手动改速度。平均加速度可用同一参考系中两个速度样本之差除以实际模拟时间，包含碰撞和约束的影响。
 
-## 开发环境
+## 2　开发环境
 
 主模组将 Sable 声明为双端可选依赖，安装时最低版本 2.0.6。运行 [安装脚本](../test/sable/install.ps1) 将固定版本放入主项目的 run/mods。重复运行会校验 SHA-512。常规 runClient 和 runServer 共用该目录。移走这一个 jar 即可撤销安装。独立扩展目录和发布包不自动安装。
 
@@ -61,7 +67,7 @@ movementCheck 检查射线选面、移动表面的网络包和 GLB 碰撞网格�
 
 * 隔离客户端已加载到标题画面，坐标投影可用。内嵌 Veil 4.3.2 的 veil:light/indirect_sphere 计算着色器报告 readonly 编译错误，尚未验证对应光照效果。此测试没有加载 Iris、Sodium、Distant Horizons，不代表组合兼容。
 
-## 临时刚体接口
+## 3　临时刚体接口
 
 在 旧铰链示例（已删） 中，hinge 使用 Sable 的 GenericConstraintConfiguration 锁住三个平移轴和两个旋转轴。两个局部坐标架共享同一个世界轴心，局部 X 轴对齐脚本指定的世界轴。脚本传入角度，适配器转换为弧度。servo 是位置伺服，尚未暴露恒速电机。专服测试沿世界 Y 轴驱动两个盒体，目标 65°、限位 ±30°，24 刻后角度约 30.0004°，两侧轴心间距约 0.0000034 格。
 
@@ -71,7 +77,7 @@ PartRay 的交互选区使用节点的局部盒，独立于 Rapier 求解器。�
 
 隔离专服加载了 旧示例 RigidPair（已删）。两个质量均为 2 的盒体间距 2 格，仅对第一个施加 8 的水平冲量，8 刻后两者 X 均增加约 0.8 格。测试覆盖连接所有者过期、单端关闭、宿主撤销、重复关闭和未加载区块回收。未进行多人视觉验收。
 
-## 两种对象有不同的职责
+## 4　两种对象有不同的职责
 
 | 能力 | 独立盒状刚体 | 方块子空间 |
 |---|---|---|
@@ -88,7 +94,7 @@ PartRay 的交互选区使用节点的局部盒，独立于 Rapier 求解器。�
 * [RigidBodyHandle](https://github.com/ryanhcode/sable/blob/mc1.21.1-2.0.6-neoforge/common/src/main/java/dev/ryanhcode/sable/api/physics/handle/RigidBodyHandle.java) 支持作用点冲量、角冲量、速度读取、速度增量和传送。持续力按 [物理子步](https://github.com/ryanhcode/sable/blob/mc1.21.1-2.0.6-neoforge/common/src/main/java/dev/ryanhcode/sable/api/event/SablePrePhysicsTickEvent.java) 的秒数计算 J = F × dt，避免每子步重复施加整刻冲量。[约束](https://github.com/ryanhcode/sable/blob/mc1.21.1-2.0.6-neoforge/sable_rapier/src/main/java/dev/ryanhcode/sable/physics/impl/rapier/RapierPhysicsPipeline.java#L523) 包括固定、转轴、自由和通用类型。注意 [锚点校验](https://github.com/ryanhcode/sable/blob/mc1.21.1-2.0.6-neoforge/common/src/main/java/dev/ryanhcode/sable/api/physics/constraint/PhysicsConstraintConfiguration.java)，子空间锚点使用 plot 坐标。
 * [盒体质量数据](https://github.com/ryanhcode/sable/blob/mc1.21.1-2.0.6-neoforge/common/src/main/java/dev/ryanhcode/sable/api/physics/object/box/BoxPhysicsObject.java#L149) 的 Java 惯量矩阵没有使用半尺寸。长条物体的角响应要对照原生模拟验证，不要用这个矩阵预测精确转动。
 
-## 建议的最小验证顺序
+## 5　建议的最小验证顺序
 
 1. 单独测试环境使用 MC 1.21.1、NeoForge 21.1.267。发布包要求 NeoForge ≥21.1.228，声明与低于 0.8.12-alpha.2+mc1.21.1 的 Sodium 冲突。先测纯 NeoForge，再测 Sodium 0.8.15、兼容的 Iris 和项目渲染。Create 为可选依赖。
 2. 创建一个独立盒体，施加偏心冲量，采集位姿驱动 GLB。测两客户端观察、跨区块卸载、恢复和脚本重载。单独记录准星和玩家碰撞，不能把刚体间碰撞视为角色站立成功。

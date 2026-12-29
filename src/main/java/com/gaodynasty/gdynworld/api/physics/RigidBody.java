@@ -174,6 +174,24 @@ public interface RigidBody extends Handle {
         throw new UnsupportedOperationException("Shifting parts needs the built-in physics backend");
     }
 
+    /**
+     * Server thread. Permanently push one local face inward by a distance in blocks.
+     * Keeps the opposite face fixed and preserves mass. Returns actual travel, zero for
+     * unsupported parts. The script selects the material law and minimum remaining thickness.
+     */
+    default double compress(String part, net.minecraft.core.Direction face, double distance, double minimum) {
+        return 0;
+    }
+
+    /**
+     * Server thread. Press a square patch into a named box, keeping a solid rim wherever
+     * the footprint stops short of an edge. Point and push are in world space, lengths in blocks.
+     * Returns actual travel or zero when unsupported, outside the part or over the shape budget.
+     */
+    default double indent(String part, Vec3 point, Vec3 push, double radius, double depth, double minimum) {
+        return 0;
+    }
+
     /** 把离 {@code at} 最近的一处弄松这么多（和 {@link BodyPlan#hold} 的强度一个单位），松到头就断。挨打会自动这样。 */
     default void loosen(String part, Vec3 at, double amount) {}
 
@@ -291,4 +309,7 @@ public interface RigidBody extends Handle {
 
     /** 脚本自己记的东西，存档的刚体会跟着存。键带上包名。 */
     net.minecraft.nbt.CompoundTag data();
+
+    /** Query an optional script key without allocating an empty tag on an untouched body. */
+    default boolean hasData(String key) { return data().contains(key); }
 }

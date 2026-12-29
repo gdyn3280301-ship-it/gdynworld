@@ -11,6 +11,8 @@ final class Collide {
 
     // ---- 输出 ----
     int groups;
+    final boolean[] medium = new boolean[MAX_GROUPS];
+    private boolean emittingMedium;
     final int[] count = new int[MAX_GROUPS];
     final float[] gn = new float[MAX_GROUPS * 3];
     final float[] gp = new float[MAX_GROUPS * CAP * 4];   // x y z 间距
@@ -225,15 +227,24 @@ final class Collide {
         int g = -1;
         float near = -2;
         for (int i = 0; i < groups; i++) {
+            if (medium[i] != emittingMedium) continue;
             float d = gn[i * 3] * x + gn[i * 3 + 1] * y + gn[i * 3 + 2] * z;
             if (d > near) { near = d; g = i; }
         }
         if (near < 0.98F && groups < MAX_GROUPS) {
             g = groups++;
+            medium[g] = emittingMedium;
             count[g] = 0;
             gn[g * 3] = x; gn[g * 3 + 1] = y; gn[g * 3 + 2] = z;
         }
-        if (near < 0.7F && g < groups - 1) return;   // 组满了又差太远
+        if (g < 0 && !emittingMedium) {
+            // Rigid support wins if the manifold budget is exhausted.
+            g = groups - 1;
+            medium[g] = false;
+            count[g] = 0;
+            gn[g*3] = x; gn[g*3+1] = y; gn[g*3+2] = z;
+        }
+        if (g < 0 || near < 0.7F && g < groups - 1) return;   // 组满了又差太远
         for (int i = 0; i < points; i++) {
             int o = i * 4;
             float a = p[o], b = p[o + 1], c = p[o + 2];
@@ -390,6 +401,83 @@ final class Collide {
      * 盒子对盒子。{@code wa} / {@code wb} 是两个盒子到世界的旋转，(ax,ay,az) 是盒 A 中心相对 A 质心，
      * (cx,cy,cz) 是盒 B 中心相对 A 质心。
      */
+    // Per-worker scratch. One shared frame followed by half extents, offset,
+    // covered faces, selected feature and normal for each candidate.
+    java.lang.invoke.MethodHandle[] geometry;
+    long mergedBatches, axisBoxes;
+    private float[] batchData, centers;
+    private int stride; // inputs, feature, normal, count, up to eight xyzw contacts
+    private int queued;
+
+    private void header(int size,int width) {
+        stride=width;
+        int length=14+stride*size;
+        if (batchData==null || batchData.length<length) batchData=new float[length];
+        System.arraycopy(r,0,batchData,0,9);
+        System.arraycopy(ha,0,batchData,9,3);
+        batchData[12]=coveredA;
+        batchData[13]=margin;
+        queued=0;
+    }
+
+    void beginBoxes(float[] wa,float[] wb,float[] half,int ho,float margin,int size) {
+        this.margin=margin;
+        relative(wa,wb);
+        System.arraycopy(half,ho,ha,0,3);
+        coveredA=0;
+        header(size,44);
+        if (centers==null || centers.length<3*size) centers=new float[3*size];
+    }
+
+    void queueBox(float[] wb,float ax,float ay,float az,float cx,float cy,float cz,float[] half,int ho) {
+        int i=queued*3, q=14+queued++*stride;
+        centers[i]=cx; centers[i+1]=cy; centers[i+2]=cz;
+        System.arraycopy(half,ho,batchData,q,3);
+        float x=ax-cx,y=ay-cy,z=az-cz;
+        for (int d=0;d<3;d++) batchData[q+3+d]=wb[d]*x+wb[3+d]*y+wb[6+d]*z;
+        batchData[q+6]=0;
+    }
+
+    private boolean axes() {
+        if (queued<8) return false;
+        try {
+            if ((int)geometry[2].invokeExact(batchData,queued)!=queued) return false;
+            axisBoxes+=queued;
+            return true;
+        } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
+            return false;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("SAT batch failed",failure);
+        }
+    }
+
+    private void clipBox(int index,boolean selected) {
+        int q=14+index*stride;
+        System.arraycopy(batchData,q,hb,0,3);
+        System.arraycopy(batchData,q+3,t,0,3);
+        coveredB=(int)batchData[q+6];
+        if (!selected) { boxBox(); return; }
+        points=0;
+        int feature=(int)batchData[q+7];
+        if (feature==0) return;
+        bx=batchData[q+8]; by=batchData[q+9]; bz=batchData[q+10];
+        if (feature>=3) { best=batchData[q+11]; edge((feature-3)/3,(feature-3)%3); return; }
+        n[0]=bx; n[1]=by; n[2]=bz;
+        faceOfB=feature==1;
+        int size=(int)batchData[q+11];
+        if (size<0 || size>8) { boxBox(); return; }
+        points=size;
+        System.arraycopy(batchData,q+12,p,0,4*size);
+    }
+
+    void endBoxes(float[] wb) {
+        boolean selected=axes();
+        for (int i=0;i<queued;i++) {
+            clipBox(i,selected);
+            emit(wb,centers[i*3],centers[i*3+1],centers[i*3+2]);
+        }
+    }
+
     void boxes(float[] wa, float ax, float ay, float az, float[] half, int ho, int covA,
                float[] wb, float cx, float cy, float cz, float[] halfB, int hbo, int covB, float margin) {
         this.margin = margin;
@@ -428,14 +516,36 @@ final class Collide {
         // 四周多读一圈，用来判断哪面被盖住
         int nx = x1 - x0 + 3, ny = y1 - y0 + 3, nz = z1 - z0 + 3;
         if (nx > 64 || ny > 66 || nz > 66) throw new IllegalArgumentException("box too large for grid collision: " + nx + "x" + ny + "x" + nz);
+        boolean split = grid.hasMedia && skipYieldForce == 0;
+        long soft = 0;
         long any = 0, inner = (1L << nx - 2) - 1 << 1;
         for (int y = 0; y < ny; y++) for (int z = 0; z < nz; z++) {
             long w = rows[y * 66 + z] = skipYieldForce > 0
                     ? grid.rowRigid(x0 - 1, nx, y0 - 1 + y, z0 - 1 + z, skipYieldForce)
                     : grid.row(x0 - 1, nx, y0 - 1 + y, z0 - 1 + z);
+            if (split) {
+                long m = w == 0 ? 0 : w & grid.mediumRow(x0-1,nx,y0-1+y,z0-1+z);
+                if (m != 0 && media == null) media = new long[rows.length];
+                if (media != null) media[y*66+z] = m;
+                rows[y*66+z] = w &= ~m;
+                if (y > 0 && y < ny-1 && z > 0 && z < nz-1) soft |= m & inner;
+            }
             if (y > 0 && y < ny - 1 && z > 0 && z < nz - 1) any |= w & inner;
         }
-        if (any == 0) return;
+        if (any != 0) mergeRows(ax,ay,az,form,covA,wb,gx,gy,gz,x0,y0,z0,ny,nz,inner);
+        if (soft == 0) return;
+        for (int y=0;y<ny;y++) System.arraycopy(media,y*66,rows,y*66,nz);
+        emittingMedium = true;
+        try {
+            mergeRows(ax,ay,az,form,covA,wb,gx,gy,gz,x0,y0,z0,ny,nz,inner);
+        } finally { emittingMedium = false; }
+    }
+
+    private long[] media;
+    private void mergeRows(float ax,float ay,float az,Form form,int covA,float[] wb,
+                           double gx,double gy,double gz,int x0,int y0,int z0,int ny,int nz,long inner) {
+        if (geometry!=null && form==null && (ny-2)*(nz-2)*Long.bitCount(inner)>=128
+                && mergedBoxes(ax,ay,az,covA,wb,gx,gy,gz,x0,y0,z0,ny,nz,inner)) return;
         // done 记已经并走的格子
         for (int y = 1; y < ny - 1; y++) java.util.Arrays.fill(done, y * 66 + 1, y * 66 + nz - 1, 0);
         for (int y = 1; y < ny - 1; y++) for (int z = 1; z < nz - 1; z++) {
@@ -459,14 +569,42 @@ final class Collide {
                 t[0] = (float) (gx - bx); t[1] = (float) (gy - by); t[2] = (float) (gz - bz);
                 if (form == null) boxBox();
                 else convex(form, null);
-                if (points > 0 && faceOfB) dropBuried(x, y, z, h, d);
-                else if (points > 0 && form != null) dropSeams(x, y, z);
-                // B 盒中心相对 A 质心
-                float ox = ax - (wb[0] * t[0] + wb[1] * t[1] + wb[2] * t[2]), oy = ay - (wb[3] * t[0] + wb[4] * t[1] + wb[5] * t[2]),
-                        oz = az - (wb[6] * t[0] + wb[7] * t[1] + wb[8] * t[2]);
-                emit(wb, ox, oy, oz);
+                emitCell(ax,ay,az,wb,x,y,z,h,d,form);
             }
         }
+    }
+
+    private void emitCell(float ax,float ay,float az,float[] wb,int x,int y,int z,int h,int d,Form form) {
+        if (points > 0 && faceOfB) dropBuried(x, y, z, h, d);
+        else if (points > 0 && form != null) dropSeams(x, y, z);
+        // B 盒中心相对 A 质心
+        float ox = ax - (wb[0] * t[0] + wb[1] * t[1] + wb[2] * t[2]), oy = ay - (wb[3] * t[0] + wb[4] * t[1] + wb[5] * t[2]),
+                oz = az - (wb[6] * t[0] + wb[7] * t[1] + wb[8] * t[2]);
+        emit(wb, ox, oy, oz);
+    }
+
+    private boolean mergedBoxes(float ax,float ay,float az,int covA,float[] wb,
+                                double gx,double gy,double gz,int x0,int y0,int z0,int ny,int nz,long inner) {
+        coveredA=covA;
+        header(Math.min(512,Long.bitCount(inner)*(ny-2)*(nz-2)),46);
+        int count;
+        try {
+            count=(int)geometry[1].invokeExact(rows,batchData,ny,nz,inner,gx,gy,gz,x0,y0,z0);
+        } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
+            return false;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Voxel merge failed",failure);
+        }
+        if (count<0 || count>512) return false;
+        mergedBatches++;
+        if (count>=8) axisBoxes+=count;
+        for (int i=0;i<count;i++) {
+            int q=14+stride*i;
+            int xyz=(int)batchData[q+44], hd=(int)batchData[q+45];
+            clipBox(i,count>=8);
+            emitCell(ax,ay,az,wb,xyz&255,xyz>>>8&255,xyz>>>16,hd&255,hd>>>8,null);
+        }
+        return true;
     }
 
     private final long[] done = new long[66 * 66];

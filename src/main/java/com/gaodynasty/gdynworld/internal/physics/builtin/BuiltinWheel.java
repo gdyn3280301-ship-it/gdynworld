@@ -48,6 +48,24 @@ final class BuiltinWheel implements Joints.Wheel {
         body.world.later(this::insert);
     }
 
+    /** Only for wheels owned outside a persistent body attachment. */
+    void transferTo(BuiltinBody target) {
+        var next=new BuiltinWheel(target,owner,hub,radius,width);
+        next.travel=travel;
+        next.stiffness=stiffness;
+        next.damping=damping;
+        next.inertia=inertia;
+        next.grip=grip;
+        next.steer=steer;
+        next.speed=speed;
+        next.force=force;
+        next.brake=brake;
+        next.curve=curve.clone();
+        next.spin=spin;
+        next.angle=angle;
+        if (prop!=null) next.prop(prop.block(),prop.model());
+    }
+
     void insert() {
         if (closed || wheel != null || body.index == 0) return;
         // 排队期间车身又走了一刻：按求解器里现在的姿态装
@@ -60,6 +78,7 @@ final class BuiltinWheel implements Joints.Wheel {
         Vec3 at = p.world(hub.subtract(body.cx, body.cy, body.cz)), up = p.rotate(new Vec3(0, 1, 0)), axle = p.rotate(new Vec3(1, 0, 0));
         wheel = body.world.solver.wheel(body.index, at.x, at.y, at.z, up.x, up.y, up.z, axle.x, axle.y, axle.z);
         fill();
+        wheel.restoreRotation((float)spin,(float)angle);
     }
 
     /** 车身从求解器里拿掉时轮子跟着没了。 */

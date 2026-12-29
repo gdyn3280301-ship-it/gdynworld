@@ -1,15 +1,39 @@
-# 协程与响应式框架设计
+# 协程与响应式框架的设计沿革
+
+[文档索引](INDEX.md) · 开始开发 · 需求对照
+
+查状态机、协程生命周期和响应式取舍。写新脚本时优先使用快速入门中的签名。
+
+相关文档　[脚本协程与启动缓存](COROUTINES-QUICKSTART.md)
+
+**本页导航**
+
+- [0　目标与边界](#sec-1)
+- [1　脚本里怎么写](#sec-2)
+- [2　编译期改写：AST 检查 + 字节码状态机](#sec-3)
+- [3　运行时](#sec-4)
+- [4　响应式](#sec-5)
+- [5　存档与热重载](#sec-6)
+- [6　和现有机制的关系（不另起一套）](#sec-7)
+- [7　性能](#sec-8)
+- [8　分批实现](#sec-9)
+- [9　请用户确认的点](#sec-10)
+- [10　实现记录（2026-12-17）](#sec-11)
 
 状态：2026-12-16 方案经用户确认，2026-12-17 已实现（见文末「实现记录」）。正文保留设计讨论，和实现不一致处以实现记录为准。
 
-## 0. 目标与边界
+<a id="sec-1"></a>
+
+## 0　目标与边界
 
 - 脚本作者用顺序写法表达「走过去 → 等 20 刻 → 等到目标进射程 → 出招 → 收尾」，不再手拼 `Behaviors.sequence` 或嵌套 `Gdyn.later` 回调。
 - 协程不另起执行系统：**跑在 NPC / 建筑 / 玩家身上的协程就是一个行为树节点**，照旧经过 `Executor` 的仲裁、身体部位、听令、NPC 时钟和取消；**不挂在执行者上的协程**（世界脚本的演出、限时事件）跑在每个维度一个的调度器上，计时复用 `TimeWheel`。
 - 响应式部分把核心里各自为政的监听表（`Skills.onUsed`、`Damage.onDealt`、`Holdings.onTransfer`、`Professions.onChanged`、`Properties.onChanged / onOwnerDied`、`Targeting.onTargetChanged`、`ScriptEvents.onClient`）统一成一种事件源，订阅归脚本实例所有、卸载和热重载自动撤销；协程可以直接等它们。
 - 不做兼容层：旧的字符串 ID 监听入口删除，内置脚本、运行目录和创造附属的外置脚本一起改。`test/script-staging/` 不动。
 
-## 1. 脚本里怎么写
+<a id="sec-2"></a>
+
+## 1　脚本里怎么写
 
 ```java
 import static com.gaodynasty.gdynworld.api.script.Co.*;
@@ -72,7 +96,9 @@ void cutscene(ServerLevel level, BlockPos pos) {
 - 返回类型是 `Node` / `Behavior<A>` 的，得到一个**协程节点**，交给 `Orders.order`、`Tasks.resident`、`Skill.task` 返回值、`await(...)` 等任何收节点的地方。嵌套协程就是 `await(另一个协程方法(...))`。
 - 返回 `void` 的只能交给 `Coroutines.launch`（编译期检查：直接调用会报错）。
 
-## 2. 编译期改写：AST 检查 + 字节码状态机
+<a id="sec-3"></a>
+
+## 2　编译期改写：AST 检查 + 字节码状态机
 
 ECJ 的源码改写（`ScriptRewriter`）只解析、不做类型绑定，`var` 和表达式中间值的类型拿不到；把局部变量搬进状态机必须知道类型。所以分两步：
 
@@ -98,7 +124,9 @@ ECJ 的源码改写（`ScriptRewriter`）只解析、不做类型绑定，`var` 
 
 内置脚本在 Gradle 的 `compileGameScriptsJava` 里只做类型检查，运行时由 `ScriptLibrary` 编译并改写，所以两条路径都对。未改写的字节码直接调到 `Co.await` 会抛「不在协程里」的错误，不会静默出错。
 
-## 3. 运行时
+<a id="sec-4"></a>
+
+## 3　运行时
 
 ### 3.1 协程节点 `CoNode<A> implements Behavior<A>`（`internal/co`）
 
@@ -123,7 +151,9 @@ ECJ 的源码改写（`ScriptRewriter`）只解析、不做类型绑定，`var` 
 
 全部在服务端主线程（客户端协程在客户端主线程）。后台计算照旧用 `Async` / `Workers`，`await(future)` 的结果经 `Workers.deliver` 带 `Ticket` 交回主线程，协程被取消时 `Ticket` 失效、结果丢弃。在池子线程上调用挂起函数直接报错。
 
-## 4. 响应式
+<a id="sec-5"></a>
+
+## 4　响应式
 
 ### 4.1 类型（`api/script`）
 
@@ -171,7 +201,9 @@ public interface Subscription extends AutoCloseable { void close(); }
 
 不迁移的：`Targeting.onSighted`、`Reactions.onIdle`、修改点（`HookPoints`、`@Around("tree:...")`）——它们是「返回一个任务 / 改一个值」的决策钩子，不是事件；保持现状。
 
-## 5. 存档与热重载
+<a id="sec-6"></a>
+
+## 5　存档与热重载
 
 ### 5.1 存什么
 
@@ -187,7 +219,9 @@ public interface Subscription extends AutoCloseable { void close(); }
 - 被换掉的脚本：可存档的协程先序列化，按新类的形状哈希对：一致就在新类上恢复；不一致按 `@Coroutine(onReload = RESTART | CANCEL)` 处理（默认 `CANCEL`，走 `finally`）。不可存档的直接取消。
 - 读档时形状哈希对不上同理。
 
-## 6. 和现有机制的关系（不另起一套）
+<a id="sec-7"></a>
+
+## 6　和现有机制的关系（不另起一套）
 
 | 现有 | 处理 |
 |---|---|
@@ -209,7 +243,9 @@ public interface Subscription extends AutoCloseable { void close(); }
 - **挂起函数本身不能当锚点**：`Co.await`、`sleep` 这些调用如果被包进 `Patches.site` 的 lambda，挂起点就跑进 lambda 里了，所以 `ScriptRewriter` 拒绝以它们为锚点，并报诊断。要改就改它的参数或者包它的那一行。
 - **钩子处理方法不能挂起**：`@Before` 等处理方法是同步调用的，不能标 `@Coroutine`。需要在钩子里做长时间的事，就在里面 `Coroutines.launch`，或者返回一个协程节点交给执行器。
 
-## 7. 性能
+<a id="sec-8"></a>
+
+## 7　性能
 
 - 挂起中的行为树协程：每刻一次状态判断（`sleep` 一次比较，等子节点就是推进子节点）。
 - 挂起中的调度器协程：只在时间轮或订阅表里，不进每刻循环。
@@ -217,7 +253,9 @@ public interface Subscription extends AutoCloseable { void close(); }
 - `Signal.emit` 没人听时一次判断就返回；派生（`filter` / `map`）只在订阅时包装，发送时一层函数调用。
 - `Cell.computed` 惰性、按版本，没人读不算。
 
-## 8. 分批实现
+<a id="sec-9"></a>
+
+## 8　分批实现
 
 1. `Co` / `@Coroutine` / `CoTransform` / `CoChecks` / `CoNode`，行为树协程跑通；单元测试（`test/model` 新增 `CoroutineCheck`：顺序、循环里挂起、`try/finally` 取消、`await` 子节点失败、局部变量跨挂起点、基本类型不装箱）。
 2. `Signal` / `Cell` / 服务端 `ScriptOwner`，迁移 §4.3 的全部入口和调用方（内置脚本、运行目录脚本、创造附属外置脚本）。
@@ -227,7 +265,9 @@ public interface Subscription extends AutoCloseable { void close(); }
 
 每批跑 `compileJava compileGameScriptsJava inheritCheck clientSyncCheck`。
 
-## 9. 请用户确认的点
+<a id="sec-10"></a>
+
+## 9　请用户确认的点
 
 1. 挂起调用只允许出现在语句位置（`await(x);` / `T v = await(x);`），不能嵌在表达式中间。换来的是字节码改写简单可靠。
 2. 行为树里的协程不存档（跟执行器分支一致）；只有 `Coroutines.launch` 的、声明了 `persist` 的才存，局部变量限可存档类型。
@@ -235,7 +275,11 @@ public interface Subscription extends AutoCloseable { void close(); }
 4. `Gdyn.later` 的延时任务归调用它的脚本，脚本被摘掉时一起撤销。
 5. 客户端协程放第 4 批（不存档）。
 
-## 实现记录（2026-12-17）
+<a id="实现记录2026-12-17"></a>
+
+<a id="sec-11"></a>
+
+## 10　实现记录（2026-12-17）
 
 - **只做字节码层，没有单独的 `CoChecks` 源码检查。** 规则换成「挂起点下面操作数栈为空」：`int v = await(x);`、静态方法实参 `Foo.bar(await(x))` 可以，
   `a() + await(x)`、实例方法实参 `obj.foo(await(x))` 报错。lambda、匿名类、普通方法里的挂起、构造器、`synchronized`、
@@ -254,4 +298,3 @@ public interface Subscription extends AutoCloseable { void close(); }
 - **ScriptRewriter**：`Co.*` 调用不能当锚点；整方法改写时 `@Coroutine` 跟着方法体搬到 `$lordera` 方法上。
 - **验证**：`coroutineCheck`（ECJ 编真实源码 → 改写 → 装类 → 逐刻推进：循环、各类型跨挂起局部、`this`、`try/catch/finally`、取消只跑一次 finally、子行为失败、
   事件与超时、重新开始、嵌套、三类编译报错），`CoDriverCheck`、`inheritCheck`。游戏内（存读档、热迁移、客户端协程、专服）未验证。
-

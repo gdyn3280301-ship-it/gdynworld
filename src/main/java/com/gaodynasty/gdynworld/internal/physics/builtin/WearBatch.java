@@ -85,6 +85,7 @@ final class WearBatch implements World.Wear {
             if (c.level == world && !world.hasChunkAt(c.pos)) continue;
             if (c.level.getBlockState(c.pos) != c.state) continue;
             if (sum.heat > 0 && PhysicsRule.HEAT.on()) HeatStore.add(c.level, c.pos, sum.heat);
+            if (com.gaodynasty.gdynworld.internal.physics.backend.Materials.penetrable(c.state,c.level!=world)) continue;
             if (sum.damage <= 0 || !PhysicsRule.WEAR.on() || !DamageStore.fair(c.level, c.pos)) continue;
             // Persistent cracks stop at .99. A continuous light cut must still finish the last percent.
             double delta = DamageStore.get(c.level, c.pos) >= .99F ? 1 : sum.damage;

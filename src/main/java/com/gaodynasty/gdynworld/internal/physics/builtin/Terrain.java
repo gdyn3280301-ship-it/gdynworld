@@ -131,6 +131,7 @@ public final class Terrain {
     private void skin(BlockState state, int x, int y, int z) {
         float f = Surfaces.friction(state), b = Surfaces.bounce(state);
         if (solver.yielding) bearing(state,x,y,z);
+        else if (solver.terrain.hasMedia()) solver.terrain.bearing(x,y,z,null);
         solver.terrain.surface(x, y, z, f == Surfaces.FRICTION && b == 0 ? -1 : f, b);
     }
 

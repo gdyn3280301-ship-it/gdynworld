@@ -15,6 +15,27 @@ public class ClosureTest extends ScriptTest {
         return 17;
     }
 
+    @Coroutine(checkpoints={"first","second"})
+    private static int pair() {
+        Co.sleep(1);
+        Co.sleep(1);
+        return 5;
+    }
+
+    private int mark(int[] calls) { return ++calls[0]; }
+
+    @Test(timeout=60) @Coroutine
+    public void expressions(TestSite t) {
+        int[] calls={0};
+        long sum=4_000_000_000L + mark(calls) + pair() + number();
+        t.expect("wide operand and stable receiver",sum==4_000_000_023L && calls[0]==1);
+        var text=new StringBuilder("start");
+        text.append(pair()).append(number());
+        t.expect("receiver across suspension",text.toString().equals("start517"));
+        double value=1.25+pair()*2.5;
+        t.expect("double on operand stack",value).near(13.75,.0001);
+    }
+
     @Test(timeout=60) @Coroutine
     public void scope(TestSite t) {
         CoScope group=Co.own(Coroutines.scope(t.level()));
@@ -90,32 +111,48 @@ public class ClosureTest extends ScriptTest {
         }
     }
 
-    @Test(timeout=60) @Coroutine
+    @Test(timeout=400) @Coroutine
     public void dimensionDoor(TestSite t) {
         var target=t.level().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
         if (target==null || target==t.level()) throw new IllegalStateException("Requires isolated overworld and nether");
         var center=t.at(0,4,0);
         var up=new Vec3(0,1,0);
         var in=Portals.open(t.level(),center,new Vec3(0,0,1),up,4,4);
-        var out=Portals.open(target,new Vec3(128,96,128),new Vec3(1,0,0),up,4,4);
+        var out=Portals.open(target,new Vec3(136,192,136),new Vec3(1,0,0),up,4,4);
         if (in!=null) Co.own(in::close);
         if (out!=null) Co.own(out::close);
         if (in==null || out==null) throw new IllegalStateException("Enable portals for this test");
         in.link(out);
         t.expect("reciprocal portals",out.equals(in.other()) && in.equals(out.other()));
+        int attempts=0;
+        while (!target.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(out.center())) && attempts++<160)
+            Co.sleep(2);
+        t.expect("exit loaded",target.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(out.center())));
         var cell=net.minecraft.core.BlockPos.ZERO;
         var block=net.minecraft.world.level.block.Blocks.IRON_BLOCK;
         var body=Bodies.create(this,t.level()).at(center.add(0,0,1))
                 .blocks(new Colliders.Pose(new Vec3(-.5,-.5,-.5)),java.util.Map.of(cell,block.defaultBlockState()))
                 .gravityScale(0).velocity(new Vec3(0,0,-8),new Vec3(0,0,-1)).spawn();
         var id=body.id();
+        var rider=t.spawn(net.minecraft.world.entity.EntityType.SHEEP,0,5,1);
+        rider.setNoAi(true);
+        var riderId=rider.getUUID();
+        Co.own(()->{
+            var there=target.getEntity(riderId);
+            if (there!=null) there.discard();
+            if (!rider.isRemoved()) rider.discard();
+        });
+        var seat=new Vec3(0,.55,0);
+        t.expect("rider mounted",com.gaodynasty.gdynworld.api.physics.Seats.sit(rider,body,seat));
         int[] arrivals={0};
-        boolean[] carried=new boolean[3];
+        boolean[] carried=new boolean[4];
         Co.own(Bodies.TRANSFERRED.on(e->{
             if (!e.portal() || !e.root().id().equals(id)) return;
             arrivals[0]++;
             var moved=e.root();
             try {
+                var passenger=com.gaodynasty.gdynworld.api.physics.Seats.rider(moved,seat);
+                carried[3]=passenger!=null && passenger.level()==target && passenger.getUUID().equals(riderId);
                 carried[0]=moved.velocity().x>7;
                 carried[1]=moved.spin().x>.8;
                 carried[2]=moved.pieces().size()==1 && moved.pieces().getFirst().get(cell).is(block);
@@ -128,6 +165,7 @@ public class ClosureTest extends ScriptTest {
         t.expect("velocity turned",carried[0]);
         t.expect("spin turned",carried[1]);
         t.expect("piece retained",carried[2]);
+        t.expect("same rider and seat",carried[3]);
         t.expect("source retired",!body.active() && Bodies.find(t.level(),id)==null);
         t.expect("no duplicate",Bodies.find(target,id)==null);
     }

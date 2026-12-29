@@ -194,6 +194,18 @@ public final class Aero {
     private double alpha;
     /** 每一片各看各的风（螺旋桨只吹到尾翼上），和贴着地面时诱导阻力剩几成。 */
     private boolean local;
+    private boolean cruise;
+
+    private boolean cruise(Vec3 center, double speed, double tip) {
+        if (body.pieces().isEmpty() || local || waters != null || body.airWatched > 0
+                || !body.fins.isEmpty() || !blades.isEmpty() || !GdynServerConfig.cruiseFaces()) return false;
+        if (tip < 1e-8) return true;
+        if (tip > Math.min(0.12, speed * 0.01) || body.level().players().isEmpty()) return false;
+        double keep = body.radius() + (com.gaodynasty.gdynworld.api.script.ServerLoad.atLeast(
+                com.gaodynasty.gdynworld.api.script.ServerLoad.Level.BUSY) ? 96 : 160);
+        for (var player : body.level().players()) if (player.distanceToSqr(center) <= keep*keep) return false;
+        return true;
+    }
     private double low = 1;
     private boolean stall;
     private Vec3 out = Vec3.ZERO;
@@ -305,6 +317,7 @@ public final class Aero {
             if (real > 8 && w0.now.size() < TRAILS) w0.now.add(new Wake(body, c, v.scale(1 / real), real, Math.max(0.5, body.radius() * 0.7), false));
         }
         double ox = 0, oy = 0, oz = 0;
+        cruise = cruise(c,fast,tip);
         boolean spins = tip > 0.3;
         if (spins) {   // 先看不转的时候，差出来的就是转动带来的
             double sx = wx, sy = wy, sz = wz;
@@ -392,7 +405,7 @@ public final class Aero {
         }
         for (Piece p : body.pieces()) if (p.air.map != null) {
             var pose = p.pose();
-            faces(p.air.map.faces, pose);
+            faces(cruise && press == null ? p.air.map.cruiseFaces() : p.air.map.faces, pose);
             for (var plate : p.air.map.plates) plate(plate, pose);
         }
         for (Wing f : List.copyOf(body.fins)) fin((Fin) f);
@@ -429,7 +442,7 @@ public final class Aero {
             double into = ax * nx + ay * ny + az * nz, p = -q * f.area() * into * into * (into > 0 ? FRONT : BACK), s = q * f.area() * SKIN * Math.sqrt(ax * ax + ay * ay + az * az);
             if (p == 0 && s == 0 || under(x, y, z)) continue;
             if (into < 0) p = -p;   // 背风的往外吸
-            add(x, y, z, p * nx - s * ax, p * ny - s * ay, p * nz - s * az, f.anchor() == null ? null : pose.world(f.anchor()));
+            add(x, y, z, p * nx - s * ax, p * ny - s * ay, p * nz - s * az, press == null || f.anchor() == null ? null : pose.world(f.anchor()));
         }
     }
 

@@ -8,6 +8,8 @@ import java.util.Arrays;
  * 求解期间只读。
  */
 public final class Grid {
+    /** Opaque identity. Dereferenced exclusively by the main thread. */
+    public Object owner;
     static final int BIAS = 1 << 20;
 
     static final class Section {
@@ -15,6 +17,9 @@ public final class Grid {
         final short[] rows = new short[256];
         float[] mass;
         Bearing[] bearings;
+        short[] permeable;
+        int mediaCount;
+        it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Pressure.Packing> packing;
         Pressure.Cell[] loads;
         int count;
         boolean dirty = true;
@@ -83,7 +88,11 @@ public final class Grid {
         for (int i = 0; i < used; i++) {
             Section s = list[i];
             if (filter.keep(s.x, s.y, s.z)) list[n++] = s;
-            else cells -= s.count;
+            else {
+                cells -= s.count;
+                mediaCount -= s.mediaCount;
+                hasMedia = mediaCount>0;
+            }
         }
         if (n == used) return;
         Arrays.fill(list, n, used, null);
@@ -147,7 +156,18 @@ public final class Grid {
     }
 
     /** The token identifies the source state and is never dereferenced on solver threads. */
-    public record Bearing(float force, float drag, Object token, float unsupported, boolean brittle) {
+    private int mediaCount;
+    boolean hasMedia;
+    public boolean hasMedia() { return hasMedia; }
+    public boolean hasBearing(int x,int y,int z) {
+        Section section = loaded(x,y,z);
+        return section!=null && section.bearings[(y&15)<<8 | (z&15)<<4 | x&15]!=null;
+    }
+    public record Bearing(float force, float drag, Object token, float unsupported, boolean brittle,
+                          com.gaodynasty.gdynworld.api.physics.Penetration medium) {
+        public Bearing(float force, float drag, Object token, float unsupported, boolean brittle) {
+            this(force,drag,token,unsupported,brittle,null);
+        }
         public Bearing(float force, float drag, Object token, float unsupported) {
             this(force,drag,token,unsupported,false);
         }
@@ -164,7 +184,22 @@ public final class Grid {
             s.bearings = new Bearing[4096];
 
         }
-        s.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15] = value;
+        int i = (y & 15) << 8 | (z & 15) << 4 | x & 15;
+        if (value != null && value.medium() != null) {
+            if (s.bearings[i] == null || s.bearings[i].medium() == null) {
+                mediaCount++;
+                s.mediaCount++;
+                hasMedia = true;
+            }
+            if (s.permeable == null) s.permeable = new short[256];
+            s.permeable[i>>4] |= (short)(1 << (i&15));
+        } else if (s.bearings[i] != null && s.bearings[i].medium()!=null) {
+            s.permeable[i>>4] &= ~(1 << (i&15));
+            if (--s.mediaCount==0) { s.permeable=null; s.packing=null; }
+            hasMedia = --mediaCount>0;
+        }
+        if (s.packing != null && !java.util.Objects.equals(value,s.bearings[i])) s.packing.remove(i);
+        s.bearings[i] = value;
     }
 
     Section loaded(int x, int y, int z) {
@@ -200,7 +235,7 @@ public final class Grid {
             if (massive && now) version++;
             return;
         }
-        if (!now && s.bearings != null) s.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15] = null;
+        if (!now && s.bearings != null) bearing(x,y,z,null);
         s.rows[row] ^= (short) bit;
         s.count += now ? 1 : -1;
         cells += now ? 1 : -1;
@@ -258,6 +293,19 @@ public final class Grid {
     }
 
     /** 从 x0 起最多 64 格的一行（位 i 是 x0+i）。 */
+    long mediumRow(int x0, int n, int y, int z) {
+        long out = 0;
+        int row = (y & 15) << 4 | z & 15;
+        for (int x = x0; x < x0+n;) {
+            int in = x & 15, take = Math.min(16-in,x0+n-x);
+            Section s = section(x>>4,y>>4,z>>4);
+            if (s != null && s.permeable != null)
+                out |= (long)((s.rows[row]&s.permeable[row]&65535) >>> in & (1<<take)-1) << (x-x0);
+            x += take;
+        }
+        return out;
+    }
+
     long row(int x0, int n, int y, int z) {
         long out = 0;
         int r = (y & 15) << 4 | z & 15;

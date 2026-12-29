@@ -21,6 +21,33 @@ import java.util.List;
 final class BodySaves extends SavedData {
     static final String NAME = "lordera_bodies";
     BuiltinWorld world;
+    long applied;
+    final java.util.Set<TransferLog.Ack> pending=java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Override public void save(java.io.File file,HolderLookup.Provider registries) {
+        if (pending.isEmpty()) {
+            super.save(file,registries);
+            return;
+        }
+        var acks=List.copyOf(pending);
+        var snapshot=new CompoundTag();
+        snapshot.put("data",save(new CompoundTag(),registries).copy());
+        NbtUtils.addCurrentDataVersion(snapshot);
+        net.neoforged.neoforge.common.IOUtilities.withIOWorker(()->{
+            try {
+                net.neoforged.neoforge.common.IOUtilities.writeNbtCompressed(snapshot,file.toPath());
+                for (var ack:acks) {
+                    ack.written();
+                    pending.remove(ack);
+                }
+            } catch (Exception error) {
+                com.mojang.logging.LogUtils.getLogger().error("Keeping pending body transfers for {}",file,error);
+            }
+        });
+        setDirty(false);
+    }
+
+    @Override public boolean isDirty() { return !pending.isEmpty() || super.isDirty(); }
     /** 读进来还没变成刚体的。 */
     private CompoundTag loaded;
     /** 读不出来的原样留着，下次存回去：可能只是少了个模组。 */
@@ -153,6 +180,7 @@ final class BodySaves extends SavedData {
 
     @Override public CompoundTag save(CompoundTag out, HolderLookup.Provider registries) {
         if (world == null) return loaded;
+        out.putLong("transferSequence",applied);
         var bodies = new ListTag();
         var joints = new ListTag();
         for (BuiltinBody b : world.bodies) {
@@ -267,6 +295,7 @@ final class BodySaves extends SavedData {
 
     /** 变回刚体。都先冻着，区块加载好了自己接着动。坏掉的一条跳过。 */
     void restore() {
+        TransferLog.replay(this,loaded);
         var blocks = world.level.registryAccess().lookupOrThrow(Registries.BLOCK);
         var ids=new java.util.HashSet<java.util.UUID>();
         for (Tag raw : loaded.getList("bodies", Tag.TAG_COMPOUND)) {
@@ -313,18 +342,20 @@ final class BodySaves extends SavedData {
         var delta=destination.subtract(root.position());
         java.util.function.UnaryOperator<Vec3> point=way==null ? v->v.add(delta) : way::rigid;
         var joints=new ArrayList<CompoundTag>();
+        var owners=new ArrayList<com.gaodynasty.gdynworld.api.script.ScriptBase>();
         var ids=new java.util.HashSet<java.util.UUID>();
         for(var b:group) {
             if(!b.active() || b.world!=world || !world.bodies.contains(b) || !ids.add(b.id())
-                    || b.tag().isEmpty() && (way==null || group.size()!=1 || b.transferOwner()==null))
+                    || b.tag().isEmpty() && (way==null || b.transferOwner()==null))
                 throw new IllegalArgumentException("Transfer requires a persistent connected assembly");
-            if(b.half!=null || !b.wheels.isEmpty() && (b.scripts()==null || b.scripts().isEmpty()))
-                throw new IllegalStateException("Unresolved portal or unowned runtime wheels");
+            if(b.half!=null) throw new IllegalStateException("Body already crossing another portal");
             var at=net.minecraft.core.BlockPos.containing(point.apply(b.position()));
             if(!dst.world.level.isInWorldBounds(at) || !dst.world.level.getWorldBorder().isWithinBounds(at))
                 throw new IllegalArgumentException("Outside destination world");
             for(var j:b.joints) if(j.a==b) {
-                if(j.b==null || !j.kept()) throw new IllegalArgumentException("Disconnect world anchors before transfer");
+                if(j.b==null || !j.kept() && (way==null || j.owner==null || !j.a.tag().isEmpty() || !j.b.tag().isEmpty()))
+                    throw new IllegalArgumentException("Disconnect world anchors and mixed-lifetime joints before transfer");
+                owners.add(j.owner);
                 var tag=j.save();
                 vec(tag,"onA",point.apply(j.at()));
                 vec(tag,"onB",point.apply(j.atSecond()));
@@ -338,6 +369,7 @@ final class BodySaves extends SavedData {
         for(var raw:dst.broken) if(raw instanceof CompoundTag tag && tag.hasUUID("id") && ids.contains(tag.getUUID("id")))
             throw new IllegalStateException("Duplicate unresolved target body");
         var incoming=new java.util.LinkedHashMap<java.util.UUID,BuiltinBody>();
+        var durable=new ListTag();
         int attempted=0;
         world.transferring=dst.world.transferring=true;
         try {
@@ -361,12 +393,22 @@ final class BodySaves extends SavedData {
                             if(y<0 || y>=n) throw new IllegalArgumentException("Block piece exceeds target build height");
                         }
                     }
+                    if(!b.tag().isEmpty()) durable.add(tag.copy());
                     var copy=dst.decode(tag,b.transferOwner());
                     if(copy==null) throw new IllegalStateException("Empty assembly member");
                     incoming.put(copy.id(),copy);
+                    if(way!=null) copy.arrivalDoor=way.out.id();
                     if(copy.transferOwner()!=null) copy.transferOwner().own(copy);
+                    if(b.scripts()==null || b.scripts().isEmpty())
+                        for(var wheel:b.wheels) wheel.transferTo(copy);
                 }
-                for(var joint:joints) dst.restoreJoint(joint,incoming);
+                for(int i=0;i<joints.size();i++) {
+                    var joint=dst.restoreJoint(joints.get(i),incoming);
+                    if(owners.get(i)!=null) {
+                        joint.owner=owners.get(i);
+                        joint.owner.own(joint);
+                    }
+                }
                 if (!seats.isEmpty()) for(var copy:incoming.values()) {
                     if (!dst.world.level.isPositionEntityTicking(net.minecraft.core.BlockPos.containing(copy.position())))
                         throw new IllegalStateException("Destination not ready for passengers");
@@ -376,6 +418,11 @@ final class BodySaves extends SavedData {
                     attempted++;
                     seat.arrive(incoming.get(seat.bodyId()),way);
                 }
+                // Later travel events can eject, redirect or disconnect an earlier passenger.
+                for (var seat:seats) seat.checkDestination(incoming.get(seat.bodyId()));
+                var riders=new ListTag();
+                for (var seat:seats) seat.receipt(riders);
+                TransferLog.commit(this,dst,durable,joints,riders);
             } catch(RuntimeException ex) {
                 while(attempted>0) {
                     try { seats.get(--attempted).rollback(); }
@@ -397,7 +444,7 @@ final class BodySaves extends SavedData {
         }
     }
 
-    private void restoreJoint(CompoundTag t,java.util.Map<java.util.UUID,BuiltinBody> byId) {
+    private BuiltinJoint restoreJoint(CompoundTag t,java.util.Map<java.util.UUID,BuiltinBody> byId) {
         var a=byId.get(t.getUUID("a"));
         var b=t.contains("b")?byId.get(t.getUUID("b")):null;
         if(a==null || t.contains("b") && b==null || a==b) throw new IllegalArgumentException("Missing or invalid joint endpoint");
@@ -405,6 +452,7 @@ final class BodySaves extends SavedData {
         try {
             BuiltinJoint.load(world,t,a,b);
             if(a.joints.size()==before) throw new IllegalArgumentException("Unsupported joint "+t.getString("kind"));
+            return a.joints.getLast();
         } catch(RuntimeException error) {
             while(a.joints.size()>before) a.joints.getLast().close();
             throw error;

@@ -1,8 +1,14 @@
-# 瓦尔基里接入调研
+# Valkyrien Skies 接入调查
+
+[文档索引](INDEX.md) · 历史任务与停用方案 · 停用
+
+保留第三方后端调查，不作为当前接入计划。
+
+相关文档　[内置物理引擎与后端边界](PHYSICS-ENGINE-PLAN.md)
 
 原来的 `MovingSpaces` 接口和旧场景物品已删（2026-12-23）。换算船上方块的坐标用 `BlockPiece`，见 [物体、零件和方块空间](BLOCK-SPACE-DESIGN.md)。下面只留调研。
 
-## Valkyrien Skies 2 调研，暂不实现
+## 1　Valkyrien Skies 2 调研，暂不实现
 
 查阅 [官方项目版本](https://modrinth.com/mod/valkyrien-skies/versions)、[1.21 议题](https://github.com/ValkyrienSkies/Valkyrien-Skies-2/issues/1049) 和 [VSGameUtils.kt](https://github.com/ValkyrienSkies/Valkyrien-Skies-2/blob/1.20.1/main/common/src/main/kotlin/org/valkyrienskies/mod/common/VSGameUtils.kt)。调查时官方 Modrinth 列到 1.20.1 Fabric / Forge。本项目使用 1.21.1 NeoForge，[非官方移植](https://www.curseforge.com/minecraft/mc-mods/valkyrien-skies-2-0-unofficial/files/8897059) 不作为正式支持依据。没有安装 VS，没有添加依赖或运行时分支。
 

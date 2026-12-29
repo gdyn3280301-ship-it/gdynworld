@@ -1,10 +1,14 @@
-# 领主纪元（GdynWorld）打包、推送与发版指南（给 AI & 开发者）
+# 打包、推送与发版
+
+[文档索引](INDEX.md) · 开始开发 · 规范
+
+准备发版时核对两处版本号、干净工作树、构建产物与线上附件。文中命令只在明确要求发版时执行。
+
+相关文档　[自动化测试与调试](AI-TESTING.md)
 
 本文档记录本仓库的**本地打包**、**干净环境验收**、**Git 推送**与 **GitHub Release 自动发版**标准流程。所有参与开发的 AI 在执行发版或推送前请严格按本流程操作。
 
----
-
-## 一、机制总览
+## 1　发布流程
 
 - **自动发版工作流**：[`.github/workflows/release.yml`](../.github/workflows/release.yml)
 - **校验与打包脚本**：[`.github/release.py`](../.github/release.py)
@@ -18,11 +22,9 @@
   - **严禁关闭或跳过任何现有测试**。
   - **已发布的正式 Release 不可覆盖**：工作流会检查 `isDraft == true`，若该 Tag 已正式发布则会直接失败；修复后必须递增版本号并发布新 Tag。
 
----
+## 2　本地打包
 
-## 二、本地打包教程
-
-### 1. 日常开发快速编译打包（不跑全套校验）
+### 1　日常开发快速编译打包（不跑全套校验）
 
 Windows PowerShell：
 ```powershell
@@ -34,7 +36,7 @@ Windows PowerShell：
 .\gradlew.bat --no-daemon --console=plain -p creation-expansion jar
 ```
 
-### 2. 完整编译 + 全套单元测试 + 产物校验（与 CI 完全一致）
+### 2　完整编译 + 全套单元测试 + 产物校验（与 CI 完全一致）
 
 ```powershell
 # 1) 校验版本号一致性
@@ -56,9 +58,7 @@ Get-ChildItem build\release
 
 Linux / macOS（或 CI 环境）将 `.\gradlew.bat` 换为 `./gradlew`，`python` 换为 `python3` 即可。
 
----
-
-## 三、标准推送与发版教程（Step-by-Step）
+## 3　推送与自动发版
 
 ### Step 1：同步更新版本号
 同时修改以下两处为同一新版本号（假设为 `X.Y.Z`）：
@@ -147,9 +147,7 @@ gh run list --limit 5
 gh release view vX.Y.Z
 ```
 
----
-
-## 四、常见问题速查
+## 4　发布检查与排障
 
 | 现象 | 原因 | 解决方法 |
 | :--- | :--- | :--- |
