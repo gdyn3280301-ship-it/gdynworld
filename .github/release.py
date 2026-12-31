@@ -1,4 +1,4 @@
-"""Validate the release tag and stage exactly the two supported downloads."""
+"""Validate the release tag and stage the supported downloads."""
 import hashlib
 import os
 from pathlib import Path
@@ -29,7 +29,8 @@ if sys.argv[1:] == ["--check"]:
 libs = Path("build/libs")
 jar = libs / f"gdynworld-{version}.jar"
 creation = Path("creation-expansion") / libs / f"lordera-creation-{version}.jar"
-for path, mod in [(jar, "gdynworld"), (creation, "lordera_creation")]:
+industry = Path("industry-expansion") / libs / f"lordera-industry-{version}.jar"
+for path, mod in [(jar, "gdynworld"), (creation, "lordera_creation"), (industry, "lordera_industry")]:
     with ZipFile(path) as z:
         require(z.testzip() is None, f"Damaged archive: {path}")
         meta = tomllib.loads(z.read("META-INF/neoforge.mods.toml").decode())["mods"][0]
@@ -41,6 +42,6 @@ for path, mod in [(jar, "gdynworld"), (creation, "lordera_creation")]:
 out = Path("build/release")
 out.mkdir()
 with (out / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as sums:
-    for path in [jar, creation]:
+    for path in [jar, creation, industry]:
         shutil.copyfile(path, out / path.name)
         sums.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")

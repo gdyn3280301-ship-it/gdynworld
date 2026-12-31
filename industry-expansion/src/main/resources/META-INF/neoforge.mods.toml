@@ -1,0 +1,23 @@
+modLoader = "lowcodefml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "lordera_industry"
+version = "${mod_version}"
+displayName = "领主纪元：工业"
+authors = "GaoDynasty"
+
+[[dependencies.lordera_industry]]
+modId = "gdynworld"
+type = "required"
+versionRange = "[0.6.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.lordera_industry]]
+modId = "lordera_creation"
+type = "required"
+versionRange = "[0.6.0,)"
+ordering = "AFTER"
+side = "BOTH"

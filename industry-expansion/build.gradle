@@ -1,0 +1,27 @@
+plugins { id 'java' }
+
+group = 'com.gaodynasty.lordera'
+def core = new Properties()
+file('../gradle.properties').withInputStream { core.load(it) }
+version = core.getProperty('mod_version')
+
+tasks.named('processResources') {
+    inputs.property('version', project.version)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(mod_version: project.version.toString()) }
+}
+
+// Resource-only project. Reuse the root NeoForge mappings and Java 21 compiler.
+tasks.register('compileScriptsCheck', GradleBuild) {
+    dir = file('..')
+    tasks = ['compileIndustryScriptsCheck']
+}
+tasks.named('check') { dependsOn 'compileScriptsCheck' }
+tasks.named('jar', Jar) {
+    dependsOn 'compileScriptsCheck'
+    manifest.attributes('Implementation-Version': project.version.toString())
+}
+
+tasks.register('stageCombinedMod', Copy) {
+    from(tasks.named('jar', Jar).flatMap { it.archiveFile })
+    into(layout.projectDirectory.dir('../creation-expansion/run/client/mods'))
+}

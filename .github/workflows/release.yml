@@ -30,6 +30,8 @@ jobs:
         run: ./gradlew --no-daemon --console=plain build
       - name: Build and test Creation
         run: ./gradlew --no-daemon --console=plain -p creation-expansion build
+      - name: Build and test Industry
+        run: ./gradlew --no-daemon --console=plain -p industry-expansion build
       - name: Verify downloads
         run: python3 .github/release.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -63,6 +65,7 @@ jobs:
 
           - **gdynworld** 是核心模组。请先移出旧版 JAR，客户端和服务端保持同版。
           - **lordera-creation** 是可选创造附属，只依赖本体。
+          - **lordera-industry** 是可选工业附属，依赖本体与创造附属。
           - **SHA256SUMS.txt** 可用于核对文件。源码压缩包供开发者使用。
           NOTES
           tag="$GITHUB_REF_NAME"
