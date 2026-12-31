@@ -5,9 +5,9 @@ package com.gaodynasty.gdynworld.api.script;
 public final class IntCell extends Cell<Integer> {
     private int value;
     public IntCell(String name, int initial) { super(name, null); value = initial; }
-    public int getInt() { return value; }
+    public int getInt() { readDependency(); return value; }
     @Override Integer stored() { return value; }
-    @Override public Integer get() { return value; }
+    @Override public Integer get() { readDependency(); return value; }
     @Override public void set(Integer next) { set(next.intValue()); }
     public void set(int next) {
         if (value == next) return;

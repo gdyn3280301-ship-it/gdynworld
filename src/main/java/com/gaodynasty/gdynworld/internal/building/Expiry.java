@@ -40,7 +40,7 @@ final class Expiry {
     }
 
     private static boolean hasSite(ServerLevel level, BuildingInstance b) {
-        return WorkSites.get(level).all().stream().anyMatch(s -> s instanceof BuildOrder o && b.id().equals(o.building()) && !s.isFinished());
+        return WorkSites.get(level).hasActive(b.id(), BuildOrder.class);
     }
 
     /** 检查建筑所有者或任意 NPC 是否在附近。TODO：限定为所有者所在阵营的 NPC。 */

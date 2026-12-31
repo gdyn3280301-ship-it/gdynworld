@@ -3,7 +3,13 @@ package com.gaodynasty.gdynworld.api.script;
 import com.gaodynasty.gdynworld.internal.co.CoFrame;
 import com.gaodynasty.gdynworld.internal.exec.Behavior;
 
+import com.gaodynasty.gdynworld.internal.concurrent.Workers;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -59,6 +65,28 @@ public final class Co {
         CoFrame.armed().request(CoFrame.Kind.FUTURE, future, 0);
         return null;
     }
+
+    /** Suspend for pure computation on a detached snapshot. Cancellation discards late results. */
+    public static <T> T compute(Supplier<T> work) {
+        CoFrame.armed().request(CoFrame.Kind.FUTURE, Workers.async(work), 0);
+        return null;
+    }
+
+    /** Blocking I/O runs outside the compute pool. Checked failures resume as CoFailed. */
+    public static <T> T io(Callable<T> work) {
+        CoFrame.armed().request(CoFrame.Kind.FUTURE, Workers.io(() -> {
+            try { return work.call(); }
+            catch (Exception e) { throw new CompletionException(e); }
+        }), 0);
+        return null;
+    }
+
+    /** Ordered parallel map. Only the list structure is copied; items must be detached snapshots. */
+    public static <S,T> List<T> parallel(List<S> items, Function<? super S, ? extends T> solve) {
+        CoFrame.armed().request(CoFrame.Kind.FUTURE, Async.mapLater(items, solve), 0);
+        return null;
+    }
+
 
     /** 等另一个 {@link Coroutines#launch} 的协程（或 {@code Gdyn.later}）结束。 */
     public static void await(Job job) {

@@ -43,6 +43,7 @@ public final class Piece implements BlockPiece, Building.Patch {
 
     /** 网络包里的编号，只在这次运行里用。 */
     public final int net = IDS.incrementAndGet();
+    long attachmentOrder; // Zero while detached. Preserve ties in space.pieces() order.
     private final BodyBase body;
     private final Pose local;
     private final SpaceBlocks blocks;
@@ -114,7 +115,18 @@ public final class Piece implements BlockPiece, Building.Patch {
     }
 
     /** 坏了的格子。 */
-    public final com.gaodynasty.gdynworld.internal.physics.damage.Wear wear = new com.gaodynasty.gdynworld.internal.physics.damage.Wear();
+    public final com.gaodynasty.gdynworld.internal.physics.damage.Wear wear = new com.gaodynasty.gdynworld.internal.physics.damage.Wear(this::networkChanged);
+
+    // Per-level server-thread queues. No retained player, world or BodySync reference.
+    private java.util.BitSet network, airNetwork;
+    private int networkSlot;
+    public void trackChanges(int slot,java.util.BitSet changes,java.util.BitSet water) {
+        networkSlot=slot;
+        network=changes;
+        airNetwork=water;
+    }
+    private void networkChanged() { if (network!=null) network.set(networkSlot); }
+    public void airChanged() { if (airNetwork!=null) airNetwork.set(networkSlot); }
 
     /** 这一刻坏得不一样了的，没有是 null。{@code all}：刚看见的人要全部。 */
     public com.gaodynasty.gdynworld.internal.physics.damage.@Nullable WearPayload worn(boolean all) {
@@ -329,6 +341,7 @@ public final class Piece implements BlockPiece, Building.Patch {
         }
         stale.add(c);
         unsent.add(c);
+        networkChanged();
         light = null;
         body.blocksChanged();
     }
@@ -346,11 +359,15 @@ public final class Piece implements BlockPiece, Building.Patch {
     /** 方块没换，方块实体要重发（告示牌的字、唱片机）。 */
     void updated(BlockPos at) {
         unsent.add(cell(at).asLong());
+        networkChanged();
     }
 
     void event(BlockPos at, Block block, int a, int b) {
         // 活塞推的过程已经当方块发了，再放一遍会推两次
-        if (!(block instanceof PistonBaseBlock)) events.add(new PieceSync.Event(cell(at).asLong(), block, a, b));
+        if (!(block instanceof PistonBaseBlock)) {
+            events.add(new PieceSync.Event(cell(at).asLong(), block, a, b));
+            networkChanged();
+        }
     }
 
     /** 把变了的格子算进碰撞形状，返回要不要重建物体。求解器闲着的时候调。 */
@@ -541,6 +558,7 @@ public final class Piece implements BlockPiece, Building.Patch {
         if (next.differs(bend)) {
             bend = next;
             bent = true;
+            networkChanged();
         }
         if (!Bender.apart(bender, shape, 0.015F) && (shape == null) == (bender == null)) return false;
         bender = shape;

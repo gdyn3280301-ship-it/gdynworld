@@ -1,7 +1,7 @@
 package com.gaodynasty.gdynworld.internal.save;
 
 import com.gaodynasty.gdynworld.internal.config.GdynServerConfig;
-import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongConsumer;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -19,8 +19,10 @@ public final class SaveSpread {
     /** 正在做的这次存档是到点自动的那种。只在服务端主线程上变。 */
     private static boolean periodic;
 
-    private final LongOpenHashSet waiting = new LongOpenHashSet();
-    private final LongArrayFIFOQueue order = new LongArrayFIFOQueue();
+    // Both vanilla sources are sets. Copy once in iteration order, without
+    // hashing every entry twice or shrinking a FIFO while draining the batch.
+    private long[] order = new long[0];
+    private int first, end;
     private int least;
 
     /** 包住到点的那次存档。 */
@@ -38,29 +40,43 @@ public final class SaveSpread {
     }
 
     public void add(LongCollection chunks) {
-        chunks.forEach((LongConsumer) c -> {
-            if (waiting.add(c)) order.enqueue(c);
-        });
-        least = Math.ceilDiv(order.size(), WITHIN);
+        if (chunks.isEmpty()) return;
+        if (first == end && chunks instanceof LongSet) {
+            if (order.length < chunks.size()) order = new long[chunks.size()];
+            order = chunks.toArray(order);
+            first = 0;
+            end = chunks.size();
+        } else {
+            // A second autosave may overlap a paused /save-off batch.
+            var unique = new LongOpenHashSet(left() + chunks.size());
+            int remaining = left();
+            System.arraycopy(order, first, order, 0, remaining);
+            first = 0;
+            end = remaining;
+            if (order.length < remaining + chunks.size())
+                order = java.util.Arrays.copyOf(order, remaining + chunks.size());
+            for (int i = 0; i < end; i++) unique.add(order[i]);
+            chunks.forEach((LongConsumer) c -> {
+                if (unique.add(c)) order[end++] = c;
+            });
+        }
+        least = Math.ceilDiv(left(), WITHIN);
     }
 
     public void clear() {
-        waiting.clear();
-        order.clear();
+        first = end = 0;
     }
 
     public int left() {
-        return order.size();
+        return end - first;
     }
 
     /** 这一刻的份。 */
     public void run(LongConsumer save) {
-        if (order.isEmpty()) return;
+        if (first == end) return;
         long until = System.nanoTime() + BUDGET;
-        for (int n = 0; !order.isEmpty() && (n < least || System.nanoTime() < until); n++) {
-            long c = order.dequeueLong();
-            waiting.remove(c);
-            save.accept(c);
+        for (int n = 0; first < end && (n < least || System.nanoTime() < until); n++) {
+            save.accept(order[first++]);
         }
     }
 }

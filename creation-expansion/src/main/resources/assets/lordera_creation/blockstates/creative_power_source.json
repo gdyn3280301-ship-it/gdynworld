@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=north,mode=0": { "model": "lordera_creation:block/creative_power_source" },
+    "facing=north,mode=1": { "model": "lordera_creation:block/creative_power_source" },
+    "facing=north,mode=2": { "model": "lordera_creation:block/creative_power_source" },
+    "facing=north,mode=3": { "model": "lordera_creation:block/creative_power_source" },
+    "facing=east,mode=0": { "model": "lordera_creation:block/creative_power_source", "y": 90 },
+    "facing=east,mode=1": { "model": "lordera_creation:block/creative_power_source", "y": 90 },
+    "facing=east,mode=2": { "model": "lordera_creation:block/creative_power_source", "y": 90 },
+    "facing=east,mode=3": { "model": "lordera_creation:block/creative_power_source", "y": 90 },
+    "facing=south,mode=0": { "model": "lordera_creation:block/creative_power_source", "y": 180 },
+    "facing=south,mode=1": { "model": "lordera_creation:block/creative_power_source", "y": 180 },
+    "facing=south,mode=2": { "model": "lordera_creation:block/creative_power_source", "y": 180 },
+    "facing=south,mode=3": { "model": "lordera_creation:block/creative_power_source", "y": 180 },
+    "facing=west,mode=0": { "model": "lordera_creation:block/creative_power_source", "y": 270 },
+    "facing=west,mode=1": { "model": "lordera_creation:block/creative_power_source", "y": 270 },
+    "facing=west,mode=2": { "model": "lordera_creation:block/creative_power_source", "y": 270 },
+    "facing=west,mode=3": { "model": "lordera_creation:block/creative_power_source", "y": 270 }
+  }
+}

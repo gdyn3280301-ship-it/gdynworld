@@ -83,11 +83,25 @@ public final class WorldDraw {
     }
 
     /** Immutable world transform in blocks. Quaternion is normalized when captured. */
-    public record GlbInstance(Vec3 position,double x,double y,double z,double w) {
+    public record GlbInstance(Vec3 position,double x,double y,double z,double w,double sampleSeconds,GlbPose animation) {
+        public GlbInstance(Vec3 position,double x,double y,double z,double w,double sampleSeconds) {
+            this(position,x,y,z,w,sampleSeconds,null);
+        }
+        public GlbInstance(Vec3 position,org.joml.Quaterniondc q,GlbPose animation) {
+            this(position,q.x(),q.y(),q.z(),q.w(),Double.NaN,java.util.Objects.requireNonNull(animation));
+        }
+        public GlbInstance(Vec3 position,double x,double y,double z,double w) {
+            this(position,x,y,z,w,Double.NaN);
+        }
+        /** Explicit local clip time in seconds, looping at clip duration. NaN follows model speed. */
+        public GlbInstance(Vec3 position,org.joml.Quaterniondc q,double sampleSeconds) {
+            this(position,q.x(),q.y(),q.z(),q.w(),sampleSeconds);
+        }
         public GlbInstance(Vec3 position,org.joml.Quaterniondc q) {
             this(position,q.x(),q.y(),q.z(),q.w());
         }
         public GlbInstance {
+            if (sampleSeconds<0 || Double.isInfinite(sampleSeconds) || animation!=null && !Double.isNaN(sampleSeconds)) throw new IllegalArgumentException("Invalid clip time");
             double norm=Math.sqrt(x*x+y*y+z*z+w*w);
             if(!Double.isFinite(position.lengthSqr()) || !(norm>1e-10 && Double.isFinite(norm)))
                 throw new IllegalArgumentException("Invalid GLB instance");
@@ -95,7 +109,7 @@ public final class WorldDraw {
         }
     }
 
-    /** Render thread only. Submit visible copies of a rigid model during one stage.
+    /** Render thread only. Submit visible copies of one model with independent animation tracks during one stage.
      * Returns number submitted via hardware instancing. Remaining copies follow glb()
      * including resource loading and shader pack fallback. No list retained. */
     public int glbInstances(com.gaodynasty.gdynworld.api.script.ScriptModel model,java.util.List<GlbInstance> copies) {
@@ -112,7 +126,7 @@ public final class WorldDraw {
     }
 
     public boolean drawCopy(com.gaodynasty.gdynworld.api.script.ScriptModel model,GlbInstance copy) {
-        return glb(model,copy.position(),new org.joml.Quaterniond(copy.x(),copy.y(),copy.z(),copy.w()));
+        return glb(model,copy.position(),new org.joml.Quaterniond(copy.x(),copy.y(),copy.z(),copy.w()),copy);
     }
 
     private float[] dents;
@@ -129,6 +143,11 @@ public final class WorldDraw {
     /** 独立 GLB 的世界姿态。glTF +Y 朝上，位置单位为格。未加载完成时返回 false。 */
     public boolean glb(com.gaodynasty.gdynworld.api.script.ScriptModel model, Vec3 at,
                        org.joml.Quaterniondc orientation) {
+        return glb(model,at,orientation,null);
+    }
+
+    private boolean glb(com.gaodynasty.gdynworld.api.script.ScriptModel model,Vec3 at,
+                        org.joml.Quaterniondc orientation,GlbInstance instance) {
         float[] carved=dents;
         dents=null;
         var level=Minecraft.getInstance().level;
@@ -144,7 +163,7 @@ public final class WorldDraw {
             glbRotation.set(orientation).normalize().mul(1,0,0,0);
             pose.mulPose(glbRotation);
             com.gaodynasty.gdynworld.internal.client.asset.GlbDents.set(carved);
-            return ClientModels.drawAttached(model,pose,target,com.gaodynasty.gdynworld.internal.client.physics.WorldLight.at(level,at,1),at.distanceToSqr(cam),null,null,damageType());
+            return ClientModels.drawAttached(model,pose,target,com.gaodynasty.gdynworld.internal.client.physics.WorldLight.at(level,at,1),at.distanceToSqr(cam),null,null,damageType(),instance);
         } finally {
             com.gaodynasty.gdynworld.internal.client.asset.GlbDents.clear();
             pose.popPose();

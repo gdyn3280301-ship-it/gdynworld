@@ -23,7 +23,15 @@ public final class TabSlots {
         private final int index;
 
         SlotTab(int index) {
-            super(CreativeModeTab.builder().title(Component.empty()).icon(() -> new ItemStack(Items.PAPER))
+            super(CreativeModeTab.builder()
+                    .withTabsBefore(
+                            ResourceLocation.parse("gdynworld:main"),
+                            ResourceLocation.parse("lordera_creation:tools"),
+                            ResourceLocation.parse("lordera_creation:materials"),
+                            ResourceLocation.parse("lordera_creation:industry"),
+                            ResourceLocation.parse("lordera_creation:aviation")
+                    )
+                    .title(Component.empty()).icon(() -> new ItemStack(Items.PAPER))
                     .displayItems((parameters, output) -> {
                         var rows = AdditionalSlots.data(AdditionalSlots.Kind.TAB, index).getList("items", Tag.TAG_COMPOUND);
                         for (var row : rows) {

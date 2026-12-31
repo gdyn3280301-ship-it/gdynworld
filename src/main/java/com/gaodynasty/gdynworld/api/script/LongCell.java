@@ -5,9 +5,9 @@ package com.gaodynasty.gdynworld.api.script;
 public final class LongCell extends Cell<Long> {
     private long value;
     public LongCell(String name, long initial) { super(name, null); value = initial; }
-    public long getLong() { return value; }
+    public long getLong() { readDependency(); return value; }
     @Override Long stored() { return value; }
-    @Override public Long get() { return value; }
+    @Override public Long get() { readDependency(); return value; }
     @Override public void set(Long next) { set(next.longValue()); }
     public void set(long next) {
         if (value == next) return;

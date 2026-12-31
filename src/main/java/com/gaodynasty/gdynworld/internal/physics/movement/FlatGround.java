@@ -177,25 +177,31 @@ public final class FlatGround {
                 || !Movement.eligible(npc) || Movement.remote(npc) || Movement.carrying(npc)) return false;
         int x = Mth.floor(box.minX), y = Mth.floor(box.minY), z = Mth.floor(box.minZ);
         int right = Mth.floor(box.maxX), top = Mth.floor(box.maxY), far = Mth.floor(box.maxZ);
-        if ((x >> 4) != (right >> 4) || (z >> 4) != (far >> 4) || top - y > 6
+        if (right - x > 15 || far - z > 15 || top - y > 6
                 || level.isOutsideBuildHeight(y) || level.isOutsideBuildHeight(top)) return false;
         Proof memo = GdynServerConfig.reactiveOptimization() ? npc.airProof : null;
         if (memo != null && memo.containsAir(level,x,y,z,right,top,far)) return true;
-        LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
-        if (chunk == null || chunk.getClass() != LevelChunk.class) return false;
-        int row = mask(x, right, x & ~15);
-        int occupied = row | (row << 16);
-        for (int h = y; h <= top; h++) {
-            GroundRows section = (GroundRows)chunk.getSection(level.getSectionIndex(h));
-            for (int k = z; k <= far; k++) {
-                if ((section.gdynworld$groundRow(h & 15, k & 15) & occupied) != 0) return false;
+        // At most four chunks and two vertical sections each. Publish only after
+        // every slice is proven clear, including the inclusive edge at a seam.
+        if (memo != null) memo.begin(BlockPos.asLong(x,y,z), BlockPos.asLong(right,top,far), 0);
+        for (int cx = x >> 4; cx <= right >> 4; cx++) {
+            int row = mask(x, right, cx << 4);
+            int occupied = row | (row << 16);
+            for (int cz = z >> 4; cz <= far >> 4; cz++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null || chunk.getClass() != LevelChunk.class) return false;
+                int first = Math.max(z, cz << 4), end = Math.min(far, (cz << 4) + 15);
+                for (int h = y; h <= top; h++) {
+                    LevelChunkSection section = chunk.getSection(level.getSectionIndex(h));
+                    if (section.hasOnlyAir()) continue;
+                    for (int k = first; k <= end; k++) {
+                        if ((((GroundRows)section).gdynworld$groundRow(h & 15, k & 15) & occupied) != 0) return false;
+                    }
+                }
+                if (memo != null) memo.add(level,chunk,y,top);
             }
         }
-        if (memo != null) {
-            memo.begin(BlockPos.asLong(x,y,z), BlockPos.asLong(right,top,far), 0);
-            memo.add(level,chunk,y,top);
-            memo.owner = level;
-        }
+        if (memo != null) memo.owner = level;
         return true;
     }
 

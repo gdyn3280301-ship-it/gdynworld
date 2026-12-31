@@ -79,11 +79,11 @@ final class Platform implements Collider {
     }
     /** 刚体身上的盒子变了（放了方块、零件掉了）。 */
     void reshape(List<Box> list) {
-        world.unindex(this);
+        AABB old=bounds;
         boxes(list);
         solids=null;
         bounds=extent(pose);
-        world.index(this);
+        world.reindex(this,old);
     }
     int count() { return boxes.size()+meshes.length; }
     /** 碰得到这个范围（世界坐标）的盒子，按编号。 */
@@ -178,6 +178,7 @@ final class Platform implements Collider {
         return result;
     }
     void install(Pose p,Solid[] next) {
+        AABB old=bounds;
         previous=pose;
         pose=p;
         solids=next;
@@ -186,7 +187,7 @@ final class Platform implements Collider {
             for(int i=1;i<next.length;i++) bounds=bounds.minmax(next[i].bounds);
         } else bounds=extent(p);
         changedAt=world.clock();
-        world.index(this);
+        world.reindex(this,old);
         for(var surface:surfaces) surface.move(p);
     }
     /** 只有盒子的形状的包围盒。 */

@@ -93,8 +93,7 @@ public final class BuildingUpgrades {
         if (id == null) {
             return;
         }
-        boolean building = WorkSites.get(level).all().stream()
-                .anyMatch(s -> s instanceof BuildOrder o && b.id().equals(o.building()) && !s.isFinished());
+        boolean building = WorkSites.get(level).hasActive(b.id(), BuildOrder.class);
         if (building) {
             return;
         }

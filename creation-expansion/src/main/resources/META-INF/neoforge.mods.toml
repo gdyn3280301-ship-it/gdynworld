@@ -4,7 +4,7 @@ license = "All Rights Reserved"
 
 [[mods]]
 modId = "lordera_creation"
-version = "${file.jarVersion}"
+version = "${mod_version}"
 displayName = "领主纪元-创造"
 description = "领主纪元的脚本开发、调试与效果预览工具。"
 

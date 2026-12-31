@@ -21,6 +21,7 @@ import org.jetbrains.annotations.Nullable;
  */
 @EventBusSubscriber(modid = GdynWorld.MOD_ID)
 public record PosePayload(int pose) implements CustomPacketPayload {
+    private static final Pose[] POSES = Pose.values();
     public static final Type<PosePayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(GdynWorld.MOD_ID, "forced_pose"));
     public static final StreamCodec<RegistryFriendlyByteBuf, PosePayload> STREAM_CODEC = StreamCodec.of(
             (buf, p) -> buf.writeVarInt(p.pose + 1), buf -> new PosePayload(buf.readVarInt() - 1));
@@ -47,8 +48,7 @@ public record PosePayload(int pose) implements CustomPacketPayload {
         context.enqueueWork(() -> {
             var player = Minecraft.getInstance().player;
             if (player != null) {
-                Pose[] all = Pose.values();
-                player.setForcedPose(payload.pose >= 0 && payload.pose < all.length ? all[payload.pose] : null);
+                player.setForcedPose(payload.pose >= 0 && payload.pose < POSES.length ? POSES[payload.pose] : null);
             }
         });
     }

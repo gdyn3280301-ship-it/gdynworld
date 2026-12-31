@@ -4,7 +4,7 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.building.ResidentInfo;
 import com.gaodynasty.gdynworld.internal.client.npc.NpcStatDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
-import com.gaodynasty.gdynworld.internal.client.ui.UiIcons;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
 import com.gaodynasty.gdynworld.internal.faction.Factions;
 import com.gaodynasty.gdynworld.internal.faction.PlayerInfoSync;
@@ -78,7 +78,7 @@ public final class UnitTooltip {
         }
         Component f = faction != null ? Factions.name(faction) : Component.translatable("gui." + GdynWorld.MOD_ID + ".player.no_faction");
         g.drawString(font, f, x + 5, y + 15, faction != null ? 0xFF000000 | Factions.rgb(faction) : UiTheme.TEXT_SUBTLE, false);
-        NpcStatDraw.row(g, font, UiIcons.HEART, x + 5, y + 26, W - 10, p.getHealth(), p.getMaxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
+        NpcStatDraw.row(g, font, PixelIcons.HEART, x + 5, y + 26, W - 10, p.getHealth(), p.getMaxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
         g.pose().popPose();
     }
 
@@ -90,7 +90,7 @@ public final class UnitTooltip {
         begin(g, x, y, h, r.faction() >= 0 ? net.minecraft.world.item.DyeColor.byId(r.faction()) : null);
         g.drawString(font, font.plainSubstrByWidth(r.name(), W - 40), x + 6, y + 4, UiTheme.TEXT, false);
         int row = y + 15;
-        NpcStatDraw.row(g, font, UiIcons.HEART, x + 5, row, W - 10, r.health(), r.maxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
+        NpcStatDraw.row(g, font, PixelIcons.HEART, x + 5, row, W - 10, r.health(), r.maxHealth(), NpcStatDraw.COLOR_HEALTH, 1.0F);
         int shown = 1;
         for (var d : com.gaodynasty.gdynworld.internal.npc.data.NpcDataSync.shownDefs()) {
             for (int i = 0; i < r.columns().length && shown < 6; i++) {

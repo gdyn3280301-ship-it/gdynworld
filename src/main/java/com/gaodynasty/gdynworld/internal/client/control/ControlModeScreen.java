@@ -1,17 +1,16 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
+import com.gaodynasty.gdynworld.api.ui.Cursor;
 import com.gaodynasty.gdynworld.GdynWorld;
-import com.gaodynasty.gdynworld.internal.building.BuildingType;
 import com.gaodynasty.gdynworld.internal.building.ClientBuildings;
 import com.gaodynasty.gdynworld.internal.client.building.BuildingTags;
-import com.gaodynasty.gdynworld.internal.client.npc.NpcStatDraw;
-import com.gaodynasty.gdynworld.internal.client.ui.PixelIcon;
-import com.gaodynasty.gdynworld.internal.client.ui.UiCursor;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcon;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.UiCursor;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
-import com.gaodynasty.gdynworld.internal.client.ui.UiIcons;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
 import com.gaodynasty.gdynworld.internal.client.ui.UiToolbar;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import com.gaodynasty.gdynworld.internal.network.SetNpcViewsPayload;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.menu.ControlMenu;
@@ -37,20 +36,15 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -66,7 +60,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     private static final double CLICK_THRESHOLD = 4.0;
     /** 鼠标原始像素旋转按钮必须先行，然后再算作拖动。 */
     private static final double ROTATE_DRAG_THRESHOLD = 6.0;
-    private static final double PICK_RANGE = 256.0;
+    private final ControlPicking picking = new ControlPicking();
     private static final long DOUBLE_PRESS_MILLIS = 300;
     private static final int PAD = 4;
     /** 在窗口被隐藏时， */
@@ -163,7 +157,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         super.init();
         leftPos = 0;
         topPos = 0;
-        UiWindow.bottomReserve = UiToolbar.HEIGHT;
+        FloatingPanel.bottomReserve = UiToolbar.HEIGHT;
 
         unitPanel = new CommandPanel(width, height, this::openView);
         // 命令格能绑的界面动作（放哪些按钮、什么顺序由客户端脚本 ClientUi.command 定）
@@ -310,7 +304,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             Runnable press = action != null ? action.run() : tool.onClick() != null ? tool.onClick() : () -> {};
             java.util.function.BooleanSupplier on = action != null ? action.on() : tool.on() != null ? tool.on() : () -> false;
             toolbar.addButton(tool.side() == com.gaodynasty.gdynworld.api.script.client.ClientUi.Side.RIGHT,
-                    UiIcons.BY_ID.get(tool.icon()), tool.item(), label, () -> {
+                    PixelIcons.BY_ID.get(tool.icon()), tool.item(), label, () -> {
                         try {
                             press.run();
                         } catch (Throwable ignored) {
@@ -580,7 +574,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             }
         }
         if (moveArmed || ControlAttack.armed || ControlTargeting.armed()) {
-            UiCursor.request(UiCursor.Shape.CROSSHAIR);
+            UiCursor.request(Cursor.CROSS);
         }
         // 一个攻击点击会击中什么 (红色框下面):A武装任何单位，否则是敌人。瞄准单位技能时：任何单位。
         boolean aimUnit = ControlTargeting.mode == ControlTargeting.Mode.SKILL
@@ -590,10 +584,10 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 : targetAt(mouseX, mouseY, ControlAttack.armed || ControlModeKeys.isHeld(ControlModeKeys.DESTROY_MODIFIER))) : null;
         ControlAttack.hoveredTarget = attackable != null ? attackable.getId() : -1;
         if (attackable != null) {
-            UiCursor.request(UiCursor.Shape.CROSSHAIR);
+            UiCursor.request(Cursor.CROSS);
         }
         if ((digMode() || ControlBuild.quickMode() || ControlBuild.placeMode()) && !overUi(mouseX, mouseY)) {
-            UiCursor.request(UiCursor.Shape.CROSSHAIR);
+            UiCursor.request(Cursor.CROSS);
         }
         renderBuildStatus(g);
         renderUnitTooltip(g, mouseX, mouseY);
@@ -737,7 +731,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
         if (unitPanel.window().isVisible()) {
             ControlGroups.render(g, font, unitPanel.window().contentX() - 2,
-                    unitPanel.window().contentY() - com.gaodynasty.gdynworld.internal.client.ui.UiWindow.TITLE_HEIGHT - 1, mouseX, mouseY);
+                    unitPanel.window().contentY() - com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel.TITLE_HEIGHT - 1, mouseX, mouseY);
         }
         ControlWindow top = windowAt(mouseX, mouseY);
         for (ControlWindow w : windows) {
@@ -876,7 +870,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         // 单位面板上方的编队栏。
         if (unitPanel.window().isVisible()) {
             int clicked = ControlGroups.click(unitPanel.window().contentX() - 2,
-                    unitPanel.window().contentY() - com.gaodynasty.gdynworld.internal.client.ui.UiWindow.TITLE_HEIGHT - 1, mouseX, mouseY);
+                    unitPanel.window().contentY() - com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel.TITLE_HEIGHT - 1, mouseX, mouseY);
             if (clicked > 0) {
                 if (clicked == 2) {
                     centerOnSelection();
@@ -1214,7 +1208,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             return true;
         }
         if (ControlModeKeys.matchesKey(ControlModeKeys.SELECT_ALL_ON_SCREEN, keyCode, scanCode)) {
-            selectAllOnScreen();
+            picking.selectAllOnScreen(width, height, toolbar, hasShiftDown());
             return true;
         }
         if (ControlModeKeys.matchesKey(ControlModeKeys.CENTER_SELECTION, keyCode, scanCode)) {
@@ -1372,7 +1366,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
      */
     @Nullable
     private Entity targetAt(double x, double y, boolean forced) {
-        return entityAt(x, y, e -> e instanceof net.minecraft.world.entity.LivingEntity living && living.isAlive()
+        return picking.entityAt(width, height, x, y, e -> e instanceof net.minecraft.world.entity.LivingEntity living && living.isAlive()
                 && !(e instanceof net.minecraft.world.entity.player.Player) && !ControlSelection.isSelected(e)
                 && (forced || com.gaodynasty.gdynworld.internal.npc.ai.Fight.isHostileKind(e)
                         || e instanceof GdynNpc other && UnitTags.isEnemyNpc(other)));
@@ -1667,7 +1661,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     /** 光标下任何活着的单位（瞄准单位技能用：敌我都行）。 */
     @Nullable
     private Entity anyLivingAt(double x, double y) {
-        return entityAt(x, y, e -> e instanceof net.minecraft.world.entity.LivingEntity living && living.isAlive()
+        return picking.entityAt(width, height, x, y, e -> e instanceof net.minecraft.world.entity.LivingEntity living && living.isAlive()
                 && !(e instanceof net.minecraft.world.entity.player.Player p && p.isSpectator()));
     }
 
@@ -1773,26 +1767,6 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     }
 
     /** 在屏幕上，每一个中心的NPC都会被选中。 */
-    private void selectAllOnScreen() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
-            return;
-        }
-        if (!hasShiftDown()) {
-            ControlSelection.clear();
-        }
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!(entity instanceof GdynNpc) || !isSelectable(entity)) {
-                continue; // 双击选同屏的：只选 NPC
-            }
-            double[] screen = ViewProjector.toScreen(entity.getBoundingBox().getCenter(), width, height);
-            if (screen != null && screen[0] >= 0 && screen[0] < width && screen[1] >= 0 && screen[1] < height
-                    && !toolbar.contains(screen[0], screen[1])) {
-                ControlSelection.add(entity);
-            }
-        }
-    }
-
     // ---- 飞行和选择 ----
 
     /** 突出显示光标指向的 NPC。单位窗口中描边其头像，世界中则描边实体。 */
@@ -1808,7 +1782,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         } else if (top != null || toolbar.contains(mouseX, mouseY) || pressedWindow != null) {
             ControlHover.clear();
         } else {
-            ControlHover.set(entityAt(mouseX, mouseY));
+            ControlHover.set(picking.entityAt(width, height, mouseX, mouseY));
         }
     }
 
@@ -1816,18 +1790,6 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     private java.util.UUID lastClickedBuilding;
 
     /** 选择屏幕上的标签。 */
-    private void selectBuildingsOnScreen(net.minecraft.resources.ResourceLocation typeId) {
-        ControlSelection.clear();
-        for (var v : com.gaodynasty.gdynworld.internal.building.ClientBuildings.buildings()) {
-            if (v.typeId().equals(typeId)) {
-                double[] screen = ViewProjector.toScreen(v.bounds().getCenter().getCenter(), width, height);
-                if (screen != null && screen[0] >= 0 && screen[0] <= width && screen[1] >= 0 && screen[1] <= height) {
-                    ControlSelection.addBuilding(v.id());
-                }
-            }
-        }
-    }
-
     private void beginBox(double x, double y) {
         boxActive = true;
         boxStartX = boxEndX = x;
@@ -1842,13 +1804,13 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             ControlSelection.clear();
         }
         if (isDragBox()) {
-            selectInBox();
+            picking.selectInBox(width, height, boxStartX, boxStartY, boxEndX, boxEndY);
         } else {
-            Entity hit = entityAt(x, y);
+            Entity hit = picking.entityAt(width, height, x, y);
             long now = Util.getMillis();
             if (hit != null && hit.getId() == lastClickedId && now - lastClickMillis < DOUBLE_PRESS_MILLIS) {
                 // 双击单元：在屏幕上选择所有这些单元。
-                selectAllOnScreen();
+                picking.selectAllOnScreen(width, height, toolbar, hasShiftDown());
                 lastClickedId = -1;
                 return;
             }
@@ -1863,7 +1825,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
                 var building = ControlPick.building(x, y, width, height, block);
                 if (building != null) {
                     if (building.id().equals(lastClickedBuilding) && quickRepeat) {
-                        selectBuildingsOnScreen(building.typeId());
+                        picking.selectBuildingsOnScreen(width, height, building.typeId());
                         lastClickedBuilding = null;
                         return;
                     }
@@ -1892,93 +1854,17 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         return Math.abs(boxEndX - boxStartX) > CLICK_THRESHOLD || Math.abs(boxEndY - boxStartY) > CLICK_THRESHOLD;
     }
 
-    private void selectInBox() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
-            return;
-        }
-        double x0 = Math.min(boxStartX, boxEndX), x1 = Math.max(boxStartX, boxEndX);
-        double y0 = Math.min(boxStartY, boxEndY), y1 = Math.max(boxStartY, boxEndY);
-        // 框里有 NPC 就只选 NPC，没有再选玩家，再没有选原版生物（几类互斥）。
-        List<Entity> npcs = new ArrayList<>(), players = new ArrayList<>(), mobs = new ArrayList<>();
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!isSelectable(entity)) {
-                continue;
-            }
-            double[] screen = ViewProjector.toScreen(entity.getBoundingBox().getCenter(), width, height);
-            if (screen != null && screen[0] >= x0 && screen[0] <= x1 && screen[1] >= y0 && screen[1] <= y1) {
-                (entity instanceof GdynNpc ? npcs : entity instanceof net.minecraft.world.entity.player.Player ? players : mobs).add(entity);
-            }
-        }
-        (!npcs.isEmpty() ? npcs : !players.isEmpty() ? players : mobs).forEach(ControlSelection::add);
-    }
-
-    /** 在线索下可选择的 NPC,不隐藏在方块后面，或 null. */
-    @Nullable
-    private Entity entityAt(double mouseX, double mouseY) {
-        return entityAt(mouseX, mouseY, ControlModeScreen::isSelectable);
-    }
-
-    private Entity entityAt(double mouseX, double mouseY, java.util.function.Predicate<Entity> filter) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return null;
-        }
-        Vec3 start = ViewProjector.cameraPosition();
-        Vec3 end = start.add(ViewProjector.rayDirection(mouseX, mouseY, width, height).scale(PICK_RANGE));
-
-        HitResult blockHit = mc.level.clip(new ClipContext(start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
-        double bestSq = blockHit.getType() == HitResult.Type.MISS ? Double.MAX_VALUE : blockHit.getLocation().distanceToSqr(start);
-
-        Entity best = null;
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (!filter.test(entity)) {
-                continue;
-            }
-            AABB box = entity.getBoundingBox().inflate(entity.getPickRadius() + 0.1);
-            Optional<Vec3> hit = box.clip(start, end);
-            if (hit.isPresent()) {
-                double sq = hit.get().distanceToSqr(start);
-                if (sq < bestSq) {
-                    bestSq = sq;
-                    best = entity;
-                }
-            }
-            if (entity.isMultipartEntity()) {   // 多体节（NPC、末影龙……）：点中任何一节都算本体
-                for (var part : entity.getParts()) {
-                    Optional<Vec3> ph = part.getBoundingBox().inflate(0.1).clip(start, end);
-                    if (ph.isPresent()) {
-                        double sq = ph.get().distanceToSqr(start);
-                        if (sq < bestSq) {
-                            bestSq = sq;
-                            best = entity;
-                        }
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    /** 能选中的：NPC、玩家（旁观者除外），设置里开了「框选原版生物」时还有原版和模组的 Mob。能不能下令由服务端判断。 */
-    private static boolean isSelectable(Entity entity) {
-        return entity instanceof GdynNpc npc && npc.isAlive()
-                || entity instanceof net.minecraft.world.entity.player.Player p && p.isAlive() && !p.isSpectator()
-                || entity instanceof net.minecraft.world.entity.Mob m && m.isAlive()
-                        && com.gaodynasty.gdynworld.internal.config.GdynClientConfig.selectMobs();
-    }
-
     // ---- 容器窗户 ----
 
     /**
      * 一个工具窗口显示一个容器部分 (槽位 [开始，结束)).它绘制了框架，槽位井，预览和标签。槽位本身由{@link #layoutSlots}和drawn/handled由原版容器代码放置。
      */
     private abstract class ContainerPanel implements ControlWindow {
-        protected final UiWindow window;
+        protected final FloatingPanel window;
         final int start;
         final int end;
 
-        ContainerPanel(UiWindow window, int start, int end) {
+        ContainerPanel(FloatingPanel window, int start, int end) {
             this.window = window;
             this.start = start;
             this.end = end;
@@ -1986,7 +1872,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
 
         @Override
-        public UiWindow window() {
+        public FloatingPanel window() {
             return window;
         }
 
@@ -2043,7 +1929,7 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
     }
 
     private static int containerWindowWidth() {
-        return 176 + PAD * 2 + UiWindow.BORDER * 2;
+        return 176 + PAD * 2 + FloatingPanel.BORDER * 2;
     }
 
     /** 玩家自己的物品栏 (装甲，主物品栏，热杆，自动。加上2x2在地图上制作). */
@@ -2051,9 +1937,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         private final boolean crafting;
 
         PlayerPanel(int start, int end, int height, boolean crafting) {
-            super(new UiWindow("inventory", Component.translatable("gui." + GdynWorld.MOD_ID + ".window.inventory"),
+            super(new FloatingPanel("inventory", Component.translatable("gui." + GdynWorld.MOD_ID + ".window.inventory"),
                     (ControlModeScreen.this.width - containerWindowWidth()) / 2,
-                    (ControlModeScreen.this.height - height) / 2 - UiWindow.TITLE_HEIGHT,
+                    (ControlModeScreen.this.height - height) / 2 - FloatingPanel.TITLE_HEIGHT,
                     containerWindowWidth(), height + PAD * 2, false, true, true, false), start, end);
             this.crafting = crafting;
         }
@@ -2130,9 +2016,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
 
         BuildingPanel(ControlMenu.Section section, int cascade) {
-            super(new UiWindow(windowId(section.building()), Component.empty(),
+            super(new FloatingPanel(windowId(section.building()), Component.empty(),
                     (ControlModeScreen.this.width - containerWindowWidth()) / 2 - 18 - cascade * 14,
-                    Math.max(0, (ControlModeScreen.this.height - section.height()) / 2 - UiWindow.TITLE_HEIGHT + cascade * 14),
+                    Math.max(0, (ControlModeScreen.this.height - section.height()) / 2 - FloatingPanel.TITLE_HEIGHT + cascade * 14),
                     containerWindowWidth(), section.height() + PAD * 2, false, true, true, true),
                     section.start(), section.end());
             this.building = section.building();
@@ -2269,8 +2155,8 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
             }
             final int rowH = 18, pw = 92;
             int ph = 16 + missing.size() * rowH + 4;
-            int px = window.contentX() - UiWindow.BORDER - pw - 2;
-            int py = window.contentY() - UiWindow.TITLE_HEIGHT;
+            int px = window.contentX() - FloatingPanel.BORDER - pw - 2;
+            int py = window.contentY() - FloatingPanel.TITLE_HEIGHT;
             g.pose().pushPose();
             g.pose().translate(0, 0, 50);
             UiDraw.raised(g, px, py, pw, ph, UiTheme.BODY, 1.0F);
@@ -2344,9 +2230,9 @@ public final class ControlModeScreen<M extends AbstractContainerMenu> extends Ab
         }
 
         NpcPanel(ControlMenu controlMenu, ControlMenu.Section section, int cascade) {
-            super(new UiWindow(windowId(section.npcId()), Component.empty(),
+            super(new FloatingPanel(windowId(section.npcId()), Component.empty(),
                     (ControlModeScreen.this.width - containerWindowWidth()) / 2 + 18 + cascade * 14,
-                    Math.max(0, (ControlModeScreen.this.height - section.height()) / 2 - UiWindow.TITLE_HEIGHT + cascade * 14),
+                    Math.max(0, (ControlModeScreen.this.height - section.height()) / 2 - FloatingPanel.TITLE_HEIGHT + cascade * 14),
                     containerWindowWidth(), section.height() + PAD * 2, false, true, true, true),
                     section.start(), section.end());
             this.npcId = section.npcId();

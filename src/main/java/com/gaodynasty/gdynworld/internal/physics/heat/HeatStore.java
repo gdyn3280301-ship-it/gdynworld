@@ -329,15 +329,22 @@ public final class HeatStore {
                     c.flow -= c.t * (0.003 + now * now * 2e-8);
                 } else if (there == level) {
                     Cell n = table.cells.get(p.asLong());
-                    double kn = Thermal.conduct(o), both = 2 * k * kn / (k + kn), give = (now - (n == null ? c.around : n.now())) * both;
+                    double kn = Thermal.conduct(o);
+                    if (k <= 0 || kn <= 0) continue;
+                    double conduct = 2 * k * kn / (k + kn);
                     if (n == null) {
-                        if (Math.abs(give) < 0.25) continue;
+                        if (Math.abs((now - c.around) * conduct) < 0.25) continue;
                         n = make(level, p);
                         if (n == null) continue;
                     }
-                    if (n.now() >= now) continue;   // 从热的那头算一次就够了
-                    c.flow -= give;
-                    n.flow += give * Math.min(1, cap / Thermal.capacity(o));
+                    double delta = now - n.now();
+                    if (delta <= 0) continue;
+                    // Transfer one energy quantity, not two independently clipped temperatures.
+                    // Each face contributes at most 0.15 of the temperature gap on either side.
+                    double otherCap = Thermal.capacity(o);
+                    double energy = delta * conduct * Math.min(cap, otherCap);
+                    c.flow -= energy / cap;
+                    n.flow += energy / otherCap;
                 }
             }
             if (wet && c.t > 5) {

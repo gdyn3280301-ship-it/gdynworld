@@ -46,6 +46,9 @@ final class ScriptHost {
         boolean isDefault;
         /** 被动技能下一次自动触发的游戏时间（按钮上显示倒计时）。 */
         long nextFire;
+        // Queue membership only while scheduled. Owned by the level thread.
+        int passiveIndex = -1;
+        ScriptHost passiveHost;
 
         boolean broken;
         /** 放出来、还没结束的行为树有几棵（玩家技能在途时不能再放，免得读条期间连按排好几次）。 */
@@ -150,11 +153,31 @@ final class ScriptHost {
     }
 
     void index() {
-        updates = attached.stream().filter(a -> !a.type().updates.isEmpty()).toArray(Attached[]::new);
-        hasParams = attached.stream().anyMatch(a -> !a.type().params.isEmpty());
-        for (int i = 0; i < HOOKS; i++) {
-            int bit = 1 << i;
-            byHook[i] = attached.stream().filter(a -> a.type().has(bit)).toArray(Attached[]::new);
+        hasParams = false;
+        if (attached.isEmpty()) {
+            updates = NONE;
+            java.util.Arrays.fill(byHook,NONE);
+            return;
+        }
+        int[] counts = new int[HOOKS];
+        int scheduled = 0;
+        for (Attached a : attached) {
+            if (!a.type().updates.isEmpty()) scheduled++;
+            hasParams |= !a.type().params.isEmpty();
+            for (int bits=a.type().hooks; bits!=0; bits&=bits-1)
+                counts[Integer.numberOfTrailingZeros(bits)]++;
+        }
+        updates = scheduled == 0 ? NONE : new Attached[scheduled];
+        for (int i=0; i<HOOKS; i++)
+            byHook[i] = counts[i] == 0 ? NONE : new Attached[counts[i]];
+        java.util.Arrays.fill(counts,0);
+        int updateIndex = 0;
+        for (Attached a : attached) {
+            if (!a.type().updates.isEmpty()) updates[updateIndex++] = a;
+            for (int bits=a.type().hooks; bits!=0; bits&=bits-1) {
+                int i = Integer.numberOfTrailingZeros(bits);
+                byHook[i][counts[i]++] = a;
+            }
         }
     }
 

@@ -57,6 +57,18 @@ public final class ClientBuildings {
 
     private static volatile List<BuildingType> types = List.of();
     private static volatile List<View> buildings = List.of();
+    private static volatile Map<UUID, View> byId = Map.of();
+
+    @Nullable
+    public static View byId(UUID id) {
+        var index = byId;
+        if (index == null) {
+            index = new java.util.HashMap<>();
+            for (View view : buildings) index.putIfAbsent(view.id(), view);
+            byId = index;
+        }
+        return index.get(id);
+    }
 
     private ClientBuildings() {}
 
@@ -156,5 +168,6 @@ public final class ClientBuildings {
 
     static void setBuildings(List<View> list) {
         buildings = List.copyOf(list);
+        byId = null;
     }
 }

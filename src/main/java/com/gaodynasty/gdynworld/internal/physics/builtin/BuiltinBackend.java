@@ -217,6 +217,17 @@ public final class BuiltinBackend implements Backend {
         return out;
     }
 
+    @Override public Collection<? extends BodyBase> candidates(ServerLevel level, net.minecraft.world.phys.AABB box) {
+        var world=WORLDS.get(level);
+        if (world==null) return List.of();
+        return level.getServer().isSameThread() ? world.grid.query(world,box) : world.all();
+    }
+
+    @Override public BodyBase bySurface(ServerLevel level,long id) {
+        var world=WORLDS.get(level);
+        return world==null ? null : world.grid.surface(id);
+    }
+
     @Override public Collection<? extends BodyBase> all(ServerLevel level) {
         var w = WORLDS.get(level);
         return w == null ? List.of() : w.all();

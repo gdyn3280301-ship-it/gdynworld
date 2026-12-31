@@ -10,8 +10,6 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.slf4j.Logger;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -27,10 +25,11 @@ public final class TimeWheel {
     /** 排在轮子里的一件事。不等了要 {@link #cancel}，不然它连着的脚本类要到原定那一刻才放得掉。 */
     public static final class Item {
         private final long at;
-        private final List<Item> slot;
+        private Slot slot;
+        private Item previous, next;
         private Runnable action;
 
-        private Item(long at, List<Item> slot, Runnable action) {
+        private Item(long at, Slot slot, Runnable action) {
             this.at = at;
             this.slot = slot;
             this.action = action;
@@ -40,17 +39,35 @@ public final class TimeWheel {
         public void cancel() {
             if (action == null) return;
             action = null;
-            slot.remove(this);
+            if (slot != null) slot.remove(this);
+        }
+    }
+
+    // Intrusive FIFO: unlink in constant time without changing same-tick order.
+    private static final class Slot {
+        Item first, last;
+        void add(Item item) {
+            item.previous = last;
+            if (last == null) first = item;
+            else last.next = item;
+            last = item;
+        }
+        void remove(Item item) {
+            if (item.previous == null) first = item.next;
+            else item.previous.next = item.next;
+            if (item.next == null) last = item.previous;
+            else item.next.previous = item.previous;
+            item.previous = item.next = null;
+            item.slot = null;
         }
     }
 
     private static final class Wheel {
-        @SuppressWarnings("unchecked")
-        final List<Item>[] slots = new List[SLOTS];
+        final Slot[] slots = new Slot[SLOTS];
         long last = Long.MIN_VALUE;
 
         Wheel() {
-            for (int i = 0; i < SLOTS; i++) slots[i] = new ArrayList<>(0);
+            for (int i = 0; i < SLOTS; i++) slots[i] = new Slot();
         }
 
         Item add(long now, long at, Runnable action) {
@@ -68,31 +85,28 @@ public final class TimeWheel {
             }
             last = now;
             for (long t = from; t <= now; t++) {
-                List<Item> list = slots[(int) Math.floorMod(t, (long) SLOTS)];
-                if (list.isEmpty()) {
-                    continue;
+                Slot slot = slots[(int) Math.floorMod(t, (long) SLOTS)];
+                Item due = null, tail = null;
+                for (Item item = slot.first, next; item != null; item = next) {
+                    next = item.next;
+                    if (item.at > now) continue;
+                    slot.remove(item);
+                    if (tail == null) due = item;
+                    else tail.next = item;
+                    tail = item;
                 }
-                List<Item> due = null;
-                for (var it = list.iterator(); it.hasNext(); ) {
-                    Item item = it.next();
-                    if (item.at <= now) {
-                        it.remove();
-                        if (due == null) {
-                            due = new ArrayList<>();
-                        }
-                        due.add(item);
-                    }
-                }
-                if (due != null) {
-                    for (Item item : due) {
-                        Runnable action = item.action;
-                        if (action == null) continue;   // 同一刻排在前面的把它撤了
-                        item.action = null;
-                        try {
-                            action.run();
-                        } catch (Throwable ex) {
-                            LOGGER.error("Time wheel action failed", ex);
-                        }
+                // Detach before callbacks. A callback can cancel another due item.
+                while (due != null) {
+                    Item item = due;
+                    due = item.next;
+                    item.next = null;
+                    Runnable action = item.action;
+                    if (action == null) continue;
+                    item.action = null;
+                    try {
+                        action.run();
+                    } catch (Throwable ex) {
+                        LOGGER.error("Time wheel action failed", ex);
                     }
                 }
             }

@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 /** Whole-library cache after source rewriting and coroutine lowering. No Class, loader,
  * instances, permissions or diagnostics are persisted. Incremental builds bypass it. */
 final class ScriptBytecode {
-    private static final int FORMAT = 2, MAX = 128 << 20;
+    private static final int FORMAT = 3, MAX = 128 << 20;
     private static final org.slf4j.Logger LOG = LogUtils.getLogger();
     private static volatile byte[] environment;
 
@@ -59,7 +59,7 @@ final class ScriptBytecode {
     }
 
     static ScriptCompiler.Result compile(List<ScriptCompiler.Unit> units, ClassLoader parent, boolean server) {
-        if (Boolean.getBoolean("lordera.noScriptCache")) return ScriptCompiler.compile(units, Map.of(), parent);
+        if (Boolean.getBoolean("lordera.noScriptCache")) return ScriptCompiler.compile(units, Map.of(), parent, server);
         Path dir = null;
         byte[] key = null;
         long start = System.nanoTime();
@@ -82,7 +82,7 @@ final class ScriptBytecode {
         } catch (Exception | LinkageError e) {
             LOG.warn("Script cache unavailable, recompiling: {}", e.toString());
         }
-        var result = ScriptCompiler.compile(units, Map.of(), parent);
+        var result = ScriptCompiler.compile(units, Map.of(), parent, server);
         if (key != null && dir != null && result.problems().isEmpty() && !result.classes().isEmpty()) {
             try { store(dir,key,result); }
             catch (Exception e) { LOG.warn("Cannot write script cache: {}", e.toString()); }
@@ -149,7 +149,11 @@ final class ScriptBytecode {
                 stream.on(false);
                 out.write(hash.digest());
             }
-            Files.move(tmp,path,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(tmp,path,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException unsupported) {
+                Files.move(tmp,path,StandardCopyOption.REPLACE_EXISTING);
+            }
             try (var files = Files.list(dir)) {
                 var old = files.filter(x -> x.getFileName().toString().matches("[0-9a-f]{64}[.]bin"))
                         .sorted(Comparator.comparingLong((Path x) -> x.toFile().lastModified()).reversed()).skip(3).toList();

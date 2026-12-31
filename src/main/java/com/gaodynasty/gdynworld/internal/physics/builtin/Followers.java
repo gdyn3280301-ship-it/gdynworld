@@ -77,28 +77,22 @@ final class Followers {
     }
 
     void update() {
-        double x0 = 1e300, y0 = 1e300, z0 = 1e300, x1 = -1e300, y1 = -1e300, z1 = -1e300;
+        var regions = new com.gaodynasty.gdynworld.internal.physics.backend.EntityRegions<>(world.level,
+                Entity.class,e -> solid(e) && e.isAlive() && !e.isSpectator() && !e.noPhysics && !e.isPassenger());
         for (BuiltinBody b : world.all()) {
             if (b.index == 0 || b.still()) continue;
-            Vec3 c = b.center();
-            double r = b.radius + 1;
-            x0 = Math.min(x0, c.x - r); y0 = Math.min(y0, c.y - r); z0 = Math.min(z0, c.z - r);
-            x1 = Math.max(x1, c.x + r); y1 = Math.max(y1, c.y + r); z1 = Math.max(z1, c.z + r);
+            Vec3 c=b.center();
+            regions.add(new AABB(c,c).inflate(b.radius+1));
         }
-        var beyond = new ArrayList<AABB>(0);
-        world.halves.each((b, h) -> beyond.add(Halves.around(b, h)));
-        for (AABB a : beyond) {
-            x0 = Math.min(x0, a.minX); y0 = Math.min(y0, a.minY); z0 = Math.min(z0, a.minZ);
-            x1 = Math.max(x1, a.maxX); y1 = Math.max(y1, a.maxY); z1 = Math.max(z1, a.maxZ);
-        }
+        world.halves.each((b,h)->regions.add(Halves.around(b,h)));
         for (BuiltinSoft s : world.softs) {
             if (s.solver.held) continue;
-            var b = s.solver.bounds;
-            x0 = Math.min(x0, b[0] - 1); y0 = Math.min(y0, b[1] - 1); z0 = Math.min(z0, b[2] - 1);
-            x1 = Math.max(x1, b[3] + 1); y1 = Math.max(y1, b[4] + 1); z1 = Math.max(z1, b[5] + 1);
+            var b=s.solver.bounds;
+            regions.add(new AABB(b[0]-1,b[1]-1,b[2]-1,b[3]+1,b[4]+1,b[5]+1));
         }
-        if (x0 < x1) for (Entity e : world.level.getEntitiesOfClass(Entity.class, new AABB(x0, y0, z0, x1, y1, z1),
-                e -> solid(e) && e.isAlive() && !e.isSpectator() && !e.noPhysics && !e.isPassenger())) follow(e);
+        // Invocation-local scratch, also safe if an entity callback reenters update.
+        List<BuiltinBody> nearby = new ArrayList<>();
+        regions.visit(entity -> follow(entity, nearby));
         var it = ghosts.values().iterator();
         while (it.hasNext()) {
             Ghost g = it.next();
@@ -115,8 +109,9 @@ final class Followers {
         Bodies.RayHit out = null;
         double x = (box.minX + box.maxX) / 2, z = (box.minZ + box.maxZ) / 2, rx = box.getXsize() / 2 - 0.01, rz = box.getZsize() / 2 - 0.01;
         for (int i = 0; i < 5; i++) {
-            Vec3 foot = i == 0 ? new Vec3(x, box.minY, z) : new Vec3(x + (i % 2 == 0 ? rx : -rx), box.minY, z + (i < 3 ? rz : -rz));
-            var hit = BodyRay.nearest(near, foot.add(0, 0.2, 0), foot.add(0, -0.25, 0));
+            double fx = i == 0 ? x : x + (i % 2 == 0 ? rx : -rx);
+            double fz = i == 0 ? z : z + (i < 3 ? rz : -rz);
+            var hit = BodyRay.nearest(near, new Vec3(fx, box.minY+0.2, fz), new Vec3(fx, box.minY-0.25, fz));
             if (hit != null && (out == null || hit.point().y > out.point().y + 0.02)) out = hit;
         }
         return out;
@@ -138,22 +133,22 @@ final class Followers {
         return e instanceof net.minecraft.world.entity.LivingEntity || e.getBbWidth() > 0.6 && com.gaodynasty.gdynworld.internal.physics.movement.Movement.falls(e);
     }
 
-    private void follow(Entity e) {
+    private void follow(Entity e, List<BuiltinBody> near) {
         AABB box = e.getBoundingBox();
         int n = world.solver.query(box.minX - 0.5, box.minY - 0.5, box.minZ - 0.5, box.maxX + 0.5, box.maxY + 0.5, box.maxZ + 0.5, found);
-        List<BuiltinBody> near = null;
+        near.clear();
         for (int i = 0; i < n; i++) {
             BuiltinBody b = world.at(found[0][i]);
             if (b == null) b = world.halves.owner(found[0][i]);
-            if (b != null) (near == null ? near = new ArrayList<>() : near).add(b);
+            if (b != null) near.add(b);
         }
         boolean bed = false;   // 碰着软的
         for (BuiltinSoft s : world.softs) {
             var b = s.solver.bounds;
-            bed |= box.maxX + 0.5 > b[0] && box.minX - 0.5 < b[3] && box.maxY + 0.5 > b[1] && box.minY - 2.5 < b[4] && box.maxZ + 0.5 > b[2] && box.minZ - 0.5 < b[5];
+            bed = box.maxX + 0.5 > b[0] && box.minX - 0.5 < b[3] && box.maxY + 0.5 > b[1] && box.minY - 2.5 < b[4] && box.maxZ + 0.5 > b[2] && box.minZ - 0.5 < b[5];
+            if (bed) break;
         }
-        if (near == null && !bed) return;
-        if (near == null) near = List.of();
+        if (near.isEmpty() && !bed) return;
         double w = box.getXsize(), h = Math.max(0.1, box.getYsize() - FOOT), m = Math.max(1e-3, Physics.mass(e));
         double x = e.getX(), y = box.minY + FOOT + h / 2, z = e.getZ();
         // 求解器里的船是直的：站在弯了的地方，换算成直着时该在的位置，不然会忽轻忽重
@@ -206,6 +201,7 @@ final class Followers {
         // 玩家着没着地是客户端说的，站着不动时大多数刻都说没有：不飞、脚贴着、没往上跳就算站着
         boolean player = e instanceof net.minecraft.world.entity.player.Player p && !p.getAbilities().flying && !p.isFallFlying();
         if (g.standing == 0 && !player) return;
+        if (near.isEmpty()) return;
         Bodies.RayHit under = under(near, box);
         if (under == null) {
             beyond(near, box, m, e);

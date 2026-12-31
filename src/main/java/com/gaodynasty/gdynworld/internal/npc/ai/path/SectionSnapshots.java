@@ -88,6 +88,7 @@ public final class SectionSnapshots {
     static void finishBatch(net.neoforged.neoforge.event.tick.LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel level) {
             MarchField.endTick(level);
+            if ((level.getGameTime() & 63) == 0) DeckPassage.sweep(level,false);
             var index = ((NavigationIndex.Owner)level).gdynworld$navigation();
             if (index != null) index.reset();
             Sight[] cache = SIGHT.get(level);
@@ -174,6 +175,8 @@ public final class SectionSnapshots {
     @SubscribeEvent
     static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
+            DeckPassage.sweep(level,true);
+            LiftRoute.unload(level);
             CACHES.remove(level);
         }
     }

@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "facing=up": {
+      "model": "lordera_creation:block/kinetic_shaft"
+    },
+    "facing=down": {
+      "model": "lordera_creation:block/kinetic_shaft",
+      "x": 180
+    },
+    "facing=north": {
+      "model": "lordera_creation:block/kinetic_shaft",
+      "x": 90
+    },
+    "facing=south": {
+      "model": "lordera_creation:block/kinetic_shaft",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east": {
+      "model": "lordera_creation:block/kinetic_shaft",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west": {
+      "model": "lordera_creation:block/kinetic_shaft",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

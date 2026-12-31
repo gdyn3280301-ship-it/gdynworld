@@ -179,6 +179,7 @@ public final class SpaceLevel extends ServerLevel {
 
     // ---- 船 ----
 
+    private long attachmentSerial;
     private final List<Piece> pieces = new ArrayList<>();
 
     /** 正在跑的船。 */
@@ -189,12 +190,15 @@ public final class SpaceLevel extends ServerLevel {
     public void attach(SpaceBlocks blocks) {
         boolean known = blocks.dozing;
         chunks.attach(blocks);
-        if (blocks.piece != null && !known) pieces.add(blocks.piece);
+        if (blocks.piece != null && !known) {
+            blocks.piece.attachmentOrder = ++attachmentSerial;
+            pieces.add(blocks.piece);
+        }
     }
 
     public void detach(SpaceBlocks blocks) {
         chunks.detach(blocks);
-        pieces.remove(blocks.piece);
+        if (pieces.remove(blocks.piece)) blocks.piece.attachmentOrder = 0;
     }
 
     /** 船内第 (0, 0, 0) 格在这个世界的位置。 */

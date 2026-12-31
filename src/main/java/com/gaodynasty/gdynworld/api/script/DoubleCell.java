@@ -5,9 +5,9 @@ package com.gaodynasty.gdynworld.api.script;
 public final class DoubleCell extends Cell<Double> {
     private double value;
     public DoubleCell(String name, double initial) { super(name, null); value = initial; }
-    public double getDouble() { return value; }
+    public double getDouble() { readDependency(); return value; }
     @Override Double stored() { return value; }
-    @Override public Double get() { return value; }
+    @Override public Double get() { readDependency(); return value; }
     @Override public void set(Double next) { set(next.doubleValue()); }
     public void set(double next) {
         if (Double.compare(value, next) == 0) return;

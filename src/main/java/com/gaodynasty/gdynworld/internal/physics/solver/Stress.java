@@ -574,7 +574,7 @@ public final class Stress {
         // Geometry is immutable until brittle/wear recomputes material ratios.
         // Keep one row per traversal node to preserve parent sums and tie order.
         private boolean sections(double[] d,double[] k) {
-            if (nodes<128 || nodes>8192 || javaOnly || World.dynamics()==null) return false;
+            if (nodes<128 || nodes>8192 || javaOnly || NativeSolver.dynamics()==null) return false;
             if (structure==null) {
                 double[] data=new double[24*nodes];
                 for (int i=0;i<nodes;i++) {
@@ -606,7 +606,7 @@ public final class Stress {
             if (sectionScratch==null || sectionScratch.length<10*nodes) sectionScratch=new double[10*nodes];
             System.arraycopy(load,0,sectionScratch,0,nodes*6);
             try {
-                if ((int)World.dynamics()[0].invokeExact(frame,structure,strong,sectionScratch,axis,nodes)!=nodes)
+                if ((int)NativeSolver.dynamics()[0].invokeExact(frame,structure,strong,sectionScratch,axis,nodes)!=nodes)
                     return false;
             } catch (LinkageError | java.lang.invoke.WrongMethodTypeException unavailable) {
                 javaOnly=true;

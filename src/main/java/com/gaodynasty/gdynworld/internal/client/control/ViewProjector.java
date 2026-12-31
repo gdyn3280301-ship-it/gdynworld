@@ -49,19 +49,28 @@ public final class ViewProjector {
      * @return {x,y},或null当点在摄像头后面，或没有被捕获到时
      */
     public static double[] toScreen(Vec3 world, int guiWidth, int guiHeight) {
-        if (!captured) {
-            return null;
+        var point = new ScreenPoint();
+        return point.project(world.x, world.y, world.z, guiWidth, guiHeight) ? new double[]{point.x, point.y} : null;
+    }
+
+    /** Caller-owned scratch for projecting a whole selection without per-entity arrays. */
+    static final class ScreenPoint {
+        private final Vector4f clip = new Vector4f();
+        double x, y;
+
+        boolean center(net.minecraft.world.phys.AABB bounds, int width, int height) {
+            return project((bounds.minX + bounds.maxX) * .5, (bounds.minY + bounds.maxY) * .5,
+                    (bounds.minZ + bounds.maxZ) * .5, width, height);
         }
-        Vector3f rel = new Vector3f(
-                (float) (world.x - cameraPos.x),
-                (float) (world.y - cameraPos.y),
-                (float) (world.z - cameraPos.z));
-        Vector4f clip = new Vector4f(rel, 1.0F).mul(view).mul(projection);
-        if (clip.w <= 0.0F) {
-            return null;
+
+        boolean project(double wx, double wy, double wz, int width, int height) {
+            if (!captured) return false;
+            clip.set((float)(wx - cameraPos.x), (float)(wy - cameraPos.y), (float)(wz - cameraPos.z), 1f)
+                    .mul(view).mul(projection);
+            if (clip.w <= 0) return false;
+            x = (clip.x / clip.w + 1.0) * .5 * width;
+            y = (1.0 - clip.y / clip.w) * .5 * height;
+            return true;
         }
-        double ndcX = clip.x / clip.w;
-        double ndcY = clip.y / clip.w;
-        return new double[] {(ndcX + 1.0) / 2.0 * guiWidth, (1.0 - ndcY) / 2.0 * guiHeight};
     }
 }

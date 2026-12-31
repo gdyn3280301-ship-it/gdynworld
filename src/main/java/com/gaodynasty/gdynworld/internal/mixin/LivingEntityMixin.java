@@ -7,16 +7,14 @@ import com.gaodynasty.gdynworld.internal.script.ScriptCarrier;
 import com.gaodynasty.gdynworld.internal.script.VanillaHooks;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import org.spongepowered.asm.mixin.injection.Slice;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.tags.DamageTypeTags;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.damagesource.DamageType;
-import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -141,9 +139,12 @@ public abstract class LivingEntityMixin implements ScriptCarrier {
 
     // ---- 连击：走原版「不在无敌时间里」那一支，再把无敌时间和上一下的伤害还成原样 ----
 
-    @WrapOperation(method = "hurt", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/damagesource/DamageSource;is(Lnet/minecraft/tags/TagKey;)Z"))
-    private boolean lordera$rapidHit(DamageSource source, TagKey<DamageType> tag, Operation<Boolean> original) {
-        return original.call(source, tag) || lordera$rapid && tag == DamageTypeTags.BYPASSES_COOLDOWN;
+    // Only touch the cooldown check. Other damage tags stay entirely outside this hook.
+    @ModifyExpressionValue(method = "hurt",
+            slice = @Slice(from = @At(value = "FIELD", target = "Lnet/minecraft/tags/DamageTypeTags;BYPASSES_COOLDOWN:Lnet/minecraft/tags/TagKey;")),
+            at = @At(value = "INVOKE", ordinal = 0, target = "Lnet/minecraft/world/damagesource/DamageSource;is(Lnet/minecraft/tags/TagKey;)Z"))
+    private boolean lordera$rapidHit(boolean bypass) {
+        return bypass || lordera$rapid;
     }
 
     @Inject(method = "hurt", at = @At(value = "FIELD", target = "Lnet/minecraft/world/entity/LivingEntity;lastHurt:F", opcode = org.objectweb.asm.Opcodes.PUTFIELD))
@@ -151,9 +152,9 @@ public abstract class LivingEntityMixin implements ScriptCarrier {
         lordera$lastHurt = lastHurt;
     }
 
-    @WrapOperation(method = "hurt", at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/common/damagesource/DamageContainer;getPostAttackInvulnerabilityTicks()I"))
-    private int lordera$keepInvulnerable(DamageContainer container, Operation<Integer> original) {
-        if (!lordera$rapid) return original.call(container);
+    @ModifyExpressionValue(method = "hurt", at = @At(value = "INVOKE", target = "Lnet/neoforged/neoforge/common/damagesource/DamageContainer;getPostAttackInvulnerabilityTicks()I"))
+    private int lordera$keepInvulnerable(int ticks) {
+        if (!lordera$rapid) return ticks;
         lastHurt = lordera$lastHurt;
         return ((Entity) (Object) this).invulnerableTime;
     }

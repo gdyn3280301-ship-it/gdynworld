@@ -110,6 +110,10 @@ public final class PassState implements AutoCloseable {
         }
     }
 
+    static int sources(String vertex,String fragment,String... attributes) {
+        return link(new Stages(vertex,fragment),attributes);
+    }
+
     private static int link(Stages stages,String... attributes) {
         int p=glCreateProgram();
         try {

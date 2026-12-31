@@ -293,9 +293,6 @@ final class ScriptType {
                     com.gaodynasty.gdynworld.api.script.Hit.class);
             hooks |= bit(cls, com.gaodynasty.gdynworld.api.script.LivingScript.class, DAMAGED, "onDamaged", net.minecraft.world.entity.LivingEntity.class,
                     com.gaodynasty.gdynworld.api.script.Hit.class);
-            if ((hooks & THREAT) != 0) {
-                anyThreat = true;
-            }
         } else if (kind == Kind.BUILDING) {
             hooks |= bit(cls, BuildingScript.class, ATTACH, "onAttach", ServerLevel.class, BuildingInstance.class);
             hooks |= bit(cls, BuildingScript.class, DETACH, "onDetach", ServerLevel.class, BuildingInstance.class);

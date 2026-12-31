@@ -86,7 +86,7 @@ public class Signal<T> {
                 s.listener.accept(value);
             } catch (Throwable t) {
                 if (t instanceof CoCancelled) throw t;
-                LOGGER.error("Listener of {} failed", name, t);
+                if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(s.owner,name,null,t)) LOGGER.error("Listener of {} failed", name, t);
             }
         }
     }
@@ -154,6 +154,7 @@ public class Signal<T> {
         @Nullable
         private final Class<?> owner;
         boolean closed;
+        ManagedScript manager;
 
         Sub(Signal<T> signal, int priority, Consumer<? super T> listener, @Nullable Class<?> owner) {
             this.signal = signal;
@@ -174,6 +175,7 @@ public class Signal<T> {
         public void close() {
             if (closed) return;
             closed = true;
+            if (manager!=null) manager.disown(this);
             signal.remove(this);
             if (owner != null) Signals.untrackScript(this);
         }

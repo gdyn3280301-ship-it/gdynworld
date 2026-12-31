@@ -74,6 +74,7 @@ public final class Blueprints {
             for (BuildingInstance b : BuildingManager.get(level).all()) {
                 BuildingType type = types.get(b.typeId());
                 if (type != null && type.structure().equals(id)) {
+                    b.storageLayout = null;
                     BuildingManager.get(level).recheckSoon(b.id());
                 }
             }

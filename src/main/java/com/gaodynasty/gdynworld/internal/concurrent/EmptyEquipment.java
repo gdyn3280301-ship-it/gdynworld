@@ -34,7 +34,14 @@ public final class EmptyEquipment {
     };
 
     public static boolean canSkip(ItemStack stack) {
-        return STANDARD_STACK && !LEVEL_EVENTS.hasListeners()
-                && DEFAULT_QUERY.get(stack.getItem().getClass()) && stack.getTagEnchantments().isEmpty();
+        return noLevelListeners() && plain(stack);
+    }
+
+    public static boolean noLevelListeners() {
+        return STANDARD_STACK && !LEVEL_EVENTS.hasListeners();
+    }
+
+    public static boolean plain(ItemStack stack) {
+        return DEFAULT_QUERY.get(stack.getItem().getClass()) && stack.getTagEnchantments().isEmpty();
     }
 }

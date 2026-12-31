@@ -2,8 +2,6 @@ package com.gaodynasty.gdynworld.api.script;
 
 import com.gaodynasty.gdynworld.internal.script.ScriptClasses;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import java.util.function.Consumer;
@@ -63,9 +61,4 @@ public final class SpatialSignal<T> implements AutoCloseable {
         for (Region r : global) if (r.bounds.contains(x,y,z)) r.emit(value);
     }
     @Override public void close() { regions.forEach(r -> r.link.close()); }
-
-    /** One notification per changed world block at level tick end. Uses the block centre. */
-    public static Subscription blocks(ServerLevel level, AABB bounds, Consumer<BlockPos> listener) {
-        return com.gaodynasty.gdynworld.internal.concurrent.BlockSignals.of(level).on(bounds, listener);
-    }
 }

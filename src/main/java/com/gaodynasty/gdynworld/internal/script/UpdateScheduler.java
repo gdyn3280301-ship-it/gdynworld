@@ -71,6 +71,7 @@ final class UpdateScheduler {
         HOSTS.clear();
         RESIDENT_SCRIPTS.clear();
         REGIONS.clear();
+        spareGroups = null;
     }
 
     private record Resident(ScriptBase script, State state) {}
@@ -79,9 +80,24 @@ final class UpdateScheduler {
         boolean stale() { return host != null && !host.activeUpdate(snapshot, entry); }
     }
 
-    static void tick(ServerLevel level, Map<String, ScriptType> types) {
+    // Owner thread only. Return an empty workspace even when an update fails.
+    private static Map<ScriptType.UpdateDef, Map<Long,List<Member>>> spareGroups;
+
+    static void tick(ServerLevel level, List<ScriptType> residentTypes) {
+        var grouped = spareGroups;
+        spareGroups = null;
+        if (grouped == null) grouped = new LinkedHashMap<>();
+        try {
+            tick(level,residentTypes,grouped);
+        } finally {
+            grouped.clear();
+            spareGroups = grouped;
+        }
+    }
+
+    private static void tick(ServerLevel level, List<ScriptType> residentTypes,
+                             Map<ScriptType.UpdateDef,Map<Long,List<Member>>> grouped) {
         long now = level.getGameTime();
-        Map<ScriptType.UpdateDef, Map<Long, List<Member>>> grouped = new LinkedHashMap<>();
         UpdateWheel wheel = HOSTS.get(level);
         if (wheel != null) wheel.tick(now, task -> {
             ScriptHost host = task.host;
@@ -120,7 +136,7 @@ final class UpdateScheduler {
             RESIDENT_SCRIPTS.keySet().removeIf(k -> !alive.contains(k));
         }
         // 住在建筑里的（数据状态）：只在这个脚本到点的那一刻扫一遍。
-        for (ScriptType type : types.values()) {
+        for (ScriptType type : residentTypes) {
             for (int index = 0; index < type.updates.size(); index++) {
                 ScriptType.UpdateDef def = type.updates.get(index);
                 if (def.elem() != ScriptType.UpdateDef.Elem.DATA_ONLY && def.elem() != ScriptType.UpdateDef.Elem.DATA_OR_ENTITY) {
@@ -161,6 +177,7 @@ final class UpdateScheduler {
                 return table.isEmpty();
             });   // 很久没跑的（卸载了的）清掉
         }
+        if (grouped.isEmpty()) return;
         grouped.forEach((def, regions) -> regions.forEach((regionKey, members) -> {
             members.removeIf(Member::stale);
             List<Object> elements = new ArrayList<>();
@@ -208,11 +225,12 @@ final class UpdateScheduler {
             if (element != null && state.ticks[index] != BROKEN) {
                 long[] clock = def.invoker().arity == 2
                         ? state.row(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.uuid(r), now) : null;
-                Vec3 pos = def.annotation().nearPlayers() <= 0 ? Vec3.ZERO :
-                        new Vec3(com.gaodynasty.gdynworld.internal.npc.data.NpcTable.x(r),
-                                com.gaodynasty.gdynworld.internal.npc.data.NpcTable.y(r),
-                                com.gaodynasty.gdynworld.internal.npc.data.NpcTable.z(r));
-                run(level, def, a.script(), element, pos, state, index, clock, index);
+                double near = def.annotation().nearPlayers();
+                if (near > 0 && !level.hasNearbyAlivePlayer(
+                        com.gaodynasty.gdynworld.internal.npc.data.NpcTable.x(r),
+                        com.gaodynasty.gdynworld.internal.npc.data.NpcTable.y(r),
+                        com.gaodynasty.gdynworld.internal.npc.data.NpcTable.z(r),near)) return;
+                invoke(level,def,a.script(),element,state,index,clock,index);
             }
         });
     }
@@ -286,6 +304,11 @@ final class UpdateScheduler {
         if (near > 0 && !level.hasNearbyAlivePlayer(pos.x, pos.y, pos.z, near)) {
             return;
         }
+        invoke(level,def,script,arg,state,index,clock,clockIndex);
+    }
+
+    private static void invoke(ServerLevel level, ScriptType.UpdateDef def, ScriptBase script, Object arg,
+                               State state, int index, long[] clock, int clockIndex) {
         try (var span = CallbackProfiler.enter(script.getClass(), "update", def.id())) {
             if (def.invoker().arity == 2) {
                 // deltaTime 按对象或区域记录，两次执行之间的游戏刻。
@@ -298,7 +321,7 @@ final class UpdateScheduler {
                 def.invoker().update(ScriptInherit.target(script, def.path()), arg);
             }
         } catch (Throwable t) {
-            LOGGER.error("@Update {} failed; it is now off for this attachment", def.id(),
+            if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(script.getClass(),def.id(),arg,t)) LOGGER.error("@Update {} failed; it is now off for this attachment", def.id(),
                     t);
             state.ticks[index] = BROKEN;
         }
@@ -309,6 +332,7 @@ final class UpdateScheduler {
         if (type.defaultOn) {
             return true;
         }
+        if (!resident.contains("Scripts", Tag.TAG_COMPOUND)) return false;
         for (Tag t : resident.getCompound("Scripts").getList("List", Tag.TAG_COMPOUND)) {
             CompoundTag rec = (CompoundTag) t;
             if (rec.getString("Script").equals(type.id) && (!rec.contains("On") || rec.getBoolean("On"))) {

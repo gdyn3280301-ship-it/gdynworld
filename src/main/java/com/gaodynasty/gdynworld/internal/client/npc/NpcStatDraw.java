@@ -1,6 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client.npc;
 
-import com.gaodynasty.gdynworld.internal.client.ui.PixelIcon;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcon;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import net.minecraft.client.gui.Font;
@@ -22,10 +22,10 @@ public final class NpcStatDraw {
     /** 图标名 → 图标（数据列的显示说明里写的名字）。 */
     public static PixelIcon icon(String name) {
         return switch (name) {
-            case "heart" -> com.gaodynasty.gdynworld.internal.client.ui.UiIcons.HEART;
-            case "food" -> com.gaodynasty.gdynworld.internal.client.ui.UiIcons.FOOD;
-            case "morale" -> com.gaodynasty.gdynworld.internal.client.ui.UiIcons.MORALE;
-            default -> com.gaodynasty.gdynworld.internal.client.ui.UiIcons.MANA;
+            case "heart" -> com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons.HEART;
+            case "food" -> com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons.FOOD;
+            case "morale" -> com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons.MORALE;
+            default -> com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons.MANA;
         };
     }
 
@@ -34,7 +34,7 @@ public final class NpcStatDraw {
      * 每行间隔 {@code step}，最多 {@code maxRows} 行。返回画了几行。
      */
     public static int rows(GuiGraphics g, Font font, GdynNpc npc, int x, int y, int width, int step, int maxRows) {
-        row(g, font, com.gaodynasty.gdynworld.internal.client.ui.UiIcons.HEART, x, y, width, npc.getHealth(), npc.getMaxHealth(), COLOR_HEALTH, 1.0F);
+        row(g, font, com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons.HEART, x, y, width, npc.getHealth(), npc.getMaxHealth(), COLOR_HEALTH, 1.0F);
         int n = 1;
         for (var d : com.gaodynasty.gdynworld.internal.npc.data.NpcDataSync.shownDefs()) {
             if (n >= maxRows) {

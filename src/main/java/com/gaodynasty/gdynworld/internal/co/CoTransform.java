@@ -125,7 +125,7 @@ public final class CoTransform {
 
     private static boolean isSuspend(AbstractInsnNode i) {
         return i instanceof MethodInsnNode mi && CO.equals(mi.owner) && switch (mi.name) {
-            case "sleep", "nextTick", "waitUntil", "await", "awaitAny", "awaitAll", "withTimeout" -> true;
+            case "sleep", "nextTick", "waitUntil", "await", "awaitAny", "awaitAll", "withTimeout", "compute", "parallel", "io" -> true;
             default -> false;
         };
     }
@@ -261,7 +261,8 @@ public final class CoTransform {
             if ("<init>".equals(mi.name) && constructing>0) constructing--;
             boolean helper = !isSuspend(mi) && h.helper(mi);
             if (!helper && !isSuspend(mi)) continue;
-            if (persist && (helper || mi.name.equals("awaitAny") || mi.name.equals("awaitAll")
+            if (persist && (helper || mi.name.equals("compute") || mi.name.equals("parallel") || mi.name.equals("io")
+                    || mi.name.equals("awaitAny") || mi.name.equals("awaitAll")
                     || mi.name.equals("withTimeout") || Type.getReturnType(mi.desc).getSort() == Type.BOOLEAN)) {
                 errors.add(at(mi) + "persistent coroutines cannot save a nested call or a composite wait");
                 return false;

@@ -169,6 +169,23 @@ tasks.register('pinyinCheck', JavaExec) {
     jvmArgs '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
+// Validate only distributable sources, independently of developer packs and saves.
+def builtinScriptCheck = { String name, List<String> dirs ->
+    tasks.register(name, JavaCompile) {
+        source = files(dirs.collect { dir -> fileTree(dir) { include '**/*.java' } })
+        classpath = sourceSets.main.compileClasspath + sourceSets.main.output.classesDirs
+        destinationDirectory = layout.buildDirectory.dir("checks/${name}")
+        javaCompiler = tasks.named('compileJava', JavaCompile).flatMap { it.javaCompiler }
+        options.encoding = 'UTF-8'
+        options.compilerArgs.add('-proc:none')
+    }
+}
+def builtinRoot = 'src/main/resources/lordera_scripts'
+builtinScriptCheck('compileScriptsCheck', [builtinRoot])
+builtinScriptCheck('compileIndustryScriptsCheck', [builtinRoot, "creation-expansion/${builtinRoot}", "industry-expansion/${builtinRoot}"])
+tasks.named('check') { dependsOn 'compileScriptsCheck' }
+tasks.named('jar') { dependsOn 'compileScriptsCheck' }
+
 tasks.named('check') { dependsOn 'pinyinCheck', 'modelCheck', 'clientSyncCheck', 'reloadCheck', 'packCheck', 'apiCheck', 'shaderIncludeCheck', 'inheritCheck', 'coroutineCheck', 'uikitCheck' }
 
 neoForge {

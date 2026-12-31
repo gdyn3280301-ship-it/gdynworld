@@ -1,6 +1,8 @@
 package com.gaodynasty.gdynworld.internal.physics.movement;
 
 import com.gaodynasty.gdynworld.api.physics.Colliders.Pose;
+import com.gaodynasty.gdynworld.api.physics.Landing;
+import com.gaodynasty.gdynworld.api.physics.LivingMotion;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.player.Player;
@@ -107,6 +109,28 @@ public final class Movement {
         var nearby=world.near(e,foot.expandTowards(down));
         return !nearby.isEmpty() && floor(first(nearby,foot,down));
     }
+    /** A landing is rare. Include server-side player contacts even when carry is predicted locally. */
+    public static Landing.Surface landingSurface(Entity e) {
+        var world=Platforms.WORLDS.get(e.level());
+        if(world==null || !(e.level() instanceof net.minecraft.server.level.ServerLevel level))
+            return Landing.Surface.GROUND;
+        var box=e.getBoundingBox();
+        var area=box.inflate(.003);
+        for(var p:world.near(e,area)) {
+            SweepBuffer buffer=SWEEP.get();
+            var hit=buffer.best.set(Double.POSITIVE_INFINITY,Vec3.ZERO,0);
+            p.sweepInto(box,DOWN,buffer.next,hit);
+            if(!floor(hit)) continue;
+            Vec3 normal=hit.normal(), point=e.position(), velocity=Vec3.ZERO;
+            var body=p.body && !p.half ? com.gaodynasty.gdynworld.internal.physics.backend.Backends.of(level).bySurface(level,p.id()) : null;
+            if(body!=null) velocity=body.velocityAt(point);
+            else if(world.clock()==p.changedAt)
+                velocity=point.subtract(p.previous.world(p.pose.local(point))).scale(20);
+            return new Landing.Surface(normal,velocity,true);
+        }
+        return Landing.Surface.GROUND;
+    }
+
     public static boolean standing(Entity e) {
         var world=Platforms.WORLDS.get(e.level());
         if(world==null || !eligible(e)) return false;
@@ -370,7 +394,45 @@ public final class Movement {
         if(total.lengthSqr()>1e-10) shift(e,total);
     }
 
-    private record Shift(Entity entity, Vec3 delta, boolean riding) {}
+    private static final class Shift {
+        Entity entity;
+        Vec3 delta, anchor, slide;
+        boolean riding, jumping;
+    }
+
+    /** One record per unique entity; clear references on both success and early return.
+     * Nested moves from script hooks must not overwrite the outer collision plan. */
+    private static final class CarryPlan {
+        Shift[] entries=new Shift[8];
+        final it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<Entity> seen =
+                new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+        boolean busy;
+        int size;
+
+        Shift take(Entity e) {
+            if (size==entries.length) entries=java.util.Arrays.copyOf(entries,size*2);
+            Shift move=entries[size];
+            if (move==null) entries[size]=move=new Shift();
+            size++;
+            move.entity=e;
+            move.delta=Vec3.ZERO;
+            move.riding=move.jumping=false;
+            return move;
+        }
+
+        void release() {
+            for (int i=0;i<size;i++) {
+                Shift move=entries[i];
+                move.entity=null;
+                move.delta=move.anchor=move.slide=null;
+            }
+            size=0;
+            seen.clear();
+            busy=false;
+        }
+    }
+
+    private static final ThreadLocal<CarryPlan> PLANS=ThreadLocal.withInitial(CarryPlan::new);
 
     /** 静摩擦能给的加速度，按原版重力的几成算：普通地面大约 11 格/秒²，比真鞋底稳一点。 */
     private static final double HOLD=.6;
@@ -391,7 +453,12 @@ public final class Movement {
         Vec3 was=ride!=null && now-ride.tick<=2 ? flat(ride.carried) : e.tickCount<20 ? deck : Vec3.ZERO;
         Vec3 need=deck.subtract(was);
         var at=e.getOnPos();
-        float slick=e.level().getBlockState(at).getFriction(e.level(),at,e);
+        var state=e.level().getBlockState(at);
+        float slick=state.getFriction(e.level(),at,e);
+        if(e instanceof LivingEntity living) {
+            var f=LivingMotion.of(living);
+            slick=LivingMotion.friction(living,slick,f,f.materials()?LivingMotion.surface(living,state.getBlock()):null);
+        }
         double rub=com.gaodynasty.gdynworld.internal.physics.backend.Surfaces.rub(slick);
         double most=rub*HOLD*grip*e.getGravity(), much=need.length();
         if(much<=most) return Vec3.ZERO;
@@ -432,36 +499,53 @@ public final class Movement {
         var region=new AABB(old.position(),target.position()).inflate(p.radius+.01);
         var entities=p.world.level.getEntitiesOfClass(Entity.class,region,p.body?e->!remote(e) && carriedHere(e):Movement::carriedHere);
         if(entities.isEmpty()) {
-            p.world.unindex(p);
             p.install(target,p.body?null:p.geometry(target));
             return true;
         }
-        Map<Entity,Vec3> shifts=new LinkedHashMap<>();
-        Set<Entity> riders=new HashSet<>();
-        List<Entity> jumping=new ArrayList<>();
-        for(var e:entities) {
-            var b=e.getBoundingBox();
-            if(b.intersects(p.bounds.inflate(distance+.01)) && !Platforms.hidden(e,p)) {
-                shifts.put(e,Vec3.ZERO);
-                if(supported(p,b) && !(e instanceof Player player && player.getAbilities().flying)) {
-                    if(e.getDeltaMovement().y<=.01) riders.add(e);
-                    else if(!(e instanceof ServerPlayer)) jumping.add(e);
-                }
+        CarryPlan plan=PLANS.get();
+        if (plan.busy) plan=new CarryPlan();
+        plan.busy=true;
+        try {
+            return solveCarry(p,target,revision,flow,old,angle,distance,entities,plan);
+        } finally {
+            plan.release();
+            if (plan.entries.length>1024 && PLANS.get()==plan) PLANS.remove();
+        }
+    }
+
+    private static boolean solveCarry(Platform p,Pose target,long revision,
+            java.util.function.UnaryOperator<Vec3> flow,Pose old,double angle,double distance,
+            List<Entity> entities,CarryPlan plan) {
+        AABB sweep=p.bounds.inflate(distance+.01);
+        for (int i=0;i<entities.size();i++) {
+            Entity e=entities.get(i);
+            AABB b=e.getBoundingBox();
+            if (!b.intersects(sweep) || Platforms.hidden(e,p) || !plan.seen.add(e)) continue;
+            Shift move=plan.take(e);
+            if (supported(p,b) && !(e instanceof Player player && player.getAbilities().flying)) {
+                if (e.getDeltaMovement().y<=.01) move.riding=true;
+                else if (!(e instanceof ServerPlayer)) move.jumping=true;
             }
         }
-        int steps=shifts.isEmpty()?1:Math.max(1,(int)Math.ceil(distance/.125));
-        Map<Entity,Vec3> anchors=new HashMap<>();
-        Map<Entity,Vec3> slips=null;
-        for(var rider:riders) {
-            anchors.put(rider,old.local(rider.position()));
-            var s=slip(p,rider,flow);
-            if(s!=null) (slips==null?slips=new HashMap<>():slips).put(rider,s);
+        if (plan.size==0) {
+            p.install(target,p.body?null:p.geometry(target));
+            return true;
+        }
+        int steps=Math.max(1,(int)Math.ceil(distance/.125));
+        for (int i=0;i<plan.size;i++) {
+            Shift move=plan.entries[i];
+            if (!move.riding) continue;
+            move.anchor=old.local(move.entity.position());
+            move.slide=slip(p,move.entity,flow);
         }
         // 大船只看生物附近的那些盒子
         int[] pick=null;
         if(p.body) {
             AABB all=null;
-            for(var e:shifts.keySet()) all=all==null?e.getBoundingBox():all.minmax(e.getBoundingBox());
+            for(int i=0;i<plan.size;i++) {
+                AABB bounds=plan.entries[i].entity.getBoundingBox();
+                all=all==null?bounds:all.minmax(bounds);
+            }
             pick=all==null?new int[0]:p.near(old,all.inflate(2*distance+.2));
         }
         var before=p.geometry(old,pick);
@@ -469,13 +553,14 @@ public final class Movement {
         for(int i=1;i<=steps;i++) {
             Pose frame=i==steps?target:old.interpolate(target,(double)i/steps);
             next=p.geometry(frame,pick);
-            for(var entry:shifts.entrySet()) {
-                var e=entry.getKey();
-                Vec3 pos=e.position(), at=entry.getValue();
+            for(int slot=0;slot<plan.size;slot++) {
+                Shift entry=plan.entries[slot];
+                var e=entry.entity;
+                Vec3 pos=e.position(), at=entry.delta;
                 AABB current=e.getBoundingBox().move(at);
-                boolean riding=riders.contains(e);
-                Vec3 want=riding?frame.world(anchors.get(e)).subtract(pos.add(at)):Vec3.ZERO;
-                Vec3 slide=riding && slips!=null ? slips.get(e) : null;
+                boolean riding=entry.riding;
+                Vec3 want=riding?frame.world(entry.anchor).subtract(pos.add(at)):Vec3.ZERO;
+                Vec3 slide=entry.slide;
                 if(slide!=null && slide!=Vec3.ZERO) want=want.add(slide.scale((double)i/steps));
                 // Riders already move in the rigid frame. Subtracting only the mesh centre
                 // velocity invents a second impact at an off-centre rotating rail. Resolve
@@ -505,7 +590,7 @@ public final class Movement {
                 }
                 if(p.body && d.distanceToSqr(want)>WEDGED*WEDGED) {
                     // 上下左右都顶着方块（歪着的船上刚点着的 TNT）：推哪边都会挤穿，留在原处跟着走
-                    entry.setValue(at.add(clipWorld(e,current,want)));
+                    entry.delta=at.add(clipWorld(e,current,want));
                     continue;
                 }
                 if(penetration(next,current.move(d))!=null) return false;
@@ -515,29 +600,30 @@ public final class Movement {
                         var hit=solid.sweep(current,d);
                         if(hit!=null && hit.time()<1-Solid.EPS && hit.normal().dot(d)<0) return false;
                     }
-                entry.setValue(at.add(d));
+                entry.delta=at.add(d);
             }
             before=next;
         }
-        List<Shift> moves=new ArrayList<>();
-        for(var entry:shifts.entrySet()) {
-            var e=entry.getKey();
-            var d=entry.getValue();
+        for(int i=0;i<plan.size;i++) {
+            var e=plan.entries[i].entity;
+            var d=plan.entries[i].delta;
             if(d.lengthSqr()<1e-14) continue;
             if(clipWorld(e,e.getBoundingBox(),d).distanceToSqr(d)>1e-12) return false;
-            moves.add(new Shift(e,d,riders.contains(e)));
         }
-        p.world.unindex(p);
         p.install(target,p.body?null:next);
         // A jump may be queued before LevelTick.Pre. Do not pin the feet in that case,
         // but keep the contact-point velocity until the first airborne tick.
-        for(var e:jumping) {
+        for(int i=0;i<plan.size;i++) {
+            if(!plan.entries[i].jumping) continue;
+            var e=plan.entries[i].entity;
             var d=target.world(old.local(e.position())).subtract(e.position());
             var ride=p.world.rides.get(e);
             if(p.body && (ride==null || !ride.air)) shift(e,clipWorld(e,e.getBoundingBox(),flat(d)));
             if(ride==null || !ride.air) p.world.rides.put(e,new Platforms.Ride(p,p.world.level.getGameTime(),d,d));
         }
-        for(var move:moves) {
+        for(int i=0;i<plan.size;i++) {
+            Shift move=plan.entries[i];
+            if(move.delta.lengthSqr()<1e-14) continue;
             if(p.closed) break;
             var e=move.entity;
             var start=e.position();
@@ -547,11 +633,11 @@ public final class Movement {
                 e.resetFallDistance();
                 // The local player integrates its own velocity. Server mobs do so on the server.
                 if(!remote(e)) {
-                    Vec3 went=e.position().subtract(start), carried=went, slide=slips==null?null:slips.get(e);
+                    Vec3 went=e.position().subtract(start), carried=went, slide=move.slide;
                     if(slide!=null) {
                         Vec3 deck=flat(flow.apply(start));
                         // 滑着撞上了栏杆，就只剩真滑动的那么多
-                        carried=slide==Vec3.ZERO?deck:deck.add(flat(went.subtract(target.world(anchors.get(e)).subtract(start))));
+                        carried=slide==Vec3.ZERO?deck:deck.add(flat(went.subtract(target.world(move.anchor).subtract(start))));
                     }
                     p.world.rides.put(e,new Platforms.Ride(p,p.world.level.getGameTime(),carried,went));
                 }

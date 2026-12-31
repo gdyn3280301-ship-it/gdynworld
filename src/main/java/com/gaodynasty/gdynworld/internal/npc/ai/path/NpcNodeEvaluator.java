@@ -82,6 +82,7 @@ public class NpcNodeEvaluator extends WalkNodeEvaluator {
 
     @Override
     public int getNeighbors(Node[] out, Node node) {
+        if (world instanceof PathJob job && job.cancelled) return 0;
         int count = super.getNeighbors(out, node);
         if (policy == PathPolicy.NONE || world == null) {
             return count;

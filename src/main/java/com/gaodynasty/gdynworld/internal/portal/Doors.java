@@ -76,6 +76,7 @@ public final class Doors {
     public record Exit(ServerLevel level, Door door) {}
     private record Link(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension,int id) {}
     private final Map<Integer,Link> across = new LinkedHashMap<>();
+    private CrossingIndex crossings, localCrossings;
 
     public static @Nullable Doors crossings(ServerLevel level) {
         Doors set = ALL.get(level);
@@ -107,6 +108,7 @@ public final class Doors {
         if (a==null || b==null) throw new IllegalStateException("Portal is closed");
         unlink(a);
         set.unlink(b);
+        crossings=set.crossings=null;
         across.put(id,new Link(target.dimension(),other));
         set.across.put(other,new Link(level.dimension(),id));
         prepare(level,a);
@@ -127,8 +129,10 @@ public final class Doors {
         Vec3 to = b.center();
         Door first = null;
         double best = Double.POSITIVE_INFINITY;
-        for (int id : across.keySet()) {
-            Door d = get(id);
+        if (crossings==null) crossings=new CrossingIndex(across.keySet(),doors,was.keySet());
+        var candidates=crossings.query(from,to);
+        for (int slot=candidates.nextSetBit(0);slot>=0;slot=candidates.nextSetBit(slot+1)) {
+            Door d = get(crossings.ids[slot]);
             if (d == null || d.front(to) >= 0) continue;
             Vec3 hit = d.hit(was(d),from,to);
             if (hit == null || hit.distanceToSqr(from) >= best) continue;
@@ -275,8 +279,10 @@ public final class Doors {
         if (old == null) return;
         d = d.linked(old.to(), old.resize());
         if (d.same(old)) return;
+        if (across.containsKey(d.id())) crossings=null;
         was.putIfAbsent(d.id(), old);
         doors.put(d.id(), d);
+        localCrossings = null;
         list = List.copyOf(doors.values());
     }
 
@@ -284,7 +290,11 @@ public final class Doors {
         Link link = across.remove(d.id());
         if (link != null) {
             Doors set = remote(link);
-            if (set != null) set.across.remove(link.id(),new Link(level.dimension(),d.id()));
+            crossings=null;
+            if (set != null) {
+                set.across.remove(link.id(),new Link(level.dimension(),d.id()));
+                set.crossings=null;
+            }
         }
         if (d.to() != 0) to(d.to(), 0);
         to(d.id(), 0);
@@ -295,6 +305,7 @@ public final class Doors {
     }
 
     private void tell() {
+        localCrossings = null;
         list = List.copyOf(doors.values());
         some = ALL.values().stream().anyMatch(d -> !d.list.isEmpty());
         PacketDistributor.sendToPlayersInDimension(level, new DoorNet.All(level.dimension().location(), list));
@@ -308,11 +319,12 @@ public final class Doors {
         Door in = all == null ? null : all.doors.get(id), out = in == null ? null : all.doors.get(in.to());
         if (((CarryHistory.Listener) p.connection).gdynworld$waiting()) return;   // 刚被传送走，路上的包还是老地方的
         double room = in == null ? 0 : Math.hypot(in.width(), in.height()) / 2 + 2 + p.getDeltaMovement().length() * 2 + p.getKnownMovement().length() * 2;
-        if (out == null || p.isPassenger() || p.getEyePosition().distanceTo(in.at()) > Math.min(room, 24)) {
+        Way crossing = out == null ? null : new Way(in, out);
+        if (crossing == null || !crossing.fits(p) || p.isPassenger() || p.getEyePosition().distanceTo(in.at()) > Math.min(room, 24)) {
             p.connection.teleport(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
             return;
         }
-        move(p, new Way(in, out), true);
+        move(p, crossing, true);
         p.connection.resetPosition();
         p.serverLevel().getChunkSource().move(p);
         PacketDistributor.sendToPlayersTrackingEntity(p, new DoorNet.Crossed(p.getId(), in.id()));
@@ -326,17 +338,7 @@ public final class Doors {
         double up = height(e, eyes);
         Vec3 lift = new Vec3(0, up, 0), ideal = way.point(e.position().add(lift)), last = way.point(new Vec3(e.xo, e.yo, e.zo).add(lift)), old = way.point(new Vec3(e.xOld, e.yOld, e.zOld).add(lift));
         Vec3 speed = way.rotate(e.getDeltaMovement());
-        if (way.in.resize() && e instanceof LivingEntity l && Math.abs(way.scale() - 1) > 0.01) {
-            var a = l.getAttribute(Attributes.SCALE);
-            if (a != null) {
-                var had = a.getModifier(GROWN);
-                double k = Mth.clamp((had == null ? 1 : had.amount() + 1) * way.scale(), 1 / 16.0, 16);
-                a.removeModifier(GROWN);
-                if (Math.abs(k - 1) > 0.01) a.addPermanentModifier(new AttributeModifier(GROWN, k - 1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-                l.refreshDimensions();
-                speed = speed.scale(way.scale());
-            }
-        }
+        speed = resize(e,way,speed);
         lift = new Vec3(0, height(e, eyes), 0);
         Vec3 now = room(e, ideal.subtract(lift), way.out), shift = now.add(lift).subtract(ideal);
         last = last.add(shift).subtract(lift);
@@ -367,6 +369,29 @@ public final class Doors {
         return ideal;
     }
 
+    static Vec3 resize(Entity e, Way way, Vec3 speed) {
+        if (way.in.resize() && e instanceof LivingEntity l && Math.abs(way.scale() - 1) > 0.01) {
+            var a = l.getAttribute(Attributes.SCALE);
+            if (a != null) {
+                var had = a.getModifier(GROWN);
+                double k = Mth.clamp((had == null ? 1 : had.amount() + 1) * way.scale(), 1 / 16.0, 16);
+                a.removeModifier(GROWN);
+                if (Math.abs(k - 1) > 0.01) a.addPermanentModifier(new AttributeModifier(GROWN, k - 1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+                l.refreshDimensions();
+                speed = speed.scale(way.scale());
+            }
+        }
+        return speed;
+    }
+
+    public static boolean resetScale(LivingEntity entity) {
+        var scale = entity.getAttribute(Attributes.SCALE);
+        if (scale == null || scale.getModifier(GROWN) == null) return false;
+        scale.removeModifier(GROWN);
+        entity.refreshDimensions();
+        return true;
+    }
+
     public static double height(Entity e, boolean eyes) {
         return eyes ? e.getEyeHeight() : e.getBbHeight() / 2;
     }
@@ -392,6 +417,7 @@ public final class Doors {
         if (!GdynServerConfig.portals()) {
             for (Door d : list) unlink(d);
             across.clear();
+            crossings=null;
             doors.clear();
             changes.clear();
             bodies.clear();
@@ -434,6 +460,8 @@ public final class Doors {
             }
         }
         bodies = seen;
+        if (!was.isEmpty() && crossings!=null && crossings.moving) crossings=null;
+        if (localCrossings != null && localCrossings.moving) localCrossings = null;
         was.clear();
     }
 
@@ -441,15 +469,45 @@ public final class Doors {
         return was.getOrDefault(d.id(), d);
     }
 
+    /** Keep the caller's tick snapshot if a callback relinked the doors during iteration. */
+    public List<Door> nearby(List<Door> snapshot, Vec3 center, double radius, List<Door> scratch) {
+        if (snapshot != list || list.size() < 8 || !(radius >= 0 && radius <= 256)) return snapshot;
+        if (localCrossings == null) localCrossings = new CrossingIndex(doors.keySet(), doors, was.keySet());
+        var hits = localCrossings.query(center.x-radius, center.z-radius, center.x+radius, center.z+radius);
+        scratch.clear();
+        for (int i=hits.nextSetBit(0); i>=0; i=hits.nextSetBit(i+1)) scratch.add(list.get(i));
+        return scratch;
+    }
+
+    private @Nullable Door firstLocal(Vec3 from, Vec3 to) {
+        if (list.size() < 8) return Door.first(list, this::was, from, to);
+        if (localCrossings == null) localCrossings = new CrossingIndex(doors.keySet(), doors, was.keySet());
+        var hits = localCrossings.query(from, to);
+        Door first = null;
+        double near = Double.MAX_VALUE;
+        for (int i = hits.nextSetBit(0); i >= 0; i = hits.nextSetBit(i+1)) {
+            Door d = list.get(i);
+            if (d.to() == 0) continue;
+            Vec3 point = d.hit(was(d), from, to);
+            if (point == null) continue;
+            double distance = point.distanceToSqr(from);
+            if (distance >= near) continue;
+            first = d;
+            near = distance;
+        }
+        return first;
+    }
+
     private void walk(Entity e) {
         Vec3 from = new Vec3(e.xOld, e.yOld + height(e, false), e.zOld);
         for (int i = 0; i < CHAIN; i++) {
             Vec3 now = e.position().add(0, height(e, false), 0);
-            Door in = Door.first(list, this::was, from, now), out = in == null ? null : doors.get(in.to());
+            Door in = firstLocal(from, now), out = in == null ? null : doors.get(in.to());
             if (out == null) return;
             var way = new Way(in, out);
             if (!way.fits(e)) return;
             Vec3 ideal = move(e, way, false);
+            PortalRoute.crossed(e, in);
             from = way.point(in.hit(was(in), from, now)).add(e.position().add(0, height(e, false), 0).subtract(ideal));
             e.hasImpulse = true;
             if (e instanceof Mob m) m.getNavigation().stop();   // 原来那条路在门的另一边
@@ -474,6 +532,7 @@ public final class Doors {
         if (!(event.getLevel() instanceof ServerLevel level) || !level.tickRateManager().runsNormally()) return;
         var all = ALL.get(level);
         if (all != null && !all.doors.isEmpty()) all.tick();
+        PortalRoute.finish(level);
     }
 
     private static void hello(Player player) {

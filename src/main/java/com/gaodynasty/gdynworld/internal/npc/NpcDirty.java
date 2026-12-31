@@ -7,7 +7,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** Server-thread state only. Stacks can outlive an NPC, so this token must never reference the owner. */
 public final class NpcDirty {
-    private static final int GEAR = 1, SCRIPT_ITEM = 2, EFFECTS = 4, MAP_EXPOSED = 8;
+    private static final int GEAR = 1, SCRIPT_ITEM = 2, EFFECTS = 4, MAP_EXPOSED = 8, UNKNOWN_ENCHANTMENTS = 16;
     private static final EquipmentSlot[] SLOTS = EquipmentSlot.values();
     private final com.gaodynasty.gdynworld.api.script.DirtyFlags flags =
             new com.gaodynasty.gdynworld.api.script.DirtyFlags(GEAR | EFFECTS);
@@ -52,6 +52,10 @@ public final class NpcDirty {
         return watchedLists && !flags.has(GEAR | SCRIPT_ITEM) && GdynServerConfig.reactiveOptimization();
     }
 
+    public boolean plainEquipment() {
+        return watchedLists && !flags.has(GEAR | UNKNOWN_ENCHANTMENTS);
+    }
+
     public boolean skipEquipment(GdynNpc npc) {
         if (!GdynServerConfig.reactiveOptimization() || npc.customEquipmentCheck()
                 || !watchedLists && !(watchedLists = ((Equipment)npc).gdynworld$observeGear(this))) {
@@ -61,12 +65,16 @@ public final class NpcDirty {
         if (!flags.has(GEAR) && ((npc.tickCount + npc.getId()) & 63) != 0) return true;
         // Consume before vanilla callbacks: a listener can replace or damage an item during dispatch.
         flags.take(GEAR | SCRIPT_ITEM);
+        flags.mark(UNKNOWN_ENCHANTMENTS);
+        boolean plain = true;
         for (EquipmentSlot slot : SLOTS) {
             ItemStack stack = npc.getItemBySlot(slot);
             if (stack == ItemStack.EMPTY) continue;
             ((Watched)(Object)stack).gdynworld$watch(this);
+            if (plain && !com.gaodynasty.gdynworld.internal.concurrent.EmptyEquipment.plain(stack)) plain = false;
             if (stack.getItem() instanceof SlotItem) flags.mark(SCRIPT_ITEM);
         }
+        if (plain) flags.take(UNKNOWN_ENCHANTMENTS);
         return false;
     }
 

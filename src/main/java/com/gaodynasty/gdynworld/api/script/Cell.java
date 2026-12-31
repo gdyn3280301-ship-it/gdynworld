@@ -68,7 +68,17 @@ public class Cell<T> {
         return computed(name, () -> fn.apply(get()), this);
     }
 
+    private static final ThreadLocal<java.util.LinkedHashSet<Cell<?>>> READS = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicInteger TRACKING = new java.util.concurrent.atomic.AtomicInteger();
+
+    final void readDependency() {
+        if (TRACKING.get()==0) return;
+        var reads=READS.get();
+        if (reads!=null) reads.add(this);
+    }
+
     public T get() {
+        readDependency();
         return value;
     }
 
@@ -96,10 +106,22 @@ public class Cell<T> {
         return new Computed<>(name, compute, deps);
     }
 
+    /** Pure, synchronous calculation. Automatically follows get/getInt/getLong/getDouble
+     * reads, including branch changes. External world reads require an explicit cell. */
+    public static <R> Cell<R> auto(String name, Supplier<R> compute) {
+        return new Computed<>(name, Objects.requireNonNull(compute), null);
+    }
+
     private static final class Computed<R> extends Cell<R> {
         private final Supplier<R> compute;
-        private final Cell<?>[] deps;
-        private final long[] seen;
+        private Cell<?>[] deps;
+        private final Observed<R> observer;
+        private final boolean automatic;
+        private final String label;
+        private boolean refreshing;
+        private static final ThreadLocal<java.util.ArrayDeque<String>> PATH =
+                ThreadLocal.withInitial(java.util.ArrayDeque::new);
+        private long[] seen;
         private boolean fresh;
 
         Computed(String name, Supplier<R> compute, Cell<?>[] deps) {
@@ -108,9 +130,12 @@ public class Cell<T> {
 
         private Computed(String name, Supplier<R> compute, Cell<?>[] deps, Observed<R> raw) {
             super(name, null, raw);
+            this.label=String.valueOf(name);
             this.compute = compute;
-            this.deps = deps.clone();
-            this.seen = new long[deps.length];
+            this.automatic = deps==null;
+            this.observer = raw;
+            this.deps = automatic ? new Cell<?>[0] : deps.clone();
+            this.seen = new long[this.deps.length];
             raw.cell = this;
         }
 
@@ -123,16 +148,22 @@ public class Cell<T> {
             @Override void add(Sub<V> sub) {
                 if (!listened()) {
                     cell.refresh();
-                    links = new Subscription[cell.deps.length];
-                    try {
-                        for (int i = 0; i < links.length; i++)
-                            links[i] = cell.deps[i].changes().subscribe(Integer.MIN_VALUE, v -> cell.refresh(), null);
-                    } catch (RuntimeException | Error e) {
-                        unlink();
-                        throw e;
-                    }
+                    bind(cell.deps);
                 }
                 super.add(sub);
+            }
+
+            private void bind(Cell<?>[] deps) {
+                Subscription[] next=new Subscription[deps.length];
+                try {
+                    for (int i=0;i<deps.length;i++)
+                        next[i]=deps[i].changes().subscribe(Integer.MIN_VALUE,v -> cell.refresh(),null);
+                } catch (RuntimeException | Error failure) {
+                    for (var link:next) if (link!=null) link.close();
+                    throw failure;
+                }
+                unlink();
+                links=next;
             }
 
             @Override void remove(Sub<V> sub) {
@@ -148,13 +179,43 @@ public class Cell<T> {
         }
 
         private void refresh() {
-            boolean stale = !fresh;
-            for (int i = 0; i < deps.length && !stale; i++) stale = deps[i].version() != seen[i];
-            if (!stale) return;
-            fresh = false;
-            for (int i = 0; i < deps.length; i++) seen[i] = deps[i].version();
-            R result = compute.get();
-            fresh = true;
+            if (refreshing) throw new IllegalStateException("Circular cell dependency: "
+                    +String.join(" -> ",PATH.get())+" -> "+label);
+            refreshing=true;
+            R result;
+            try {
+                boolean stale=!fresh;
+                for (int i=0;i<deps.length && !stale;i++) stale=deps[i].version()!=seen[i];
+                ScriptProfile.event(ScriptProfile.Metric.CELL,!stale);
+                if (!stale) return;
+                fresh=false;
+                var path=PATH.get();
+                path.addLast(label);
+                try {
+                    if (automatic) {
+                        var previous=READS.get();
+                        var reads=new java.util.LinkedHashSet<Cell<?>>();
+                        TRACKING.incrementAndGet();
+                        READS.set(reads);
+                        try { result=compute.get(); }
+                        finally {
+                            if (previous==null) READS.remove(); else READS.set(previous);
+                            TRACKING.decrementAndGet();
+                        }
+                        Cell<?>[] next=reads.toArray(Cell<?>[]::new);
+                        if (!java.util.Arrays.equals(next,deps)) {
+                            if (observer.listened()) observer.bind(next);
+                            deps=next;
+                            seen=new long[next.length];
+                        }
+                        for (int i=0;i<deps.length;i++) seen[i]=deps[i].version();
+                    } else {
+                        for (int i=0;i<deps.length;i++) seen[i]=deps[i].version();
+                        result=compute.get();
+                    }
+                    fresh=true;
+                } finally { path.removeLast(); }
+            } finally { refreshing=false; }
             super.set(result);
         }
 

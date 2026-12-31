@@ -485,7 +485,10 @@ final class ScriptRewriter {
         if (statement) {
             // 单独成句的 Step.mark(...)：值没人用，参数已经在数组里求过一次，原逻辑什么都不用做（__a[1]; 不是合法语句）
             String body = !a.step.isEmpty() ? "" : inner + ";";
-            return new Edit(start, end, PATCHES + ".siteVoid(" + self + ", " + key + ", " + arr + ", __a -> { " + body + " })");
+            int semi = text.indexOf(';',end);
+            return new Edit(start, semi + 1, "if (" + PATCHES + ".has(" + self + ", " + key + ")) { "
+                    + PATCHES + ".siteVoid(" + self + ", " + key + ", " + arr + ", __a -> { " + body
+                    + " }); } else { " + text.substring(start, semi + 1) + " }");
         }
         return new Edit(start, end, PATCHES + ".site(" + self + ", " + key + ", " + arr + ", __a -> " + inner + ")");
     }
@@ -526,6 +529,7 @@ final class ScriptRewriter {
         boolean isVoid = ret.equals("void");
         Argument[] args = md.arguments == null ? new Argument[0] : md.arguments;
         StringBuilder params = new StringBuilder(), arr = new StringBuilder("new Object[]{"), call = new StringBuilder();
+        java.util.StringJoiner names = new java.util.StringJoiner(", ");
         for (int i = 0; i < args.length; i++) {
             String type = text.substring(args[i].type.sourceStart, args[i].type.sourceEnd + 1);
             String pname = new String(args[i].name);
@@ -536,13 +540,17 @@ final class ScriptRewriter {
             }
             params.append(type).append(' ').append(pname);
             arr.append(pname);
+            names.add(pname);
             call.append("(").append(type).append(") __a[").append(i).append("]");
         }
         arr.append("}");
+        String direct = name + "$lordera(" + names + ");";
         String forward = isVoid
                 ? PATCHES + ".siteVoid(" + self + ", " + slot + ", " + arr + ", __a -> { " + name + "$lordera(" + call + "); });"
                 : "return " + PATCHES + ".site(" + self + ", " + slot + ", " + arr + ", __a -> " + name + "$lordera(" + call + "));";
         // 不加换行：后面的代码还在原来的行上，报错和堆栈的行号才对得上
+        forward = "if (!" + PATCHES + ".has(" + self + ", " + slot + ")) { "
+                + (isVoid ? direct + " return;" : "return " + direct) + " } " + forward;
         String extra = " " + (co != null ? qualify(co) + " " : "") + "private " + (isStatic ? "static " : "") + ret + " " + name + "$lordera(" + params + ") {" + body + "}";
         // 换掉原方法体，并在原方法后面加上搬出来的方法
         return new Edit(bodyStart, md.declarationSourceEnd + 1, " " + forward + " }" + extra);

@@ -60,6 +60,8 @@ public final class GdynClientConfig {
     private static final ModConfigSpec.IntValue LOD_MEDIUM;
     private static final ModConfigSpec.IntValue LOD_FAR, DECOR, SHIP_VIEW, VEHICLE_LEAN, VEHICLE_DISTANCE, SOUND_VOICES;
     private static final ModConfigSpec.BooleanValue VEHICLE_CAMERA;
+    private static final ModConfigSpec.BooleanValue NPC_INSTANCING, NPC_FAR_PROXY;
+    private static final ModConfigSpec.BooleanValue GLB_COMPUTE;
     private static final ModConfigSpec.BooleanValue FAR_TERRAIN, ITEM_BATCHING, TERRAIN_BATCHES, STILL_BLOCKS, REST_BATCHING, ENTITY_BATCHING, STREAM_UPLOADS, SHADER_CACHE, CULL_HIDDEN, CULL_LEAVES, JOINED_TEXTURES, IDLE_FPS, HOT_CONTENT, QUIET_RELOAD;
     private static final ModConfigSpec.IntValue RENDER_SCALE;
     private static final ModConfigSpec.BooleanValue AUTO_SCALE;
@@ -119,6 +121,8 @@ public final class GdynClientConfig {
         QUIET_RELOAD = b.comment("Reload resources in the background while you keep playing, without the full screen loading picture").define("quietReload", true);
         STILL_BLOCKS = b.comment("Keep closed chests, beds, shulker boxes and decorated pots as one mesh per section instead of rebuilding them every frame").define("stillBlocks", true);
         SHADER_CACHE = b.comment("Keep linked shader programs on disk so they need not be linked again next time").define("shaderCache", true);
+        GLB_COMPUTE = b.comment("Compute GLB animation blends and joint matrices on OpenGL 4.3 hardware")
+                .define("glbCompute",true);
         ENTITY_BATCHING = b.comment("Draw entities, block entities and name tags together, one draw per texture instead of one per creature").define("entityBatching", true);
         STREAM_UPLOADS = b.comment("Write short lived vertices (text, interface, creatures, particles) into one mapped buffer").define("streamUploads", true);
         REST_BATCHING = b.comment("Draw physics objects that have come to rest together, one mesh per area, until they move again").define("restBatching", true);
@@ -132,6 +136,8 @@ public final class GdynClientConfig {
         HUD_BATCH = b.define("hudBatch", false);
         LIGHT_QUIT = b.define("lightQuit", false);
         NPC_VERTEX_BATCH = b.define("npcVertexBatch", true);
+        NPC_INSTANCING = b.define("npcInstancing", true);
+        NPC_FAR_PROXY = b.define("npcFarProxy", true);
         ASYNC_PIECE_MESH = b.define("asyncPieceMesh", true);
         DEBRIS_ADMISSION = b.define("debrisAdmission", true);
         DEBRIS_BUDGET = b.define("debrisBudget", true);
@@ -204,6 +210,8 @@ public final class GdynClientConfig {
     }
     public static boolean shaderCache() { return get(SHADER_CACHE, true); }
     public static void setShaderCache(boolean value) { set(SHADER_CACHE, value); }
+    public static void setGlbCompute(boolean value) { set(GLB_COMPUTE,value); }
+    public static boolean glbCompute() { return get(GLB_COMPUTE,true); }
     public static boolean entityBatching() { return get(ENTITY_BATCHING, true); }
     public static void setEntityBatching(boolean value) { set(ENTITY_BATCHING, value); }
     public static boolean streamUploads() { return get(STREAM_UPLOADS, true); }
@@ -223,6 +231,10 @@ public final class GdynClientConfig {
     public static void setHudBatch(boolean value) { set(HUD_BATCH, value); }
     public static boolean lightQuit() { return get(LIGHT_QUIT, false); }
     public static void setLightQuit(boolean value) { set(LIGHT_QUIT, value); }
+    public static boolean npcInstancing() { return get(NPC_INSTANCING, true); }
+    public static void setNpcInstancing(boolean value) { set(NPC_INSTANCING, value); }
+    public static boolean npcFarProxy() { return get(NPC_FAR_PROXY, true); }
+    public static void setNpcFarProxy(boolean value) { set(NPC_FAR_PROXY, value); }
     public static boolean npcVertexBatch() { return get(NPC_VERTEX_BATCH, true); }
     public static void setNpcVertexBatch(boolean value) { set(NPC_VERTEX_BATCH, value); }
     public static boolean asyncPieceMesh() { return get(ASYNC_PIECE_MESH, true); }

@@ -147,6 +147,9 @@ public final class RenderProfile {
         }
         if(frames>0) {
             rows.add(new Row(tr("draws"),fmt("%.0f / %.0f",(double)draws/frames,(double)particles/frames),MUTED));
+            if (NpcInstances.instances() > 0)
+                rows.add(new Row(tr("npc_instances"), fmt("%d / %d / %d", NpcInstances.instances(),
+                        NpcInstances.proxies(), NpcInstances.draws()), MUTED));
             rows.add(new Row(tr("copies"),fmt("%.1f",(double)blits/frames),MUTED));
             if(views>0) rows.add(new Row(tr("reuse"),fmt("%.0f%%",100.0*hits/views),MUTED));
             if(candidates>0) rows.add(new Row(tr("effects_budget"),fmt("%.1f / %.1f",

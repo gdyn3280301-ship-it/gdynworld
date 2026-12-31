@@ -1,0 +1,20 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "iron": "lordera_creation:block/create/railway_casing",
+    "brs": "lordera_creation:block/create/brass_casing",
+    "horn": "minecraft:block/gold_block",
+    "ind": "lordera_creation:block/create/rose_quartz_lamp",
+    "pos": "minecraft:block/red_terracotta",
+    "neg": "minecraft:block/blue_terracotta",
+    "particle": "lordera_creation:block/create/brass_casing"
+  },
+  "elements": [
+    { "from": [1, 0, 1], "to": [15, 2, 15], "faces": { "north":{"texture":"#iron"},"south":{"texture":"#iron"},"east":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"} } },
+    { "from": [2, 2, 2], "to": [14, 14, 14], "faces": { "north":{"texture":"#brs"},"south":{"texture":"#brs"},"east":{"texture":"#brs"},"west":{"texture":"#brs"},"up":{"texture":"#iron"},"down":{"texture":"#iron"} } },
+    { "from": [4, 4, 0.5], "to": [12, 12, 2], "faces": { "north":{"texture":"#horn"},"south":{"texture":"#horn"},"east":{"texture":"#horn"},"west":{"texture":"#horn"},"up":{"texture":"#horn"},"down":{"texture":"#horn"} } },
+    { "from": [6, 6, 0.2], "to": [10, 10, 0.6], "faces": { "north":{"texture":"#ind"},"south":{"texture":"#ind"},"east":{"texture":"#ind"},"west":{"texture":"#ind"},"up":{"texture":"#ind"},"down":{"texture":"#ind"} } },
+    { "from": [3, 14, 6], "to": [6, 16, 10], "faces": { "north":{"texture":"#pos"},"south":{"texture":"#pos"},"east":{"texture":"#pos"},"west":{"texture":"#pos"},"up":{"texture":"#pos"},"down":{"texture":"#pos"} } },
+    { "from": [10, 14, 6], "to": [13, 16, 10], "faces": { "north":{"texture":"#neg"},"south":{"texture":"#neg"},"east":{"texture":"#neg"},"west":{"texture":"#neg"},"up":{"texture":"#neg"},"down":{"texture":"#neg"} } }
+  ]
+}

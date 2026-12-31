@@ -36,6 +36,17 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
     protected double mass;
     /** 每个盒子属于哪个零件。 */
     protected String[] parts;
+    private List<String> partNames = List.of();
+    private java.util.Set<String> partSet = java.util.Set.of();
+
+    private void replaceParts(String[] names) {
+        parts = names;
+        var distinct = new java.util.LinkedHashSet<String>();
+        for (String name : names) if (!name.isEmpty()) distinct.add(name);
+        partNames = List.copyOf(distinct);
+        partSet = distinct;
+    }
+    int pieceRevision;
     private final List<Piece> pieces = new ArrayList<>(0);
     private final List<Piece> pieceView = java.util.Collections.unmodifiableList(pieces);
     /** 盒子加上身上的方块，物体坐标。 */
@@ -153,6 +164,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
     final void surface(@Nullable Platforms.Surface s) {
         if (surface != null) surface.close();
         surface = s;
+        spatialChanged();
     }
 
     /** 引擎给它的重力加速度（格/秒²，向下为正）。 */
@@ -367,27 +379,34 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
 
     /** 刚造好、读档时：盒子各属于哪个零件，零件的外观。 */
     public final void parts(String @Nullable [] names, java.util.Map<String, PartLook> looks, java.util.Map<String, PartDig> digs) {
-        if (names != null) parts = names.clone();
+        if (names != null) replaceParts(names.clone());
         release();
         this.digs = java.util.Map.copyOf(digs);
         digList = List.copyOf(this.digs.values());
         digged = new byte[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            PartDig d = this.digs.get(parts[i]);
-            if (d != null) digged[i] = (byte) (digList.indexOf(d) + 1);
+        if (!digList.isEmpty()) {
+            var ids = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<PartDig>(digList.size());
+            for (int i = 0; i < digList.size(); i++) ids.putIfAbsent(digList.get(i), i + 1);
+            for (int i = 0; i < parts.length; i++) {
+                PartDig d = this.digs.get(parts[i]);
+                if (d != null) digged[i] = (byte) ids.getInt(d);
+            }
         }
         named = java.util.Map.copyOf(looks);
         List<PartLook> list = new ArrayList<>(looks.size());
         looked = new byte[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            PartLook l = named.get(parts[i]);
-            if (l == null) continue;
-            int at = list.indexOf(l);
-            if (at < 0) {
-                at = list.size();
-                list.add(l);
+        if (!named.isEmpty()) {
+            var ids = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<PartLook>(named.size());
+            for (int i = 0; i < parts.length; i++) {
+                PartLook l = named.get(parts[i]);
+                if (l == null) continue;
+                int id = ids.getInt(l);
+                if (id == 0) {
+                    list.add(l);
+                    ids.put(l, id = list.size());
+                }
+                looked[i] = (byte) id;
             }
-            looked[i] = (byte) (at + 1);
         }
         this.looks = List.copyOf(list);
         redress();
@@ -435,7 +454,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
     }
 
     @Override public List<String> parts() {
-        return java.util.Arrays.stream(parts).filter(p -> !p.isEmpty()).distinct().toList();
+        return partNames;
     }
 
     @Override public String partAt(Vec3 point) {
@@ -476,7 +495,14 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
 
     public final void holds(List<Hold> all, java.util.Map<String, Hold.Tack> tacks) {
         holds = List.copyOf(all);
-        for (Hold h : holds) if (h.total == 0) for (Hold o : holds) if (o.part.equals(h.part)) h.total += o.strength;
+        java.util.Map<String, Double> totals = null;
+        for (Hold h : holds) if (h.total == 0) {
+            if (totals == null) {
+                totals = new java.util.HashMap<>();
+                for (Hold o : holds) totals.merge(o.part, (double) o.strength, Double::sum);
+            }
+            h.total = totals.get(h.part);
+        }
         this.tacks = java.util.Map.copyOf(tacks);
         holdVersion++;
         redress();
@@ -492,7 +518,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
             left += h.left;
             all = h.total;
         }
-        return all == 0 ? parts().contains(part) ? 1 : 0 : Math.max(0, left / all);
+        return all == 0 ? partSet.contains(part) ? 1 : 0 : Math.max(0, left / all);
     }
 
     @Override public final void loosen(String part, Vec3 at, double amount) {
@@ -522,14 +548,19 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
                 holdVersion++;
                 continue;
             }
-            holds(holds.stream().filter(o -> o != h).toList(), tacks);
-            int left = (int) holds.stream().filter(o -> o.part.equals(h.part)).count();
+            var remaining = new ArrayList<Hold>(holds.size());
+            int left = 0;
+            for (Hold o : holds) if (o != h) {
+                remaining.add(o);
+                if (o.part.equals(h.part)) left++;
+            }
+            holds(remaining, tacks);
             if (left > 0) {
                 news.add(new Loose(this, h.part, at, left, null));
                 continue;
             }
             var kin = family(h.part);
-            RigidBody piece = parts().contains(h.part) ? breakOff(h.part) : null;
+            RigidBody piece = partSet.contains(h.part) ? breakOff(h.part) : null;
             news.add(new Loose(this, h.part, at, 0, piece));
             kin.remove(h.part);
             for (String k : kin) news.add(new Loose(this, k, at, 0, piece));
@@ -652,7 +683,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
 
     @Override public final void shift(String part, Colliders.Pose by) {
         require();
-        if (part.isEmpty() || !parts().contains(part) || pieces.stream().anyMatch(p -> p.on.equals(part))) return;
+        if (part.isEmpty() || !partSet.contains(part) || pieces.stream().anyMatch(p -> p.on.equals(part))) return;
         List<Colliders.Box> all = new ArrayList<>(shape.boxes());
         double[] weight = boxMasses();
         if (weight == null) weight = Forms.split(all, boxMass());
@@ -733,7 +764,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         out.dents(dents);   // 原点没变，坑还在原来的地方
         for (Piece p : List.copyOf(pieces)) if (kin.contains(p.on)) p.split(out, off::contains);
         out.blocksChanged();
-        parts = names.toArray(String[]::new);
+        replaceParts(names.toArray(String[]::new));
         shape = new Colliders.Shape(left);
         reform(shape, rest);
         for (Piece p : pieces) p.rebacked();
@@ -785,7 +816,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         require();
         if (part.isEmpty()) throw new IllegalArgumentException("Name the part to mount");
         String name = part;
-        for (int i = 2; parts().contains(name); i++) name = part + i;
+        for (int i = 2; partSet.contains(name); i++) name = part + i;
         var spec = BodySpec.of(com.gaodynasty.gdynworld.api.physics.Bodies.part(level, name, at, plan));
         List<Colliders.Box> all = new ArrayList<>(shape.boxes());
         all.addAll(spec.shape.boxes());
@@ -839,12 +870,14 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         Backends.require(Backends.of(level), com.gaodynasty.gdynworld.api.physics.Bodies.Feature.BLOCKS);
         var p = new Piece(this, local, on);
         pieces.add(p);
+        pieceRevision++;
         blocksChanged();
         return p;
     }
 
     public final void adopt(Piece p) {
         pieces.add(p);
+        pieceRevision++;
         blocksChanged();
     }
 
@@ -867,6 +900,25 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
 
     final boolean buildable() {
         return buildable && Backends.of(level).supports(com.gaodynasty.gdynworld.api.physics.Bodies.Feature.BLOCKS);
+    }
+
+    // Parts can be replaced before the solver remeasures the combined hull.
+    // Keep the small ray index independent of the potentially huge block hull.
+    private Colliders.Shape rayShape;
+    private ImpactIndex rayGroups;
+    final ImpactIndex rayGroups() {
+        if (rayShape != shape) {
+            rayGroups = new ImpactIndex(shape.boxes());
+            rayShape = shape;
+        }
+        return rayGroups;
+    }
+
+    private ImpactIndex impact;
+    final ImpactIndex impactIndex() {
+        if (boxes.size()<32) return null;
+        if (impact==null) impact=new ImpactIndex(boxes);
+        return impact;
     }
 
     /** 盒子加上身上的方块。前面 {@code shape().boxes().size()} 个是零件。 */
@@ -924,7 +976,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
                 any |= p.settle();
             }
             if (!p.empty()) continue;
-            pieces.remove(p);
+            if (pieces.remove(p)) pieceRevision++;
             p.close();
         }
         return any;
@@ -961,9 +1013,15 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         List<Colliders.Box> all = new ArrayList<>(shape.boxes());
         for (Piece p : pieces) Lattice.boxes(p.shape, p.local(), p.bender(), all);
         boxes = List.copyOf(all);
+        impact=null;
+        if (rayShape != shape) {
+            rayShape = null;
+            rayGroups = null;
+        }
         double r = 0;
         for (var b : boxes) r = Math.max(r, b.local().position().length() + b.size().length() / 2);
         radius = r;
+        spatialChanged();
         if (surface != null) surface.reshape(boxes);
     }
 
@@ -1040,6 +1098,7 @@ public abstract class BodyBase extends Shown implements RigidBody, com.gaodynast
         for (var list : List.of(feelers, hurts, eyes)) for (Ear<?> e : List.copyOf(list)) e.close();
         for (Piece p : pieces) p.close();
         pieces.clear();
+        pieceRevision++;
         release();
         surface(null);
         if (owner != null) {

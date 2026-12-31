@@ -158,6 +158,8 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.ui.Ui.purge(com.gaodynasty.gdynworld.internal.script.ScriptClasses.clientOwned());
         com.gaodynasty.gdynworld.api.script.client.ClientChoices.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.NpcBadges.clear();
+        com.gaodynasty.gdynworld.api.script.SharedCache.clearSide(true);
+        com.gaodynasty.gdynworld.api.script.ScriptFaults.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientEvents.clear();
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.clearRenderers();
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.clearAll();
@@ -199,6 +201,7 @@ public final class ClientScripts {
         com.gaodynasty.gdynworld.api.ui.Ui.purge(stale, next::current);
         com.gaodynasty.gdynworld.api.script.client.ClientChoices.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.NpcBadges.purge(stale);
+        com.gaodynasty.gdynworld.api.script.SharedCache.clearSide(true);
         com.gaodynasty.gdynworld.api.script.client.ClientEvents.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientPlayerModels.purge(stale);
         com.gaodynasty.gdynworld.api.script.client.ClientEnv.purge(stale);

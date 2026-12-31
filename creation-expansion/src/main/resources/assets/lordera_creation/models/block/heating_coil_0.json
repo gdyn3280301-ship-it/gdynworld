@@ -1,0 +1,24 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "iron": "lordera_creation:block/create/railway_casing",
+    "brs": "lordera_creation:block/create/brass_casing",
+    "coil": "minecraft:block/anvil",
+    "pos": "minecraft:block/red_terracotta",
+    "neg": "minecraft:block/blue_terracotta",
+    "particle": "lordera_creation:block/create/railway_casing"
+  },
+  "elements": [
+    { "from": [0, 0, 0], "to": [16, 2, 16], "faces": { "north":{"texture":"#iron"},"south":{"texture":"#iron"},"east":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"} } },
+    { "from": [1, 2, 1], "to": [3, 14, 3], "faces": { "north":{"texture":"#brs"},"south":{"texture":"#brs"},"east":{"texture":"#brs"},"west":{"texture":"#brs"},"up":{"texture":"#brs"},"down":{"texture":"#brs"} } },
+    { "from": [13, 2, 1], "to": [15, 14, 3], "faces": { "north":{"texture":"#brs"},"south":{"texture":"#brs"},"east":{"texture":"#brs"},"west":{"texture":"#brs"},"up":{"texture":"#brs"},"down":{"texture":"#brs"} } },
+    { "from": [1, 2, 13], "to": [3, 14, 15], "faces": { "north":{"texture":"#brs"},"south":{"texture":"#brs"},"east":{"texture":"#brs"},"west":{"texture":"#brs"},"up":{"texture":"#brs"},"down":{"texture":"#brs"} } },
+    { "from": [13, 2, 13], "to": [15, 14, 15], "faces": { "north":{"texture":"#brs"},"south":{"texture":"#brs"},"east":{"texture":"#brs"},"west":{"texture":"#brs"},"up":{"texture":"#brs"},"down":{"texture":"#brs"} } },
+    { "from": [1, 13, 1], "to": [15, 14, 15], "faces": { "north":{"texture":"#iron"},"south":{"texture":"#iron"},"east":{"texture":"#iron"},"west":{"texture":"#iron"},"up":{"texture":"#iron"},"down":{"texture":"#iron"} } },
+    { "from": [3, 3, 3], "to": [13, 5, 13], "faces": { "north":{"texture":"#coil"},"south":{"texture":"#coil"},"east":{"texture":"#coil"},"west":{"texture":"#coil"},"up":{"texture":"#coil"},"down":{"texture":"#coil"} } },
+    { "from": [3, 6.5, 3], "to": [13, 8.5, 13], "faces": { "north":{"texture":"#coil"},"south":{"texture":"#coil"},"east":{"texture":"#coil"},"west":{"texture":"#coil"},"up":{"texture":"#coil"},"down":{"texture":"#coil"} } },
+    { "from": [3, 10, 3], "to": [13, 12, 13], "faces": { "north":{"texture":"#coil"},"south":{"texture":"#coil"},"east":{"texture":"#coil"},"west":{"texture":"#coil"},"up":{"texture":"#coil"},"down":{"texture":"#coil"} } },
+    { "from": [3, 14, 6], "to": [6, 16, 10], "faces": { "north":{"texture":"#pos"},"south":{"texture":"#pos"},"east":{"texture":"#pos"},"west":{"texture":"#pos"},"up":{"texture":"#pos"},"down":{"texture":"#pos"} } },
+    { "from": [10, 14, 6], "to": [13, 16, 10], "faces": { "north":{"texture":"#neg"},"south":{"texture":"#neg"},"east":{"texture":"#neg"},"west":{"texture":"#neg"},"up":{"texture":"#neg"},"down":{"texture":"#neg"} } }
+  ]
+}

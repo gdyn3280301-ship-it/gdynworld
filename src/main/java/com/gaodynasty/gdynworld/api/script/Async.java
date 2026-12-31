@@ -11,7 +11,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.jetbrains.annotations.Nullable;
 
+import com.gaodynasty.gdynworld.internal.script.AsyncScopes;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.IntConsumer;
+import java.util.function.Function;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -41,6 +48,174 @@ import java.util.function.Supplier;
  */
 public final class Async {
     private Async() {}
+
+    /** Blocking. May run inline. Only touch detached inputs and disjoint output slots. */
+    public static void parallelFor(int count, int grain, IntConsumer body) {
+        Workers.parallelFor(count, grain, body);
+    }
+
+    public static void parallelFor(int count, IntConsumer body) {
+        Workers.parallelFor(count, body);
+    }
+
+    /** Same-tick ordered map for expensive independent items. Returns a read-only list. */
+    public static <S,T> List<T> mapAll(List<S> items, Function<? super S, ? extends T> solve) {
+        return mapAll(items, 2, solve);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <S,T> List<T> mapAll(List<S> items, int grain, Function<? super S, ? extends T> solve) {
+        Objects.requireNonNull(solve);
+        List<S> input = items instanceof java.util.RandomAccess ? items : new ArrayList<>(items);
+        Object[] results = new Object[input.size()];
+        parallelFor(results.length, grain, i -> results[i] = solve.apply(input.get(i)));
+        return (List<T>) Collections.unmodifiableList(Arrays.asList(results));
+    }
+
+    static <S,T> CompletableFuture<List<T>> mapLater(List<S> items, Function<? super S, ? extends T> solve) {
+        List<S> input = new ArrayList<>(items);
+        return Workers.async(() -> Async.<S,T>mapAll(input, solve));
+    }
+
+    /** Copy the list on the server thread. Elements must already be immutable snapshots.
+     * Closing the handle drops delivery, without interrupting a running solver. */
+    public static <S,T> Subscription fanOut(ServerLevel level, List<S> items,
+            Function<? super S, ? extends T> solve, Consumer<List<T>> apply) {
+        List<S> input = new ArrayList<>(items);
+        Channel<List<T>> once = channel(level);
+        once.idle = once::close;
+        try {
+            once.submitIfIdle(() -> mapAll(input, solve), apply);
+            return once;
+        } catch (RuntimeException | Error e) {
+            once.close();
+            throw e;
+        }
+    }
+
+    /** Server-thread single-flight handle. Close on host detach; reload/unload also revoke it. */
+    public static <T> Channel<T> channel(ServerLevel level) { return new Channel<>(level); }
+
+    public static final class Channel<T> implements Subscription {
+        private final ServerLevel level;
+        private boolean busy;
+        private volatile boolean closed;
+        private long generation;
+        private Runnable idle;
+        private Subscription listener;
+        private Consumer<T> delivery;
+
+        private Channel(ServerLevel level) {
+            this.level = level;
+            AsyncScopes.add(level, this);
+        }
+
+        private void check() {
+            if (!level.getServer().isSameThread()) throw new IllegalStateException("Expected server thread");
+        }
+
+        public boolean busy() { check(); return busy; }
+
+        /** Drop the current result. The worker still owns its input until it finishes. */
+        public void invalidate() {
+            check();
+            generation++;
+            delivery = null;
+        }
+
+        /** False means closed or still computing/delivering. Background failures are logged by Workers. */
+        public boolean submitIfIdle(Supplier<T> work, Consumer<T> apply) {
+            check();
+            if (closed || busy) return false;
+            Objects.requireNonNull(work);
+            delivery = Objects.requireNonNull(apply);
+            busy = true;
+            long ticket = generation;
+            try {
+                Workers.async(work).whenComplete((value, error) -> {
+                    // Do not enqueue a late value after the server's delivery queue was cleared.
+                    if (!closed) Workers.onServer(() -> finish(ticket, value, error));
+                });
+            } catch (RuntimeException | Error e) {
+                delivery = null;
+                busy = false;
+                throw e;
+            }
+            return true;
+        }
+
+        private void finish(long ticket, T value, Throwable error) {
+            if (closed) return;
+            try {
+                if (error == null && ticket == generation) delivery.accept(value);
+            } finally {
+                busy = false;
+                delivery = null;
+                if (idle != null) idle.run();
+            }
+        }
+
+        @Override public void close() {
+            if (closed) return;
+            check();
+            closed = true;
+            busy = false;
+            delivery = null;
+            idle = null;
+            AsyncScopes.remove(this);
+            if (listener != null) {
+                listener.close();
+                listener = null;
+            }
+        }
+    }
+
+    /** Initial capture plus latest-only refresh on Cell changes. Capture and apply run on the
+     * server thread. Change the revision for every input mutation. A failed revision is retried
+     * only after another change. Close on host detach, e.g. own(Async.derived(...)). */
+    public static <S,T> Subscription derived(ServerLevel level, Cell<?> revision, Supplier<S> capture,
+            Function<? super S, ? extends T> solve, Consumer<T> apply) {
+        Objects.requireNonNull(capture);
+        Objects.requireNonNull(solve);
+        Objects.requireNonNull(apply);
+        Objects.requireNonNull(revision);
+        Channel<T> channel = channel(level);
+        class Latest {
+            boolean queued, started;
+            long seen;
+
+            void schedule() {
+                if (channel.closed || queued || channel.busy) return;
+                if (started && revision.version() == seen) return;
+                queued = true;
+                Workers.onServer(this::start);
+            }
+
+            void start() {
+                queued = false;
+                if (channel.closed) return;
+                long version = revision.version();
+                if (started && version == seen) return;
+                seen = version;
+                started = true;
+                S snapshot = capture.get();
+                channel.submitIfIdle(() -> solve.apply(snapshot), result -> {
+                    if (revision.version() == version && !channel.closed) apply.accept(result);
+                });
+            }
+        }
+        Latest latest = new Latest();
+        try {
+            channel.idle = latest::schedule;
+            channel.listener = revision.changes().on(ignored -> latest.schedule());
+            latest.schedule();
+            return channel;
+        } catch (RuntimeException | Error e) {
+            channel.close();
+            throw e;
+        }
+    }
+
 
     /** 主线程：拍一块区域的方块快照（最多 {@value SnapshotRegion#MAX_SECTIONS} 段，区块段拷贝有缓存，重复拍很便宜）。 */
     public static BlockSnapshot snapshot(ServerLevel level, BoundingBox box) {

@@ -5,8 +5,10 @@
   "plugin": "com.gaodynasty.gdynworld.internal.mixin.GdynMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "GridInventoryMixin", "GridSlotMixin", "GridMenuMixin",
     "CompressionEncoderMixin", "EarlySpawnMixin", "CraftingMenuMixin", "FurnaceCheckMixin",
     "PlatformEntityMixin",
+    "LandingMixin",
     "PlatformProjectileMixin",
     "PlatformArrowMixin",
     "PlatformProjectileBlockMixin",
@@ -24,6 +26,7 @@
     "PathTypeCacheMixin", "WalkNeighboursMixin",
     "FluidSearchMixin",
     "LivingEntityMixin",
+    "LivingMotionMixin",
     "NpcDemandMixin", "NpcSlotsMixin", "NpcStackMixin", "NpcComponentsMixin", "NpcAirProbeMixin", "LandingVectorMixin", "NpcEnchantmentMixin", "GroundRowsMixin", "FlatGroundMixin", "BlockCollisionsMixin", "RedstoneWireMixin",
     "EntityWallMixin",
     "LivingInputAccessor",
@@ -73,6 +76,7 @@
     "ServerPaceMixin", "KeepAliveMixin", "SlowLoginMixin", "ReadTimeoutMixin"
   ],
   "client": [
+    "client.GridScreenMixin",
     "client.ScreenEffectMixin", "client.ReachMixin", "client.ClipMixin", "client.ProgramLinkMixin", "client.ClipBindMixin",
     "client.RenderTargetAccess",
     "client.EditBoxMixin", "client.MultiLineEditBoxMixin", "client.TextFieldHelperMixin", "client.SignEditMixin", "client.BookEditMixin", "client.KeyboardHandlerMixin",
@@ -107,6 +111,7 @@
     "client.PlayerModelMixin",
     "client.BufferBuilderMixin",
     "client.ModelBlockRendererMixin",
+    "client.FrustumAccess",
     "client.ParticleEngineMixin",
     "client.ParticleFlowMixin",
     "client.WeatherLightMixin",

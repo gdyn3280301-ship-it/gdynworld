@@ -310,6 +310,7 @@ public final class AirMap {
         for (int a = 0; a < 3; a++) {
             int u = step[(a + 1) % 3], v = step[(a + 2) % 3];
             byte bit = (byte) (1 << a);
+            int[] offsets = {u, -u, v, -v};
             for (int i = 0; i < n; i++) {
                 if (!thin(wall, i, step[a], a) || (flat[i] & bit) != 0) continue;
                 todo.clear();
@@ -317,12 +318,12 @@ public final class AirMap {
                 flat[i] |= bit;
                 for (int k = 0; k < todo.size(); k++) {
                     int c = todo.getInt(k);
-                    for (int d : new int[]{u, -u, v, -v}) if ((flat[c + d] & bit) == 0 && thin(wall, c + d, step[a], a)) {
+                    for (int d : offsets) if ((flat[c + d] & bit) == 0 && thin(wall, c + d, step[a], a)) {
                         flat[c + d] |= bit;
                         todo.add(c + d);
                     }
                 }
-                plate(a, todo, size, u, v);
+                plate(a, todo, size, u, v, flat, bit);
             }
         }
         // 六个方向各看一遍，每一柱第一个挡住的
@@ -386,16 +387,17 @@ public final class AirMap {
         return blocks(wall[c], a) && !blocks(wall[c + s], a) && !blocks(wall[c - s], a) && room[c + s] <= 0 && room[c - s] <= 0;
     }
 
-    private void plate(int a, IntArrayList cells, int size, int u, int v) {
-        var in = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(cells);
+    // Adjacent marked cells on this axis are necessarily in the same flood component.
+    // As in surfaces(), the outer one-cell padding stays unmarked.
+    private void plate(int a, IntArrayList cells, int size, int u, int v, byte[] flat, byte bit) {
         var sums = new it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap<double[]>();
         var runs = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap[]{new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(), new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap()};
         for (int d = 0; d < 2; d++) {
             int s = d == 0 ? u : v;
             for (int c : cells) {
-                if (in.contains(c - s)) continue;
+                if ((flat[c - s] & bit) != 0) continue;
                 int n = 1;
-                while (in.contains(c + n * s)) n++;
+                while ((flat[c + n * s] & bit) != 0) n++;
                 for (int k = 0; k < n; k++) runs[d].put(c + k * s, n);
             }
         }
@@ -503,6 +505,7 @@ public final class AirMap {
      */
     private double[] keep(AirMap old, byte[] wall, int[] step, short[] spill, short[] rise, int axis, int sign, int levels) {
         double[] torn = null;
+        java.util.BitSet mine = null;
         for (Room r : old.rooms) {
             IntArrayList cells = new IntArrayList();
             int lost = 0;
@@ -515,13 +518,15 @@ public final class AirMap {
                 if (!inner(c, wall, spill, rise, axis, sign, levels)) lost++;
             }
             if (lost == 0 && r.torn == 0 || cells.isEmpty()) continue;
-            var mine = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(cells);
+            if (mine == null) mine = new java.util.BitSet(wall.length);
+            for (int c : cells) mine.set(c);
             double area = 0, was = 0;
             for (Mouth m : r.mouths) was += m.area;
             for (int c : cells) for (int d = 0; d < 6; d++) {
                 int to = c + ((d & 1) == 0 ? step[d / 2] : -step[d / 2]);
-                if (!mine.contains(to) && open(wall, c, to, d / 2)) area++;
+                if (!mine.get(to) && open(wall, c, to, d / 2)) area++;
             }
+            for (int c : cells) mine.clear(c);
             double hole = Math.max(0, r.torn + area - was);
             if (lost == 0 || hole > Math.max(4, 0.5 * Math.pow(cells.size(), 2 / 3.0))) continue;
             if (torn == null) torn = new double[wall.length];
@@ -594,11 +599,21 @@ public final class AirMap {
     /** 按 size 见方归成堆。cells 是 null 就是船壳。 */
     private void lumps(int size, float[] fill, int[] cells, LongOpenHashSet light, List<Lump> out) {
         var sums = new it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap<double[]>();
+        java.util.BitSet lightCells = null;
+        if (cells == null && !light.isEmpty()) {
+            lightCells = new java.util.BitSet(fill.length);
+            for (var it = light.iterator(); it.hasNext();) {
+                long pos = it.nextLong();
+                int x = BlockPos.getX(pos), y = BlockPos.getY(pos), z = BlockPos.getZ(pos);
+                if (x >= x0 && x < x0 + sx && y >= y0 && y < y0 + sy && z >= z0 && z < z0 + sz)
+                    lightCells.set(index(x, y, z));
+            }
+        }
         int n = cells == null ? fill.length : cells.length / 3;
         for (int i = 0; i < n; i++) {
             if (cells == null && fill[i] <= 0) continue;
             int x = cells == null ? x(i) : cells[i * 3], y = cells == null ? y(i) : cells[i * 3 + 1], z = cells == null ? z(i) : cells[i * 3 + 2];
-            double v = cells == null ? fill[i] * (light.contains(BlockPos.asLong(x, y, z)) ? LIGHT : 1) : 1 - fill[index(x, y, z)];
+            double v = cells == null ? fill[i] * (lightCells != null && lightCells.get(i) ? LIGHT : 1) : 1 - fill[index(x, y, z)];
             if (v <= 0) continue;
             double[] s = sums.computeIfAbsent(BlockPos.asLong(Math.floorDiv(x, size), Math.floorDiv(y, size), Math.floorDiv(z, size)), k -> new double[]{0, 0, 0, 0, x + 0.5, y + 0.5, z + 0.5});
             s[0] += v * (x + 0.5);

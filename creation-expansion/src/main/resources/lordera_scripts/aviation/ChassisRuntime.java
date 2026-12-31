@@ -1,5 +1,7 @@
 package creation.aviation;
 
+import static core.kit.States.intProp;
+
 import com.gaodynasty.gdynworld.api.physics.BlockPiece;
 import com.gaodynasty.gdynworld.api.physics.Bodies;
 import com.gaodynasty.gdynworld.api.physics.Joints;
@@ -9,13 +11,18 @@ import com.gaodynasty.gdynworld.api.script.RuleScript;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.Update;
 import creation.energy.Energy;
+import creation.industry.KineticNetwork;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,15 +41,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 第一批物理关节与底盘底座热重载运行时（零动态槽，直接驱动核心 {@link Joints} 与 {@link Joints.Wheel}）：
+ * 第一批物理关节与底盘底座热重载运行时（支持<b>普通世界静态安装</b>与<b>物理船体/载具安装</b>双层级）：
  * <ul>
- *   <li>{@code physics_bearing}：物理传动轴承（自由 / 顺转马达 / 反转马达 / 锁止）</li>
- *   <li>{@code torsion_bearing}：舵面扭力轴承（A/D、W/S、空格回中伺服 / 锁角）</li>
- *   <li>{@code physics_piston}：物理伸缩活塞（0～2.5 格直线滑轨推拉）</li>
- *   <li>{@code wheel_mount}：悬挂车轮座（核心真物理悬挂 + 驱动 / 转向 / 手刹）</li>
- *   <li>{@code docking_anchor}：停泊锚 / 着陆锁（刚体对世界停泊锁死 或 双刚体对接焊死）</li>
+ *   <li>{@code physics_bearing}：物理传动轴承 — 一键 BFS 自动切割前方方块为子刚体并旋转，自动吃 {@link KineticNetwork} 齿轮/传动轴动力；</li>
+ *   <li>{@code torsion_bearing}：舵面扭力轴承 — 一键自动切割前方舵面为子刚体，±45° 自动回中伺服；</li>
+ *   <li>{@code physics_piston}：物理伸缩活塞 — 一键自动切割前方结构并沿轴线伸缩 0～2.5 格；</li>
+ *   <li>{@code wheel_mount}：悬挂车轮座 — 核心真物理悬挂 {@link Joints.Wheel}；</li>
+ *   <li>{@code docking_anchor}：停泊锚 / 着陆锁 — 刚体锚定世界或双刚体对接焊死。</li>
  * </ul>
  */
 @Script(defaultOn = true)
@@ -54,6 +62,7 @@ public final class ChassisRuntime extends RuleScript {
     private static final ResourceLocation WHEEL_ID = ResourceLocation.parse("lordera_creation:wheel_mount");
     private static final ResourceLocation ANCHOR_ID = ResourceLocation.parse("lordera_creation:docking_anchor");
 
+    public static volatile ChassisRuntime active;
     private static Block seatB, bearingB, torsionB, pistonB, wheelB, anchorB;
 
     private static void resolveBlocks() {
@@ -67,35 +76,59 @@ public final class ChassisRuntime extends RuleScript {
         }
     }
 
+    /** 普通世界或母刚体上，由轴承/扭簧/活塞自动组装出来的活动关节记录。 */
+    private record SiteKey(ServerLevel level, BlockPos pos) {}
+
+    public static final class MountedJoint {
+        public final ServerLevel hostLevel;
+        public final BlockPos hostPos;
+        public final String kind; // "bearing" | "torsion" | "piston"
+        public final RigidBody child;
+        public final Joints.Joint joint;
+        public double holdAngle;
+        public boolean hasHold;
+        public double lastAngle;
+        public boolean hasLastAngle;
+        public int stallTicks;
+        public boolean stalled;
+
+        MountedJoint(ServerLevel hostLevel, BlockPos hostPos, String kind, RigidBody child, Joints.Joint joint) {
+            this.hostLevel = hostLevel;
+            this.hostPos = hostPos.immutable();
+            this.kind = kind;
+            this.child = child;
+            this.joint = joint;
+        }
+    }
+
+    /** 玩家右键复位卡死的轴承。 */
+    public static boolean clearStall(ServerLevel level, BlockPos pos) {
+        MountedJoint m = MOUNTED.get(new SiteKey(level, pos.immutable()));
+        if (m != null && m.stalled) {
+            m.stalled = false;
+            m.stallTicks = 0;
+            m.hasLastAngle = false;
+            return true;
+        }
+        return false;
+    }
+
+    private static final Map<SiteKey, MountedJoint> MOUNTED = new ConcurrentHashMap<>();
+
     private record CellRef(BlockPiece piece, BlockPos cell, BlockState state) {}
 
     private static final class BodyState {
         long lastScanTick = -100;
         boolean empty;
         final List<CellRef> seats = new ArrayList<>();
-        final List<CellRef> bearings = new ArrayList<>();
-        final List<CellRef> torsions = new ArrayList<>();
-        final List<CellRef> pistons = new ArrayList<>();
         final List<CellRef> wheels = new ArrayList<>();
         final List<CellRef> anchors = new ArrayList<>();
-
-        final Map<Long, Joints.Hinge> bearingJoints = new HashMap<>();
-        final Map<Long, Double> bearingHoldAngle = new HashMap<>();
-        final Map<Long, Joints.Hinge> torsionJoints = new HashMap<>();
-        final Map<Long, Joints.Custom> pistonJoints = new HashMap<>();
         final Map<Long, Joints.Wheel> wheelHandles = new HashMap<>();
         final Map<Long, Joints.Joint> anchorJoints = new HashMap<>();
 
         void closeAll() {
-            bearingJoints.values().forEach(ChassisRuntime::safeClose);
-            torsionJoints.values().forEach(ChassisRuntime::safeClose);
-            pistonJoints.values().forEach(ChassisRuntime::safeClose);
             wheelHandles.values().forEach(ChassisRuntime::safeClose);
             anchorJoints.values().forEach(ChassisRuntime::safeClose);
-            bearingJoints.clear();
-            bearingHoldAngle.clear();
-            torsionJoints.clear();
-            pistonJoints.clear();
             wheelHandles.clear();
             anchorJoints.clear();
         }
@@ -104,12 +137,74 @@ public final class ChassisRuntime extends RuleScript {
     private static final Map<RigidBody, BodyState> STATES = Collections.synchronizedMap(new WeakHashMap<>());
 
     @Override
+    public void onAttach(MinecraftServer server) {
+        active = this;
+    }
+
+    @Override
     public void onDetach(MinecraftServer server) {
+        if (active == this) active = null;
+        for (MountedJoint m : MOUNTED.values()) safeClose(m.joint);
+        MOUNTED.clear();
         synchronized (STATES) {
             for (BodyState st : STATES.values()) st.closeAll();
             STATES.clear();
         }
         bearingB = null;
+    }
+
+    // ---- 公共一键组装 / 拆解入口（供轴承 / 扭簧 / 活塞右键脚本调用，支持普通世界与母船体） ----
+
+    public static boolean hasMounted(ServerLevel level, BlockPos pos) {
+        MountedJoint m = MOUNTED.get(new SiteKey(level, pos.immutable()));
+        return m != null && m.child.active() && m.joint.active();
+    }
+
+    /** 一键将锚点前方相连方块切割成独立子刚体并挂上对应物理关节，返回组装的方块数（0 表示前方无方块）。 */
+    public static int assembleAt(ServerLevel level, BlockPos pos, BlockState state, String kind) {
+        ChassisRuntime rt = active;
+        if (rt == null) return 0;
+        SiteKey key = new SiteKey(level, pos.immutable());
+        MountedJoint prev = MOUNTED.remove(key);
+        if (prev != null) safeClose(prev.joint);
+
+        Direction dir = state.hasProperty(BlockStateProperties.FACING) ? state.getValue(BlockStateProperties.FACING) : Direction.UP;
+        AssemblyUtil.AssemblyResult res = AssemblyUtil.assembleFront(rt, level, pos, dir, AssemblyUtil.DEFAULT_MAX_BLOCKS);
+        if (res == null) return 0;
+
+        BlockPiece parentPiece = BlockPiece.of(level, pos);
+        RigidBody parentBody = parentPiece != null ? parentPiece.body() : null;
+        Vec3 worldAt = BlockPiece.real(level, pos);
+        Vec3 axis = parentPiece != null ? parentPiece.direction(dir) : Vec3.atLowerCornerOf(dir.getNormal());
+        Vec3 pivot = worldAt.add(axis.scale(0.5));
+
+        Joints.Joint joint;
+        if ("piston".equals(kind)) {
+            joint = (parentBody != null
+                    ? Joints.slider(rt, parentBody, res.body(), pivot, axis)
+                    : Joints.slider(rt, res.body(), null, pivot, axis))
+                    .limits(Joints.Axis.MOVE_X, 0.0, 2.5);
+        } else if ("torsion".equals(kind)) {
+            joint = (parentBody != null
+                    ? Joints.hinge(rt, parentBody, res.body(), pivot, axis)
+                    : Joints.hinge(rt, res.body(), null, pivot, axis))
+                    .limits(-45.0, 45.0);
+        } else {
+            joint = parentBody != null
+                    ? Joints.hinge(rt, parentBody, res.body(), pivot, axis)
+                    : Joints.hinge(rt, res.body(), null, pivot, axis);
+        }
+
+        MOUNTED.put(key, new MountedJoint(level, pos, kind, res.body(), joint));
+        return res.blocks();
+    }
+
+    /** 一键拆解还原为静态方块。 */
+    public static int disassembleAt(ServerLevel level, BlockPos pos) {
+        MountedJoint m = MOUNTED.remove(new SiteKey(level, pos.immutable()));
+        if (m == null) return 0;
+        safeClose(m.joint);
+        return AssemblyUtil.disassemble(m.child);
     }
 
     @Update(interval = 1)
@@ -118,6 +213,39 @@ public final class ChassisRuntime extends RuleScript {
         if (bearingB == Blocks.AIR) return;
 
         long now = server.getTickCount();
+
+        // 1. 驱动所有已组装的活动关节（无论是装在普通地上还是装在船体刚体上！）
+        Iterator<Map.Entry<SiteKey, MountedJoint>> mit = MOUNTED.entrySet().iterator();
+        while (mit.hasNext()) {
+            MountedJoint m = mit.next().getValue();
+            if (!m.child.active() || !m.joint.active() || !m.hostLevel.isLoaded(m.hostPos)) {
+                safeClose(m.joint);
+                mit.remove();
+                continue;
+            }
+            BlockState st = m.hostLevel.getBlockState(m.hostPos);
+            Block b = st.getBlock();
+            if (b != bearingB && b != torsionB && b != pistonB) {
+                safeClose(m.joint);
+                mit.remove();
+                continue;
+            }
+            // 检查子刚体是否仍然紧贴在轴承/扭簧安装点（防挖断中间后外侧悬空还跟着转、内侧却掉下！）
+            if (!"piston".equals(m.kind) && !hasBlockNearPivot(m, st)) {
+                safeClose(m.joint);
+                RigidBody inner = findInnerSplitBody(m, st);
+                if (inner != null) {
+                    mit.remove();
+                    reattachSplit(m, st, inner);
+                } else {
+                    mit.remove();
+                }
+                continue;
+            }
+            tickMountedJoint(m, st);
+        }
+
+        // 2. 驱动船体/载具上的悬挂车轮与停泊锚
         Set<RigidBody> seen = new HashSet<>();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             ServerLevel level = player.serverLevel();
@@ -127,28 +255,269 @@ public final class ChassisRuntime extends RuleScript {
                 if (pieces == null || pieces.isEmpty()) continue;
 
                 BodyState bs = STATES.computeIfAbsent(body, k -> new BodyState());
-                if (now - bs.lastScanTick >= 10) {
-                    rescan(body, pieces, bs, now);
-                }
+                if (now - bs.lastScanTick >= 10) rescan(pieces, bs, now);
                 if (bs.empty) continue;
 
-                tickBody(level, body, bs);
+                tickBodyWheelsAndAnchors(level, body, bs);
             }
         }
     }
 
-    private static void rescan(RigidBody body, List<? extends BlockPiece> pieces, BodyState bs, long now) {
+    private void tickMountedJoint(MountedJoint m, BlockState st) {
+        BlockPiece parentPiece = BlockPiece.of(m.hostLevel, m.hostPos);
+        RigidBody parentBody = parentPiece != null ? parentPiece.body() : null;
+
+        double fwd = 0, left = 0;
+        boolean jump = false, hasPilot = false;
+        if (parentBody != null) {
+            BodyState bs = STATES.get(parentBody);
+            if (bs != null) {
+                for (CellRef s : bs.seats) {
+                    Vec3 ws = s.piece.world(s.cell).add(s.piece.direction(Direction.UP).scale(0.25));
+                    LivingEntity rider = Seats.rider(parentBody, parentBody.pose().local(ws));
+                    if (rider != null) {
+                        Seats.Input in = Seats.input(rider);
+                        fwd = in.forward();
+                        left = in.left();
+                        jump = in.jump();
+                        hasPilot = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ("bearing".equals(m.kind) && m.joint instanceof Joints.Hinge hinge) {
+            int mode = intProp(st, "mode", 1);
+            KineticNetwork.KineticRead kin = KineticNetwork.sample(m.hostLevel, m.hostPos);
+            double kineticDeg = kin.powered() ? Math.toDegrees(kin.speedRad()) : 0.0;
+            // 普通物理轴承限制最大扭矩（受阻时会被真实物理卡死，不会无视墙壁硬穿过去）
+            double maxTorque = kin.powered()
+                    ? Math.min(900.0, Math.max(180.0, kin.torqueNm() * 0.6 + m.child.mass() * 14.0))
+                    : Math.max(180.0, m.child.mass() * 14.0);
+
+            if (m.stalled) {
+                hinge.release();
+                return;
+            }
+
+            if (mode == 0) {
+                hinge.release();
+                m.hasHold = false;
+                m.stallTicks = 0;
+            } else if (mode == 1 || mode == 2) {
+                // 严格机械动力规则：已移除测试保底自转！必须由传动网或驾驶员输入真实动力才旋转
+                double pilotDeg = hasPilot ? (140.0 * Math.abs(fwd) + (jump ? 100.0 : 0.0)) : 0.0;
+                double spd = kineticDeg + pilotDeg;
+                if (spd < 1.0) {
+                    hinge.motor(0.0, maxTorque * 0.35);
+                    m.stallTicks = 0;
+                    m.hasLastAngle = false;
+                } else {
+                    double dirSign = (mode == 1 ? 1.0 : -1.0) * (kin.powered() ? kin.sign() : 1.0);
+                    double curAngle = hinge.angle();
+                    if (m.hasLastAngle) {
+                        double actualDegPerSec = Math.abs(curAngle - m.lastAngle) * 20.0;
+                        // 物理阻塞检测：指令转速 > 18°/s，但实际角速度被障碍物卡到 < 8°/s
+                        if (spd > 18.0 && actualDegPerSec < 8.0) {
+                            m.stallTicks++;
+                            if (m.stallTicks >= 10 && (m.stallTicks % 5 == 0)) {
+                                Vec3 wp = BlockPiece.real(m.hostLevel, m.hostPos);
+                                if (BlockPiece.realLevel(m.hostLevel) instanceof ServerLevel realLv) {
+                                    realLv.sendParticles(ParticleTypes.CRIT, wp.x, wp.y + 0.5, wp.z, 4, 0.25, 0.25, 0.25, 0.08);
+                                    realLv.sendParticles(ParticleTypes.SMOKE, wp.x, wp.y + 0.6, wp.z, 3, 0.2, 0.2, 0.2, 0.02);
+                                    realLv.playSound(null, BlockPos.containing(wp), SoundEvents.GRINDSTONE_USE,
+                                            SoundSource.BLOCKS, 0.55F, 0.6F);
+                                }
+                            }
+                            if (m.stallTicks == 20 && maxTorque >= 220.0 && tryShearWeakestMidBlock(m, maxTorque)) {
+                                m.stallTicks = 0;
+                                m.hasLastAngle = false;
+                                return;
+                            }
+                            if (m.stallTicks >= 35) {
+                                m.stalled = true;
+                                hinge.release();
+                                Vec3 wp = BlockPiece.real(m.hostLevel, m.hostPos);
+                                if (BlockPiece.realLevel(m.hostLevel) instanceof ServerLevel realLv) {
+                                    realLv.sendParticles(ParticleTypes.LARGE_SMOKE, wp.x, wp.y + 0.5, wp.z, 10, 0.3, 0.3, 0.3, 0.04);
+                                    realLv.playSound(null, BlockPos.containing(wp), SoundEvents.ANVIL_LAND,
+                                            SoundSource.BLOCKS, 0.7F, 0.7F);
+                                    for (ServerPlayer sp : realLv.players()) {
+                                        if (sp.distanceToSqr(wp) <= 24.0 * 24.0) {
+                                            sp.displayClientMessage(Component.literal("§c[轴承卡死] §f旋转物理体受阻过载！请清除障碍物后右键轴承复位"), true);
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                        } else if (m.stallTicks > 0) {
+                            m.stallTicks = Math.max(0, m.stallTicks - 2);
+                        }
+                    }
+                    m.lastAngle = curAngle;
+                    m.hasLastAngle = true;
+                    hinge.motor(dirSign * spd, maxTorque);
+                }
+                m.hasHold = false;
+            } else {
+                if (!m.hasHold) {
+                    m.holdAngle = hinge.angle();
+                    m.hasHold = true;
+                }
+                m.stallTicks = 0;
+                hinge.servo(m.holdAngle, 260.0, 30.0, maxTorque);
+            }
+        } else if ("torsion".equals(m.kind) && m.joint instanceof Joints.Hinge hinge) {
+            int mode = intProp(st, "mode", 0);
+            double targetDeg = 0.0;
+            if (hasPilot) {
+                if (mode == 0) targetDeg = left * 40.0;
+                else if (mode == 1) targetDeg = fwd * 35.0;
+                else if (mode == 2) targetDeg = jump ? 30.0 : 0.0;
+            }
+            double maxTorque = Math.max(220.0, m.child.mass() * 22.0);
+            hinge.servo(targetDeg, 200.0, 24.0, maxTorque);
+        } else if ("piston".equals(m.kind) && m.joint instanceof Joints.Custom slider) {
+            KineticNetwork.KineticRead kin = KineticNetwork.sample(m.hostLevel, m.hostPos);
+            boolean extended = kin.powered()
+                    ? kin.sign() > 0
+                    : (st.hasProperty(BlockStateProperties.EXTENDED) && st.getValue(BlockStateProperties.EXTENDED));
+            double target = extended ? 2.5 : 0.0;
+            double maxForce = Math.max(420.0, m.child.mass() * 35.0);
+            slider.spring(Joints.Axis.MOVE_X, target, 180.0, 30.0, maxForce);
+        }
+    }
+
+    /**
+     * 涌现式结构断裂：当旋转物理体受阻且扭矩超过薄弱截面抗剪强度时，
+     * 自动寻找旋转臂中段（非根部、非最外端、截面最细/材质最脆）的薄弱方块并将其折断！
+     * 折断后外侧断臂会由刚体拆分系统自然脱离飞落，内侧残臂继续自由旋转。
+     */
+    private static boolean tryShearWeakestMidBlock(MountedJoint m, double torqueNm) {
+        List<? extends BlockPiece> pieces = m.child.pieces();
+        if (pieces.isEmpty()) return false;
+
+        Vec3 pivot = BlockPiece.real(m.hostLevel, m.hostPos);
+        record Candidate(BlockPiece piece, BlockPos cell, BlockState st, Vec3 worldPos, double strength) {}
+
+        // 先收集所有实心格以便 O(1) 查邻接支撑数
+        int totalBlocks = 0;
+        for (BlockPiece p : pieces) {
+            int[] cnt = {0};
+            p.each((c, s) -> cnt[0]++);
+            totalBlocks += cnt[0];
+        }
+        if (totalBlocks < 3) return false;
+
+        final Candidate[] weakest = {null};
+        for (BlockPiece p : pieces) {
+            ServerLevel sl = p.level();
+            p.each((cell, st) -> {
+                BlockPos at = p.at(cell);
+                float hard = st.getDestroySpeed(sl, at);
+                if (hard < 0.0F) return; // 不可破坏方块不折断
+
+                Vec3 wp = p.world(cell);
+                double distFromPivot = wp.distanceTo(pivot);
+                if (distFromPivot < 1.35) return; // 不折断紧贴轴承的根部方块
+
+                int neighbors = 0;
+                for (Direction d : Direction.values()) {
+                    if (!sl.getBlockState(at.relative(d)).isAir()) neighbors++;
+                }
+                if (neighbors < 2) return; // 必须是连接中段（至少连接两侧），不能只打掉最外端孤块
+
+                // 截面抗剪强度 = 方块硬度 * 邻接支撑数（1x1 木条/玻璃最先断，铁块/2x2 粗梁更抗剪）
+                double strength = Math.max(0.35, hard) * neighbors;
+                if (weakest[0] == null || strength < weakest[0].strength) {
+                    weakest[0] = new Candidate(p, cell.immutable(), st, wp, strength);
+                }
+            });
+        }
+
+        Candidate target = weakest[0];
+        if (target == null) return false;
+
+        double appliedStress = torqueNm / 95.0;
+        if (appliedStress <= target.strength) return false; // 材质/截面够硬：扛住不断，交给轴承过载跳闸
+
+        BlockPos breakAt = target.piece.at(target.cell);
+        target.piece.level().destroyBlock(breakAt, true);
+
+        if (BlockPiece.realLevel(m.hostLevel) instanceof ServerLevel realLv) {
+            Vec3 wp = target.worldPos;
+            realLv.sendParticles(ParticleTypes.EXPLOSION, wp.x, wp.y, wp.z, 1, 0, 0, 0, 0);
+            realLv.sendParticles(ParticleTypes.SMOKE, wp.x, wp.y, wp.z, 8, 0.25, 0.25, 0.25, 0.04);
+            realLv.playSound(null, BlockPos.containing(wp), SoundEvents.ZOMBIE_BREAK_WOODEN_DOOR,
+                    SoundSource.BLOCKS, 0.9F, 0.85F);
+            for (ServerPlayer sp : realLv.players()) {
+                if (sp.distanceToSqr(wp) <= 28.0 * 28.0) {
+                    sp.displayClientMessage(Component.literal("§e[结构折断] §f旋转臂受阻扭矩过大，已在中段最薄弱截面处剪切断裂！"), true);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** 检查子刚体在轴承/扭簧安装面 1.35 格内是否仍存在相连方块（挖断根部或拆分外侧后立刻返回 false）。 */
+    private static boolean hasBlockNearPivot(MountedJoint m, BlockState st) {
+        Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
+        BlockPiece parentPiece = BlockPiece.of(m.hostLevel, m.hostPos);
+        Vec3 worldAt = BlockPiece.real(m.hostLevel, m.hostPos);
+        Vec3 axis = parentPiece != null ? parentPiece.direction(dir) : Vec3.atLowerCornerOf(dir.getNormal());
+        Vec3 attachCenter = worldAt.add(axis.scale(1.0));
+        return bodyHasBlockNear(m.child, attachCenter, 1.35);
+    }
+
+    private static boolean bodyHasBlockNear(RigidBody body, Vec3 target, double maxDist) {
+        double maxSq = maxDist * maxDist;
+        boolean[] found = {false};
+        for (BlockPiece piece : body.pieces()) {
+            piece.each((cell, bs) -> {
+                if (found[0] || bs.isAir()) return;
+                if (piece.world(cell).distanceToSqr(target) <= maxSq) found[0] = true;
+            });
+            if (found[0]) return true;
+        }
+        return false;
+    }
+
+    /** 刚体被挖断拆分时，若原句柄留给了外侧大块，自动找回仍然贴着转轴的内侧小块。 */
+    private static RigidBody findInnerSplitBody(MountedJoint m, BlockState st) {
+        Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
+        BlockPiece parentPiece = BlockPiece.of(m.hostLevel, m.hostPos);
+        RigidBody parentBody = parentPiece != null ? parentPiece.body() : null;
+        ServerLevel realLevel = (ServerLevel) BlockPiece.realLevel(m.hostLevel);
+        Vec3 worldAt = BlockPiece.real(m.hostLevel, m.hostPos);
+        Vec3 axis = parentPiece != null ? parentPiece.direction(dir) : Vec3.atLowerCornerOf(dir.getNormal());
+        Vec3 attachCenter = worldAt.add(axis.scale(1.0));
+
+        for (RigidBody cand : Bodies.near(realLevel, attachCenter, 2.5)) {
+            if (cand == m.child || cand == parentBody || !cand.active()) continue;
+            if (bodyHasBlockNear(cand, attachCenter, 1.15)) return cand;
+        }
+        return null;
+    }
+
+    private void reattachSplit(MountedJoint old, BlockState st, RigidBody inner) {
+        Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
+        BlockPiece parentPiece = BlockPiece.of(old.hostLevel, old.hostPos);
+        RigidBody parentBody = parentPiece != null ? parentPiece.body() : null;
+        Vec3 worldAt = BlockPiece.real(old.hostLevel, old.hostPos);
+        Vec3 axis = parentPiece != null ? parentPiece.direction(dir) : Vec3.atLowerCornerOf(dir.getNormal());
+        Vec3 pivot = worldAt.add(axis.scale(0.5));
+        Joints.Joint joint = "torsion".equals(old.kind)
+                ? (parentBody != null ? Joints.hinge(this, parentBody, inner, pivot, axis) : Joints.hinge(this, inner, null, pivot, axis)).limits(-45.0, 45.0)
+                : (parentBody != null ? Joints.hinge(this, parentBody, inner, pivot, axis) : Joints.hinge(this, inner, null, pivot, axis));
+        MOUNTED.put(new SiteKey(old.hostLevel, old.hostPos), new MountedJoint(old.hostLevel, old.hostPos, old.kind, inner, joint));
+    }
+
+    private static void rescan(List<? extends BlockPiece> pieces, BodyState bs, long now) {
         bs.lastScanTick = now;
         bs.seats.clear();
-        bs.bearings.clear();
-        bs.torsions.clear();
-        bs.pistons.clear();
         bs.wheels.clear();
         bs.anchors.clear();
-
-        Set<Long> liveBearings = new HashSet<>();
-        Set<Long> liveTorsions = new HashSet<>();
-        Set<Long> livePistons = new HashSet<>();
         Set<Long> liveWheels = new HashSet<>();
         Set<Long> liveAnchors = new HashSet<>();
 
@@ -156,18 +525,8 @@ public final class ChassisRuntime extends RuleScript {
             piece.each((cell, st) -> {
                 Block b = st.getBlock();
                 long key = cell.asLong();
-                if (b == seatB) {
-                    bs.seats.add(new CellRef(piece, cell.immutable(), st));
-                } else if (b == bearingB) {
-                    bs.bearings.add(new CellRef(piece, cell.immutable(), st));
-                    liveBearings.add(key);
-                } else if (b == torsionB) {
-                    bs.torsions.add(new CellRef(piece, cell.immutable(), st));
-                    liveTorsions.add(key);
-                } else if (b == pistonB) {
-                    bs.pistons.add(new CellRef(piece, cell.immutable(), st));
-                    livePistons.add(key);
-                } else if (b == wheelB) {
+                if (b == seatB) bs.seats.add(new CellRef(piece, cell.immutable(), st));
+                else if (b == wheelB) {
                     bs.wheels.add(new CellRef(piece, cell.immutable(), st));
                     liveWheels.add(key);
                 } else if (b == anchorB) {
@@ -176,22 +535,14 @@ public final class ChassisRuntime extends RuleScript {
                 }
             });
         }
-
-        prune(bs.bearingJoints, liveBearings);
-        bs.bearingHoldAngle.keySet().retainAll(liveBearings);
-        prune(bs.torsionJoints, liveTorsions);
-        prune(bs.pistonJoints, livePistons);
         prune(bs.wheelHandles, liveWheels);
         prune(bs.anchorJoints, liveAnchors);
-
-        bs.empty = bs.bearings.isEmpty() && bs.torsions.isEmpty()
-                && bs.pistons.isEmpty() && bs.wheels.isEmpty() && bs.anchors.isEmpty();
+        bs.empty = bs.wheels.isEmpty() && bs.anchors.isEmpty() && bs.seats.isEmpty();
     }
 
-    private void tickBody(ServerLevel level, RigidBody body, BodyState bs) {
+    private void tickBodyWheelsAndAnchors(ServerLevel level, RigidBody body, BodyState bs) {
         double fwd = 0, left = 0;
         boolean jump = false, hasPilot = false;
-
         for (CellRef s : bs.seats) {
             Vec3 ws = s.piece.world(s.cell).add(s.piece.direction(Direction.UP).scale(0.25));
             LivingEntity rider = Seats.rider(body, body.pose().local(ws));
@@ -205,164 +556,53 @@ public final class ChassisRuntime extends RuleScript {
             }
         }
 
-        // 1. 物理传动轴承（Joints.hinge：自由 / 顺转驱动 / 反转驱动 / 锁止）
-        for (CellRef ref : bs.bearings) {
-            long key = ref.cell.asLong();
-            BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
-            if (st.getBlock() != bearingB) continue;
-            Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
-            int mode = intProp(st, "mode", 1);
+        if (!bs.wheels.isEmpty()) {
+            int wheelCount = bs.wheels.size();
+            double perWheelLoad = Math.max(4.0, body.mass() / wheelCount);
+            double stiffness = perWheelLoad * 24.0;
+            double damping = Math.sqrt(stiffness * perWheelLoad) * 0.9;
 
-            Joints.Hinge hinge = bs.bearingJoints.get(key);
-            if (hinge != null && !hinge.active()) {
-                bs.bearingJoints.remove(key);
-                hinge = null;
-            }
-            if (hinge == null) {
-                Vec3 worldAt = ref.piece.world(ref.cell);
-                Vec3 axis = ref.piece.direction(dir);
-                RigidBody child = findFrontBody(level, body, worldAt, axis, 1.9);
-                if (child != null) {
-                    hinge = Joints.hinge(this, body, child, worldAt.add(axis.scale(0.5)), axis);
-                    bs.bearingJoints.put(key, hinge);
+            for (CellRef ref : bs.wheels) {
+                long key = ref.cell.asLong();
+                BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
+                if (st.getBlock() != wheelB) continue;
+                int mode = intProp(st, "mode", 0);
+
+                Joints.Wheel wheel = bs.wheelHandles.get(key);
+                if (wheel != null && !wheel.active()) {
+                    bs.wheelHandles.remove(key);
+                    wheel = null;
                 }
-            }
-            if (hinge != null) {
-                double powerBoost = hasEnergy(body) ? 1.5 : 1.0;
-                double maxTorque = Math.max(220.0, body.mass() * 14.0) * powerBoost;
-                if (mode == 0) {
-                    hinge.release();
-                    bs.bearingHoldAngle.remove(key);
-                } else if (mode == 1) {
-                    double spd = hasPilot ? (140.0 + 160.0 * Math.abs(fwd) + (jump ? 120.0 : 0.0)) : 140.0;
-                    hinge.motor(spd, maxTorque);
-                    bs.bearingHoldAngle.remove(key);
-                } else if (mode == 2) {
-                    double spd = hasPilot ? (140.0 + 160.0 * Math.abs(fwd) + (jump ? 120.0 : 0.0)) : 140.0;
-                    hinge.motor(-spd, maxTorque);
-                    bs.bearingHoldAngle.remove(key);
+                if (wheel == null) {
+                    Vec3 worldHub = ref.piece.world(ref.cell).subtract(ref.piece.direction(Direction.UP).scale(0.25));
+                    Vec3 localHub = body.pose().local(worldHub);
+                    wheel = Joints.wheel(this, body, localHub, 0.48, 0.36)
+                            .suspension(0.45, stiffness, damping)
+                            .tyre(1.35, slip -> Math.max(0.45, 1.0 - 0.45 * slip))
+                            .inertia(1.2)
+                            .look(Blocks.BLACK_CONCRETE.defaultBlockState());
+                    bs.wheelHandles.put(key, wheel);
+                }
+
+                double steerDeg = (hasPilot && (mode == 1 || mode == 2)) ? left * 28.0 : 0.0;
+                wheel.steer(steerDeg);
+
+                if (!hasPilot) {
+                    wheel.drive(0.0, 0.0);
+                    wheel.brake(perWheelLoad * 4.0);
+                } else if (jump) {
+                    wheel.drive(0.0, 0.0);
+                    wheel.brake(perWheelLoad * 22.0);
+                } else if ((mode == 0 || mode == 1) && Math.abs(fwd) > 0.02) {
+                    wheel.brake(0.0);
+                    wheel.drive(fwd * 16.0, perWheelLoad * 18.0);
                 } else {
-                    Double cached = bs.bearingHoldAngle.get(key);
-                    double hold = cached != null ? cached : hinge.angle();
-                    if (cached == null) bs.bearingHoldAngle.put(key, hold);
-                    hinge.servo(hold, 240.0, 28.0, maxTorque);
+                    wheel.drive(0.0, 0.0);
+                    wheel.brake(0.0);
                 }
             }
         }
 
-        // 2. 舵面扭力轴承（Joints.hinge + limits + 自动回中 servo）
-        for (CellRef ref : bs.torsions) {
-            long key = ref.cell.asLong();
-            BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
-            if (st.getBlock() != torsionB) continue;
-            Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
-            int mode = intProp(st, "mode", 0);
-
-            Joints.Hinge hinge = bs.torsionJoints.get(key);
-            if (hinge != null && !hinge.active()) {
-                bs.torsionJoints.remove(key);
-                hinge = null;
-            }
-            if (hinge == null) {
-                Vec3 worldAt = ref.piece.world(ref.cell);
-                Vec3 axis = ref.piece.direction(dir);
-                RigidBody child = findFrontBody(level, body, worldAt, axis, 1.9);
-                if (child != null) {
-                    hinge = Joints.hinge(this, body, child, worldAt.add(axis.scale(0.5)), axis).limits(-45.0, 45.0);
-                    bs.torsionJoints.put(key, hinge);
-                }
-            }
-            if (hinge != null) {
-                double targetDeg = 0.0;
-                if (hasPilot) {
-                    if (mode == 0) targetDeg = left * 40.0;
-                    else if (mode == 1) targetDeg = fwd * 35.0;
-                    else if (mode == 2) targetDeg = jump ? 30.0 : 0.0;
-                }
-                double maxTorque = Math.max(180.0, body.mass() * 10.0);
-                hinge.servo(targetDeg, 190.0, 24.0, maxTorque);
-            }
-        }
-
-        // 3. 物理伸缩活塞（Joints.slider：0～2.5 格直线伸缩推拉）
-        for (CellRef ref : bs.pistons) {
-            long key = ref.cell.asLong();
-            BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
-            if (st.getBlock() != pistonB) continue;
-            Direction dir = st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.UP;
-            boolean extended = st.hasProperty(BlockStateProperties.EXTENDED) && st.getValue(BlockStateProperties.EXTENDED);
-
-            Joints.Custom slider = bs.pistonJoints.get(key);
-            if (slider != null && !slider.active()) {
-                bs.pistonJoints.remove(key);
-                slider = null;
-            }
-            if (slider == null) {
-                Vec3 worldAt = ref.piece.world(ref.cell);
-                Vec3 axis = ref.piece.direction(dir);
-                RigidBody child = findFrontBody(level, body, worldAt, axis, 1.9);
-                if (child != null) {
-                    slider = Joints.slider(this, body, child, worldAt.add(axis.scale(0.5)), axis)
-                            .limits(Joints.Axis.MOVE_X, 0.0, 2.5);
-                    bs.pistonJoints.put(key, slider);
-                }
-            }
-            if (slider != null) {
-                double target = extended ? 2.5 : 0.0;
-                double maxForce = Math.max(320.0, body.mass() * 26.0);
-                slider.spring(Joints.Axis.MOVE_X, target, 170.0, 28.0, maxForce);
-            }
-        }
-
-        // 4. 悬挂车轮座（核心真物理悬挂 Joints.wheel）
-        int wheelCount = Math.max(1, bs.wheels.size());
-        double perWheelLoad = Math.max(4.0, body.mass() / wheelCount);
-        double stiffness = perWheelLoad * 24.0;
-        double damping = Math.sqrt(stiffness * perWheelLoad) * 0.9;
-
-        for (CellRef ref : bs.wheels) {
-            long key = ref.cell.asLong();
-            BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
-            if (st.getBlock() != wheelB) continue;
-            int mode = intProp(st, "mode", 0);
-
-            Joints.Wheel wheel = bs.wheelHandles.get(key);
-            if (wheel != null && !wheel.active()) {
-                bs.wheelHandles.remove(key);
-                wheel = null;
-            }
-            if (wheel == null) {
-                Vec3 worldHub = ref.piece.world(ref.cell).subtract(ref.piece.direction(Direction.UP).scale(0.25));
-                Vec3 localHub = body.pose().local(worldHub);
-                wheel = Joints.wheel(this, body, localHub, 0.48, 0.36)
-                        .suspension(0.45, stiffness, damping)
-                        .tyre(1.35, slip -> Math.max(0.45, 1.0 - 0.45 * slip))
-                        .inertia(1.2)
-                        .look(Blocks.BLACK_CONCRETE.defaultBlockState());
-                bs.wheelHandles.put(key, wheel);
-            }
-
-            double steerDeg = (hasPilot && (mode == 1 || mode == 2)) ? left * 28.0 : 0.0;
-            wheel.steer(steerDeg);
-
-            if (!hasPilot) {
-                wheel.drive(0.0, 0.0);
-                wheel.brake(perWheelLoad * 4.0); // 无人驾驶自动轻手刹防溜车
-            } else if (jump) {
-                wheel.drive(0.0, 0.0);
-                wheel.brake(perWheelLoad * 22.0); // 空格急刹
-            } else if ((mode == 0 || mode == 1) && Math.abs(fwd) > 0.02) {
-                wheel.brake(0.0);
-                double targetSpeed = fwd * 16.0;
-                double driveForce = perWheelLoad * 18.0;
-                wheel.drive(targetSpeed, driveForce);
-            } else {
-                wheel.drive(0.0, 0.0);
-                wheel.brake(0.0);
-            }
-        }
-
-        // 5. 停泊锚 / 着陆锁（POWERED=true 时优先对接邻近刚体，否则锚定世界）
         for (CellRef ref : bs.anchors) {
             long key = ref.cell.asLong();
             BlockState st = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
@@ -380,22 +620,18 @@ public final class ChassisRuntime extends RuleScript {
                 Vec3 worldAt = ref.piece.world(ref.cell);
                 Vec3 axis = ref.piece.direction(dir);
                 RigidBody target = findFrontBody(level, body, worldAt, axis, 2.2);
-                Joints.Joint lockJoint = Joints.fix(this, body, target);
-                bs.anchorJoints.put(key, lockJoint);
+                bs.anchorJoints.put(key, Joints.fix(this, body, target));
             }
         }
     }
 
-    /** 在方块的朝向前方寻找紧邻的另一个物理刚体（用于轴承/扭簧/活塞/对接锁自动建立连接）。 */
     public static RigidBody findFrontBody(ServerLevel level, RigidBody self, Vec3 origin, Vec3 dir, double maxDist) {
         Vec3 probe = origin.add(dir.scale(1.0));
         RigidBody best = null;
         double bestScore = Double.MAX_VALUE;
         for (RigidBody other : Bodies.near(level, probe, maxDist)) {
             if (other == self || !other.active()) continue;
-            Vec3 delta = other.center().subtract(origin);
-            double along = delta.dot(dir);
-            if (along < -0.2) continue;
+            if (other.center().subtract(origin).dot(dir) < -0.2) continue;
             double dist = other.position().distanceTo(probe);
             if (dist < bestScore) {
                 bestScore = dist;
@@ -424,22 +660,5 @@ public final class ChassisRuntime extends RuleScript {
         try {
             if (handle != null && handle.active()) handle.close();
         } catch (Throwable ignored) {}
-    }
-
-    public static int intProp(BlockState st, String name, int fallback) {
-        for (Property<?> p : st.getProperties()) {
-            if (p instanceof IntegerProperty ip && name.equals(ip.getName())) return st.getValue(ip);
-        }
-        return fallback;
-    }
-
-    public static BlockState cycleIntProp(BlockState st, String name, int maxExclusive) {
-        for (Property<?> p : st.getProperties()) {
-            if (p instanceof IntegerProperty ip && name.equals(ip.getName())) {
-                int next = (st.getValue(ip) + 1) % maxExclusive;
-                return st.setValue(ip, next);
-            }
-        }
-        return st;
     }
 }

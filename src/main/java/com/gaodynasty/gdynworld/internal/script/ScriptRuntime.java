@@ -44,7 +44,6 @@ import java.util.LinkedHashSet;
 import com.gaodynasty.gdynworld.api.script.ActiveSet;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -62,6 +61,37 @@ public final class ScriptRuntime {
     private static final int WATCH_INTERVAL = 40;
 
     private static Map<String, ScriptType> types = Map.of();
+    private static Map<String, ScriptType> typesById = Map.of();
+    private static List<ScriptType> residentTypes = List.of();
+    private static boolean chunkScripts, eagerChunks;
+
+    // Publish only after a reload has been accepted, including retained old entries.
+    private static void installTypes(Map<String, ScriptType> loaded) {
+        com.gaodynasty.gdynworld.api.script.SharedCache.clearSide(false);
+        types = Map.copyOf(loaded);
+        Map<String,ScriptType> ids = new HashMap<>();
+        List<ScriptType> residents = new java.util.ArrayList<>();
+        boolean threat = false, chunks = false, eager = false;
+        for (ScriptType type : types.values()) {
+            ids.putIfAbsent(type.id,type);
+            threat |= type.has(ScriptType.THREAT);
+            if (type.kind == ScriptType.Kind.CHUNK && type.defaultOn) {
+                chunks = true;
+                eager |= type.has(ScriptType.ATTACH) || type.has(ScriptType.DETACH) || !type.updates.isEmpty();
+            }
+            for (var def : type.updates) {
+                if (def.elem() == ScriptType.UpdateDef.Elem.DATA_ONLY || def.elem() == ScriptType.UpdateDef.Elem.DATA_OR_ENTITY) {
+                    residents.add(type);
+                    break;
+                }
+            }
+        }
+        typesById = Map.copyOf(ids);
+        residentTypes = List.copyOf(residents);
+        chunkScripts = chunks;
+        eagerChunks = eager;
+        ScriptType.anyThreat = threat;
+    }
     /** 默认挂在每个 NPC 上的脚本（@Script(defaultOn = true) 的 NPC 脚本），编辑器里不列出来。 */
     static boolean isBuiltin(String name) {
         ScriptType t = types.get(name);
@@ -75,12 +105,7 @@ public final class ScriptRuntime {
         if (t != null) {
             return t;
         }
-        for (ScriptType x : types.values()) {
-            if (x.id.equals(nameOrId)) {
-                return x;
-            }
-        }
-        return null;
+        return typesById.get(nameOrId);
     }
 
     /** 脚本 ID 换成显示用的名字（类名）。 */
@@ -112,10 +137,7 @@ public final class ScriptRuntime {
     private static long lastStamp;
     private static final com.gaodynasty.gdynworld.internal.pack.Packs.Watcher WATCH = com.gaodynasty.gdynworld.internal.pack.Packs.watcher();
 
-    private record Due(long at, ScriptHost host, ScriptHost.SkillEntry entry) {}
-
     private static final Map<ServerLevel, ActiveSet<ScriptHost>> TICKERS = PerLevel.map();
-    private static final Map<ServerLevel, PriorityQueue<Due>> QUEUE = PerLevel.map();
     private static final Map<ServerLevel, Map<UUID, ScriptHost>> BUILDINGS = PerLevel.map();
     /** 记录构建建筑脚本宿主时使用的脚本列表，以检测建筑类型的配置变化。 */
     private static final Map<ScriptHost, List<String>> BUILT_FROM = new WeakHashMap<>();
@@ -280,7 +302,7 @@ public final class ScriptRuntime {
         }
         ENTRY_TYPES.clear();
         ENTRY_TYPES.putAll(entryTypes);
-        types = Map.copyOf(loaded);
+        installTypes(loaded);
         errors = Map.copyOf(problems);
         COST_ITEMS.clear();
         generation++;
@@ -378,11 +400,11 @@ public final class ScriptRuntime {
      * 规则、维度宿主动了，别的宿主都要重新绑回调链（它们的改写范围里有规则、维度）。返回 {动了的宿主数, 宿主总数}。
      */
     private static int[] updateHosts(MinecraftServer server) {
-        int[] counts = new int[2];
+        AttachmentReload reload = new AttachmentReload(types, generation);
         ScriptState state = ScriptState.get(server);
         com.gaodynasty.gdynworld.internal.exec.Arbiter.scripts(ScriptRuntime::arbitrate);
         com.gaodynasty.gdynworld.api.script.Param.bindGlobalStore(state.globalParams, state::setDirty);
-        boolean global = update(ruleHost, state.rule, ScriptType.Kind.RULE, false, counts);
+        boolean global = reload.update(ruleHost, state.rule, ScriptType.Kind.RULE, false);
         for (ServerLevel level : server.getAllLevels()) {
             ScriptHost dim = DIM_HOSTS.get(level);
             AttachmentList list = state.dimension(level.dimension().location().toString());
@@ -390,101 +412,41 @@ public final class ScriptRuntime {
                 DIM_HOSTS.put(level, build(level, level, list, ScriptType.Kind.DIMENSION));
                 global = true;
             } else {
-                global |= update(dim, list, ScriptType.Kind.DIMENSION, false, counts);
+                global |= reload.update(dim, list, ScriptType.Kind.DIMENSION, false);
             }
         }
         for (ServerLevel level : server.getAllLevels()) {
             for (ScriptHost h : List.copyOf(CHUNK_HOSTS.getOrDefault(level, Map.of()).values())) {
                 if (h.alive && h.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea area) {
-                    update(h, area.attachments(), ScriptType.Kind.CHUNK, global, counts);
+                    reload.update(h, area.attachments(), ScriptType.Kind.CHUNK, global);
                 }
             }
             for (ScriptHost h : List.copyOf(BUILDINGS.getOrDefault(level, Map.of()).values())) {
                 List<String> names = BUILT_FROM.get(h);
                 if (h.alive && names != null && h.owner instanceof BuildingInstance b) {
                     b.attachments().setScripts(server, buildingIds(names));
-                    update(h, b.attachments(), ScriptType.Kind.BUILDING, global, counts);
+                    reload.update(h, b.attachments(), ScriptType.Kind.BUILDING, global);
                 }
             }
             for (GdynNpc npc : level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(GdynNpc.class), e -> true)) {
                 ScriptHost h = hostOf(npc);
-                if (h != null) update(h, npc.attachments(), ScriptType.Kind.NPC, global, counts);
+                if (h != null) reload.update(h, npc.attachments(), ScriptType.Kind.NPC, global);
             }
         }
         for (ScriptHost h : List.copyOf(BODY_HOSTS.values())) {
-            if (h.alive && h.owner instanceof BodyBase b) update(h, b.scripts(), ScriptType.Kind.BODY, global, counts);
+            if (h.alive && h.owner instanceof BodyBase b) reload.update(h, b.scripts(), ScriptType.Kind.BODY, global);
         }
         for (LivingEntity e : List.copyOf(LIVING_HOSTED)) {
             if (((ScriptCarrier) e).lordera$host() instanceof ScriptHost h && h.alive) {
-                update(h, listOf(e), layerOf(e), global, counts);
+                reload.update(h, listOf(e), layerOf(e), global);
             }
         }
-        return counts;
-    }
-
-    /** 一个宿主就地更新。返回挂载动没动。 */
-    private static boolean update(ScriptHost host, AttachmentList list, ScriptType.Kind kind, boolean rebindAnyway, int[] counts) {
-        counts[1]++;
-        List<ScriptHost.Attached> fresh = new ArrayList<>();
-        boolean changed = reconcile(host, list, kind, fresh);
-        host.generation = generation;
-        if (changed || rebindAnyway) rebindHost(host);
-        if (!changed) return false;
-        counts[0]++;
-        long now = host.level.getGameTime();
-        for (ScriptHost.SkillEntry entry : host.skills) {
-            if (fresh.contains(entry.from) && entry.skill.spec().passive()) {
-                entry.nextFire = now + entry.skill.spec().interval();
-                QUEUE.computeIfAbsent(host.level, l -> new PriorityQueue<>(java.util.Comparator.comparingLong(Due::at)))
-                        .add(new Due(entry.nextFire, host, entry));
-            }
-        }
-        for (ScriptHost.Attached a : fresh) {
-            if (!a.type().has(ScriptType.ATTACH)) continue;
-            try {
-                attachHook(a, host);
-            } catch (Throwable t) {
-                LOGGER.error("Script {} failed in onAttach", a.type().name, t);
-            }
-        }
-        return true;
-    }
-
-    /** 按挂载列表和这一代的类型对一遍：类型换了的、不该挂的摘掉，缺的挂上（挂上的放进 {@code fresh}），按列表顺序排。 */
-    private static boolean reconcile(ScriptHost host, AttachmentList list, ScriptType.Kind kind, List<ScriptHost.Attached> fresh) {
-        for (ScriptType t : types.values()) {
-            if (t.defaultOn && kind.defaults(t.kind)) list.applyDefault(host.level.getServer(), t.id);
-        }
-        List<AttachmentList.Rec> want = new ArrayList<>();
-        for (AttachmentList.Rec rec : list.recs()) {
-            ScriptType type = type(rec.script);
-            if (rec.on && type != null && kind.accepts(type.kind)) want.add(rec);
-        }
-        Set<AttachmentList.Rec> wanted = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        wanted.addAll(want);
-        Set<AttachmentList.Rec> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        List<ScriptHost.Attached> gone = new ArrayList<>();
-        for (ScriptHost.Attached a : host.attached) {
-            if (wanted.contains(a.rec()) && type(a.rec().script) == a.type()) kept.add(a.rec());
-            else gone.add(a);
-        }
-        List<AttachmentList.Rec> add = new ArrayList<>();
-        for (AttachmentList.Rec rec : want) if (!kept.contains(rec)) add.add(rec);
-        if (gone.isEmpty() && add.isEmpty()) return false;
-        indexSkills(host, false);   // 技能索引按重绑时的实际挂载重建
-        for (ScriptHost.Attached a : gone) detachInstance(host, a);
-        for (AttachmentList.Rec rec : add) {
-            ScriptHost.Attached a = attachOne(host, host.level, rec, type(rec.script));
-            if (a != null) fresh.add(a);
-        }
-        Map<AttachmentList.Rec, Integer> order = new java.util.IdentityHashMap<>();
-        for (AttachmentList.Rec rec : want) order.put(rec, order.size());
-        host.attached.sort(java.util.Comparator.comparingInt(a -> order.getOrDefault(a.rec(), Integer.MAX_VALUE)));
-        return true;
+        return reload.counts;
     }
 
     /** 撤掉这些脚本类登记的订阅、延时任务；协程搬到新类上、重来或取消。 */
     private static void purgeScriptOwned(java.util.function.Predicate<Class<?>> stale) {
+        AsyncScopes.purge(stale);
         com.gaodynasty.gdynworld.internal.co.Signals.purge(stale);
         com.gaodynasty.gdynworld.internal.co.LaterJob.purge(stale);
         com.gaodynasty.gdynworld.internal.uikit.net.UiSessions.purge(stale);
@@ -492,30 +454,8 @@ public final class ScriptRuntime {
         com.gaodynasty.gdynworld.internal.co.CoTask.scriptsReady();
     }
 
-    /** 摘掉宿主上的一份挂载：调它的 onDetach，放回参数槽位，冷却存回挂载实例，摘掉它的技能。 */
-    private static void detachInstance(ScriptHost host, ScriptHost.Attached a) {
-        if (a.type().has(ScriptType.DETACH)) {
-            try {
-                detachHook(host, a);
-            } catch (Throwable t) {
-                LOGGER.error("Script {} failed in onDetach", a.type().name, t);
-            }
-        }
-        a.script().engineCloseOwned();
-        ScriptParams.release(a);
-        for (java.util.Iterator<ScriptHost.SkillEntry> it = host.skills.iterator(); it.hasNext(); ) {
-            ScriptHost.SkillEntry e = it.next();
-            if (e.from != a) continue;
-            a.rec().state.put("cd." + e.defId, e.skill.saveCooldown());
-            e.broken = true;   // 排着的被动触发跳过它
-            e.skill.attributes().release();
-            it.remove();
-        }
-        host.attached.remove(a);
-    }
-
     /** 按现在挂着的实例重新绑：钩子索引、技能索引、改写点函数池、定时回调、每刻回调、实体的回调表。 */
-    private static void rebindHost(ScriptHost host) {
+    static void rebindHost(ScriptHost host) {
         host.index();
         indexSkills(host, true);
         for (ScriptHost.Attached a : host.attached) {
@@ -561,7 +501,7 @@ public final class ScriptRuntime {
                 chunkHosts.values().forEach(ScriptRuntime::detach);
             }
             TICKERS.remove(level);
-            QUEUE.remove(level);
+            PassiveSkills.unload(level);
         }
     }
 
@@ -626,13 +566,9 @@ public final class ScriptRuntime {
         }
         long now = level.getGameTime();
         for (ScriptHost.SkillEntry entry : host.skills) {
-            if (entry.skill.spec().passive()) {
-                entry.nextFire = now + entry.skill.spec().interval();
-                QUEUE.computeIfAbsent(level, l -> new PriorityQueue<>(java.util.Comparator.comparingLong(Due::at)))
-                        .add(new Due(entry.nextFire, host, entry));
-            }
+            PassiveSkills.schedule(host, entry, now);
         }
-        call(host, ScriptType.ATTACH, a -> attachHook(a, host));
+        call(host, ScriptType.ATTACH, a -> ScriptLifecycle.attach(a, host));
         if (owner instanceof GdynNpc npc) ModelSync.refresh(npc, host);
         return host;
     }
@@ -647,7 +583,7 @@ public final class ScriptRuntime {
         return owner instanceof LivingEntity e ? e.getUUID() : owner instanceof BuildingInstance b ? b.id() : null;
     }
 
-    private static void indexSkills(ScriptHost host, boolean add) {
+    static void indexSkills(ScriptHost host, boolean add) {
         UUID id = ownerId(host.owner);
         if (id == null) {
             return;
@@ -692,7 +628,7 @@ public final class ScriptRuntime {
 
     /** 挂一份脚本：建对象、恢复参数和冷却、建技能。返回挂上的那份，失败返回 null。 */
     @Nullable
-    private static ScriptHost.Attached attachOne(ScriptHost host, ServerLevel level, AttachmentList.Rec rec, ScriptType type) {
+    static ScriptHost.Attached attachOne(ScriptHost host, ServerLevel level, AttachmentList.Rec rec, ScriptType type) {
         if (host.owner instanceof LivingEntity le && ScriptEffects.stale(le, rec)) {
             return null;   // 效果带来的那份，效果已经不在了
         }
@@ -767,17 +703,13 @@ public final class ScriptRuntime {
         rebind(npc, host);
         long now = host.level.getGameTime();
         for (ScriptHost.SkillEntry entry : host.skills) {
-            if (entry.from == a && entry.skill.spec().passive()) {
-                entry.nextFire = now + entry.skill.spec().interval();
-                QUEUE.computeIfAbsent(host.level, l -> new PriorityQueue<>(java.util.Comparator.comparingLong(Due::at)))
-                        .add(new Due(entry.nextFire, host, entry));
-            }
+            if (entry.from == a) PassiveSkills.schedule(host, entry, now);
         }
         if (a.type().has(ScriptType.ATTACH)) {
             try {
-                attachHook(a, host);
+                ScriptLifecycle.attach(a, host);
             } catch (Throwable t) {
-                LOGGER.error("Script {} failed in onAttach", a.type().name, t);
+                if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(a.script().getClass(),"onAttach",host.owner,t)) LOGGER.error("Script {} failed in onAttach", a.type().name, t);
             }
         }
         return true;
@@ -799,15 +731,7 @@ public final class ScriptRuntime {
         if (a == null) {
             return true;
         }
-        if (a.type().has(ScriptType.DETACH) && a.script() instanceof com.gaodynasty.gdynworld.api.script.LivingScript<?> s) {
-            try {
-                attachLiving(s, npc, false);
-                detachParts(a, host);
-            } catch (Throwable t) {
-                LOGGER.error("Script {} failed in onDetach", a.type().name, t);
-            }
-        }
-        ScriptParams.release(a);   // 参数槽位空出来
+        ScriptLifecycle.detachOne(host, a);
         UUID owner = npc.getUUID();
         for (java.util.Iterator<ScriptHost.SkillEntry> it = host.skills.iterator(); it.hasNext(); ) {
             ScriptHost.SkillEntry e = it.next();
@@ -815,7 +739,8 @@ public final class ScriptRuntime {
                 continue;
             }
             rec.state.put("cd." + e.defId, e.skill.saveCooldown());   // 冷却存回挂载实例
-            e.broken = true;   // 排着的被动触发跳过它
+            PassiveSkills.cancel(e);
+            e.broken = true;
             e.skill.attributes().release();   // 技能属性的槽位放回去
             it.remove();
             boolean still = host.skills.stream().anyMatch(o -> o.key.equals(e.key));   // 别的实例还提供同一个技能就留着索引
@@ -932,43 +857,6 @@ public final class ScriptRuntime {
         }
     }
 
-    /** 实体脚本的 onAttach / onDetach（类型参数擦除后都是 LivingEntity；挂载时已按层检查过实体类型）。 */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void attachLiving(com.gaodynasty.gdynworld.api.script.LivingScript s, LivingEntity e, boolean attach) {
-        if (attach) {
-            s.onAttach(e);
-        } else {
-            s.onDetach(e);
-        }
-    }
-
-    private static void attachHook(ScriptHost.Attached a, ScriptHost host) {
-        if (host.owner instanceof LivingEntity e && a.script() instanceof com.gaodynasty.gdynworld.api.script.LivingScript<?> s) {
-            attachLiving(s, e, true);
-        } else if (host.owner instanceof BuildingInstance b && a.script() instanceof BuildingScript s) {
-            s.onAttach(host.level, b);
-        } else if (host.owner instanceof MinecraftServer server && a.script() instanceof com.gaodynasty.gdynworld.api.script.RuleScript s) {
-            s.onAttach(server);
-        } else if (host.owner instanceof ServerLevel level && a.script() instanceof com.gaodynasty.gdynworld.api.script.DimensionScript s) {
-            s.onAttach(level);
-        } else if (host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk && a.script() instanceof com.gaodynasty.gdynworld.api.script.ChunkScript s) {
-            s.onLoad(chunk);
-        }
-        for (ScriptInherit.PartRef part : a.type().parts) {
-            Components.onAttach(part.of(a.script()), host.owner);
-        }
-        // 刚体脚本要用装好的轮子、转子
-        if (host.owner instanceof BodyBase body && a.script() instanceof com.gaodynasty.gdynworld.api.physics.BodyScript s) s.onAttach(body);
-    }
-
-    private static void detachParts(ScriptHost.Attached a, ScriptHost host) {
-        for (ScriptInherit.PartRef part : a.type().parts) {
-            Object o = part.of(a.script());
-            Components.onDetach(o, host.owner);
-            Components.unbind(o);
-        }
-    }
-
     private static void detach(ScriptHost host) {
         if (!host.alive) {
             return;
@@ -982,31 +870,14 @@ public final class ScriptRuntime {
             tickers.remove(host);
         }
         for (ScriptHost.SkillEntry e : host.skills) {
+            PassiveSkills.cancel(e);
             e.from.rec().state.put("cd." + e.defId, e.skill.saveCooldown()); // 冷却存回挂载实例
             e.skill.attributes().release();   // 技能属性的槽位放回去
         }
-        call(host, ScriptType.DETACH, a -> detachHook(host, a));
+        call(host, ScriptType.DETACH, a -> ScriptLifecycle.detach(host, a));
         for (ScriptHost.Attached a : host.attached) {
-            a.script().engineCloseOwned();
-            ScriptParams.release(a);
+            ScriptLifecycle.release(a);
         }
-    }
-
-    private static void detachHook(ScriptHost host, ScriptHost.Attached a) {
-        if (host.owner instanceof LivingEntity e && a.script() instanceof com.gaodynasty.gdynworld.api.script.LivingScript<?> s) {
-            attachLiving(s, e, false);
-        } else if (host.owner instanceof BuildingInstance b && a.script() instanceof BuildingScript s) {
-            s.onDetach(host.level, b);
-        } else if (host.owner instanceof MinecraftServer server && a.script() instanceof com.gaodynasty.gdynworld.api.script.RuleScript s) {
-            s.onDetach(server);
-        } else if (host.owner instanceof ServerLevel level && a.script() instanceof com.gaodynasty.gdynworld.api.script.DimensionScript s) {
-            s.onDetach(level);
-        } else if (host.owner instanceof com.gaodynasty.gdynworld.api.script.ChunkArea chunk && a.script() instanceof com.gaodynasty.gdynworld.api.script.ChunkScript s) {
-            s.onUnload(chunk);
-        } else if (host.owner instanceof BodyBase body && a.script() instanceof com.gaodynasty.gdynworld.api.physics.BodyScript s) {
-            s.onDetach(body);
-        }
-        detachParts(a, host);
     }
 
     private static void tickBuilding(ScriptHost h) {
@@ -1016,7 +887,7 @@ public final class ScriptRuntime {
             try {
                 script.onTick(h.level, building);
             } catch (Throwable failure) {
-                LOGGER.error("Script {} failed in onTick; that hook is now off for this attachment", a.type().name, failure);
+                if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(a.script().getClass(),"onTick",h.owner,failure)) LOGGER.error("Script {} failed in onTick; that hook is now off for this attachment", a.type().name, failure);
                 h.disable(ScriptType.TICK, a);
             }
         }
@@ -1028,7 +899,7 @@ public final class ScriptRuntime {
             try {
                 action.accept(a);
             } catch (Throwable t) {
-                LOGGER.error("Script {} failed in a hook; that hook is now off for this attachment", a.type().name, t);
+                if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(a.script().getClass(),"hook/"+bit,host.owner,t)) LOGGER.error("Script {} failed in a hook; that hook is now off for this attachment", a.type().name, t);
                 host.disable(bit, a);
             }
         }
@@ -1605,7 +1476,17 @@ public final class ScriptRuntime {
         }
     }
 
-    private static final Map<Class<?>, Boolean> OVERRIDES_MATCHES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final ClassValue<Boolean> OVERRIDES_MATCHES = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> c) {
+            try {
+                return c.getMethod("matches", BuildingInstance.class, net.minecraft.core.BlockPos.class,
+                        net.minecraft.world.level.block.state.BlockState.class, net.minecraft.world.level.block.state.BlockState.class)
+                        .getDeclaringClass() != BuildingScript.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
 
     /**
      * 这座建筑的完整度格位得分回调：挂着的建筑脚本里有重写 {@code matches} 的就用它（第一个），没有返回 null（用默认匹配）。
@@ -1621,15 +1502,7 @@ public final class ScriptRuntime {
             if (!(a.script() instanceof BuildingScript s)) {
                 continue;
             }
-            boolean overrides = OVERRIDES_MATCHES.computeIfAbsent(s.getClass(), c -> {
-                try {
-                    return c.getMethod("matches", BuildingInstance.class, net.minecraft.core.BlockPos.class,
-                            net.minecraft.world.level.block.state.BlockState.class, net.minecraft.world.level.block.state.BlockState.class)
-                            .getDeclaringClass() != BuildingScript.class;
-                } catch (NoSuchMethodException e) {
-                    return false;
-                }
-            });
+            boolean overrides = OVERRIDES_MATCHES.get(s.getClass());
             if (overrides) {
                 return (pos, expected, current) -> {
                     try {
@@ -2155,22 +2028,9 @@ public final class ScriptRuntime {
         if (tickers != null && tickers.size() != 0) tickers.forEach(ScriptRuntime::tickBuilding);
         if (!BODY_WAITING.isEmpty() && generation > 0) attachBodies();
         processWakes(level);   // 区块脚本：有动静的区块
-        PriorityQueue<Due> queue = QUEUE.get(level);
-        if (queue != null) {
-            long now = level.getGameTime();
-            while (!queue.isEmpty() && queue.peek().at() <= now) {
-                Due due = queue.poll();
-                if (!due.host().alive || due.entry().broken) {
-                    continue;
-                }
-                use(due.host(), due.entry());
-                long next = now + Math.max(1, due.entry().skill.spec().interval());
-                due.entry().nextFire = next;
-                queue.add(new Due(next, due.host(), due.entry()));
-            }
-        }
+        PassiveSkills.tick(level);
         level.getProfiler().push("lordera:script_updates");   // 服务端性能采样
-        UpdateScheduler.tick(level, types);
+        UpdateScheduler.tick(level, residentTypes);
         level.getProfiler().pop();
         if (level.getGameTime() % BUILDING_SCAN_INTERVAL == 0) {
             scanBuildings(level);
@@ -2421,23 +2281,8 @@ public final class ScriptRuntime {
     private static final Map<ServerLevel, Map<Long, Long>> LAST_WAKE = PerLevel.map();
 
     /** 有没有区块脚本；有没有要「区块一加载就挂上」的（写了 onLoad / onUnload / @Update）。 */
-    private static boolean anyChunkScript() {
-        for (ScriptType t : types.values()) {
-            if (t.kind == ScriptType.Kind.CHUNK && t.defaultOn) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean eagerChunkScripts() {
-        for (ScriptType t : types.values()) {
-            if (t.kind == ScriptType.Kind.CHUNK && t.defaultOn && (t.has(ScriptType.ATTACH) || t.has(ScriptType.DETACH) || !t.updates.isEmpty())) {
-                return true;
-            }
-        }
-        return false;
-    }
+    private static boolean anyChunkScript() { return chunkScripts; }
+    private static boolean eagerChunkScripts() { return eagerChunks; }
 
     @Nullable
     private static ScriptHost chunkHost(ServerLevel level, long chunk, boolean create) {
@@ -2579,12 +2424,18 @@ public final class ScriptRuntime {
         ruleHost = null;   // 下一个服务器（换存档）从头建，脚本类也全换
         DIM_HOSTS.clear();
         ENTRY_TYPES.clear();
+        AsyncScopes.clear();
         com.gaodynasty.gdynworld.internal.co.Signals.purge(ScriptClasses.serverOwned());
         LIBRARY.forgetLoaded();
+        installTypes(Map.of());
+        generation = 0;
+        SKILL_OWNERS.clear();
+        CallbackProfiler.clear();
+        com.gaodynasty.gdynworld.api.script.ScriptFaults.clear();
         com.gaodynasty.gdynworld.api.script.Param.bindGlobalStore(null, null);
         TICKERS.clear();
         COST_ITEMS.clear();
-        QUEUE.clear();
+        PassiveSkills.clear();
         BUILDINGS.clear();
         BODY_HOSTS.clear();
         BODY_WAITING.clear();

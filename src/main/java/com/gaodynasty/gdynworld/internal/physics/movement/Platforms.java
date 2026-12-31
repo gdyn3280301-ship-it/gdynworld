@@ -58,7 +58,6 @@ public final class Platforms {
                 if(p.closed) break;
                 if(p.revision!=update.revision()) {
                     // A client-only obstruction cannot freeze the authoritative collider.
-                    world.unindex(p);
                     p.install(update.pose(),p.geometry(update.pose()));
                     p.revision=update.revision();
                 }
@@ -128,7 +127,6 @@ public final class Platforms {
             if(world.sweepTick!=tick) { world.sweepTick=tick; world.sweepRadius=0; }
             var from=p.pose;
             if(!someone || !Movement.advance(p,next,p.revision+1,flow)) {
-                world.unindex(p);
                 p.install(next,null);
             }
             p.projectileTick=tick;
@@ -179,8 +177,25 @@ public final class Platforms {
         each(p.bounds,k->chunks.computeIfAbsent(k,key->new ArrayList<>()).add(p));
         if(!level.isClientSide && !p.body) dirty.add(p);
     }
-    void unindex(Platform p) {
-        each(p.bounds,k->{
+    void reindex(Platform p,AABB before) {
+        if (before!=null && sameChunks(before,p.bounds)) {
+            // Keep the previous remove-then-append tie order without rebuilding buckets.
+            for (int x=chunk(before.minX);x<=chunk(before.maxX);x++)
+                for (int z=chunk(before.minZ);z<=chunk(before.maxZ);z++) {
+                    var list=chunks.get(ChunkPos.asLong(x,z));
+                    if (list.get(list.size()-1)!=p) { list.remove(p); list.add(p); }
+                }
+            if (!level.isClientSide && !p.body) dirty.add(p);
+            return;
+        }
+        if (before!=null) unindex(p,before);
+        index(p);
+    }
+
+    void unindex(Platform p) { unindex(p,p.bounds); }
+
+    private void unindex(Platform p,AABB bounds) {
+        each(bounds,k->{
             var list=chunks.get(k);
             list.remove(p);
             if(list.isEmpty()) chunks.remove(k);
@@ -196,6 +211,24 @@ public final class Platforms {
         history.values().removeIf(h->h.platform==p);
         if(all.isEmpty() && rides.isEmpty()) WORLDS.remove(level,this);
     }
+    /** Main-thread broadphase for a snapshot sight result. No list or sorting on misses. */
+    public static boolean mayBlockSight(Level level, net.minecraft.world.phys.Vec3 a, net.minecraft.world.phys.Vec3 b) {
+        Platforms world = WORLDS.get(level);
+        if (world == null || world.bodies.isEmpty()) return false;
+        AABB area = new AABB(a,b).inflate(.05);
+        if (area.getXsize() > 256 || area.getZsize() > 256) return true;
+        for (int x = chunk(area.minX); x <= chunk(area.maxX); x++) {
+            for (int z = chunk(area.minZ); z <= chunk(area.maxZ); z++) {
+                var list = world.chunks.get(ChunkPos.asLong(x,z));
+                if (list == null) continue;
+                for (Platform p : list) {
+                    if ((p.body || p.half) && p.bounds.intersects(area)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     List<Platform> near(AABB area) {
         if(area.getXsize()>512 || area.getZsize()>512)
             return all.values().stream().filter(p->p.bounds.intersects(area)).toList();

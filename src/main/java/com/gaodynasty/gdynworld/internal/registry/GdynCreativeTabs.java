@@ -23,9 +23,24 @@ public final class GdynCreativeTabs {
                     })
                     .build());
 
-    /** 脚本物品和方块（绑定了的；客户端收到绑定后重建这一页）。 */
+    /** 脚本物品和方块（始终排在核心、创造与工业标签页之后的最后一位）。 */
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> SCRIPT_CONTENT = REGISTER.register("script_content",
             () -> CreativeModeTab.builder()
+                    .withTabsBefore(
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:main"),
+                            net.minecraft.resources.ResourceLocation.parse("lordera_creation:tools"),
+                            net.minecraft.resources.ResourceLocation.parse("lordera_creation:materials"),
+                            net.minecraft.resources.ResourceLocation.parse("lordera_creation:industry"),
+                            net.minecraft.resources.ResourceLocation.parse("lordera_creation:aviation"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_0"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_1"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_2"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_3"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_4"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_5"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_6"),
+                            net.minecraft.resources.ResourceLocation.parse("gdynworld:tab_slot_7")
+                    )
                     .title(Component.translatable("itemGroup.gdynworld.script_content"))
                     .icon(() -> new ItemStack(net.minecraft.world.item.Items.COMMAND_BLOCK))
                     .displayItems((params, output) -> {

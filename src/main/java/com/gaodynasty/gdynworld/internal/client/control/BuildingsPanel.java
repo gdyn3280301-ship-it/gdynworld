@@ -4,9 +4,9 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.building.BuildingType;
 import com.gaodynasty.gdynworld.internal.building.ClientBuildings;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
-import com.gaodynasty.gdynworld.internal.client.ui.UiIcons;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -25,35 +25,43 @@ final class BuildingsPanel implements ControlWindow {
     private static final int ROW = 18;
     private static final int INSET = 2;
 
-    private final UiWindow window;
+    private final FloatingPanel window;
     /** 列表滚过的像素（滚轮）。 */
     private int scroll;
 
     BuildingsPanel(int screenWidth, int screenHeight) {
-        window = new UiWindow("buildings", Component.translatable("gui." + GdynWorld.MOD_ID + ".window.buildings"),
+        window = new FloatingPanel("buildings", Component.translatable("gui." + GdynWorld.MOD_ID + ".window.buildings"),
                 screenWidth - WIDTH - 8, 24, WIDTH, CONTENT_HEIGHT, true, true, true, false);
         window.clampTo(screenWidth, screenHeight);
     }
 
     @Override
-    public UiWindow window() {
+    public FloatingPanel window() {
         return window;
     }
 
     /** 用途筛选（null = 全部）。 */
     private static String purpose;
 
-    private static List<BuildingType> placeable() {
-        return ClientBuildings.types().stream().filter(t -> t.category().placeableByPlayers()).toList();
+    private List<BuildingType> source, filtered;
+    private List<String> purposes;
+    private String selectedPurpose;
+
+    private List<BuildingType> types() {
+        var current = ClientBuildings.types();
+        if (source != current || !java.util.Objects.equals(selectedPurpose, purpose)) {
+            var available = current.stream().filter(t -> t.category().placeableByPlayers()).toList();
+            if (source != current) purposes = available.stream().map(BuildingType::purpose).distinct().sorted().toList();
+            filtered = purpose == null ? available : available.stream().filter(t -> purpose.equals(t.purpose())).toList();
+            source = current;
+            selectedPurpose = purpose;
+        }
+        return filtered;
     }
 
-    private static List<BuildingType> types() {
-        return placeable().stream().filter(t -> purpose == null || purpose.equals(t.purpose())).toList();
-    }
-
-    /** 点筛选行：在「全部」和现有的用途之间轮换。 */
-    private static void nextPurpose() {
-        List<String> all = placeable().stream().map(BuildingType::purpose).distinct().sorted().toList();
+    private void nextPurpose() {
+        types();
+        List<String> all = purposes;
         int i = purpose == null ? -1 : all.indexOf(purpose);
         purpose = i + 1 < all.size() ? all.get(i + 1) : null;
     }
@@ -98,7 +106,7 @@ final class BuildingsPanel implements ControlWindow {
             boolean hover = mouseX >= x + 2 && mouseX < x + w - 2 && mouseY >= ry && mouseY < ry + ROW - 2;
             int body = active ? UiTheme.ACCENT : hover ? UiTheme.BUTTON_HOVER : UiTheme.BUTTON;
             UiDraw.button(g, x + 2, ry, w - 4, ROW - 2, body, false);
-            UiIcons.BUILDINGS.draw(g, x + 6, ry + 3);
+            PixelIcons.BUILDINGS.draw(g, x + 6, ry + 3);
             g.drawString(font, font.plainSubstrByWidth(type.displayName().getString(), w - 60), x + 20, ry + 4, UiTheme.TEXT, false);
             String size = type.size().getX() + "×" + type.size().getY() + "×" + type.size().getZ();
             g.drawString(font, size, x + w - 6 - font.width(size), ry + 4, UiTheme.TEXT_SUBTLE, false);

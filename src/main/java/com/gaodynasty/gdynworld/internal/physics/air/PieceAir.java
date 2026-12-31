@@ -207,6 +207,7 @@ public final class PieceAir implements AirView {
         gas = g;
         busy = true;
         changed = true;
+        piece.airChanged();
     }
 
     public void save(CompoundTag out) {
@@ -247,7 +248,7 @@ public final class PieceAir implements AirView {
 
     private boolean changed;
     private boolean waterDirty = true;
-    void waterChanged() { waterDirty = true; }
+    void waterChanged() { waterDirty = true; piece.airChanged(); }
     private double[] told = {};
 
     /** 房间里的水变了，没变是 null。 */

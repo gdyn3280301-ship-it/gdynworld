@@ -3,6 +3,10 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 import com.google.gson.*;
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import com.gaodynasty.gdynworld.api.script.client.GlbAnimation;
+import com.gaodynasty.gdynworld.api.script.client.GlbPose;
+import com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance;
+import com.gaodynasty.gdynworld.internal.client.fx.RenderProfile;
+import com.gaodynasty.gdynworld.internal.config.GdynClientConfig;
 import com.gaodynasty.gdynworld.api.script.ScriptMaterial;
 import net.minecraft.world.entity.LivingEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -24,6 +28,7 @@ final class GlbModel implements AutoCloseable {
     private final List<Node> springs=new ArrayList<>();
     private final Map<Integer,Node> nodes=new LinkedHashMap<>();
     private final Map<Integer,Skin> skins=new HashMap<>();
+    private final List<Clip> clipTable=new ArrayList<>();
     private final Map<String,Clip> clips=new LinkedHashMap<>();
     private static final Matrix4f ROOT=new Matrix4f().scaling(1,-1,-1);
     private int frame=-1;
@@ -42,6 +47,7 @@ final class GlbModel implements AutoCloseable {
         /** Per-node scratch so sampling allocates nothing (each model is posed by one thread at a time). */
         final Quaternionf scratch=new Quaternionf();
         float spring;
+        int slot;
         final boolean fixed;
         Node(Node parent,JsonObject json) {
             this.parent=parent;
@@ -87,7 +93,7 @@ final class GlbModel implements AutoCloseable {
             }
         }
     }
-    private record Clip(List<Track> tracks,float duration,List<GlbAnimation.Marker> markers) {}
+    private record Clip(int index,List<Track> tracks,float duration,List<GlbAnimation.Marker> markers) {}
 
     /** animations[].extras.lorderaEvents：[{"name":"step","time":0.24}, …]，time 是片段里的秒数。写错的一条跳过。 */
     private static List<GlbAnimation.Marker> markers(JsonObject animation,float duration) {
@@ -145,7 +151,11 @@ final class GlbModel implements AutoCloseable {
                 int kind=path.equals("rotation")?ROTATION:path.equals("translation")?TRANSLATION:SCALE;
                 tracks.add(new Track(node,kind,times,values,mode.equals("STEP")));
             }
-            if(!tracks.isEmpty()) clips.put(name,new Clip(tracks,duration,markers(animation,duration)));
+            if(!tracks.isEmpty()) {
+                var clip=new Clip(clipTable.size(),tracks,duration,markers(animation,duration));
+                clipTable.add(clip);
+                clips.put(name,clip);
+            }
         }
     }
 
@@ -267,22 +277,42 @@ final class GlbModel implements AutoCloseable {
     private GlbGpu gpu;
     private boolean gpuFailed;
     boolean canInstance() {
-        if(gpuFailed || !clips.isEmpty() || !skins.isEmpty()) return false;
-        for(var part:parts) if(part.binding()!=null || part.material().translucent()) return false;
+        if (gpuFailed || com.gaodynasty.gdynworld.internal.client.RenderMode.shaderPack()) return false;
+        for(var part:parts) if(part.material().translucent()) return false;
         return true;
     }
     boolean drawInstances(PoseStack.Pose pose,int light,ScriptModel def,
-            List<com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance> copies,net.minecraft.world.phys.Vec3 camera) {
-        double seconds=net.minecraft.Util.getMillis()*.001;
-        animate(null,def,seconds,null,true,null);
+            List<GlbInstance> copies,net.minecraft.world.phys.Vec3 camera,
+            double seconds,ResourceLocation override) {
+        boolean bat=!skins.isEmpty();
         try {
             if(gpu==null) gpu=new GlbGpu();
-            return gpu.draw(parts,pose,poseVersion,light,null,def,seconds,this::texture,copies,camera);
+            var lod=AnimationLod.of(def);
+            if (batchFrames==null) batchFrames=new InstanceFrame[256];
+            GlbInstance previous=null;
+            int previousStep=0;
+            for (int i=0;i<copies.size();i++) {
+                var copy=copies.get(i);
+                int step=lod.step(copy,copy.position().distanceToSqr(camera));
+                if (previous!=null && step==previousStep && previous.animation()==copy.animation()
+                        && Double.compare(copy.sampleSeconds(),previous.sampleSeconds())==0)
+                    batchFrames[i]=batchFrames[i-1];
+                else batchFrames[i]=instanceFrame(def,copy,seconds,step);
+                if (i>0 && !batchFrames[0].equals(batchFrames[i])) bat=true;
+                previous=copy;
+                previousStep=step;
+            }
+            if (!bat && GlbCompute.enabled() && (batchFrames[0].mix>0 || !batchFrames[0].rotations.isEmpty())
+                    && ordered.length<=256) bat=true;
+            if (!bat) batchPose(batchFrames[0]);
+            return gpu.draw(parts,pose,poseVersion,light,override,def,seconds,this::texture,copies,camera,bat?this:null,bat?batchFrames:null,null);
         } catch(RuntimeException | LinkageError ex) {
             com.mojang.logging.LogUtils.getLogger().warn("GLB instance fallback for {}",def.id(),ex);
             close();
             gpuFailed=true;
             return false;
+        } finally {
+            if (batchFrames!=null) Arrays.fill(batchFrames,0,copies.size(),null);
         }
     }
 
@@ -354,13 +384,13 @@ final class GlbModel implements AutoCloseable {
         };
     }
 
-    private void animate(LivingEntity entity,ScriptModel def,double now,net.minecraft.client.model.HumanoidModel<?> model,
-                         boolean main,GlbDebug.Row debug) {
+    private InstanceFrame animate(LivingEntity entity,ScriptModel def,double now,net.minecraft.client.model.HumanoidModel<?> model,
+                         boolean main,GlbDebug.Row debug,boolean queue) {
         String clip=def.animation();
         double rate=def.speed();
         if(entity==null) {
             pose(clip,rate==0?-1:now*rate);
-            return;
+            return null;
         }
         for(var motion:PRIORITY) {
             var action=def.motions().get(motion);
@@ -376,13 +406,14 @@ final class GlbModel implements AutoCloseable {
         float partial=model==null && springs.isEmpty()?0:
                 net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
         var control=GlbControllers.sample(def.id(),entity,model,partial);
-        if(control==null) play(state,clip,rate,now,def.transition());
-        else controlled(state,control,clip,rate,def.transition());
+        if(control==null) play(state,clip,rate,now,def.transition(),rate==0?-1:now*rate,false,0,null,queue);
+        else controlled(state,control,clip,rate,def.transition(),queue);
+        float bend=0;
         if(!springs.isEmpty()) {
-            float bend=state.swing((entity.tickCount+(double)partial)/20,entity.getPosition(partial).y);
-            for(Node joint:springs) joint.r.rotateX(joint.spring*bend);
+            bend=state.swing((entity.tickCount+(double)partial)/20,entity.getPosition(partial).y);
+            if (!queue) for(Node joint:springs) joint.r.rotateX(joint.spring*bend);
         }
-        finishPose(control);
+        if (!queue) finishPose(control);
         if(main && (debug!=null || GlbSamples.wanted(def.id()))) {
             String name=state.clip;
             if(name.isEmpty() && !clips.isEmpty()) name=clips.keySet().iterator().next();
@@ -396,6 +427,34 @@ final class GlbModel implements AutoCloseable {
             }
             GlbSamples.publish(def.id(),entity,name,duration,playing==null?List.of():playing.markers,state,(entity.tickCount+(double)partial)/20);
         }
+        if (!queue) return null;
+        double clock=control==null?now:control.sampled;
+        if (clock-state.started>=state.duration) state.source=null;
+        float[] source=state.source==null?null:source(state);
+        float t=source==null?1:(float)Math.clamp((clock-state.started)/state.duration,0,1);
+        Clip target=state.seconds<0 || clips.isEmpty()?null:
+                state.clip.isEmpty()?clips.values().iterator().next():clips.get(state.clip);
+        long key=target==null?-1:frameKey(target,state.seconds,state.action,1);
+        return new InstanceFrame(key,-1,1-t*t*(3-2*t),edits(control,bend),source);
+    }
+
+    private List<Joint> edits(GlbControllers.State c,float bend) {
+        if ((c==null || !c.modified()) && springs.isEmpty()) return List.of();
+        List<Joint> result=new ArrayList<>();
+        if (c!=null) {
+            for (int i=0;i<c.count;i++) {
+                Node n=names.get(c.names[i]);
+                if (n!=null && !n.fixed) result.add(new Joint(n.slot,false,1,
+                        c.pitch*c.weights[i*2+1],-c.yaw*c.weights[i*2],0));
+            }
+            for (int i=0;i<c.rotations;i++) {
+                Node n=c.targets[i]==null?names.get(c.joints[i]):target(c.targets[i]);
+                if (n!=null && !n.fixed) result.add(new Joint(n.slot,c.blends[i]==GlbAnimation.Blend.REST,
+                        c.influence[i],c.angles[i*3],c.angles[i*3+1],c.angles[i*3+2]));
+            }
+        }
+        for (Node n:springs) if (!n.fixed) result.add(new Joint(n.slot,false,1,n.spring*bend,0,0));
+        return List.copyOf(result);
     }
 
     void finishPose(GlbControllers.State control) {
@@ -406,6 +465,10 @@ final class GlbModel implements AutoCloseable {
     }
 
     void controlled(Playback state,GlbControllers.State c,String clip,double rate,double fade) {
+        controlled(state,c,clip,rate,fade,false);
+    }
+
+    private void controlled(Playback state,GlbControllers.State c,String clip,double rate,double fade,boolean queue) {
         if(c.loop!=null && clips.containsKey(c.loop)) clip=c.loop;
         double seconds=c.advance(clip,rate);
         if(rate==0 && (Double.isNaN(c.rate) || c.loop!=null && !c.loop.equals(clip))) seconds=-1;
@@ -413,10 +476,11 @@ final class GlbModel implements AutoCloseable {
         double elapsed=action==null?-1:c.elapsed(action.duration);
         if(elapsed>=0) {
             double entryFade=Math.min(fade,action.duration/(2*c.actionRate));
-            play(state,c.action,c.actionRate,c.sampled,entryFade,elapsed,true,c.event,c);
+            play(state,c.action,c.actionRate,c.sampled,entryFade,elapsed,true,c.event,c,queue);
         } else {
-            play(state,clip,c.previousRate,c.sampled,fade,seconds,false,0,c);
+            play(state,clip,c.previousRate,c.sampled,fade,seconds,false,0,c,queue);
         }
+        if (queue) return;
         for(int i=0;i<c.count;i++) {
             Node node=names.get(c.names[i]);
             // ROOT flips Y and Z. Minecraft head rotations are already relative to the body.
@@ -474,11 +538,11 @@ final class GlbModel implements AutoCloseable {
     }
 
     void play(Playback state,String clip,double rate,double now,double fade) {
-        play(state,clip,rate,now,fade,rate==0?-1:now*rate,false,0,null);
+        play(state,clip,rate,now,fade,rate==0?-1:now*rate,false,0,null,false);
     }
 
     private void play(Playback state,String clip,double rate,double now,double fade,double seconds,boolean action,long event,
-                      GlbControllers.State control) {
+                      GlbControllers.State control,boolean queue) {
         if(state.clip==null || now-state.lastSeen>1 || now<state.lastSeen) {
             state.source=null;
         } else if(!clip.equals(state.clip) || action!=state.action || event!=state.event
@@ -509,7 +573,7 @@ final class GlbModel implements AutoCloseable {
         state.seconds=seconds;
         state.action=action;
         state.event=event;
-        evaluate(state,now,control!=null && control.modified());
+        if (!queue) evaluate(state,now,control!=null && control.modified());
     }
 
     private void evaluate(Playback state,double now,boolean deferMatrices) {
@@ -521,12 +585,138 @@ final class GlbModel implements AutoCloseable {
         pose(state.clip,time,source(state),1-u,state.action,deferMatrices);
     }
 
+    /** Sampling follows the requested distance tier even if only LOD0 is resident. */
+    record AnimationLod(double middle2,double far2) {
+        static AnimationLod of(ScriptModel def) {
+            double m=RenderProfile.lodDistance(GdynClientConfig.lodMedium())*def.scale();
+            double f=RenderProfile.lodDistance(GdynClientConfig.lodFar())*def.scale();
+            return new AnimationLod(m*m,f*f);
+        }
+        int step(GlbInstance instance,double distance2) {
+            if (instance.animation()!=null && !instance.animation().distanceLod()) return 1;
+            return distance2>=far2 ? 3 : distance2>=middle2 ? 2 : 1;
+        }
+    }
+
+    // Keys contain resolved local poses, never entity ids, clocks or mutable script objects.
+    record Joint(int slot,boolean rest,float weight,float x,float y,float z) {}
+    record InstanceFrame(long from,long to,float mix,List<Joint> rotations,float[] source) {
+        InstanceFrame(long from,long to,float mix,List<Joint> rotations) { this(from,to,mix,rotations,null); }
+    }
+
+    private Node target(GlbAnimation.Target target) {
+        for (String name:target.names()) {
+            var n=names.get(name);
+            if (n!=null && !n.fixed) return n;
+        }
+        return null;
+    }
+
+    private List<Joint> edits(GlbPose pose) {
+        if (pose.rotations().isEmpty()) return List.of();
+        List<Joint> out=new ArrayList<>();
+        for (var edit:pose.rotations()) {
+            var n=target(edit.target());
+            if (n!=null && edit.weight()>0) out.add(new Joint(n.slot,edit.mode()==GlbAnimation.Blend.REST,
+                    edit.weight(),(float)Math.toRadians(edit.x()),(float)Math.toRadians(edit.y()),(float)Math.toRadians(edit.z())));
+        }
+        return List.copyOf(out);
+    }
+    private static final InstanceFrame REST=new InstanceFrame(-1,-1,0,List.of());
+    private InstanceFrame[] batchFrames;
+    private float[] batchSource;
+
+    private long key(String name,double seconds,boolean once,ScriptModel def,int step) {
+        if (seconds<0 || clips.isEmpty()) return -1;
+        Clip clip=name.isEmpty()?clips.values().iterator().next():clips.get(name);
+        if (clip==null && !name.equals(def.animation())) {
+            clip=def.animation().isEmpty()?clips.values().iterator().next():clips.get(def.animation());
+        }
+        if (clip==null) return -1;
+        return frameKey(clip,seconds,once,step);
+    }
+    private static long frameKey(Clip clip,double seconds,boolean once,int step) {
+        int tick=clip.duration==0 ? 0 : (int)((seconds%clip.duration)*30);
+        tick-=tick%step;
+        if (once && seconds>=clip.duration) tick=-2;
+        return ((long)clip.index<<32) | (tick & 0xffffffffL);
+    }
+
+    InstanceFrame instanceFrame(ScriptModel def,GlbInstance copy,double now,int step) {
+        var anim=copy.animation();
+        if (anim==null && clips.isEmpty()) return REST;
+        // Quantise the render clock, not the accumulated phase. No drift when switching LOD.
+        double clock=step==1 ? now : Math.floor(now*30/step)*step/30;
+        if (anim==null) {
+            double t=copy.sampleSeconds();
+            boolean explicit=!Double.isNaN(t);
+            if (!explicit) t=def.speed()==0 ? -1 : clock*def.speed();
+            long frame=key(def.animation(),t,false,def,explicit ? step : 1);
+            return frame<0 ? REST : new InstanceFrame(frame,-1,0,List.of());
+        }
+        var a=anim.from();
+        var b=anim.to();
+        float mix=(float)anim.blendAt(clock);
+        long first=mix==1 ? -1 : key(a.clip(),a.seconds(clock),a.once(),def,1);
+        long second=mix==0 ? -1 : key(b.clip(),b.seconds(clock),b.once(),def,1);
+        if (mix==1 || first==second) return new InstanceFrame(second,-1,0,edits(anim));
+        return new InstanceFrame(first,second,mix,edits(anim));
+    }
+
+    void localTrack(long key,float[] data) {
+        sampleKey(key,null,0,true);
+        int i=0;
+        for (var node:ordered) {
+            put(data,i,node.t);
+            put(data,i+4,node.s);
+            data[i+8]=node.r.x; data[i+9]=node.r.y; data[i+10]=node.r.z; data[i+11]=node.r.w;
+            i+=12;
+        }
+    }
+
+    private void sampleKey(long key,float[] source,float mix,boolean defer) {
+        Clip clip=key<0?null:clipTable.get((int)(key>>>32));
+        poseFrame(clip,key<0?0:(int)key,source,mix,defer);
+    }
+
+    /** Blend local TRS before walking the hierarchy, then apply ordered joint overrides. */
+    void batchPose(InstanceFrame sample) {
+        boolean modified=!sample.rotations.isEmpty();
+        if (sample.source!=null) sampleKey(sample.from,sample.source,sample.mix,modified);
+        else if (sample.mix>0) {
+            sampleKey(sample.from,null,0,true);
+            if (batchSource==null) batchSource=new float[nodes.size()*10];
+            int offset=0;
+            for (Node node:nodes.values()) {
+                put(batchSource,offset,node.t);
+                put(batchSource,offset+3,node.s);
+                batchSource[offset+6]=node.r.x; batchSource[offset+7]=node.r.y;
+                batchSource[offset+8]=node.r.z; batchSource[offset+9]=node.r.w;
+                offset+=10;
+            }
+            sampleKey(sample.to,batchSource,1-sample.mix,modified);
+        } else sampleKey(sample.from,null,0,modified);
+        if (!modified) return;
+        frame=-1;
+        for (var edit:sample.rotations) {
+            Node node=ordered[edit.slot];
+            blendRotation.set(edit.rest?node.rotation:node.r).rotateZYX(edit.z,edit.y,edit.x);
+            node.r.slerp(blendRotation,edit.weight);
+        }
+        updateMatrices();
+    }
+
     private void pose(String name,double seconds) { pose(name,seconds,null,0,false,false); }
 
     private void pose(String name,double seconds,float[] source,float mix,boolean clamp,boolean deferMatrices) {
         Clip clip=seconds<0 || clips.isEmpty()?null:name.isEmpty()?clips.values().iterator().next():clips.get(name);
         boolean end=clamp && clip!=null && seconds>=clip.duration;
         int tick=end?-2:clip==null || clip.duration==0?0:(int)((seconds%clip.duration)*30);
+        poseFrame(clip,tick,source,mix,deferMatrices);
+    }
+
+    private void poseFrame(Clip clip,int tick,float[] source,float mix,boolean deferMatrices) {
+        boolean end=tick==-2;
         if(source==null && last==clip && frame==tick) return;
         last=clip;
         frame=source==null?tick:-1;
@@ -555,6 +745,9 @@ final class GlbModel implements AutoCloseable {
         poseVersion++;
     }
 
+    private Node[] ordered;
+    Node[] ordered() { return ordered; }
+    Node joint(int index) { return nodes.get(index); }
     private final List<Part> parts=new ArrayList<>();
     private final Vector3f blendVector=new Vector3f();
     private final Quaternionf blendRotation=new Quaternionf();
@@ -589,6 +782,8 @@ final class GlbModel implements AutoCloseable {
         });
         check(!parts.isEmpty());
         parts.sort(Comparator.comparing(part->part.material.translucent()));
+        ordered=nodes.values().toArray(Node[]::new);
+        for (int slot=0;slot<ordered.length;slot++) ordered[slot].slot=slot;
         animations();
         pose("",-1);   // Bind pose only: CPU vertices are allocated lazily by the paths that need them.
         images.clear();
@@ -826,11 +1021,11 @@ final class GlbModel implements AutoCloseable {
 
     void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
               ScriptModel def,LivingEntity entity) {
-        draw(stack,buffers,light,override,def,entity,null,null);
+        draw(stack,buffers,light,override,def,entity,null,null,null,0,false);
     }
 
     void draw(PoseStack stack,MultiBufferSource buffers,int light,ResourceLocation override,
-              ScriptModel def,LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model,GlbDebug.Row debug) {
+              ScriptModel def,LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model,GlbDebug.Row debug,GlbInstance instance,double distanceSquared,boolean allowBatch) {
         double seconds=net.minecraft.Util.getMillis()*0.001;
         if(buffers instanceof SecondaryBuffers view) {
             int vertices=0, materials=0;
@@ -839,7 +1034,8 @@ final class GlbModel implements AutoCloseable {
                 materials++;
             }
             if(materials==0 || !view.fits(vertices,materials)) return;
-            animate(entity,def,seconds,model,false,null);
+            if (entity==null && instance!=null) batchPose(instanceFrame(def,instance,seconds,AnimationLod.of(def).step(instance,distanceSquared)));
+            else animate(entity,def,seconds,model,false,null,false);
             if(entity!=null) GlbModelLinks.capture(def.id(),stack.last().pose(),this);
             updateCpu();
             for(var part:parts) {
@@ -854,7 +1050,21 @@ final class GlbModel implements AutoCloseable {
             }
             return; // Do not publish secondary coordinates to GlbSockets or submit glow layers.
         }
-        animate(entity,def,seconds,model,true,debug);
+        var pose=stack.last();
+        var direct=com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.unwrap(buffers);
+        boolean queue=allowBatch && entity!=null && model!=null && GlbDents.count()==0
+                && com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.attachments(direct)
+                && canInstance() && !net.minecraft.client.Minecraft.useShaderTransparency() && Math.abs(pose.pose().determinant3x3())>1e-12f;
+        InstanceFrame pending=null;
+        if (entity==null && instance!=null) batchPose(instanceFrame(def,instance,seconds,AnimationLod.of(def).step(instance,distanceSquared)));
+        else pending=animate(entity,def,seconds,model,true,debug,queue);
+        if (pending!=null) {
+            if (direct!=buffers || GlbModelLinks.needs(entity,def.id()) || GlbSockets.needs(entity,def.id())
+                    || GlbNodes.needs(entity,def.id()) || GlbLights.wanted(entity.getId())) {
+                batchPose(pending);
+                if (direct!=buffers) recordOnly(buffers,pose,override,def,light);
+            }
+        }
         if(entity!=null) {
             GlbModelLinks.capture(def.id(),stack.last().pose(),this);
             GlbSockets.capture(entity,def.id(),stack.last().pose(),this);
@@ -862,8 +1072,38 @@ final class GlbModel implements AutoCloseable {
             if(GlbLights.wanted(entity.getId()) && !entity.isInvisible() && !entity.isSpectator())
                 GlbLights.capture(entity.getId(),entity.getPosition(GlbLights.partial),stack.last().pose(),parts,def,seconds);
         }
-        var pose=stack.last();
-        var direct=com.gaodynasty.gdynworld.internal.client.fx.ObjectPasses.unwrap(buffers);
+        if (pending!=null) {
+            GlbAttachments.add(this,def,override,light,pose,pending,seconds,debug);
+            return;
+        }
+        immediate(pose,buffers,direct,light,override,def,seconds,debug);
+    }
+
+    boolean computed(int instance) { return gpu!=null && gpu.computed(instance); }
+
+    boolean drawAttachments(PoseStack.Pose identity,ScriptModel def,ResourceLocation override,int light,
+                            double seconds,Matrix4f[] roots,InstanceFrame[] samples,int start,int count) {
+        if (gpuFailed) return false;
+        try {
+            if (gpu==null) gpu=new GlbGpu();
+            return gpu.draw(parts,identity,poseVersion,light,override,def,seconds,this::texture,null,null,
+                    this,samples,new GlbGpu.Attachments(roots,start,count));
+        } catch (RuntimeException | LinkageError ex) {
+            com.mojang.logging.LogUtils.getLogger().warn("GLB attachment fallback for {}",def.id(),ex);
+            close();
+            gpuFailed=true;
+            return false;
+        }
+    }
+
+    void drawAttachment(PoseStack.Pose pose,ScriptModel def,ResourceLocation override,int light,double seconds,InstanceFrame sample,GlbDebug.Row debug) {
+        batchPose(sample);
+        var main=net.minecraft.client.Minecraft.getInstance().renderBuffers().bufferSource();
+        immediate(pose,main,main,light,override,def,seconds,debug);
+    }
+
+    private void immediate(PoseStack.Pose pose,MultiBufferSource buffers,MultiBufferSource direct,int light,
+                           ResourceLocation override,ScriptModel def,double seconds,GlbDebug.Row debug) {
         if (!gpuFailed && GlbGpu.enabled(direct)) {
             try {
                 if(gpu==null) gpu=new GlbGpu();

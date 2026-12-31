@@ -1,6 +1,6 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import net.minecraft.client.gui.GuiGraphics;
 
 /**
@@ -10,7 +10,7 @@ interface ControlWindow {
     /** 鼠标的位置转移到窗口，在线索器覆盖。 */
     int NO_MOUSE = -10000;
 
-    UiWindow window();
+    FloatingPanel window();
 
     /** 绘制框架和内容。 */
     void render(GuiGraphics g, int mouseX, int mouseY, float partialTick);

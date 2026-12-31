@@ -78,6 +78,16 @@ public interface Backend {
 
     Collection<? extends BodyBase> all(ServerLevel level);
 
+    /** Conservative candidates, in all(level) order. Caller performs exact filtering. */
+    default Collection<? extends BodyBase> candidates(ServerLevel level, net.minecraft.world.phys.AABB box) {
+        return all(level);
+    }
+
+    default @Nullable BodyBase bySurface(ServerLevel level,long id) {
+        for (var body:all(level)) if (body.surface()!=null && body.surface().id()==id) return body;
+        return null;
+    }
+
     /** 要画给玩家看的：刚体，加上车轮这些只是看的。 */
     default Collection<? extends Shown> shown(ServerLevel level) {
         return all(level);

@@ -85,7 +85,7 @@ public final class Buoyancy {
         tension = waters == null ? 0 : GdynServerConfig.surfaceTension();
         boolean calm = waters == null;
         if (calm) immersed = false;
-        if (calm && !busy() && body.pieces().stream().noneMatch(p -> p.air.map != null && holds(p.air))) {
+        if (calm && !busy() && !hasHeldAir()) {
             for (Piece p : body.pieces()) p.air.wet(false);
             return aero(press);
         }
@@ -153,6 +153,15 @@ public final class Buoyancy {
         ty += f[4];
         tz += f[5];
         return fx != 0 || fy != 0 || fz != 0 || tx != 0 || ty != 0 || tz != 0;
+    }
+
+    private boolean hasHeldAir() {
+        var pieces = body.pieces();
+        for (int i = 0; i < pieces.size(); i++) {
+            PieceAir air = pieces.get(i).air;
+            if (air.map != null && holds(air)) return true;
+        }
+        return false;
     }
 
     private static boolean holds(PieceAir a) {

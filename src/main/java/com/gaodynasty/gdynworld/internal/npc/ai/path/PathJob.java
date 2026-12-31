@@ -43,6 +43,10 @@ public final class PathJob implements PathWorld {
     private final BlockPos start;
     private MarchField field;
     private boolean shared;
+    volatile boolean cancelled;
+    private static final PathType[] TYPES = PathType.values();
+    private static final BoundingBox[] NO_BUILDINGS = new BoundingBox[0];
+    private static final boolean[] NO_DOORS = new boolean[0];
 
     void trySharing(ServerLevel level) {
         if (buildings.length == 0 && policy == PathPolicy.NONE
@@ -94,7 +98,7 @@ public final class PathJob implements PathWorld {
                 Math.min(from.getY() + reach, Math.max(from.getY(), goal.getY()) + MARGIN_Y),
                 Math.min(from.getZ() + reach, Math.max(from.getZ(), goal.getZ()) + MARGIN_XZ));
         region = new SnapshotRegion(level, from, box);
-        PathType[] types = PathType.values();
+        PathType[] types = TYPES;
         malus = new float[types.length];
         for (PathType t : types) {
             malus[t.ordinal()] = npc.getPathfindingMalus(t);
@@ -103,18 +107,18 @@ public final class PathJob implements PathWorld {
         maxFall = npc.getMaxFallDistance();
         policy = npc.pathPolicy();
         bridge = policy.place && Clearing.bridgeBlock(npc) != null;
-        List<BoundingBox> boxes = new ArrayList<>();
-        List<Boolean> ok = new ArrayList<>();
-        for (BuildingInstance b : BuildingManager.get(level).all()) {
-            if (b.bounds().intersects(box)) {
-                boxes.add(b.bounds());
-                ok.add(allowedDoor(level, b));
+        var candidates = candidates(BuildingManager.get(level), box);
+        if (candidates.isEmpty()) {
+            buildings = NO_BUILDINGS;
+            doors = NO_DOORS;
+        } else {
+            buildings = new BoundingBox[candidates.size()];
+            doors = new boolean[buildings.length];
+            int i = 0;
+            for (BuildingInstance b : candidates) {
+                buildings[i] = b.bounds();
+                doors[i++] = allowedDoor(level, b);
             }
-        }
-        buildings = boxes.toArray(BoundingBox[]::new);
-        doors = new boolean[ok.size()];
-        for (int i = 0; i < doors.length; i++) {
-            doors[i] = ok.get(i);
         }
         dig = DigTask.DigSpeed.of(npc, true);
         canPassDoors = flags.canPassDoors();
@@ -132,10 +136,42 @@ public final class PathJob implements PathWorld {
         return new PathJob(npc, level, goal, accuracy, range, maxNodes, flags);
     }
 
+    // BuildingManager.near deduplicates chunk buckets but may change the order of
+    // equal-volume overlaps. Preserve the original door priority in that rare case.
+    private static List<BuildingInstance> candidates(BuildingManager manager, BoundingBox box) {
+        var all = manager.all();
+        if (all.isEmpty()) return List.of();
+        if (all.size() > 16) {
+            double radius = Math.max(box.getXSpan(), box.getZSpan()) * 0.5;
+            var local = manager.near(net.minecraft.world.phys.Vec3.atCenterOf(box.getCenter()), radius + 1);
+            local.removeIf(b -> !b.bounds().intersects(box));
+            if (local.size() < 2) return local;
+            if (local.size() <= 16) {
+                boolean tie = false;
+                for (int i = 1; i < local.size() && !tie; i++) {
+                    var a = local.get(i).bounds();
+                    for (int j = 0; j < i; j++) {
+                        var b = local.get(j).bounds();
+                        if (a.intersects(b) && volume(a) == volume(b)) { tie = true; break; }
+                    }
+                }
+                if (!tie) return local;
+            }
+        }
+        List<BuildingInstance> matches = new ArrayList<>();
+        for (BuildingInstance b : all) if (b.bounds().intersects(box)) matches.add(b);
+        return matches;
+    }
+
+    private static long volume(BoundingBox b) {
+        return (long)b.getXSpan() * b.getYSpan() * b.getZSpan();
+    }
+
     /** 后台线程：跑原版寻路。不会抛出（出错当没找到路）。 */
     PathJob run() {
         CURRENT.set(this);
         try {
+            if (cancelled) return this;
             if (field != null) {
                 path = field.route(start, goal, range, accuracy);
                 if (path != null) {
@@ -143,6 +179,7 @@ public final class PathJob implements PathWorld {
                     return this;
                 }
             }
+            if (cancelled) return this;
             NpcNodeEvaluator evaluator = new NpcNodeEvaluator();
             evaluator.setCanPassDoors(canPassDoors);
             evaluator.setCanOpenDoors(canOpenDoors);
@@ -207,7 +244,7 @@ public final class PathJob implements PathWorld {
         for (int i = 0; i < buildings.length; i++) {
             BoundingBox b = buildings[i];
             if (b.isInside(pos)) {
-                long v = (long) b.getXSpan() * b.getYSpan() * b.getZSpan();
+                long v = volume(b);
                 if (v < bestVolume) {
                     best = i;
                     bestVolume = v;

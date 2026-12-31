@@ -37,10 +37,14 @@ final class ContentDefinitions {
             ctor.setAccessible(true);
             Object instance = ctor.newInstance();
             Set<String> partIds = new java.util.LinkedHashSet<>();   // 组件：接上脚本，读组件 ID（继承链上的 @Part 也算）
-            com.gaodynasty.gdynworld.internal.script.ScriptInherit.bindParts(type, (com.gaodynasty.gdynworld.api.script.ScriptBase) instance, partIds);
+            var parts = com.gaodynasty.gdynworld.internal.script.ScriptInherit.bindParts(type, (com.gaodynasty.gdynworld.api.script.ScriptBase) instance, partIds);
             if (instance instanceof ItemScript script) {
                 ResourceLocation key = key(script.id());
                 boolean existing = BuiltInRegistries.ITEM.containsKey(key);
+                for (var ref : parts) {
+                    if (ref.of(script) instanceof com.gaodynasty.gdynworld.api.inventory.GridFootprint footprint)
+                        com.gaodynasty.gdynworld.internal.inventory.BackpackGrid.describe(partIds, footprint);
+                }
                 itemParts.put(key.toString(), Set.copyOf(partIds));
                 itemScripts.put(key.toString(), script);
                 var mine = actions(type, script);

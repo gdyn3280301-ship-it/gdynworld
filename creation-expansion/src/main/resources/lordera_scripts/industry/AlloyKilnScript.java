@@ -1,19 +1,19 @@
 package creation.industry;
 
+import core.kit.Held;
+import core.kit.Inv;
+import core.kit.BlockFx;
 import com.gaodynasty.gdynworld.api.physics.Heat;
-import com.gaodynasty.gdynworld.api.script.Before;
+import core.kit.BlockUsePart;
 import com.gaodynasty.gdynworld.api.script.BlockScript;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -26,16 +26,16 @@ public final class AlloyKilnScript extends BlockScript {
         return IndustryRuntime.KILN_ID.toString();
     }
 
-    @Before("use")
-    public InteractionResult onUse(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
-        if (!(level instanceof ServerLevel sl) || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
+    private final BlockUsePart interactionHook = new BlockUsePart(this::operate);
+
+    private InteractionResult operate(BlockState state, ServerLevel sl, BlockPos pos, ServerPlayer sp, BlockHitResult hit) {
         IndustryRuntime.KilnState ks = IndustryRuntime.kiln(sl, pos);
         ItemStack held = sp.getMainHandItem();
 
         // 潜行空手右键：取出炉内未熔炼原料
         if (held.isEmpty() && sp.isShiftKeyDown()) {
             for (ItemStack s : ks.inputs) {
-                if (!sp.getInventory().add(s)) sp.drop(s, false);
+                Inv.give(sp, s);
             }
             ks.inputs.clear();
             sp.displayClientMessage(Component.translatable("message.lordera_creation.kiln.status",
@@ -48,12 +48,12 @@ public final class AlloyKilnScript extends BlockScript {
                 && ks.inputs.size() == 1 && ks.inputs.get(0).is(Items.IRON_INGOT);
         if (!steelCarbon && (held.is(Items.COAL) || held.is(Items.CHARCOAL) || held.is(Items.BLAZE_ROD))) {
             int addTicks = held.is(Items.BLAZE_ROD) ? 400 : 200;
+            if (!Held.consume(sp, 1)) return InteractionResult.PASS;
             ks.burnTicks = Math.min(1200, ks.burnTicks + addTicks);
-            ks.targetTemp = held.is(Items.BLAZE_ROD) ? 1100.0 : 880.0;
-            if (!sp.isCreative()) held.shrink(1);
+            ks.targetTemp = addTicks == 400 ? 1100.0 : 880.0;
             double cur = Heat.get(sl, pos);
             Heat.set(sl, pos, Math.max(cur, 120.0));
-            sl.playSound(null, pos, SoundEvents.FIRECHARGE_USE, SoundSource.BLOCKS, 0.5F, 1.1F);
+            BlockFx.sound(sl, pos, SoundEvents.FIRECHARGE_USE, 0.5F, 1.1F);
             sp.displayClientMessage(Component.translatable("message.lordera_creation.kiln.fueled",
                     Heat.get(sl, pos)), true);
             return InteractionResult.SUCCESS;
@@ -62,9 +62,9 @@ public final class AlloyKilnScript extends BlockScript {
         // 2. 投入合金原料（最多 2 件）
         if (!held.isEmpty() && ks.inputs.size() < 2) {
             ItemStack one = held.copyWithCount(1);
+            if (!Held.consume(sp, 1)) return InteractionResult.PASS;
             ks.inputs.add(one);
-            if (!sp.isCreative()) held.shrink(1);
-            sl.playSound(null, pos, SoundEvents.ITEM_FRAME_ADD_ITEM, SoundSource.BLOCKS, 0.6F, 1.0F);
+            BlockFx.sound(sl, pos, SoundEvents.ITEM_FRAME_ADD_ITEM, 0.6F, 1.0F);
             double temp = Heat.get(sl, pos);
             if (ks.inputs.size() == 2) {
                 AlloyRecipes.Recipe r = AlloyRecipes.find(ks.inputs.get(0).getItem(), ks.inputs.get(1).getItem());

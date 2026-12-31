@@ -1,0 +1,76 @@
+#version 430 core
+// One work group per missing BAT row. Parent slots are acyclic and precede children.
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Jobs { vec4 data[]; };
+layout(binding=0,rgba32f) writeonly uniform image2D atlas;
+layout(location=0) uniform int nodeCount;
+layout(location=1) uniform int outputCount;
+shared mat4 locals[256];
+
+vec4 product(vec4 a,vec4 b) {
+    return vec4(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));
+}
+vec4 rotation(vec3 radiansXYZ) {
+    vec3 s=sin(0.5*radiansXYZ), c=cos(0.5*radiansXYZ);
+    return product(product(vec4(0,0,s.z,c.z),vec4(0,s.y,0,c.y)),vec4(s.x,0,0,c.x));
+}
+vec4 slerpQ(vec4 a,vec4 b,float t) {
+    float d=dot(a,b);
+    if (d<0.0) { b=-b; d=-d; }
+    if (d>0.99999) return normalize(mix(a,b,t));
+    float w=acos(min(d,1.0));
+    return normalize(sin((1.0-t)*w)*a+sin(t*w)*b);
+}
+mat4 trs(vec3 t,vec4 q,vec3 s) {
+    vec3 a=q.xyz;
+    vec3 x=vec3(1,0,0),y=vec3(0,1,0),z=vec3(0,0,1);
+    return mat4(vec4((x+2.0*cross(a,cross(a,x)+q.w*x))*s.x,0),
+                vec4((y+2.0*cross(a,cross(a,y)+q.w*y))*s.y,0),
+                vec4((z+2.0*cross(a,cross(a,z)+q.w*z))*s.z,0),vec4(t,1));
+}
+mat4 matrixAt(int k) { return mat4(data[k],data[k+1],data[k+2],data[k+3]); }
+void main() {
+    int lane=int(gl_LocalInvocationIndex);
+    int outputs=nodeCount*6;
+    int index=outputs+5*outputCount+2*int(gl_WorkGroupID.x);
+    ivec3 offsets=ivec3(data[index].xyz);
+    vec4 job=data[index+1];
+    int start=offsets.x, row=int(job.x), edits=int(job.y);
+    float factor=job.z;
+    int overrides=offsets.z;
+    for (int i=lane;i<nodeCount;i+=64) {
+        int k=i*6;
+        if (data[k].y>0.0) { locals[i]=matrixAt(k+2); continue; }
+        int j=start+3*i;
+        vec3 t=data[j].xyz, s=data[j+1].xyz;
+        vec4 q=data[j+2];
+        if (factor>0.0) {
+            j=offsets.y+3*i;
+            if (!isnan(data[j].x)) {
+                t=mix(t,data[j].xyz,factor);
+                s=mix(s,data[j+1].xyz,factor);
+                q=slerpQ(q,data[j+2],factor);
+            }
+        }
+        for (int e=0;e<edits;e++) {
+            vec4 info=data[overrides+2*e];
+            if (int(info.x)!=i) continue;
+            vec4 base=info.y>0.0 ? data[k+1] : q;
+            vec4 next=product(base,rotation(data[overrides+2*e+1].xyz));
+            q=slerpQ(q,next,info.z);
+        }
+        locals[i]=trs(t,q,s);
+    }
+    barrier();
+    for (int i=lane;i<outputCount;i+=64) {
+        int slot=outputs+5*i;
+        int node=int(data[slot].x);
+        mat4 m=matrixAt(slot+1);
+        while (node>=0) {
+            m=locals[node]*m;
+            node=int(data[node*6].x);
+        }
+        for (int c=0;c<4;c++)
+            imageStore(atlas,ivec2(4*i+c,row),m[c]*vec4(1,-1,-1,1));
+    }
+}

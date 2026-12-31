@@ -25,6 +25,8 @@ public abstract class Shown {
     protected double x, y, z, qx, qy, qz, qw = 1;
     /** 姿态最后一次变化、外观最后一次变化的服务器刻。 */
     int moved, dressed, dented;
+    // Server frame ordinal. SyncActivity invalidates deferred slots on any order change.
+    int syncSlot;
     /** 模型外壳上的坑，每个 {@link Dents#SIZE} 个数，物体自己的坐标。只改画面。 */
     protected float[] dents = {};
     @Nullable BlockState block;
@@ -76,7 +78,10 @@ public abstract class Shown {
         this.qx = qx; this.qy = qy; this.qz = qz; this.qw = qw;
         pose = null;
         moved = now();
+        spatialChanged();
     }
+
+    protected void spatialChanged() {}
 
     public final Colliders.Pose pose() {
         if (pose == null) pose = new Colliders.Pose(new Vec3(x, y, z), qx, qy, qz, qw);

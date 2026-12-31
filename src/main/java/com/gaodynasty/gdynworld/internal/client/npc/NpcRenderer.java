@@ -36,6 +36,8 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
     private static final float HYSTERESIS = 0.1F;
 
     private final NpcModel wide, slim;
+    private GdynNpc rendering;
+    private ResourceLocation resolvedSkin;
 
     public NpcRenderer(EntityRendererProvider.Context context) {
         super(context, new NpcModel(context.bakeLayer(ModelLayers.PLAYER), false), SHADOW);
@@ -99,7 +101,7 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
 
     @Override
     public ResourceLocation getTextureLocation(GdynNpc entity) {
-        return skin(entity);
+        return entity == rendering ? resolvedSkin : skin(entity);
     }
 
     /** NPC 的皮肤：设了就按 ID 取（内置直接读，外置下载好以后才有），没设或还没好用默认。 */
@@ -119,7 +121,41 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         if (com.gaodynasty.gdynworld.api.script.client.ClientModels.render(npc, yaw, partialTick, pose, buffers, light)) {
             return;   // 换了外观模型：交给模型适配器（脚本登记的，或者原版实体的渲染器）
         }
-        model = SkinShape.slim(skin(npc)) ? slim : wide;
+        // Resolve once for skin shape, material and effect layers. Do not cache
+        // across frames: downloaded textures and script bindings can change.
+        var previous = rendering;
+        var texture = resolvedSkin;
+        var previousModel = model;
+        resolvedSkin = skin(npc);
+        rendering = npc;
+        try {
+            model = SkinShape.slim(resolvedSkin) ? slim : wide;
+            var selected = model;
+            var oldSkin = selected.instanceSkin;
+            int oldLod = selected.instanceLod;
+            selected.instanceSkin = ghostPass || Minecraft.getInstance().shouldEntityAppearGlowing(npc)
+                    || !com.gaodynasty.gdynworld.internal.client.fx.EntityBatch.world(buffers) ? null : resolvedSkin;
+            // Default vanilla culling can precede lodFar. Allow proxies from the
+            // medium distance, but never just because the 64 detailed slots ran out.
+            int medium = RenderProfile.lodDistance(GdynClientConfig.lodMedium());
+            double cutoff = medium * Math.max(0.5, npc.getBbHeight()) / 1.8;
+            selected.instanceLod = lod == 1 && npc.distanceToSqr(Minecraft.getInstance().gameRenderer
+                    .getMainCamera().getPosition()) < cutoff * cutoff ? 0 : lod;
+            try {
+                drawNpc(npc, yaw, partialTick, pose, buffers, light, lod);
+            } finally {
+                selected.instanceSkin = oldSkin;
+                selected.instanceLod = oldLod;
+            }
+        } finally {
+            rendering = previous;
+            resolvedSkin = texture;
+            if (previous != null) model = previousModel;
+        }
+    }
+
+    private void drawNpc(GdynNpc npc, float yaw, float partialTick, PoseStack pose,
+                         MultiBufferSource buffers, int light, int lod) {
         BASE.set(pose.last().pose());
         if (lod < 2 || !GdynClientConfig.fastNpcModels()) {
             super.render(npc, yaw, partialTick, pose, buffers, light);
@@ -143,16 +179,19 @@ public class NpcRenderer extends HumanoidMobRenderer<GdynNpc, NpcModel> {
         if (com.gaodynasty.gdynworld.internal.client.fx.ZoomPass.active()) return 0;   // 镜片里放大了看
         var cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         // 看上去的大小：高度 / 距离，按 1.8 格高的人折算成「等效距离」
-        double d = Math.sqrt(npc.distanceToSqr(cam)) * 1.8 / Math.max(0.5, npc.getBbHeight());
+        double scale = 1.8 / Math.max(0.5, npc.getBbHeight());
+        double distanceSquared = npc.distanceToSqr(cam) * scale * scale;
         int now = npc.renderLod;
         // 近处细节名额：最近的那些才画全细节（离镜头的真实距离超过第 64 近的就降一档）
         double medium = Math.min(RenderProfile.lodDistance(GdynClientConfig.lodMedium()),
-                NpcDetail.nearLimit() * 1.8 / Math.max(0.5, npc.getBbHeight()) + 0.01);
+                NpcDetail.nearLimit() * scale + 0.01);
         double far = RenderProfile.lodDistance(GdynClientConfig.lodFar());
+        far *= now >= 2 ? 1 - HYSTERESIS : 1 + HYSTERESIS;
+        medium *= now >= 1 ? 1 - HYSTERESIS : 1 + HYSTERESIS;
         int next;
-        if (d > far * (now >= 2 ? 1 - HYSTERESIS : 1 + HYSTERESIS)) {
+        if (distanceSquared > far * far) {
             next = 2;
-        } else if (d > medium * (now >= 1 ? 1 - HYSTERESIS : 1 + HYSTERESIS)) {
+        } else if (distanceSquared > medium * medium) {
             next = 1;
         } else {
             next = 0;

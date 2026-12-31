@@ -63,7 +63,12 @@ public final class Groups {
 
     /** 登记一个已经建好的分组（工地这类自己 new 出来的）。 */
     public <T extends Group> T add(T g) {
-        byId.put(g.id, g);
+        Group old = byId.put(g.id, g);
+        if (old == g) return g;
+        if (old instanceof com.gaodynasty.gdynworld.internal.npc.task.WorkSite site)
+            com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).index(site, false);
+        if (g instanceof com.gaodynasty.gdynworld.internal.npc.task.WorkSite site)
+            com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).index(site, true);
         return g;
     }
 
@@ -365,7 +370,8 @@ public final class Groups {
             for (Group g : finished) {
                 if (byId.remove(g.id, g)) {
                     TargetIndex.get(level).groupEnded(g);
-                    if (g instanceof com.gaodynasty.gdynworld.internal.npc.task.WorkSite) {
+                    if (g instanceof com.gaodynasty.gdynworld.internal.npc.task.WorkSite site) {
+                        com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).index(site, false);
                         com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).markDirty();   // 工地没了：客户端的红框跟着撤
                     }
                     for (UUID p : g.everyone()) {

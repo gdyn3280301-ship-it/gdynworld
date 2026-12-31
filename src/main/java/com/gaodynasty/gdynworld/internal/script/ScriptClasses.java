@@ -16,6 +16,15 @@ public final class ScriptClasses {
         return host.getClassLoader() instanceof ScriptClassLoader loader ? loader.source(host.getName()) : null;
     }
 
+    /** Read-only label for a live instance. Fallback identity labels are session-local. */
+    public static String describe(Object value) {
+        if (value instanceof com.gaodynasty.gdynworld.api.script.ScriptBase b && b.engineHost() instanceof ScriptHost host)
+            value=host.owner;
+        if (value instanceof net.minecraft.world.entity.Entity e) return e.level().dimension().location()+"/"+e.getUUID();
+        if (value instanceof net.minecraft.world.level.Level l) return l.dimension().location().toString();
+        return value==null ? "-" : value.getClass().getSimpleName()+"@"+Integer.toHexString(System.identityHashCode(value));
+    }
+
     public static String sourceOrClass(Class<?> type) {
         String id = source(type);
         return id == null ? type.getNestHost().getName() : id;

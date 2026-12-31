@@ -8,6 +8,22 @@ public final class UiIcons {
 
     public static void draw(GuiGraphics g, String name, float x, float y, float size, int argb) {
         if (name == null || name.isEmpty() || (argb >>> 24) == 0) return;
+        if (name.startsWith("lordera:")) {
+            PixelIcon icon = PixelIcons.BY_ID.get(name);
+            if (icon != null) {
+                float scale = size / Math.max(icon.width(), icon.height());
+                var pose = g.pose();
+                pose.pushPose();
+                try {
+                    pose.translate(x + (size - icon.width() * scale) * .5f, y + (size - icon.height() * scale) * .5f, 0);
+                    pose.scale(scale, scale, 1);
+                    icon.drawTinted(g, 0, 0, argb);
+                } finally {
+                    pose.popPose();
+                }
+                return;
+            }
+        }
         float s = size / 16f, w = 1.4f * s;
         var p = UiStroke.begin(g);
         switch (name) {

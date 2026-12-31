@@ -222,7 +222,10 @@ public final class CoTask extends CoDriver implements Task<Object> {
                     task.waiting(), Math.max(0,task.now()-task.waitingSince), task.f.stack(),
                     task.children == null ? 0 : task.children.size(), task.resumes, task.runNanos, task.allocated,
                     task.diagnosticId,task.parent==null?0:task.parent.diagnosticId,Math.max(0,task.now()-task.started),
-                    task.f.kind==CoFrame.Kind.POLL ? task.left : task.pausedTimer>=0?task.pausedTimer:task.stopTimer==null?-1:Math.max(0,task.wakeAt-task.now())));
+                    task.f.kind==CoFrame.Kind.POLL ? task.left : task.pausedTimer>=0?task.pausedTimer:task.stopTimer==null?-1:Math.max(0,task.wakeAt-task.now()),
+                    com.gaodynasty.gdynworld.internal.script.ScriptClasses.describe(task.owner),
+                    task.level!=null ? task.level.dimension().location().toString()
+                            : task.owner instanceof Entity entity ? entity.level().dimension().location().toString() : ""));
         }
         out.sort(java.util.Comparator.comparingLong(com.gaodynasty.gdynworld.api.script.Coroutines.Info::id));
         return List.copyOf(out);

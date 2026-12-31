@@ -31,6 +31,23 @@ import java.util.Map;
  */
 public final class BodySync {
     private SyncActivity activity;
+    private final java.util.BitSet dirty = new java.util.BitSet();
+    private final java.util.BitSet airDirty = new java.util.BitSet();
+    // Piece order is contiguous per body. A sparse viewer only needs its own ranges.
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap pieceRanges =
+            new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
+    private final Int2IntOpenHashMap pieceOwner = new Int2IntOpenHashMap();
+    private final java.util.BitSet selectedPieces = new java.util.BitSet();
+    private final it.unimi.dsi.fastutil.ints.IntArrayList removedPieces = new it.unimi.dsi.fastutil.ints.IntArrayList();
+
+    private void clearPieces() {
+        pieceRanges.clear();
+        pieceOwner.clear();
+        for (Piece p:framePieces) p.trackChanges(0,null,null);
+        framePieces.clear();
+        dirty.clear();
+        airDirty.clear();
+    }
     private final List<Piece> framePieces = new ArrayList<>();
     private PieceSync.Delta[] deltas = new PieceSync.Delta[0];
     private PieceSync.Bend[] bends = new PieceSync.Bend[0];
@@ -60,14 +77,28 @@ public final class BodySync {
 
     private void pieces(ServerLevel level, Collection<? extends Shown> bodies) {
         var all = framePieces;
-        for (Shown s : bodies) if (s instanceof BodyBase b) {
-            var pieces = b.pieces();
-            for (int i = 0; i < pieces.size(); i++) all.add(pieces.get(i));
+        boolean changedTopology=activity==null || activity.rebuildPieces;
+        if (changedTopology) {
+            clearPieces();
+            for (Shown s:bodies) if (s instanceof BodyBase b) {
+                var parts=b.pieces();
+                if (activity!=null && !parts.isEmpty())
+                    pieceRanges.put(b.net, ((long)all.size()<<32) | (all.size()+parts.size()));
+                for (int i=0;i<parts.size();i++) {
+                    Piece piece=parts.get(i);
+                    if (activity!=null) {
+                        pieceOwner.put(piece.net,b.net);
+                        piece.trackChanges(all.size(),dirty,airDirty);
+                    }
+                    all.add(piece);
+                }
+            }
+            dirty.set(0,all.size());
+            airDirty.set(0,all.size());
         }
         streams.keySet().retainAll(views.keySet());
         blocks.keySet().removeIf(p -> !views.containsKey(p));
         if (all.isEmpty()) {
-            if (activity != null) activity.topology(List.of());
             for(var e:blocks.entrySet()) if(!e.getValue().isEmpty())
                 PacketDistributor.sendToPlayer(e.getKey(),new com.gaodynasty.gdynworld.internal.physics.space.PieceSync.Gone(e.getValue().toIntArray()));
             streams.clear();
@@ -82,9 +113,10 @@ public final class BodySync {
             worn = new WearPayload[n];
         }
         java.util.IdentityHashMap<Piece, PieceSync.Full> shared = null;
-        boolean changedTopology = activity == null || activity.topology(all);
         boolean sendAir = level.getServer().getTickCount() % 4 == 0;
-        for (int i = 0; i < all.size(); i++) {
+        if (sendAir) { dirty.or(airDirty); airDirty.clear(); }
+        for (int i=dirty.nextSetBit(0); i>=0 && i<all.size(); i=dirty.nextSetBit(i+1)) {
+            dirty.clear(i);
             Piece piece = all.get(i);
             if (!piece.body().visible()) continue;
             var delta = piece.delta();
@@ -104,11 +136,22 @@ public final class BodySync {
             var viewer = activity == null ? null : activity.viewers.get(e.getKey());
             boolean scan = changedTopology || viewer == null || viewer.membership;
             int seen=0;
+            var known = e.getValue();
+            boolean sparse = scan && activity!=null && known.size() < pieceRanges.size()/2;
+            if (sparse) {
+                selectedPieces.clear();
+                var keys = known.keySet().iterator();
+                while (keys.hasNext()) {
+                    long range = pieceRanges.get(keys.nextInt());
+                    if (range != 0) selectedPieces.set((int)(range >>> 32), (int)range);
+                }
+            }
             int size = scan ? all.size() : changedPieces.size();
-            for (int slot = 0; slot < size; slot++) {
+            for (int slot = sparse ? selectedPieces.nextSetBit(0) : 0; slot>=0 && slot<size;
+                    slot = sparse ? selectedPieces.nextSetBit(slot+1) : slot+1) {
                 int i = scan ? slot : changedPieces.getInt(slot);
                 var p = all.get(i);
-                if (!e.getValue().containsKey(p.body().net)) continue;
+                if (!sparse && !known.containsKey(p.body().net)) continue;
                 seen++;
                 boolean fresh=had.add(p.net);
                 if (fresh) stream.offer(p);
@@ -122,8 +165,19 @@ public final class BodySync {
                 var air = airs[i];
                 if (air != null) PacketDistributor.sendToPlayer(e.getKey(), air);
             }
-            // Unchanged visibility is the common case. Rebuild only when a piece left tracking.
-            if(scan && seen<had.size()) {
+            if (scan && seen<had.size() && activity!=null) {
+                removedPieces.clear();
+                var ids = had.iterator();
+                while (ids.hasNext()) {
+                    int id = ids.nextInt();
+                    if (pieceOwner.containsKey(id) && known.containsKey(pieceOwner.get(id))) continue;
+                    ids.remove();
+                    stream.cancel(id);
+                    removedPieces.add(id);
+                }
+                if (!removedPieces.isEmpty()) PacketDistributor.sendToPlayer(e.getKey(),
+                        new PieceSync.Gone(removedPieces.toIntArray()));
+            } else if(scan && seen<had.size()) {
                 var now=new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
                 for(var piece:all) if(e.getValue().containsKey(piece.body().net)) now.add(piece.net);
                 had.removeAll((it.unimi.dsi.fastutil.ints.IntCollection)now);
@@ -152,8 +206,8 @@ public final class BodySync {
             activity = null;
             throw failure;
         } finally {
-            if (activity != null) activity.active.clear();
-            framePieces.clear();
+            if (activity != null) activity.endFrame();
+            if (activity==null) clearPieces();
             for (int slot = 0; slot < changedPieces.size(); slot++) {
                 int i = changedPieces.getInt(slot);
                 deltas[i] = null;
@@ -180,18 +234,26 @@ public final class BodySync {
             }
             var viewer = activity == null ? null : activity.viewers.computeIfAbsent(p, k -> new SyncActivity.Viewer());
             boolean full = viewer == null || viewer.full(p, view, reset);
-            boolean lost = false;
+            it.unimi.dsi.fastutil.ints.IntArrayList exits = null;
             List<Add> adds = null;
             List<Shown> moves = null;
             List<Dented> dents = null;
             int seen = 0;
-            Collection<? extends Shown> candidates = full ? bodies : activity.active;
+            Collection<? extends Shown> candidates = !full ? activity.incremental(viewer)
+                    : activity != null && level.players().size() > 1 ? activity.candidates(bodies, p, view) : bodies;
+            double px = p.getX(), pz = p.getZ();
             for (Shown b : candidates) {
-                boolean had = known.containsKey(b.net);
-                double dx = b.x - p.getX(), dz = b.z - p.getZ(), d = dx * dx + dz * dz, far = reach(b.radius, view) + (had ? 16 : 0);
-                if (!b.visible() || d > far * far) { lost |= had; continue; }
+                int last = known.getOrDefault(b.net, -1);
+                boolean had = last != -1;
+                double dx = b.x - px, dz = b.z - pz, d = dx * dx + dz * dz, far = reach(b.radius, view) + (had ? 16 : 0);
+                if (!b.visible() || d > far * far) {
+                    if (!full && had) {
+                        if (exits == null) exits = new it.unimi.dsi.fastutil.ints.IntArrayList();
+                        exits.add(b.net);
+                    }
+                    continue;
+                }
                 seen++;
-                int last = had ? known.get(b.net) : -1;
                 if (!had || b.dressed > last) {
                     if(adds==null) adds=new ArrayList<>();
                     adds.add(new Add(b.net, b.shape, b.block, b.model, b.pose(), b.solid(), b.looks, b.looked, b.digList, b.digged, b.cells(), b.rules(), b.dents, b.still(), b.loose()));
@@ -201,7 +263,7 @@ public final class BodySync {
                     if (b.moved <= last) continue;
                     if (every > 1 && (now + b.net) % every != 0) {
                         // Retry the last pose even when the body goes to sleep before its send slot.
-                        if (viewer != null) viewer.deferred = true;
+                        if (viewer != null) viewer.deferred.set(b.syncSlot);
                         continue;
                     }
                     if(moves==null) moves=new ArrayList<>();
@@ -210,10 +272,13 @@ public final class BodySync {
                 known.put(b.net, now);
             }
             int[] gone = NO_IDS;
-            if (lost || full && seen < known.size()) {
+            if (exits != null) {
+                gone = exits.toIntArray();
+                for (int i : gone) known.remove(i);
+            } else if (full && seen < known.size()) {
                 var keep = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seen);
-                for (Shown b : bodies) {
-                    double dx = b.x - p.getX(), dz = b.z - p.getZ(), far = reach(b.radius, view) + 16;
+                for (Shown b : candidates) {
+                    double dx = b.x - px, dz = b.z - pz, far = reach(b.radius, view) + 16;
                     if (b.visible() && dx * dx + dz * dz <= far * far) keep.add(b.net);
                 }
                 gone = known.keySet().intStream().filter(i -> !keep.contains(i)).toArray();

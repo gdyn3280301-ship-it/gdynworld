@@ -1,4 +1,7 @@
 {
+  "creation.fold.close": "折叠",
+  "creation.fold.open": "展开",
+  "creation.fold.blocked": "空间不足或背包已变化，请重新选择物品",
   "item.demo.physics_wand": "物理法杖",
   "message.demo.physics_wand.pile": "倒箱子：右键在指着的地方上空倒 24 个",
   "message.demo.physics_wand.tower": "搭塔：右键堆 12 层",
@@ -70,5 +73,8 @@
   "script.CelestialShaders": "天穹光影",
   "script.AmbientScene": "动态环境",
   "script.AmbientSounds": "动态环境：声音",
-  "script.AmbientSky": "动态环境：夜空"
+  "script.AmbientSky": "动态环境：夜空",
+  "script.BurntSmellEffect": "焦糊味",
+  "effect.BurntSmellEffect": "焦糊味",
+  "effect.BurntSmellEffect.desc": "空气中弥漫着刺鼻的电路烧焦味，附近有导线或电器正在过载！"
 }

@@ -87,7 +87,7 @@ public final class ScriptCompiler {
         return new ScriptValidation.Result(diagnostics);
     }
 
-    private static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader,
+    static Result compile(List<Unit> units, Map<String, byte[]> cached, ClassLoader loader,
                                   boolean serverOnly) {
         List<ICompilationUnit> ecjUnits = new ArrayList<>();
         Set<String> ownTypes = new HashSet<>();
@@ -184,6 +184,15 @@ public final class ScriptCompiler {
         }
     }
 
+    // A package index also covers JDK modules outside java.* (org.w3c, org.xml, ...).
+    private static final class BootPackages {
+        static final Map<String,Module> OWNERS = new HashMap<>();
+        static {
+            for (Module module : ModuleLayer.boot().modules())
+                for (String pkg : module.getPackages()) OWNERS.put(pkg.replace('.', '/'),module);
+        }
+    }
+
     static byte[] readClass(String resource, Map<String, byte[]> cached, ClassLoader loader) {
         byte[] mine = cached.get(resource.substring(0, resource.length() - 6).replace('/', '.'));   // 没重编的脚本类
         if (mine != null) {
@@ -195,11 +204,12 @@ public final class ScriptCompiler {
             }
         } catch (IOException ignored) {
         }
-        for (Module module : ModuleLayer.boot().modules()) {
+        int slash = resource.lastIndexOf('/');
+        if (slash < 0) return null;
+        Module module = BootPackages.OWNERS.get(resource.substring(0, slash));
+        if (module != null) {
             try (InputStream in = module.getResourceAsStream(resource)) {
-                if (in != null) {
-                    return in.readAllBytes();
-                }
+                if (in != null) return in.readAllBytes();
             } catch (IOException ignored) {
             }
         }

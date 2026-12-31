@@ -1,5 +1,6 @@
 package creation.tools;
 
+import core.kit.Inv;
 import com.gaodynasty.gdynworld.api.physics.BlockPiece;
 import com.gaodynasty.gdynworld.api.script.After;
 import com.gaodynasty.gdynworld.api.script.Before;
@@ -55,10 +56,8 @@ public final class BrassWrenchScript extends ItemScript {
         if (player.isShiftKeyDown()) {
             ItemStack drop = new ItemStack(state.getBlock().asItem());
             if (drop.isEmpty()) return InteractionResult.PASS;
-            level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-            if (!player.isCreative() && !player.getInventory().add(drop)) {
-                player.drop(drop, false);
-            }
+            if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) return InteractionResult.PASS;
+            if (!player.isCreative()) Inv.give(player, drop);
             realLevel.playSound(null, realPos.x, realPos.y, realPos.z,
                     SoundEvents.COPPER_BREAK, SoundSource.PLAYERS, 0.65F, 1.35F);
             realLevel.sendParticles(ParticleTypes.CRIT,

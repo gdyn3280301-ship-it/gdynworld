@@ -49,6 +49,8 @@ public final class GlbNodes {
     public static void end() { current=null; }
     public static long pass(LivingEntity entity) { return current!=null && current==entity?pass:0; }
 
+    static boolean needs(net.minecraft.world.entity.LivingEntity entity,String id) { return current==entity && slots.containsKey(id); }
+
     static void capture(LivingEntity player,String id,Matrix4f model,GlbModel mesh) {
         if(current!=player || current==null) return;
         var group=slots.get(id);

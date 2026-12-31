@@ -23,6 +23,9 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.DoubleValue TNT_POWER;
     private static final ModConfigSpec.BooleanValue FAR_GENERATE;
     private static final ModConfigSpec.IntValue FAR_THREADS;
+    private static final ModConfigSpec.BooleanValue GRID_INVENTORY;
+    public static boolean gridInventory() { return SPEC.isLoaded() && GRID_INVENTORY.get(); }
+
     private static final ModConfigSpec.BooleanValue SCRIPT_DECORATION;
     private static final ModConfigSpec.BooleanValue ASYNC_PATHFINDING;
     private static final ModConfigSpec.BooleanValue PUSH_LOD;
@@ -46,6 +49,7 @@ public final class GdynServerConfig {
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+        GRID_INVENTORY = b.define("gridInventory", true);
         b.push("lod");
         LOD_MEDIUM_CHUNKS = b.comment("Chunk Manhattan distance to the nearest player from which logic counts as MEDIUM (may run slower)")
                 .defineInRange("mediumChunks", 8, 1, 256);
@@ -135,6 +139,7 @@ public final class GdynServerConfig {
         FAST_COMPRESSION = b.define("fastCompression", false);
         EARLY_SPAWN = b.define("earlySpawn", false);
         LAST_CRAFT = b.define("lastCraft", false);
+        ENTITY_PHYSICS = b.define("entityPhysics", false);
         YIELDING_TERRAIN = b.define("yieldingTerrain", true);
         SAVE_SPREAD = b.comment("Spread the periodic autosave over many ticks instead of saving everything in one").define("saveSpread", true);
         FAR_MOBS = b.comment("While the server is busy, vanilla mobs far from players choose what to do next less often").define("farMobs", true);
@@ -157,7 +162,7 @@ public final class GdynServerConfig {
     private static final ModConfigSpec.BooleanValue PORTALS;
     private static final ModConfigSpec.IntValue PORTALS_MOST;
 
-    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, ADAPTIVE_SOLVER, PAIR_YIELD, FALL_PHYSICS, IDLE_SPACE_LOD, FLUID_SEARCH, SNAPSHOT_PATHS, FAST_COMPRESSION, ROTOR_AERO, CRUISE_FACES, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
+    private static final ModConfigSpec.BooleanValue SAVE_SPREAD, ENTITY_PHYSICS, YIELDING_TERRAIN, LAST_CRAFT, EARLY_SPAWN, ADAPTIVE_SOLVER, PAIR_YIELD, FALL_PHYSICS, IDLE_SPACE_LOD, FLUID_SEARCH, SNAPSHOT_PATHS, FAST_COMPRESSION, ROTOR_AERO, CRUISE_FACES, LAZY_COLLISION_SHAPES, FAR_MOBS, FAST_REDSTONE, MERGE_HEAPS;
     private static final ModConfigSpec.IntValue FASTEST_MOVE, CATCH_UP, TIMEOUT;
     private static final ModConfigSpec.BooleanValue LAG_COMPENSATION;
     private static final ModConfigSpec.IntValue LAG_COMPENSATION_MOST;
@@ -197,6 +202,7 @@ public final class GdynServerConfig {
     private static volatile boolean hotFastCompression = false;
     private static volatile boolean hotEarlySpawn = false;
     private static volatile boolean hotLastCraft = false;
+    private static volatile boolean hotEntityPhysics;
     private static volatile boolean hotYieldingTerrain = false;
     private static volatile boolean hotSaveSpread = false;
     private static volatile boolean hotFastRedstone = false;
@@ -275,6 +281,7 @@ public final class GdynServerConfig {
         hotFastCompression = loaded ? FAST_COMPRESSION.get() : false;
         hotEarlySpawn = loaded ? EARLY_SPAWN.get() : false;
         hotLastCraft = loaded ? LAST_CRAFT.get() : false;
+        hotEntityPhysics = loaded && ENTITY_PHYSICS.get();
         hotYieldingTerrain = loaded ? YIELDING_TERRAIN.get() : false;
         hotSaveSpread = loaded ? SAVE_SPREAD.get() : false;
         hotFastRedstone = loaded ? FAST_REDSTONE.get() : false;
@@ -342,6 +349,7 @@ public final class GdynServerConfig {
     public static boolean fastCompression() { return hotFastCompression; }
     public static boolean earlySpawn() { return hotEarlySpawn; }
     public static boolean lastCraft() { return hotLastCraft; }
+    public static boolean entityPhysics() { return hotEntityPhysics; }
     public static boolean yieldingTerrain() { return hotYieldingTerrain; }
     public static boolean saveSpread() { return hotSaveSpread; }
 
@@ -436,6 +444,7 @@ public final class GdynServerConfig {
             integer(page, "farTerrain", "farTerrain.threads", FAR_THREADS, 1, 16, 1);
             bool(page, "portals", "portals.enabled", PORTALS);
             integer(page, "portals", "portals.most", PORTALS_MOST, 0, 256, 2);
+            bool(page, "vanilla", "vanilla.entityPhysics", ENTITY_PHYSICS);
             bool(page, "vanilla", "vanilla.vanillaFastMovement", VANILLA_FAST_MOVEMENT);
             bool(page, "vanilla", "vanilla.vanillaFastSupport", VANILLA_FAST_SUPPORT);
             bool(page, "vanilla", "vanilla.lazyCollisionShapes", LAZY_COLLISION_SHAPES);

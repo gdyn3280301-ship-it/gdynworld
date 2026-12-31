@@ -1,14 +1,16 @@
 package com.gaodynasty.gdynworld.internal.client.control;
 
+import com.gaodynasty.gdynworld.api.ui.Cursor;
+
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.npc.NpcStatDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.CommandButton;
-import com.gaodynasty.gdynworld.internal.client.ui.UiCursor;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.UiCursor;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
-import com.gaodynasty.gdynworld.internal.client.ui.UiIcons;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
 import com.gaodynasty.gdynworld.internal.client.ui.UiToolbar;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.npc.task.NpcActivity;
 import net.minecraft.client.Minecraft;
@@ -79,7 +81,7 @@ final class CommandPanel implements ControlWindow {
         }
     }
 
-    private final UiWindow window;
+    private final FloatingPanel window;
     /** 命令格按钮（选 NPC 时 / 选建筑时）：客户端脚本登记的（{@code ClientUi.command}），版本变了重建。 */
     private List<CommandButton> commands = List.of();
     private List<CommandButton> buildingCommands = List.of();
@@ -195,7 +197,7 @@ final class CommandPanel implements ControlWindow {
             BooleanSupplier on = action != null ? action.on() : c.on() != null ? c.on() : () -> false;
             java.util.function.Supplier<Component> key = action != null && action.key() != null
                     ? () -> shortKey(action.key()) : Component::empty;
-            out.add(new CommandButton(0, 0, BUTTON, UiIcons.BY_ID.get(c.icon()), c.label(), key, () -> {
+            out.add(new CommandButton(0, 0, BUTTON, PixelIcons.BY_ID.get(c.icon()), c.label(), key, () -> {
                 try {
                     press.run();
                 } catch (Throwable ignored) {
@@ -218,8 +220,8 @@ final class CommandPanel implements ControlWindow {
     /** 命令格按钮由客户端脚本登记（{@code ClientUi.command}），绑的界面动作由控制界面登记。 */
     CommandPanel(int screenWidth, int screenHeight, IntConsumer onOpenView) {
         this.onOpenView = onOpenView;
-        int totalHeight = UiWindow.TITLE_HEIGHT + DEFAULT_CONTENT_HEIGHT + UiWindow.BORDER;
-        window = new UiWindow("units", Component.empty(),
+        int totalHeight = FloatingPanel.TITLE_HEIGHT + DEFAULT_CONTENT_HEIGHT + FloatingPanel.BORDER;
+        window = new FloatingPanel("units", Component.empty(),
                 (screenWidth - DEFAULT_WIDTH) / 2, screenHeight - UiToolbar.HEIGHT - GAP_ABOVE_TOOLBAR - totalHeight,
                 DEFAULT_WIDTH, DEFAULT_CONTENT_HEIGHT, true, true, true, true);
         window.clampTo(screenWidth, screenHeight);
@@ -241,7 +243,7 @@ final class CommandPanel implements ControlWindow {
     }
 
     @Override
-    public UiWindow window() {
+    public FloatingPanel window() {
         return window;
     }
 
@@ -402,7 +404,7 @@ final class CommandPanel implements ControlWindow {
         boolean hot = draggingSplitter || onSplitter(mouseX, mouseY);
         if (hot) {
             g.fill(sx + 1, wellTop + 2, sx + SPLITTER - 1, wellBottom - 2, UiTheme.BEVEL_LIGHT);
-            UiCursor.request(UiCursor.Shape.RESIZE_H);
+            UiCursor.request(Cursor.RESIZE_X);
         }
 
         // 左边：像素卷。内容从 (上方卷) 划出，然后剪切。

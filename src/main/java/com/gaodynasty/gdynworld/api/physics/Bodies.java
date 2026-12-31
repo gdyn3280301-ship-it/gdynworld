@@ -298,7 +298,9 @@ public final class Bodies {
     /** 质心在这个半径里的刚体。 */
     public static List<RigidBody> near(ServerLevel level, Vec3 center, double radius) {
         List<RigidBody> out = new ArrayList<>();
-        for (var b : Backends.of(level).all(level)) if (b.center().distanceToSqr(center) <= radius * radius) out.add(b);
+        var area = new net.minecraft.world.phys.AABB(center,center).inflate(Math.abs(radius));
+        for (var b : Backends.of(level).candidates(level,area))
+            if (b.center().distanceToSqr(center) <= radius * radius) out.add(b);
         return out;
     }
 
@@ -368,7 +370,7 @@ public final class Bodies {
 
     /** 射线碰到的第一个刚体，不看方块。 */
     public static @Nullable RayHit ray(ServerLevel level, Vec3 from, Vec3 to) {
-        return BodyRay.nearest(Backends.of(level).all(level), from, to);
+        return BodyRay.nearest(Backends.of(level).candidates(level, new net.minecraft.world.phys.AABB(from,to).inflate(.001)), from, to);
     }
 
     /**

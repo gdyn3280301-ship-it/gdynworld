@@ -63,6 +63,16 @@ public final class ResidentDisplay {
     }
 
     private static final Map<UUID, Payload> LAST = new HashMap<>();
+
+    @SubscribeEvent
+    static void onStop(net.neoforged.neoforge.event.server.ServerStoppedEvent event) {
+        LAST.clear();
+    }
+
+    @SubscribeEvent
+    static void onDimension(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent event) {
+        LAST.remove(event.getEntity().getUUID());
+    }
     /** 客户端收到的。 */
     private static volatile Map<UUID, List<Shown>> client = Map.of();
 

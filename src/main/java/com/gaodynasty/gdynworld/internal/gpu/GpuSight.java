@@ -81,7 +81,50 @@ public final class GpuSight {
 
     // ---- 一批 ----
 
+    private record Rays(Vec3 from, List<Vec3> to, BlockSnapshot snap) {
+        int first() {
+            for (int i = 0; i < to.size(); i++) if (snap.clear(from, to.get(i))) return i;
+            return -1;
+        }
+    }
+
+    // One pool submission per slice, no nested joins. Live callbacks stay on the server queue.
+    private static void cpuBatch(ServerLevel level, List<Request> requests) {
+        for (int base = 0; base < requests.size(); base += 32) {
+            int start = base;
+            Rays[] inputs = new Rays[Math.min(32, requests.size() - start)];
+            for (int i = 0; i < inputs.length; i++) {
+                Request r = requests.get(start + i);
+                inputs[i] = new Rays(r.from, r.to, r.snap);
+            }
+            Workers.async(() -> {
+                int[] picks = new int[inputs.length];
+                for (int i = 0; i < inputs.length; i++) {
+                    try { picks[i] = inputs[i].first(); }
+                    catch (RuntimeException failure) {
+                        picks[i] = -1;
+                        com.mojang.logging.LogUtils.getLogger().warn("NPC snapshot sight failed", failure);
+                    }
+                }
+                return picks;
+            }).whenComplete((picks, failure) -> {
+                for (int i = 0; i < inputs.length; i++) {
+                    Request r = requests.get(start + i);
+                    int hit = failure == null ? picks[i] : -1;
+                    Workers.onServer(() -> {
+                        if (!r.owner.isRemoved() && r.owner.level() == level
+                                && level.getServer().getLevel(level.dimension()) == level) r.done.accept(hit);
+                    });
+                }
+            });
+        }
+    }
+
     private static void flush(ServerLevel level, List<Request> requests) {
+        if (!Gpu.active()) {
+            cpuBatch(level, requests);
+            return;
+        }
         // 主线程：数射线，收集要用到的段（拿快照引用，多半在缓存里）
         int rays = 0;
         for (Request r : requests) {

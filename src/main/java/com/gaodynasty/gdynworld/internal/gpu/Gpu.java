@@ -93,6 +93,7 @@ public final class Gpu {
         String dev = b == null ? "none" : b.failed() ? "failed" : b.ready() ? b.name() : "not started";
         return dev + (com.gaodynasty.gdynworld.internal.config.GdynServerConfig.gpu() ? ", on" : ", off")
                 + ", jobs gpu " + GPU_JOBS.get() + " / cpu " + CPU_JOBS.get() + " / failed " + FAILED.get()
-                + com.gaodynasty.gdynworld.internal.npc.ai.path.PathStats.gpuSummary();
+                + com.gaodynasty.gdynworld.internal.npc.ai.path.PathStats.gpuSummary()
+                + com.gaodynasty.gdynworld.internal.physics.backend.WaveGpu.summary();
     }
 }

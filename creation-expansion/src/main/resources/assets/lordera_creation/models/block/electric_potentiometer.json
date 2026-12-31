@@ -1,0 +1,142 @@
+{
+    "parent":  "minecraft:block/block",
+    "textures":  {
+                     "base":  "minecraft:block/deepslate_tiles",
+                     "dial":  "minecraft:block/copper_block",
+                     "red":  "minecraft:block/red_terracotta",
+                     "blue":  "minecraft:block/blue_terracotta",
+                     "particle":  "minecraft:block/gold_block"
+                 },
+    "elements":  [
+                     {
+                         "from":  [
+                                      1,
+                                      0,
+                                      1
+                                  ],
+                         "to":  [
+                                    15,
+                                    10,
+                                    15
+                                ],
+                         "faces":  {
+                                       "north":  {
+                                                     "texture":  "#base"
+                                                 },
+                                       "south":  {
+                                                     "texture":  "#base"
+                                                 },
+                                       "east":  {
+                                                    "texture":  "#base"
+                                                },
+                                       "west":  {
+                                                    "texture":  "#base"
+                                                },
+                                       "up":  {
+                                                  "texture":  "#base"
+                                              },
+                                       "down":  {
+                                                    "texture":  "#base"
+                                                }
+                                   }
+                     },
+                     {
+                         "from":  [
+                                      5,
+                                      10,
+                                      5
+                                  ],
+                         "to":  [
+                                    11,
+                                    14,
+                                    11
+                                ],
+                         "faces":  {
+                                       "north":  {
+                                                     "texture":  "#dial"
+                                                 },
+                                       "south":  {
+                                                     "texture":  "#dial"
+                                                 },
+                                       "east":  {
+                                                    "texture":  "#dial"
+                                                },
+                                       "west":  {
+                                                    "texture":  "#dial"
+                                                },
+                                       "up":  {
+                                                  "texture":  "#dial"
+                                              },
+                                       "down":  {
+                                                    "texture":  "#dial"
+                                                }
+                                   }
+                     },
+                     {
+                         "from":  [
+                                      3,
+                                      12,
+                                      6
+                                  ],
+                         "to":  [
+                                    6,
+                                    12,
+                                    2,
+                                    10
+                                ],
+                         "faces":  {
+                                       "north":  {
+                                                     "texture":  "#red"
+                                                 },
+                                       "south":  {
+                                                     "texture":  "#red"
+                                                 },
+                                       "east":  {
+                                                    "texture":  "#red"
+                                                },
+                                       "west":  {
+                                                    "texture":  "#red"
+                                                },
+                                       "up":  {
+                                                  "texture":  "#red"
+                                              },
+                                       "down":  {
+                                                    "texture":  "#red"
+                                                }
+                                   }
+                     },
+                     {
+                         "from":  [
+                                      10,
+                                      12,
+                                      6
+                                  ],
+                         "to":  [
+                                    13,
+                                    12,
+                                    2,
+                                    10
+                                ],
+                         "faces":  {
+                                       "north":  {
+                                                     "texture":  "#blue"
+                                                 },
+                                       "south":  {
+                                                     "texture":  "#blue"
+                                                 },
+                                       "east":  {
+                                                    "texture":  "#blue"
+                                                },
+                                       "west":  {
+                                                    "texture":  "#blue"
+                                                },
+                                       "up":  {
+                                                  "texture":  "#blue"
+                                              },
+                                       "down":  {
+                                                    "texture":  "#blue"
+                                                }
+                                   }
+                     }
+                 ]
+}

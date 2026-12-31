@@ -1,5 +1,7 @@
 package creation.aviation;
 
+import core.kit.States;
+
 import com.gaodynasty.gdynworld.api.script.Before;
 import com.gaodynasty.gdynworld.api.script.BlockScript;
 import net.minecraft.core.BlockPos;
@@ -24,8 +26,8 @@ public final class WheelMountScript extends BlockScript {
     @Before("use")
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return InteractionResult.SUCCESS;
-        BlockState next = ChassisRuntime.cycleIntProp(state, "mode", 4);
-        int mode = ChassisRuntime.intProp(next, "mode", 0);
+        BlockState next = States.cycleIntProp(state, "mode", 4);
+        int mode = States.intProp(next, "mode", 0);
         level.setBlock(pos, next, Block.UPDATE_ALL);
         level.playSound(null, pos, SoundEvents.ANVIL_USE, SoundSource.BLOCKS, 0.35F, 1.2F + mode * 0.12F);
         sp.displayClientMessage(Component.translatable("message.lordera_creation.wheel.mode",

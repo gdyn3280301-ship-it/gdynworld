@@ -26,6 +26,20 @@ public final class UiScreen extends Screen {
     private View view;
     private final UiHost host;
     private final Runnable onClosed;
+    private Runnable embeddedClose;
+
+    /** An embedded view must leave its parent container and menu alive. */
+    public static UiScreen embedded(View view, Runnable close) {
+        UiScreen child = new UiScreen(view, null);
+        child.embeddedClose = java.util.Objects.requireNonNull(close);
+        return child;
+    }
+
+    @Override public void onClose() {
+        if (embeddedClose != null) embeddedClose.run();
+        else super.onClose();
+    }
+
     private boolean mounted;
     private float scale = 1f;
 
@@ -50,7 +64,7 @@ public final class UiScreen extends Screen {
 
     public void hotSwap(View replacement) {
         if (replacement == null) return;
-        UiWindow.closeAll();
+        if (embeddedClose == null) UiWindow.closeAll();
         replacement.internalMigrateStatesFrom(view);
         if (mounted) view.internalUnmount();
         view = replacement;
@@ -154,7 +168,7 @@ public final class UiScreen extends Screen {
 
     @Override
     public void removed() {
-        UiWindow.closeAll();
+        if (embeddedClose == null) UiWindow.closeAll();
         if (mounted) {
             mounted = false;
             view.internalUnmount();

@@ -64,6 +64,8 @@ public final class GlbSockets {
         c.frame=current;
     }
 
+    static boolean needs(net.minecraft.world.entity.LivingEntity entity,String id) { var c=requests.get(entity); return c!=null && c.frame==current; }
+
     static void capture(LivingEntity entity,String id,Matrix4f model,GlbModel mesh) {
         var c=requests.get(entity);
         if(c==null || c.frame!=current) return;

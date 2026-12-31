@@ -26,6 +26,12 @@ public final class Portals {
 
     private Portals() {}
 
+    /** Server thread. Remove only the accumulated portal scale, even after the door has closed. */
+    public static boolean resetScale(net.minecraft.world.entity.LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level) || !level.getServer().isSameThread()) return false;
+        return Doors.resetScale(entity);
+    }
+
     /** 一扇门。{@code ticks} 都是用几刻慢慢变过去，0 是马上；上一次还没变完就从现在的样子接着变。 */
     public static final class Portal {
         private final ServerLevel level;
@@ -130,6 +136,9 @@ public final class Portals {
             Doors.of(level).resize(id, on);
             return this;
         }
+
+        /** Whether living entities change scale when entering this end. */
+        public boolean resizing() { return now().resize(); }
 
         public void close() { Doors.of(level).close(id); }
 

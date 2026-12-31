@@ -3,7 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.script;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -31,7 +31,7 @@ public class ClientScriptsScreen extends Screen {
     private final Screen parent;
     @Nullable
     private Runnable closer;
-    private UiWindow window;
+    private FloatingPanel window;
     private boolean showBuiltin = true;
     @Nullable
     private String group;
@@ -57,7 +57,7 @@ public class ClientScriptsScreen extends Screen {
 
     @Override
     protected void init() {
-        window = new UiWindow("client_scripts", title, (width - W) / 2, (height - H) / 2 - UiWindow.TITLE_HEIGHT, W, H,
+        window = new FloatingPanel("client_scripts", title, (width - W) / 2, (height - H) / 2 - FloatingPanel.TITLE_HEIGHT, W, H,
                 false, false, true, true);
         window.setVisible(true);
         window.clampTo(width, height);

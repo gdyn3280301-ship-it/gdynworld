@@ -243,7 +243,11 @@ public final class PhysicsEngine {
             attached.forEach((e, list) -> {
                 if (!e.isRemoved()) {
                     var to = sourcesOf(e);
+                    // Both inputs are already in registration order. Only mixed, interleaved
+                    // sources need a merge, never sort pure regional or pure attached lists.
+                    boolean interleaved = !to.isEmpty() && !list.isEmpty() && to.getLast().seq > list.getFirst().seq;
                     to.addAll(list);
+                    if (interleaved) to.sort((a, b) -> Long.compare(a.seq, b.seq));
                 }
             });
             for (Entity e : impulses.keySet()) {
@@ -255,7 +259,6 @@ public final class PhysicsEngine {
             for (var it : bodies.entrySet()) {
                 Entity e = it.getKey();
                 List<Entry> sources = it.getValue();
-                if (sources.size() > 1) sources.sort((a, b) -> Long.compare(a.seq, b.seq));
                 double m = mass(e);
                 snapshot.set(e, m, time, dt);
                 double ax = 0, ay = 0, az = 0;

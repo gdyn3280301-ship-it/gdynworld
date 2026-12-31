@@ -7,7 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.HashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Map;
 
 /**
@@ -24,9 +24,9 @@ public enum Lod {
     OFF, MEDIUM, HIGH;
 
     private static final class LevelCache {
-        long playersKey = Long.MIN_VALUE;
+        int high, medium;
         long[] players = new long[0];
-        final Map<Long, Lod> byChunk = new HashMap<>();
+        final Long2ObjectOpenHashMap<Lod> byChunk = new Long2ObjectOpenHashMap<>();
     }
 
     private static final Map<ServerLevel, LevelCache> CACHE = PerLevel.map();
@@ -48,7 +48,7 @@ public enum Lod {
         for (long p : c.players) {
             best = Math.min(best, Math.abs(ChunkPos.getX(p) - x) + Math.abs(ChunkPos.getZ(p) - z));
         }
-        Lod lod = best >= GdynServerConfig.lodHighChunks() ? HIGH : best >= GdynServerConfig.lodMediumChunks() ? MEDIUM : OFF;
+        Lod lod = best >= c.high ? HIGH : best >= c.medium ? MEDIUM : OFF;
         c.byChunk.put(chunk, lod);
         return lod;
     }
@@ -56,18 +56,17 @@ public enum Lod {
     /** 玩家所在区块变了（跨区块、换维度、进出）就作废整张表。 */
     private static void refresh(ServerLevel level, LevelCache c) {
         var list = level.players();
-        long key = list.size();
-        for (ServerPlayer p : list) {
-            key = key * 31 + p.chunkPosition().toLong();
-        }
-        if (key == c.playersKey) {
-            return;
-        }
-        c.playersKey = key;
-        c.players = new long[list.size()];
+        int high = GdynServerConfig.lodHighChunks(), medium = GdynServerConfig.lodMediumChunks();
+        boolean changed = high != c.high || medium != c.medium || list.size() != c.players.length;
+        if (list.size() != c.players.length) c.players = new long[list.size()];
         for (int i = 0; i < list.size(); i++) {
-            c.players[i] = list.get(i).chunkPosition().toLong();
+            long pos = list.get(i).chunkPosition().toLong();
+            changed |= c.players[i] != pos;
+            c.players[i] = pos;
         }
+        if (!changed) return;
+        c.high = high;
+        c.medium = medium;
         c.byChunk.clear();
     }
 }

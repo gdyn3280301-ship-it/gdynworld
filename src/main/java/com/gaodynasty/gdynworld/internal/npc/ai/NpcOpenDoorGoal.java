@@ -24,10 +24,10 @@ public final class NpcOpenDoorGoal extends OpenDoorGoal {
     public boolean canUse() {
         if (!npc.horizontalCollision && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization())
             return false;
-        return super.canUse() && mayOpen();
+        return super.canUse() && mayOpen(npc,doorPos);
     }
 
-    private boolean mayOpen() {
+    public static boolean mayOpen(GdynNpc npc, net.minecraft.core.BlockPos doorPos) {
         if (!(npc.level() instanceof ServerLevel level)) {
             return false;
         }

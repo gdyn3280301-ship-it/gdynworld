@@ -10,7 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 这一帧里长得一样的 GLB 攒到一起，一次画完（{@link WorldDraw#glbInstances}）。会变形、带骨骼、半透明的由那边自己退回一个个画。 */
+/** Shared scene batches, including animated nodes and skins. */
 final class GlbCopies {
     private final Map<ScriptModel, List<WorldDraw.GlbInstance>> groups = new HashMap<>();
 

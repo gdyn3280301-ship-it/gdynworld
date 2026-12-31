@@ -15,7 +15,11 @@ import java.util.List;
 
 /** 拆模型时要知道现在画的是哪一节；平时只看一个开关。 */
 @Mixin(ModelPart.class)
-public abstract class ModelPartMixin {
+public abstract class ModelPartMixin implements com.gaodynasty.gdynworld.internal.client.npc.NpcModel.Children {
+    @Shadow @Final private java.util.Map<String, ModelPart> children;
+
+    @Override public boolean gdynworld$hasChildren() { return !children.isEmpty(); }
+
     @Shadow @Final private List<ModelPart.Cube> cubes;
 
     @Inject(method = "compile", at = @At("HEAD"))

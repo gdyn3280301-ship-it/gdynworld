@@ -15,6 +15,8 @@ import java.util.UUID;
  * 属于{@link BuildingManager},独立于任何NPC.
  */
 public final class BuildingInstance implements com.gaodynasty.gdynworld.internal.api.InventoryHolder {
+    BuildingStorage.Layout storageLayout;
+
     private final UUID id;
     private final ResourceLocation typeId;
     private final BlockPos origin;

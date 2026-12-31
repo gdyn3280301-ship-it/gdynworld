@@ -268,13 +268,18 @@ public final class ClientAssets {
             java.util.List<com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance> copies,
             com.mojang.blaze3d.vertex.PoseStack.Pose pose,net.minecraft.client.renderer.MultiBufferSource buffers,
             net.minecraft.world.phys.Vec3 camera) {
-        if(!GlbGpu.enabled(buffers) || !def.texture().isEmpty() || !(def.scale()>0)) return -1;
+        if(!GlbGpu.enabled(buffers) || !(def.scale()>0)) return -1;
         var level=net.minecraft.client.Minecraft.getInstance().level;
         if(level==null) return -1;
         var id=ResourceLocation.parse(def.geometry());
         if(!AssetSync.external(id.getNamespace())) return -1;
         String path=AssetSync.key(id);
-        if(exists(path.substring(0,path.length()-4)+".png")) return -1;
+        String ref=def.texture();
+        if (ref.isEmpty() && exists(path.substring(0,path.length()-4)+".png"))
+            ref=def.geometry().substring(0,def.geometry().length()-4);
+        var override=ref.isEmpty()?null:texture(ref);
+        if (!ref.isEmpty() && override==null) return -1;
+        double batchSeconds=net.minecraft.Util.getMillis()*.001;
         var lod=LEVELS.computeIfAbsent(path,GlbLod::new);
         record Tier(GlbModel mesh,boolean supported) {}
         var tiers=lod.new Batch<Tier>(
@@ -301,7 +306,7 @@ public final class ClientAssets {
             var instances=group.getValue();
             for(int i=0;i<instances.size();i+=256) {
                 var batch=instances.subList(i,Math.min(i+256,instances.size()));
-                if(batch.size()>1 && key.model.drawInstances(pose,key.light,def,batch,camera)) submitted+=batch.size();
+                if(batch.size()>1 && key.model.drawInstances(pose,key.light,def,batch,camera,batchSeconds,override)) submitted+=batch.size();
                 else for(var copy:batch) draw.drawCopy(def,copy);
             }
         }
@@ -310,6 +315,11 @@ public final class ClientAssets {
 
     public static boolean drawGlb(com.gaodynasty.gdynworld.api.script.ScriptModel def,
             com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,int light,double distanceSquared,net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model, net.minecraft.client.renderer.RenderType damage) {
+        return drawGlb(def,pose,buffers,light,distanceSquared,entity,model,damage,null);
+    }
+
+    public static boolean drawGlb(com.gaodynasty.gdynworld.api.script.ScriptModel def,
+            com.mojang.blaze3d.vertex.PoseStack pose, net.minecraft.client.renderer.MultiBufferSource buffers,int light,double distanceSquared,net.minecraft.world.entity.LivingEntity entity,net.minecraft.client.model.HumanoidModel<?> model, net.minecraft.client.renderer.RenderType damage,com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance instance) {
         if (com.gaodynasty.gdynworld.internal.client.physics.LimbCapture.on) return false;   // 直接画到显卡上的抄不下来
         var id=ResourceLocation.parse(def.geometry());
         if (!AssetSync.external(id.getNamespace())) return false;
@@ -330,7 +340,7 @@ public final class ClientAssets {
             if(debug!=null) debug.path="texture";
             return false;
         }
-        mesh.draw(pose,buffers,light,override,def,entity,model,debug);
+        mesh.draw(pose,buffers,light,override,def,entity,model,debug,instance,distanceSquared,damage==null);
         if(damage!=null) mesh.damage(pose.last(),buffers.getBuffer(damage),light);
         return true;
     }
@@ -433,6 +443,7 @@ public final class ClientAssets {
         INCOMING.keySet().retainAll(PENDING);
         WAITING.keySet().retainAll(PENDING);
         promote();
+        GlbAttachments.discard();
         GLB.entrySet().removeIf(entry->{
             if(live.contains(entry.getKey())) return false;
             entry.getValue().ifPresent(GlbModel::close);
@@ -812,6 +823,7 @@ public final class ClientAssets {
         NOT_CACHED.clear();
         MODELS.clear();
         PARSING.clear();
+        GlbAttachments.discard();
         GLB.values().forEach(m->m.ifPresent(GlbModel::close));
         GLB.clear();
         LEVELS.clear();
@@ -904,6 +916,7 @@ public final class ClientAssets {
             count++;
         }
         TEXTURES.clear();
+        GlbAttachments.discard();
         GLB.values().forEach(m -> m.ifPresent(GlbModel::close));
         GLB.clear();
         for (String key : MODELS.keySet()) {

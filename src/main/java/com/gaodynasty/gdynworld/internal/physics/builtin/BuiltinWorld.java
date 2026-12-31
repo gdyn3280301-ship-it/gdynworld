@@ -46,6 +46,7 @@ final class BuiltinWorld {
     final World solver = new World();
     final Terrain terrain;
     final Followers followers;
+    final BodyGrid grid = new BodyGrid();
     final Set<BuiltinBody> bodies = new LinkedHashSet<>();
     /** 只是看的部件（车轮）。 */
     final Set<com.gaodynasty.gdynworld.internal.physics.backend.Prop> props = new LinkedHashSet<>();
@@ -59,7 +60,7 @@ final class BuiltinWorld {
     boolean transferring;
     void restored(java.util.Collection<BuiltinBody> incoming) {
         ticking.clear();
-        bodies.addAll(incoming);
+        for (var b:incoming) if (bodies.add(b)) grid.add(b);
         stale=true;
         changed();
         later(() -> {
@@ -90,6 +91,7 @@ final class BuiltinWorld {
         saves = level.getDataStorage().computeIfAbsent(BodySaves.factory(), BodySaves.NAME);
         saves.world = this;
         saves.restore();
+        for (var b:bodies) if (b.spatial==null) grid.add(b);
         stale = true;
     }
 
@@ -156,7 +158,7 @@ final class BuiltinWorld {
     }
 
     void add(BuiltinBody b) {
-        bodies.add(b);
+        if (bodies.add(b)) grid.add(b);
         stale = true;
         if (!b.tag().isEmpty()) saves.setDirty();
         later(() -> {
@@ -170,7 +172,7 @@ final class BuiltinWorld {
     }
 
     void removed(BuiltinBody b) {
-        bodies.remove(b);
+        if (bodies.remove(b)) grid.remove(b);
         stale = true;
         if (!b.tag().isEmpty()) saves.setDirty();
         later(() -> {
@@ -556,6 +558,7 @@ final class BuiltinWorld {
         for (BuiltinBody b : all()) {
             b.index = 0;
             b.half = null;
+            b.spatialChanged();
             b.frozen = true;   // 存档的留着，重启还在
             for (var j : b.joints) j.joint = null;
             for (var w : b.wheels) w.lost();

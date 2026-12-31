@@ -1,0 +1,34 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "shaft": "lordera_creation:block/andesite_shaft",
+    "brass": "lordera_creation:block/brass_casing",
+    "particle": "lordera_creation:block/andesite_shaft"
+  },
+  "elements": [
+    {
+      "from": [6, 10, 6],
+      "to": [10, 16, 10],
+      "faces": {
+        "north": { "texture": "#shaft" },
+        "south": { "texture": "#shaft" },
+        "east": { "texture": "#shaft" },
+        "west": { "texture": "#shaft" },
+        "up": { "texture": "#brass" },
+        "down": { "texture": "#shaft" }
+      }
+    },
+    {
+      "from": [5, 11, 5],
+      "to": [11, 13, 11],
+      "faces": {
+        "north": { "texture": "#brass" },
+        "south": { "texture": "#brass" },
+        "east": { "texture": "#brass" },
+        "west": { "texture": "#brass" },
+        "up": { "texture": "#brass" },
+        "down": { "texture": "#brass" }
+      }
+    }
+  ]
+}

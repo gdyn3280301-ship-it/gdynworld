@@ -230,14 +230,22 @@ public final class BuildingManager extends SavedData {
         }
     }
 
+    private List<BuildingInstance> checkOrder;
+    private List<BuildingInstance> snapshot() {
+        if (checkOrder == null) checkOrder = List.copyOf(buildings.values());
+        return checkOrder;
+    }
+
+    private final Collection<BuildingInstance> view = java.util.Collections.unmodifiableCollection(buildings.values());
     public Collection<BuildingInstance> all() {
-        return buildings.values();
+        return view;
     }
 
     public void add(BuildingInstance building) {
         hook(building);
         building.level = level;
         BuildingInstance old = buildings.put(building.id(), building);
+        checkOrder = null;
         if (old != null) {
             index(old, false);
         }
@@ -274,7 +282,7 @@ public final class BuildingManager extends SavedData {
 
     /** 删除一类型的每一个建筑物 (当该类型被删除时). */
     public void removeType(net.minecraft.resources.ResourceLocation typeId) {
-        new ArrayList<>(buildings.values()).stream().filter(b -> b.typeId().equals(typeId)).forEach(b -> remove(b.id()));
+        for (var b : snapshot()) if (b.typeId().equals(typeId) && buildings.get(b.id()) == b) remove(b.id());
     }
 
     /** 拆除建筑物：居民走出，存储的物品落在它站的地方。 */
@@ -286,6 +294,7 @@ public final class BuildingManager extends SavedData {
             }
         }
         BuildingInstance b = buildings.remove(id);
+        if (b != null) checkOrder = null;
         if (b == null) {
             return;
         }
@@ -299,7 +308,7 @@ public final class BuildingManager extends SavedData {
             com.gaodynasty.gdynworld.internal.script.ScriptRuntime.buildingRemoved(level, b.id());
             Housing.evictAll(level, b);
             dropAll(level, b, b.resizeStorage(0)); // 只有旧保存物品：真正的容器保存它们的物品
-            BuildingStorage.forget(id);
+            b.storageLayout = null;
         }
         syncDirty.remove(id);
         syncRemoved.add(id);
@@ -389,7 +398,7 @@ public final class BuildingManager extends SavedData {
         if (level.getGameTime() % CHECK_INTERVAL != 0) {
             return;
         }
-        List<BuildingInstance> list = new ArrayList<>(buildings.values());
+        List<BuildingInstance> list = snapshot();
         if (!list.isEmpty()) {
             BuildingTypes types = BuildingTypes.get(level.getServer());
             for (int n = 0; n < Math.min(CHECKS_PER_INTERVAL, list.size()); n++) {
@@ -404,6 +413,7 @@ public final class BuildingManager extends SavedData {
                 if (pick == null) {
                     cursor = (cursor + 1) % list.size();
                     pick = list.get(cursor);
+                    if (buildings.get(pick.id()) != pick) continue;
                 }
                 final BuildingInstance b = pick;
                 BuildingUpgrades.check(level, b);   // 施工中的结构升级：建完了算完成
@@ -437,8 +447,7 @@ public final class BuildingManager extends SavedData {
                 }
                 // 被拆除：一旦没有什么留下，就消失了。如果挖掘地点被取消，它就会留下来。
                 if (b.demolishing()) {
-                    boolean digging = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).all().stream().anyMatch(s ->
-                            s instanceof com.gaodynasty.gdynworld.internal.npc.task.DigOrder d && b.id().equals(d.building()) && !s.isFinished());
+                    boolean digging = com.gaodynasty.gdynworld.internal.npc.task.WorkSites.get(level).hasActive(b.id(), com.gaodynasty.gdynworld.internal.npc.task.DigOrder.class);
                     if (b.completeness() <= 0.0001F) {
                         remove(b.id());
                         continue;

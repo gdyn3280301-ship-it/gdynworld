@@ -96,6 +96,7 @@ final class Halves {
         now.way = new Way(now.in, now.out);
         if (h.surface != null) h.surface.close();
         b.half = now;
+        b.spatialChanged();
         if (framed) frame(b, now);
         b.jumped();
         b.copy(world.p3, f);
@@ -109,6 +110,7 @@ final class Halves {
         Half h = b.half;
         if (h == null) return;
         b.half = null;
+        b.spatialChanged();
         open.remove(b);
         unframe(h);
         if (h.surface != null) h.surface.close();
@@ -124,11 +126,13 @@ final class Halves {
     void update() {
         List<Door> doors = Doors.some ? Doors.all(world.level) : List.of();
         if (doors.isEmpty() && open.isEmpty()) return;
+        Doors registry = doors.isEmpty() ? null : Doors.of(world.level);
+        List<Door> scratch = doors.size() < 8 ? List.of() : new ArrayList<>();
         for (BuiltinBody b : world.all()) {
             if (b.index == 0 || b.still()) continue;
             Half h = b.half;
             if (h != null) {
-                Door in = find(doors, h.in.id()), out = in == null || in.to() != h.out.id() ? null : find(doors, h.out.id());
+                Door in = find(registry, doors, h.in.id()), out = in == null || in.to() != h.out.id() ? null : find(registry, doors, h.out.id());
                 boolean moved = in != h.in || out != h.out;
                 if (out == null || b.loose() <= 0 || b.world.ridden(b) || moved && in.front(b.center()) < -0.5 || !near(b, in, SLACK)) {
                     drop(b);
@@ -140,7 +144,7 @@ final class Halves {
                 } else if (b.sleeping) continue;
             } else if (b.sleeping) continue;
             if (h == null) {
-                Door in = pick(b, doors), out = in == null ? null : find(doors, in.to());
+                Door in = pick(b, registry, doors, scratch), out = in == null ? null : find(registry, doors, in.to());
                 if (out == null || b.loose() <= 0 || world.ridden(b)) continue;
                 h = split(b, in, out);
                 if (h == null) continue;
@@ -149,20 +153,29 @@ final class Halves {
         }
     }
 
-    private static @Nullable Door find(List<Door> doors, int id) {
+    private static @Nullable Door find(Doors registry, List<Door> doors, int id) {
+        if (registry != null && doors == registry.list()) return registry.get(id);
         for (Door d : doors) if (d.id() == id) return d;
         return null;
     }
 
-    private static @Nullable Door pick(BuiltinBody b, List<Door> doors) {
-        for (Door d : doors) if (d.to() != 0 && d.front(b.center()) >= 0 && near(b, d, 0)) return d;
+    private static @Nullable Door pick(BuiltinBody b, Doors registry, List<Door> doors, List<Door> scratch) {
+        if (registry == null) return null;
+        Vec3 center = b.center();
+        double reach = b.velocity().length() * AHEAD + 0.05;
+        // Bound front <= 2r+t and both in-plane margins <= r+t in any orientation.
+        var local = registry.nearby(doors, center, 3*b.radius + 2*reach, scratch);
+        for (Door d : local) if (d.to() != 0 && d.front(center) >= 0 && near(b, d, center, reach)) return d;
         return null;
     }
 
     /** 身子碰到门面了，或者马上要碰到。 */
     static boolean near(BuiltinBody b, Door d, double slack) {
-        Vec3 c = b.center();
-        double front = d.front(c), reach = b.velocity().length() * AHEAD + slack + 0.05;
+        return near(b, d, b.center(), b.velocity().length() * AHEAD + slack + 0.05);
+    }
+
+    private static boolean near(BuiltinBody b, Door d, Vec3 c, double reach) {
+        double front = d.front(c);
         if (front > b.radius * 2 + reach || !d.within(c, b.radius + reach)) return false;
         return front < size(b, d.normal().scale(-1)) + reach;
     }
@@ -197,6 +210,7 @@ final class Halves {
         h.out = out;
         h.way = way;
         b.half = h;
+        b.spatialChanged();
         open.add(b);
         speed(b, b.velocity(), b.spin());
         return h;

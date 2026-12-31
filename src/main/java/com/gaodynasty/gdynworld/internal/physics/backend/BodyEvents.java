@@ -38,16 +38,15 @@ public final class BodyEvents {
     /** 取回结果以后：表面挪到新位置，带着、推着附近的生物。玩家由自己的客户端做。 */
     public static void surfaces(ServerLevel level, Iterable<? extends BodyBase> bodies) {
         int now = level.getServer().getTickCount();
-        AABB all = null;
-        for (BodyBase b : bodies) {
-            if (!b.simulated() || b.moved != now) continue;
-            double r = b.radius + 1;
-            all = all == null ? new AABB(b.x - r, b.y - r, b.z - r, b.x + r, b.y + r, b.z + r)
-                    : new AABB(Math.min(all.minX, b.x - r), Math.min(all.minY, b.y - r), Math.min(all.minZ, b.z - r),
-                    Math.max(all.maxX, b.x + r), Math.max(all.maxY, b.y + r), Math.max(all.maxZ, b.z + r));
+        if (Bodies.BLOW.listened()) ram(level,bodies,now);
+        // A blow callback may have changed the world; sample carry candidates afterwards.
+        EntityRegions<net.minecraft.world.entity.Entity> mobs=null;
+        for (BodyBase b:bodies) {
+            if (!b.simulated() || b.moved!=now || !b.solid() || b.surface()==null) continue;
+            if (mobs==null) mobs=new EntityRegions<>(level,net.minecraft.world.entity.Entity.class,
+                    e -> (!(e instanceof net.minecraft.world.entity.item.ItemEntity) || e.tickCount>=2) && Platforms.carried(e));
+            mobs.add(carryArea(b));
         }
-        if (all != null && Bodies.BLOW.listened()) ram(level, bodies, all, now);
-        List<net.minecraft.world.entity.Entity> mobs = all == null ? List.of() : level.getEntitiesOfClass(net.minecraft.world.entity.Entity.class, all, e -> (!(e instanceof net.minecraft.world.entity.item.ItemEntity) || e.tickCount >= 2) && Platforms.carried(e));
         for (BodyBase b : bodies) {
             b.tellEdits();
             if (!b.simulated() || !b.solid()) {
@@ -55,7 +54,12 @@ public final class BodyEvents {
                 continue;
             }
             if (b.surface() == null) b.surface(Platforms.surface(level, b.net, b.boxes(), b.pose()));
-            else if (b.moved == now) b.surface().move(b.pose(), near(mobs, b), at -> b.velocityAt(at).scale(0.05));
+            else if (b.moved == now) {
+                AABB area=carryArea(b);
+                boolean occupied=mobs==null || mobs.any(area);
+                b.surface().move(b.pose(),occupied,at -> b.velocityAt(at).scale(0.05));
+                if (occupied && mobs!=null) mobs.invalidate(area.inflate(1));
+            }
         }
         com.gaodynasty.gdynworld.internal.physics.movement.Riding.carry(level);
     }
@@ -76,9 +80,10 @@ public final class BodyEvents {
         if (fell < 1.5F || !(e.level() instanceof ServerLevel level)) return;
         AABB box = e.getBoundingBox();
         List<BodyBase> near = null;
-        for (BodyBase b : Backends.of(level).all(level)) {
+        Vec3 center = box.getCenter();
+        for (BodyBase b : Backends.of(level).candidates(level,box.inflate(2))) {
             double r = b.radius + 2;
-            if (b.simulated() && b.solid() && box.getCenter().distanceToSqr(b.position()) < r * r) (near == null ? near = new ArrayList<>() : near).add(b);
+            if (b.simulated() && b.solid() && center.distanceToSqr(b.position()) < r * r) (near == null ? near = new ArrayList<>() : near).add(b);
         }
         if (near == null) return;
         Vec3 feet = new Vec3(e.getX(), box.minY, e.getZ());
@@ -96,31 +101,52 @@ public final class BodyEvents {
     private static final double SQUEEZE = 0.4;
 
     /** 撞人：比 {@link Bodies#IMPACT_SPEED} 慢的，只有夹住了才算。 */
-    private static void ram(ServerLevel level, Iterable<? extends BodyBase> bodies, AABB all, int now) {
-        List<LivingEntity> near = null;
+    private static boolean moving(BodyBase b,int now) {
+        return b.simulated() && b.solid() && b.moved==now
+                && b.velocity().length()+b.spin().length()*b.radius>=SQUEEZE;
+    }
+
+    private static void ram(ServerLevel level, Iterable<? extends BodyBase> bodies, int now) {
+        EntityRegions<LivingEntity> regions=null;
+        for (BodyBase b:bodies) if (moving(b,now)) {
+            if (regions==null) regions=new EntityRegions<>(level,LivingEntity.class,
+                    e->e.isAlive() && !e.isSpectator() && !e.noPhysics && !e.isPassenger());
+            regions.add(impactArea(b.center(),b.radius+1.5));
+        }
+        if (regions==null) return;
         List<Bodies.Blow> out = null;
         for (BodyBase b : bodies) {
-            if (!b.simulated() || !b.solid() || b.moved != now || b.velocity().length() + b.spin().length() * b.radius < SQUEEZE) continue;
-            if (near == null) near = level.getEntitiesOfClass(LivingEntity.class, all, e -> e.isAlive() && !e.isSpectator() && !e.noPhysics && !e.isPassenger());
+            if (!moving(b,now)) continue;
+            Vec3 center=b.center();
+            double r = b.radius + 1.5;
+            var near=regions.collect(impactArea(center,r));
             for (LivingEntity e : near) {
                 AABB m = e.getBoundingBox();
-                double r = b.radius + 1.5;
-                if (m.getCenter().distanceToSqr(b.center()) > r * r) continue;
+                Vec3 victimCenter=m.getCenter();
+                if (victimCenter.distanceToSqr(center) > r * r) continue;
                 Colliders.Pose pose = b.pose();
-                Vec3 middle = pose.local(m.getCenter()), feet = pose.local(e.position().add(0, -0.1, 0));
+                Vec3 middle = pose.local(victimCenter), feet = pose.local(e.position().add(0, -0.1, 0));
                 double wide = m.getXsize() / 2 + 0.15, tall = m.getYsize() / 2 + 0.15, reach = Math.hypot(wide, tall);
                 Vec3 best = null;
                 double least = Double.MAX_VALUE;
                 boolean stands = false;
-                for (var x : b.boxes()) {
+                var boxes=b.boxes();
+                var index=b.impactIndex();
+                var contact=m.inflate(.15);
+                for (int slot=0;slot<boxes.size();) {
+                    if (index!=null && slot%ImpactIndex.GROUP==0 && !index.near(slot,middle,reach)) {
+                        slot+=ImpactIndex.GROUP;
+                        continue;
+                    }
+                    var x=boxes.get(slot++);
                     Vec3 h = x.size().scale(0.5);
                     if (x.local().position().distanceTo(middle) > h.length() + reach) continue;
                     Vec3 f = x.local().local(feet);
                     stands |= Math.abs(f.x) < h.x + 0.3 && Math.abs(f.y) < h.y + 0.15 && Math.abs(f.z) < h.z + 0.3 && middle.y > x.local().position().y;
                     Vec3 q = x.local().local(middle);
                     Vec3 p = pose.world(x.local().world(new Vec3(Math.clamp(q.x, -h.x, h.x), Math.clamp(q.y, -h.y, h.y), Math.clamp(q.z, -h.z, h.z))));
-                    if (!m.inflate(0.15).contains(p)) continue;
-                    double d = p.distanceToSqr(m.getCenter());
+                    if (!contact.contains(p)) continue;
+                    double d = p.distanceToSqr(victimCenter);
                     if (d < least) {
                         least = d;
                         best = p;
@@ -129,12 +155,13 @@ public final class BodyEvents {
                 if (best == null || stands) continue;
                 // 站着被压到也要算，所以高低只看一点点；玩家的速度是客户端报的
                 Vec3 own = (e instanceof net.minecraft.server.level.ServerPlayer p ? going(p) : e.position().subtract(e.xOld, e.yOld, e.zOld)).scale(20);
-                Vec3 rel = b.velocityAt(best).subtract(own), push = m.getCenter().subtract(best);
+                Vec3 atHit = b.velocityAt(best);
+                Vec3 rel = atHit.subtract(own), push = victimCenter.subtract(best);
                 push = push.lengthSqr() < 1e-6 ? rel : new Vec3(push.x, push.y * 0.5, push.z);
                 if (push.lengthSqr() < 1e-9) continue;
                 push = push.normalize();
                 double speed = rel.dot(push);
-                boolean pinned = b.velocityAt(best).dot(push) > SQUEEZE && !com.gaodynasty.gdynworld.internal.physics.movement.Movement.clear(e, m.deflate(0.02).move(push.scale(0.12)), b.surface());
+                boolean pinned = atHit.dot(push) > SQUEEZE && !com.gaodynasty.gdynworld.internal.physics.movement.Movement.clear(e, m.deflate(0.02).move(push.scale(0.12)), b.surface());
                 if (speed < Bodies.IMPACT_SPEED && !pinned) continue;
                 if (out == null) out = new ArrayList<>();
                 out.add(new Bodies.Blow(b, e, best, push, Math.max(0, speed), hard(b, best), pinned));
@@ -144,11 +171,17 @@ public final class BodyEvents {
         if (out != null) for (var r : out) if (r.body().active() && r.victim().isAlive()) Bodies.BLOW.emit(r);
     }
 
+    private static AABB impactArea(Vec3 c, double r) {
+        return new AABB(c.x-r,c.y-r,c.z-r,c.x+r,c.y+r,c.z+r);
+    }
+
     private static double hard(BodyBase b, Vec3 at) {
         for (var p : b.pieces()) {
             Vec3 l = p.pose().local(at);
-            for (var c : net.minecraft.core.BlockPos.betweenClosed(net.minecraft.core.BlockPos.containing(l.subtract(0.1, 0.1, 0.1)), net.minecraft.core.BlockPos.containing(l.add(0.1, 0.1, 0.1))))
-                if (!p.get(c).isAir()) return Materials.hard(p.get(c));
+            for (var c : net.minecraft.core.BlockPos.betweenClosed(net.minecraft.core.BlockPos.containing(l.subtract(0.1, 0.1, 0.1)), net.minecraft.core.BlockPos.containing(l.add(0.1, 0.1, 0.1)))) {
+                var state = p.get(c);
+                if (!state.isAir()) return Materials.hard(state);
+            }
         }
         return 1;
     }
@@ -206,13 +239,9 @@ public final class BodyEvents {
         Bodies.BLOW.emit(new Bodies.Blow(null, e, at, way.scale(-1), speed, hard, false));
     }
 
-    private static boolean near(List<net.minecraft.world.entity.Entity> mobs, BodyBase b) {
-        for (var e : mobs) {
-            var m = e.getBoundingBox();
-            double r = b.radius + 1;
-            if (m.maxX > b.x - r && m.minX < b.x + r && m.maxY > b.y - r && m.minY < b.y + r && m.maxZ > b.z - r && m.minZ < b.z + r) return true;
-        }
-        return false;
+    private static AABB carryArea(BodyBase b) {
+        double r=b.radius+1;
+        return new AABB(b.x-r,b.y-r,b.z-r,b.x+r,b.y+r,b.z+r);
     }
 
     // ---- 爆炸 ----
@@ -228,14 +257,20 @@ public final class BodyEvents {
                 // 坑边上那一圈也裂了
                 var gone = new java.util.HashSet<>(event.getAffectedBlocks());
                 var rim = new java.util.HashSet<net.minecraft.core.BlockPos>();
-                for (var p : gone) for (var d : net.minecraft.core.Direction.values()) if (!gone.contains(p.relative(d))) rim.add(p.relative(d));
+                var directions = net.minecraft.core.Direction.values();
+                for (var p : gone) for (var d : directions) {
+                    var neighbor = p.relative(d);
+                    if (!gone.contains(neighbor)) rim.add(neighbor);
+                }
                 for (var p : rim) crack(level, p, e.radius() - Math.sqrt(p.distToCenterSqr(e.center())) * 0.75);
             }
         }
     }
 
     public static void blast(ServerLevel level, Vec3 at, double radius, double strength) {
-        for (BodyBase b : new ArrayList<>(Backends.of(level).all(level))) {
+        if (!(radius > 0)) return;
+        var areaBox = impactArea(at,radius);
+        for (BodyBase b : new ArrayList<>(Backends.of(level).candidates(level,areaBox))) {
             if (!b.active() || !b.simulated() || b.still()) continue;
             Vec3 c = b.center();
             double d = Math.max(0, c.distanceTo(at) - b.radius * 0.5);
@@ -249,12 +284,14 @@ public final class BodyEvents {
             double area = 0;
             Vec3 point = c;
             double near = Double.MAX_VALUE;
+            var pose = b.pose();
+            Vec3 local = pose.local(at);
             for (var box : b.boxes()) {
                 Vec3 s = box.size();
                 area += (s.x * s.y + s.y * s.z + s.z * s.x) / 3;
-                Colliders.Pose p = b.pose(), l = box.local();
-                Vec3 q = l.local(p.local(at)), h = s.scale(0.5);
-                Vec3 w = p.world(l.world(new Vec3(Math.clamp(q.x, -h.x, h.x), Math.clamp(q.y, -h.y, h.y), Math.clamp(q.z, -h.z, h.z))));
+                Colliders.Pose l = box.local();
+                Vec3 q = l.local(local), h = s.scale(0.5);
+                Vec3 w = pose.world(l.world(new Vec3(Math.clamp(q.x, -h.x, h.x), Math.clamp(q.y, -h.y, h.y), Math.clamp(q.z, -h.z, h.z))));
                 double e = w.distanceToSqr(at);
                 if (e < near) {
                     near = e;
@@ -277,15 +314,18 @@ public final class BodyEvents {
     /** 爆炸打坏零件和船上的方块。 */
     private static void harm(ServerLevel level, Vec3 at, float power, @org.jetbrains.annotations.Nullable net.minecraft.world.entity.Entity source, boolean blocks) {
         double reach = power * 2;
-        for (BodyBase b : new ArrayList<>(Backends.of(level).all(level))) {
+        for (BodyBase b : new ArrayList<>(Backends.of(level).candidates(level,impactArea(at,reach)))) {
             if (!b.active() || !b.simulated() || b.position().distanceTo(at) > b.radius + reach) continue;
             if (b.fragile()) {
                 // 每个零件算一次，按最近的那个盒子
                 var near = new java.util.LinkedHashMap<String, Vec3>();
-                for (int i = 0; i < b.shape().boxes().size(); i++) {
-                    var box = b.shape().boxes().get(i);
-                    Vec3 q = box.local().local(b.pose().local(at)), h = box.size().scale(0.5);
-                    Vec3 p = b.pose().world(box.local().world(new Vec3(Math.clamp(q.x, -h.x, h.x), Math.clamp(q.y, -h.y, h.y), Math.clamp(q.z, -h.z, h.z))));
+                var pose = b.pose();
+                var local = pose.local(at);
+                var parts = b.shape().boxes();
+                for (int i = 0; i < parts.size(); i++) {
+                    var box = parts.get(i);
+                    Vec3 q = box.local().local(local), h = box.size().scale(0.5);
+                    Vec3 p = pose.world(box.local().world(new Vec3(Math.clamp(q.x, -h.x, h.x), Math.clamp(q.y, -h.y, h.y), Math.clamp(q.z, -h.z, h.z))));
                     near.merge(b.partName(i), p, (x, y) -> x.distanceToSqr(at) <= y.distanceToSqr(at) ? x : y);
                 }
                 for (var e : near.entrySet()) {
@@ -294,14 +334,27 @@ public final class BodyEvents {
                     if (f > 0) b.damage(new com.gaodynasty.gdynworld.api.physics.RigidBody.Damage(b, e.getKey(), e.getValue(), (f * f + f) / 2 * 7 * reach + 1, source));
                 }
             }
-            if (!blocks) continue;
+            if (!blocks || !b.active()) continue;
+            boolean wear = com.gaodynasty.gdynworld.api.physics.PhysicsRule.DAMAGE.on();
             for (var piece : List.copyOf(b.pieces())) piece.each((cell, state) -> {
+                if (piece.closed() || !b.active()) return;
                 double d = piece.world(cell).distanceTo(at);
                 if (d >= reach) return;
                 // 原版射线每走 0.3 格掉 0.225，穿过方块再按抗爆掉
-                double left = power - d * 0.75 - (state.getBlock().getExplosionResistance() + 0.3) * 0.3;
-                if (left > 0) piece.destroy(cell, level.random.nextFloat() < 1 / power);
-                else crack(piece.level(), piece.at(cell), power - d * 0.75);
+                double incident = power - d * 0.75;
+                if (!(incident > 0)) return;
+                double need = (state.getBlock().getExplosionResistance() + 0.3) * 0.3;
+                if (!wear) {
+                    if (incident > need) piece.destroy(cell, level.random.nextFloat() < 1 / power);
+                    return;
+                }
+                if (!(need > 0)) return;
+                var pos = piece.at(cell);
+                if (state.getDestroySpeed(piece.level(),pos) < 0) return;
+                double dose = incident / need;
+                boolean broken = piece.wear.get(cell.asLong()) + dose >= 1;
+                com.gaodynasty.gdynworld.internal.physics.damage.DamageStore.add(piece.level(),pos,
+                        dose, broken ? 1 : .99, broken && level.random.nextFloat() < 1 / power);
             });
         }
     }
@@ -314,22 +367,25 @@ public final class BodyEvents {
     /** 上一次推是哪一刻、让它快了多少：推的结果晚一刻才看得到，不减掉就会重复加，推得比人走得还快。 */
     private record Pushed(int tick, int body, double speed) {}
 
+    private static final double[] PUSH_HEIGHTS = {0.6,0.35,0.1,0.9};
     private static final java.util.Map<LivingEntity, Pushed> PUSHED = new java.util.WeakHashMap<>();
 
     /** 顶着走，用力推一刻。脚底蹬地能给多大力就能推多大力，所以推得动和自己差不多重的东西。 */
     public static void shove(LivingEntity e, Vec3 way) {
         double l = way.horizontalDistance();
         if (!(l > 1e-6) || !(e.level() instanceof ServerLevel level) || e.isPassenger() || e.isSpectator()) return;
-        way = new Vec3(way.x / l, 0, way.z / l);
         List<BodyBase> near = null;
-        for (BodyBase b : Backends.of(level).all(level)) {
+        var area = impactArea(e.position(),2.5);
+        for (BodyBase b : Backends.of(level).candidates(level,area)) {
             double r = b.radius + 2.5;
             if (b.simulated() && b.solid() && e.position().distanceToSqr(b.position()) < r * r) (near == null ? near = new ArrayList<>(2) : near).add(b);
         }
         if (near == null) return;
-        for (double h : new double[]{0.6, 0.35, 0.1, 0.9}) {
+        way = new Vec3(way.x / l, 0, way.z / l);
+        Vec3 probe = way.scale(e.getBbWidth() / 2 + 0.7);
+        for (double h : PUSH_HEIGHTS) {
             Vec3 from = e.position().add(0, e.getBbHeight() * h, 0);
-            var hit = BodyRay.nearest(near, from, from.add(way.scale(e.getBbWidth() / 2 + 0.7)));
+            var hit = BodyRay.nearest(near, from, from.add(probe));
             if (hit == null) continue;
             BodyBase b = (BodyBase) hit.body();
             double most = com.gaodynasty.gdynworld.api.physics.Physics.mass(e) * 24, v = b.velocityAt(hit.point()).dot(way);
@@ -355,14 +411,12 @@ public final class BodyEvents {
     @SubscribeEvent
     static void arrow(ProjectileImpactEvent event) {
         if (!(event.getProjectile().level() instanceof ServerLevel level) || !(event.getRayTraceResult() instanceof Colliders.SurfaceHit hit)) return;
-        for (BodyBase b : Backends.of(level).all(level)) {
-            if (b.surface() == null || b.surface().id() != hit.collider) continue;
-            var shot = event.getProjectile();
-            b.knock(hit.getLocation(), shot.getDeltaMovement().scale(20 * weight(shot)));
-            if (b.fragile() && hit.index < b.shape().boxes().size()) b.damage(new com.gaodynasty.gdynworld.api.physics.RigidBody.Damage(b, b.partName(hit.index), hit.getLocation(),
-                    shot instanceof net.minecraft.world.entity.projectile.AbstractArrow a ? Math.ceil(a.getBaseDamage() * shot.getDeltaMovement().length()) : 1, shot));
-            return;
-        }
+        BodyBase b = Backends.of(level).bySurface(level,hit.collider);
+        if (b == null || b.surface() == null || b.surface().id() != hit.collider) return;
+        var shot = event.getProjectile();
+        b.knock(hit.getLocation(), shot.getDeltaMovement().scale(20 * weight(shot)));
+        if (b.fragile() && hit.index < b.shape().boxes().size()) b.damage(new com.gaodynasty.gdynworld.api.physics.RigidBody.Damage(b, b.partName(hit.index), hit.getLocation(),
+                shot instanceof net.minecraft.world.entity.projectile.AbstractArrow a ? Math.ceil(a.getBaseDamage() * shot.getDeltaMovement().length()) : 1, shot));
     }
 
     // ---- 命令 ----

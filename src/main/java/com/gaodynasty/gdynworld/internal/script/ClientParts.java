@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
  */
 final class ClientParts {
     private static final Pattern CLIENT_CLASS = Pattern.compile("\\bclass\\s+\\w+\\s+extends\\s+(?:[\\w.]+\\.)?ClientScript\\b");
-    private static final Pattern CLIENT_IMPORT = Pattern.compile("(?m)^\\s*import\\s+com\\.gaodynasty\\.gdynworld\\.api\\.script\\.client\\.[\\w.*]+\\s*;\\s*$");
+    private static final Pattern CLIENT_IMPORT = Pattern.compile(
+            "(?m)^\\s*import\\s+(?:static\\s+)?(?:com\\.gaodynasty\\.gdynworld\\.api\\.script\\.client|net\\.minecraft\\.client)\\.[\\w.*]+\\s*;\\s*$");
 
     private ClientParts() {}
 

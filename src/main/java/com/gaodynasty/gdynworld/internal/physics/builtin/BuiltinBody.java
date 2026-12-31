@@ -20,6 +20,13 @@ import java.util.UUID;
 /** 内置引擎的刚体。读的是这一刻开头抄出来的数，改动排队到交出下一步之前做。 */
 final class BuiltinBody extends BodyBase {
     final BuiltinWorld world;
+    BodyGrid.Entry spatial;
+
+    private double centerOffset;
+    @Override protected void spatialChanged() {
+        // Blast distance is measured from the moving centre of mass minus half the hull radius.
+        if (spatial!=null) world.grid.update(this,x,z,Math.max(radius,centerOffset+radius*0.5));
+    }
     // Trailing members can still be behind the exit plane when the leading member crosses.
     int arrivalDoor;
 
@@ -132,6 +139,8 @@ final class BuiltinBody extends BodyBase {
         cx = c[0];
         cy = c[1];
         cz = c[2];
+        centerOffset = Math.sqrt(cx*cx+cy*cy+cz*cz);
+        spatialChanged();
         mass = pieces().stream().allMatch(p -> p.shape.empty()) ? boxMass : solid.mass();
         return true;
     }
@@ -173,7 +182,7 @@ final class BuiltinBody extends BodyBase {
             return;
         }
         boolean had = form();
-        if (!had) cx = cy = cz = 0;
+        if (!had) centerOffset = cx = cy = cz = 0;
         remeasure();
         if (frozen) return;
         if (index == 0) insert();

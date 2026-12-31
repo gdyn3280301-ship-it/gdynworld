@@ -1,5 +1,7 @@
 package creation.aviation;
 
+import core.kit.States;
+
 import com.gaodynasty.gdynworld.api.physics.AirRoom;
 import com.gaodynasty.gdynworld.api.physics.BlockPiece;
 import com.gaodynasty.gdynworld.api.physics.Bodies;
@@ -172,7 +174,7 @@ public final class BuoyancyAndAeroRuntime extends RuleScript {
             long key = ref.cell.asLong();
             BlockState bs = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
             if (bs.getBlock() != wingB) continue;
-            int mode = ChassisRuntime.intProp(bs, "mode", 0);
+            int mode = States.intProp(bs, "mode", 0);
             Direction facing = bs.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
                     ? bs.getValue(BlockStateProperties.HORIZONTAL_FACING) : Direction.NORTH;
 
@@ -236,7 +238,7 @@ public final class BuoyancyAndAeroRuntime extends RuleScript {
         for (CellRef ref : st.ballasts) {
             BlockState bs = ref.piece.level().getBlockState(ref.piece.at(ref.cell));
             if (bs.getBlock() != ballastB) continue;
-            int mode = ChassisRuntime.intProp(bs, "mode", 0);
+            int mode = States.intProp(bs, "mode", 0);
             if (mode == 0) {
                 // 中性模式：抑制垂直漂移，帮助潜艇/飞艇悬停
                 double vy = body.velocity().y;

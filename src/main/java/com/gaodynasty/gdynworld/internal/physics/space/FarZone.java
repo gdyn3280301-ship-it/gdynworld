@@ -87,6 +87,27 @@ public final class FarZone {
         return space == null || !s.getServer().isSameThread() ? List.of() : space.pieces();
     }
 
+    /** Server candidate order must match the space, not the body creation order. */
+    public static List<? extends Ship> nearby(Level level, AABB area) {
+        return nearby(level,ships(level),area);
+    }
+
+    private static List<? extends Ship> nearby(Level level,List<? extends Ship> all,AABB area) {
+        if (all.size()<16 || !(level instanceof ServerLevel server)) return all;
+        var backend=Backends.of(server);
+        var bodies=backend.candidates(server,area);
+        if (bodies.size()==backend.all(server).size()) return all;
+        java.util.ArrayList<Piece> result=null;
+        for (var body:bodies) for (var piece:body.pieces()) {
+            if (piece.attachmentOrder==0) continue;
+            if (result==null) result=new java.util.ArrayList<>(4);
+            result.add(piece);
+        }
+        if (result==null) return List.of();
+        if (result.size()>1) result.sort(java.util.Comparator.comparingLong(p->p.attachmentOrder));
+        return result;
+    }
+
     /** 真世界里挡得住东西的物体。 */
     public static java.util.Collection<? extends Building.Site> bodies(Level level) {
         if (level.isClientSide) return client == null || level != client.level() ? List.of() : client.bodies();
@@ -152,7 +173,6 @@ public final class FarZone {
     private static BlockHitResult search(Level level, ClipContext ray, BlockHitResult vanilla) {
         boolean real = level.isClientSide ? client != null && level == client.level() : level instanceof ServerLevel s && !(level instanceof SpaceLevel) && s.getServer().isSameThread();
         if (!real) return vanilla;
-        var ships = ships(level);
         Vec3 from = ray.getFrom(), way = ray.getTo().subtract(from);
         double length = way.length();
         if (!(length > 1e-7 && length < 1e6)) return vanilla;
@@ -162,6 +182,9 @@ public final class FarZone {
         int own = ray.collisionContext instanceof net.minecraft.world.phys.shapes.EntityCollisionContext c && c.getEntity() != null
                 && c.getEntity().getVehicle() instanceof com.gaodynasty.gdynworld.internal.physics.seat.SeatEntity seat ? seat.net() : -1;
         boolean camera = ray.block == ClipContext.Block.VISUAL;
+        var ships = ships(level);
+        if (ships.size()>=16 && level instanceof ServerLevel)
+            ships = nearby(level,ships,new AABB(from,from.add(way.scale(best))).inflate(.5));
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
             if (!s.there() || camera && s.owner() == own) continue;
@@ -191,7 +214,11 @@ public final class FarZone {
     private static @Nullable PartCell part(ServerLevel level, Vec3 from, Vec3 way, Reach reach, int except) {
         BodyBase found = null;
         int box = 0;
-        for (BodyBase b : Backends.of(level).all(level)) {
+        var backend=Backends.of(level);
+        java.util.Collection<? extends BodyBase> candidates=backend.all(level);
+        if (candidates.size()>=16)
+            candidates=backend.candidates(level,new AABB(from,from.add(way.scale(reach.length))).inflate(.5));
+        for (BodyBase b : candidates) {
             if (b.net == except || !b.active() || !b.simulated() || b.shape().boxes().isEmpty()) continue;
             int hit = hit(b.shape().boxes(), b.pose(), b.radius, b.fold(), from, way, reach);
             if (hit < 0) continue;
@@ -231,9 +258,18 @@ public final class FarZone {
         return s.there() && s.middle().distanceToSqr(at) < r * r;
     }
 
-    /** 站在船上时脚下是哪一格，原版据此放脚步声、算打滑和踩上去的效果。没站在船上是 null。 */
+    /** 站在船上时脚下是哪一格，原版据此放脚步声、算打滑和踩上去的效果。没站在船上时沿用原版位置。 */
+    public static BlockPos supportCell(Entity e, float down, BlockPos vanilla) {
+        if (!e.onGround() || bodies(e.level()).isEmpty() || !e.level().getBlockState(vanilla).isAir())
+            return vanilla;
+        BlockPos deck = below(e, down);
+        return deck != null ? deck : vanilla;
+    }
+
     public static @Nullable BlockPos below(Entity e, double down) {
         var ships = ships(e.level());
+        if (ships.size()>=16 && e.level() instanceof ServerLevel)
+            ships = nearby(e.level(),ships,e.getBoundingBox().inflate(1));
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
             if (!near(s, s.seen(e.position()), 1)) continue;
@@ -254,6 +290,8 @@ public final class FarZone {
     /** 身体碰着的船上方块：压力板、绊线、仙人掌、蜘蛛网。 */
     public static void touch(Entity e) {
         var ships = ships(e.level());
+        if (ships.size()>=16 && e.level() instanceof ServerLevel)
+            ships = nearby(e.level(),ships,e.getBoundingBox().inflate(e.getBoundingBox().getSize()+1));
         for (int i = 0; i < ships.size(); i++) {
             Ship s = ships.get(i);
             AABB b = e.getBoundingBox();

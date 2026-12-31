@@ -13,28 +13,59 @@ import net.minecraft.util.Mth;
  * 原版人形动作（走路摆臂、头跟着看、挥砍、拉弓）也是脚本的一层（{@link #vanillaMotion}，内置脚本 core:NpcAnimations 挂成最低的底层）。
  */
 public class NpcModel extends PlayerModel<GdynNpc> {
+    public interface Children {
+        boolean gdynworld$hasChildren();
+    }
+
+    net.minecraft.resources.ResourceLocation instanceSkin;
+    int instanceLod;
     private ModelPart[] all;
+    private final ModelPart[] drawOrder;
 
     public NpcModel(ModelPart root, boolean slim) {
         super(root, slim);
+        var ordered = new java.util.ArrayList<ModelPart>(12);
+        super.headParts().forEach(ordered::add);
+        super.bodyParts().forEach(ordered::add);
+        drawOrder = ordered.toArray(ModelPart[]::new);
     }
 
     @Override
     public void renderToBuffer(com.mojang.blaze3d.vertex.PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer buffer,
                                int light, int overlay, int color) {
+        if (instanceSkin != null && !young && getClass() == NpcModel.class
+                && !com.gaodynasty.gdynworld.internal.client.physics.LimbCapture.on
+                && com.gaodynasty.gdynworld.internal.client.fx.NpcInstances.offer(this, drawOrder,
+                        instanceSkin, instanceLod, pose, buffer, light, overlay, color)) return;
         if (!(buffer instanceof NpcVertices.Target)
                 || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.npcVertexBatch()
                 || !com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread() || !NpcVertices.available(buffer)) {
-            super.renderToBuffer(pose,buffer,light,overlay,color);
+            drawParts(pose,buffer,light,overlay,color);
             return;
         }
-        var batch=new NpcVertices(buffer);
+        var batch = NpcVertices.borrow(buffer);
         boolean complete=false;
         try {
-            super.renderToBuffer(pose,batch,light,overlay,color);
+            drawParts(pose,batch,light,overlay,color);
             complete=true;
         } finally {
             batch.finish(complete);
+        }
+    }
+
+    private void drawParts(com.mojang.blaze3d.vertex.PoseStack pose, com.mojang.blaze3d.vertex.VertexConsumer buffer,
+                           int light, int overlay, int color) {
+        if (young || getClass() != NpcModel.class
+                || !com.gaodynasty.gdynworld.internal.config.GdynClientConfig.fastNpcModels()
+                || !com.gaodynasty.gdynworld.internal.client.RenderMode.custom()
+                || com.gaodynasty.gdynworld.internal.client.physics.LimbCapture.on) {
+            super.renderToBuffer(pose, buffer, light, overlay, color);
+            return;
+        }
+        // Same order as AgeableListModel. skipDraw suppresses the cube, never its child sockets.
+        for (ModelPart part : drawOrder) {
+            if (part.skipDraw && (Object) part instanceof Children info && !info.gdynworld$hasChildren()) continue;
+            part.render(pose, buffer, light, overlay, color);
         }
     }
 

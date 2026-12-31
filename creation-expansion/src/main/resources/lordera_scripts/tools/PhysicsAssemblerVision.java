@@ -1,5 +1,7 @@
 package creation.tools;
 
+import core.kit.Held;
+import core.kit.client.ClientKit;
 import com.gaodynasty.gdynworld.api.script.RuleScript;
 import com.gaodynasty.gdynworld.api.script.Script;
 import com.gaodynasty.gdynworld.api.script.ScriptEvents;
@@ -10,12 +12,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.phys.AABB;
 
 import java.util.Map;
@@ -76,23 +76,12 @@ public final class PhysicsAssemblerVision extends RuleScript {
         private boolean holding() {
             Minecraft mc = Minecraft.getInstance();
             if (!has || mc.player == null) return false;
-            Item item = BuiltInRegistries.ITEM.get(ITEM_ID);
-            return mc.player.getMainHandItem().getItem() == item || mc.player.getOffhandItem().getItem() == item;
+            return Held.either(mc.player, ITEM_ID);
         }
 
         private int[] activeBounds() {
             if (complete) return new int[]{x1, y1, z1, x2, y2, z2};
-            Minecraft mc = Minecraft.getInstance();
-            BlockPos live;
-            if (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bhr
-                    && bhr.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK) {
-                live = bhr.getBlockPos();
-            } else if (mc.player != null) {
-                net.minecraft.world.phys.Vec3 aim = mc.player.getEyePosition().add(mc.player.getLookAngle().scale(6.0));
-                live = BlockPos.containing(aim);
-            } else {
-                live = new BlockPos(x1, y1, z1);
-            }
+            BlockPos live = ClientKit.View.aimedOrAhead(6.0, new BlockPos(x1, y1, z1));
             return new int[]{
                     Math.min(x1, live.getX()), Math.min(y1, live.getY()), Math.min(z1, live.getZ()),
                     Math.max(x1, live.getX()), Math.max(y1, live.getY()), Math.max(z1, live.getZ())
@@ -106,8 +95,7 @@ public final class PhysicsAssemblerVision extends RuleScript {
             AABB box = new AABB(b[0], b[1], b[2], b[3] + 1, b[4] + 1, b[5] + 1).inflate(0.015);
             int fill = complete ? 0x2E44E0F4 : 0x26F2CA50;
             int edge = complete ? 0xEE44E0F4 : 0xFFF2CA50;
-            draw.fillBox(box, fill);
-            draw.xrayLineBox(box, edge);
+            ClientKit.View.selection(draw, box, fill, edge, true);
             if (!complete) {
                 // 标出已锁定的起点角块
                 draw.xrayLineBox(new AABB(x1, y1, z1, x1 + 1, y1 + 1, z1 + 1).inflate(0.025), 0xFFFF9838);

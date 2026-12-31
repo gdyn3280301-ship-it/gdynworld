@@ -28,13 +28,24 @@ public final class WorkerCommands {
                             return 1;
                         }))
                         .then(Commands.literal("report").executes(ctx -> {
+                            var reuse = ScriptProfile.reuse();
                             var rows = ScriptProfile.stop();
                             ctx.getSource().sendSuccess(() -> Component.translatable("message.gdynworld.profile_total", rows.size()), false);
                             rows.stream().limit(20).forEach(r -> ctx.getSource().sendSuccess(() ->
                                     Component.translatable("message.gdynworld.profile_row", r.source(), r.kind(), r.callback(),
                                             r.calls(), millis(r.nanos()), millis(r.maxNanos()),
                                             r.allocatedBytes() < 0 ? "-" : Long.toString(r.allocatedBytes())), false));
-                            return rows.size();
+                            reuse.stream().limit(12).forEach(r -> ctx.getSource().sendSuccess(() ->
+                                    Component.translatable("message.gdynworld.profile_reuse", r.source(), r.callback(),
+                                            Component.translatable("message.gdynworld.profile_metric." +
+                                                    r.metric().name().toLowerCase(java.util.Locale.ROOT)),
+                                            r.hits(), r.requests(), Math.round(r.ratio()*100)), false));
+                            int listeners=com.gaodynasty.gdynworld.internal.co.Signals.listenerCounts(false)
+                                    .values().stream().mapToInt(Integer::intValue).sum();
+                            int tasks=Coroutines.active().size();
+                            ctx.getSource().sendSuccess(() -> Component.translatable(
+                                    "message.gdynworld.profile_live",tasks,listeners),false);
+                            return rows.size()+reuse.size();
                         })))
                 .then(Commands.literal("coroutines").executes(ctx -> {
                     var active = Coroutines.active();

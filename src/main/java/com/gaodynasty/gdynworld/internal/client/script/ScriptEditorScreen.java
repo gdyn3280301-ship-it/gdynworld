@@ -4,7 +4,7 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.ui.TextButton;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import com.gaodynasty.gdynworld.internal.script.ScriptNet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -43,7 +43,7 @@ public class ScriptEditorScreen extends Screen {
     /** 正在问「有未保存的更改，确定关闭吗？」。 */
     private boolean confirming;
     private final List<int[]> confirmHits = new ArrayList<>();
-    private UiWindow window;
+    private FloatingPanel window;
     private EditBox search;
     private int dragIndex = -1;
     private double dragStartY;
@@ -83,7 +83,7 @@ public class ScriptEditorScreen extends Screen {
                 : building
                 ? Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.title_building", data.buildingType())
                 : Component.translatable("gui." + GdynWorld.MOD_ID + ".scripts.title_npc", data.targetName());
-        window = new UiWindow("script_editor", title, (width - W) / 2, (height - CONTENT_H) / 2 - UiWindow.TITLE_HEIGHT,
+        window = new FloatingPanel("script_editor", title, (width - W) / 2, (height - CONTENT_H) / 2 - FloatingPanel.TITLE_HEIGHT,
                 W, CONTENT_H, false, false, true, true);
         window.setVisible(true);
         window.clampTo(width, height);

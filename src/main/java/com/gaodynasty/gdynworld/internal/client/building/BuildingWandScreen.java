@@ -9,10 +9,10 @@ import com.gaodynasty.gdynworld.internal.building.WandActionPayload;
 import com.gaodynasty.gdynworld.internal.building.WandActionPayload.Action;
 import com.gaodynasty.gdynworld.internal.building.WandState;
 import com.gaodynasty.gdynworld.internal.client.ui.TextButton;
-import com.gaodynasty.gdynworld.internal.client.ui.UiCursor;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.UiCursor;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
@@ -42,7 +42,7 @@ public final class BuildingWandScreen extends Screen {
     private static final int LIST_Y = 22;
     private static final int LIST_H = 88;
 
-    private UiWindow window;
+    private FloatingPanel window;
     private EditBox nameBox;
     private final List<AbstractWidget> selectWidgets = new ArrayList<>();
     private final List<AbstractWidget> placeWidgets = new ArrayList<>();
@@ -88,7 +88,7 @@ public final class BuildingWandScreen extends Screen {
 
     @Override
     protected void init() {
-        window = new UiWindow("building_wand", title, (width - WIDTH) / 2, (height - CONTENT_HEIGHT) / 2 - UiWindow.TITLE_HEIGHT,
+        window = new FloatingPanel("building_wand", title, (width - WIDTH) / 2, (height - CONTENT_HEIGHT) / 2 - FloatingPanel.TITLE_HEIGHT,
                 WIDTH, CONTENT_HEIGHT, false, false, true, true);
         window.setVisible(true);
         window.clampTo(width, height);
@@ -265,8 +265,7 @@ public final class BuildingWandScreen extends Screen {
             }
             case PLACE -> drawPlace(g, s, x, body, w, mouseX, mouseY);
             case EDIT -> {
-                ClientBuildings.View target = s.target().flatMap(id -> ClientBuildings.buildings().stream()
-                        .filter(v -> v.id().equals(id)).findFirst()).orElse(null);
+                ClientBuildings.View target = s.target().map(ClientBuildings::byId).orElse(null);
                 if (target == null) {
                     g.drawString(font, t("edit_none"), x, body + 4, UiTheme.TEXT_SUBTLE, false);
                 } else {

@@ -117,7 +117,7 @@ abstract class CoDriver {
                 end(true, e.reason() != null ? e.reason() : ERROR);
                 return false;
             } catch (Throwable t) {
-                LOGGER.error("Coroutine {} failed", f.method, t);
+                if (com.gaodynasty.gdynworld.api.script.ScriptFaults.record(f.body==null ? null : CoSaves.home(f.body),f.method,this instanceof CoTask task ? task.owner : null,t)) LOGGER.error("Coroutine {} failed", f.method, t);
                 end(true, ERROR);
                 return false;
             }

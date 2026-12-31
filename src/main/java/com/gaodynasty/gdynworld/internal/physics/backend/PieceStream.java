@@ -10,7 +10,11 @@ import java.util.*;
 
 /** One snapshot in flight per viewer. No queue of deltas on the server. */
 final class PieceStream {
-    private final Map<Integer,Piece> waiting = new LinkedHashMap<>();
+    private static final int PAGES = 4;
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<Piece> waiting =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<>();
+    private final Piece[] closest = new Piece[PAGES];
+    private final double[] distances = new double[PAGES];
     private Piece current;
     private Full snapshot;
     private List<Section> order;
@@ -33,14 +37,32 @@ final class PieceStream {
         Arrays.fill(templates,null);
     }
 
-    private void start(ServerPlayer viewer, Map<Piece,Full> shared) {
-        Piece next=null;
-        double nearest=Double.POSITIVE_INFINITY;
+    // One pass per send, never across ticks. Strict comparison preserves offer order on ties.
+    private int select(ServerPlayer viewer, int limit) {
+        int count = 0;
         for (Piece p : waiting.values()) {
-            double d=viewer.distanceToSqr(p.middle());
-            if (d < nearest) { nearest=d; next=p; }
+            double d = viewer.distanceToSqr(p.middle());
+            if (!(d < Double.POSITIVE_INFINITY) || (count == limit && d >= distances[count-1])) continue;
+            int i = Math.min(count, limit-1);
+            while (i > 0 && d < distances[i-1]) {
+                closest[i] = closest[i-1];
+                distances[i] = distances[i-1];
+                i--;
+            }
+            closest[i] = p;
+            distances[i] = d;
+            if (count < limit) count++;
         }
-        if (next == null) return;
+        return count;
+    }
+
+    private static double distance(Vec3 eye, Section section) {
+        long at = section.at();
+        return eye.distanceToSqr((SectionPos.x(at)<<4)+8.5, (SectionPos.y(at)<<4)+8.5,
+                (SectionPos.z(at)<<4)+8.5);
+    }
+
+    private void start(ServerPlayer viewer, Map<Piece,Full> shared, Piece next) {
         waiting.remove(next.net);
         current=next;
         snapshot=shared.computeIfAbsent(next,Piece::full);
@@ -49,8 +71,7 @@ final class PieceStream {
         if (order.size()>1) {
             Vec3 eye=current.pose().local(viewer.position());
             order=new ArrayList<>(order);
-            order.sort(Comparator.comparingDouble(s ->
-                    eye.distanceToSqr(Vec3.atCenterOf(SectionPos.of(s.at()).center()))));
+            order.sort(Comparator.comparingDouble(s -> distance(eye,s)));
         }
     }
 
@@ -98,13 +119,20 @@ final class PieceStream {
 
     void send(ServerPlayer viewer,Map<Piece,Full> shared) {
         int budget=65536;
-        for (int pages=0; pages<4 && budget>0; ++pages) {
-            if (current==null) {
-                if (waiting.isEmpty()) break;
-                start(viewer,shared);
-                if (current==null) break;
+        int count = 0, cursor = 0;
+        try {
+            for (int pages=0; pages<PAGES && budget>0; ++pages) {
+                if (current==null) {
+                    if (waiting.isEmpty()) break;
+                    if (count == 0) count = select(viewer, PAGES-pages);
+                    while (cursor<count && waiting.get(closest[cursor].net)!=closest[cursor]) cursor++;
+                    if (cursor==count) break;
+                    start(viewer,shared,closest[cursor++]);
+                }
+                budget-=page(viewer);
             }
-            budget-=page(viewer);
+        } finally {
+            Arrays.fill(closest,null);
         }
     }
 }

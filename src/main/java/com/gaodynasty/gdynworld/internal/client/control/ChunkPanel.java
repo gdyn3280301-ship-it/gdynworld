@@ -4,7 +4,7 @@ import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.building.ClientBuildings;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
 import com.gaodynasty.gdynworld.internal.territory.ChunkMapPayloads;
 import com.gaodynasty.gdynworld.internal.territory.Territory;
@@ -23,15 +23,18 @@ final class ChunkPanel implements ControlWindow {
     private static final int CONTENT_HEIGHT = 112;
     private static final String P = "gui." + GdynWorld.MOD_ID + ".chunk.";
 
-    private final UiWindow window;
+    private final FloatingPanel window;
+    private List<ClientBuildings.View> source, buildings;
+    private ChunkPos selection;
+    private BoundingBox area;
 
     ChunkPanel(int screenWidth, int screenHeight) {
-        window = new UiWindow("chunk", Component.translatable(P + "title"), 8, 40, WIDTH, CONTENT_HEIGHT, true, true, true, false);
+        window = new FloatingPanel("chunk", Component.translatable(P + "title"), 8, 40, WIDTH, CONTENT_HEIGHT, true, true, true, false);
         window.clampTo(screenWidth, screenHeight);
     }
 
     @Override
-    public UiWindow window() {
+    public FloatingPanel window() {
         return window;
     }
 
@@ -73,13 +76,18 @@ final class ChunkPanel implements ControlWindow {
             return;
         }
         var biome = level.getBiome(chunk.getMiddleBlockPosition((int) ControlCamera.focus().y));
-        biome.unwrapKey().ifPresent(key -> {});
         String biomeName = biome.unwrapKey().map(k -> Component.translatable("biome." + k.location().getNamespace() + "." + k.location().getPath()).getString()).orElse("?");
         g.drawString(font, Component.translatable(P + "biome", biomeName), x, y, UiTheme.TEXT_SUBTLE, false);
         y += 11;
-        BoundingBox area = new BoundingBox(chunk.getMinBlockX(), level.getMinBuildHeight(), chunk.getMinBlockZ(),
-                chunk.getMaxBlockX(), level.getMaxBuildHeight(), chunk.getMaxBlockZ());
-        List<ClientBuildings.View> buildings = ClientBuildings.buildings().stream().filter(b -> b.bounds().intersects(area)).toList();
+        var current = ClientBuildings.buildings();
+        if (source != current || !chunk.equals(selection) || area.minY() != level.getMinBuildHeight()
+                || area.maxY() != level.getMaxBuildHeight()) {
+            selection = chunk;
+            source = current;
+            area = new BoundingBox(chunk.getMinBlockX(), level.getMinBuildHeight(), chunk.getMinBlockZ(),
+                    chunk.getMaxBlockX(), level.getMaxBuildHeight(), chunk.getMaxBlockZ());
+            buildings = current.stream().filter(b -> b.bounds().intersects(area)).toList();
+        }
         int npcs = level.getEntitiesOfClass(GdynNpc.class, net.minecraft.world.phys.AABB.of(area)).size();
         g.drawString(font, Component.translatable(P + "counts", buildings.size(), npcs), x, y, UiTheme.TEXT, false);
         y += 12;

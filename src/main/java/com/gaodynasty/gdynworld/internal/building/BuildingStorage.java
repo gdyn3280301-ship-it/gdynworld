@@ -10,32 +10,26 @@ import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.IItemHandlerModifiable;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 /**
  * 建筑仓储由现有容器组成。只有蓝图指定的容器位置上仍放着正确方块时才计入，玩家另外摆的箱子不计入。仓储通过 NeoForge 的物品处理能力实时访问容器，因此玩家、漏斗和 NPC 操作的是同一批物品。
  */
 public final class BuildingStorage {
-    /** 蓝图 每个建筑物的容器位置 (它们永远不会变为建筑物). */
-    private static final Map<UUID, List<BlockPos>> POSITIONS = new HashMap<>();
+    // Keep only the blueprint's container cells. Live block states and capabilities are never cached.
+    record Layout(net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate template,
+                  List<Cell> cells) {}
+    private record Cell(BlockPos pos, BlockState expected) {}
 
     private BuildingStorage() {}
 
     /** 建筑物容器作为一个处理器 (如果没有，则空，或者它们已经消失/卸载). */
     public static IItemHandlerModifiable of(ServerLevel level, BuildingInstance building) {
         List<IItemHandler> parts = new ArrayList<>();
-        Map<BlockPos, BlockState> placed = null;
-        for (BlockPos pos : positions(level, building)) {
-            if (!level.isLoaded(pos)) {
-                continue;
-            }
-            if (placed == null) {
-                placed = blueprint(level, building);
-            }
-            BlockState want = placed.get(pos);
+        for (Cell cell : positions(level, building)) {
+            BlockPos pos = cell.pos;
+            if (!level.isLoaded(pos)) continue;
+            BlockState want = cell.expected;
             if (want == null || !Dyeables.matches(level.getBlockState(pos), want)) {
                 continue; // 而不是 蓝图所载的容器
             }
@@ -50,15 +44,10 @@ public final class BuildingStorage {
     /** 蓝图位置上、方块对得上的那些格子（物品、液体、电的仓储都从这里找）。 */
     private static List<BlockPos> valid(ServerLevel level, BuildingInstance building) {
         List<BlockPos> out = new ArrayList<>();
-        Map<BlockPos, BlockState> placed = null;
-        for (BlockPos pos : positions(level, building)) {
-            if (!level.isLoaded(pos)) {
-                continue;
-            }
-            if (placed == null) {
-                placed = blueprint(level, building);
-            }
-            BlockState want = placed.get(pos);
+        for (Cell cell : positions(level, building)) {
+            BlockPos pos = cell.pos;
+            if (!level.isLoaded(pos)) continue;
+            BlockState want = cell.expected;
             if (want != null && Dyeables.matches(level.getBlockState(pos), want)) {
                 out.add(pos);
             }
@@ -95,29 +84,22 @@ public final class BuildingStorage {
         return !positions(level, building).isEmpty();
     }
 
-    public static void forget(UUID building) {
-        POSITIONS.remove(building);
-    }
-
-    private static List<BlockPos> positions(ServerLevel level, BuildingInstance building) {
-        return POSITIONS.computeIfAbsent(building.id(), id -> {
-            List<BlockPos> out = new ArrayList<>();
-            blueprint(level, building).forEach((pos, state) -> {
-                if (state.hasBlockEntity()) {
-                    out.add(pos);
-                }
-            });
-            return out;
-        });
-    }
-
-    private static Map<BlockPos, BlockState> blueprint(ServerLevel level, BuildingInstance building) {
+    private static List<Cell> positions(ServerLevel level, BuildingInstance building) {
         BuildingType type = BuildingTypes.get(level.getServer()).get(building.typeId());
-        var template = type != null ? Blueprints.get(level, type.structure()) : null;
+        var template = type == null ? null : Blueprints.get(level, type.structure());
         if (template == null) {
-            return Map.of();
+            building.storageLayout = null;
+            return List.of();
         }
-        return BlueprintCells.placed(BlueprintCells.of(template), building.origin(), building.rotation());
+        Layout layout = building.storageLayout;
+        if (layout == null || layout.template != template) {
+            List<Cell> cells = new ArrayList<>();
+            BlueprintCells.placed(BlueprintCells.of(template), building.origin(), building.rotation()).forEach((pos, state) -> {
+                if (state.hasBlockEntity()) cells.add(new Cell(pos.immutable(), state));
+            });
+            building.storageLayout = layout = new Layout(template, List.copyOf(cells));
+        }
+        return layout.cells;
     }
 
     /** 一个多个处理器，一个一个。 */

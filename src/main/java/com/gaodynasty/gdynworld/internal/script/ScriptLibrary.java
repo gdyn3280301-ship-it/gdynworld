@@ -357,9 +357,37 @@ final class ScriptLibrary {
                 cached.putAll(e.classes);
             }
         }
-        if (!units.isEmpty() && ids.size() == entries.size() && parent == ScriptLibrary.class.getClassLoader())
-            return ScriptBytecode.compile(units, parent, server);
-        return ScriptCompiler.compile(units, cached, parent);
+        // View tests may use the physical client. Compile them downstream, never relax
+        // the environment of production scripts sharing the same compilation request.
+        boolean full = ids.size() == entries.size() && parent == ScriptLibrary.class.getClassLoader();
+        if (server && (withTests || com.gaodynasty.gdynworld.internal.testing.TestMode.ON)) {
+            var tests = new ArrayList<ScriptCompiler.Unit>();
+            for (var it=units.iterator();it.hasNext();) {
+                var unit=it.next();
+                if (!unit.id().contains(":tests/")) continue;
+                tests.add(unit);
+                it.remove();
+            }
+            Map<String,byte[]> fixtures = new HashMap<>();
+            for (Entry e : entries.values()) if (e.id.contains(":tests/") && !ids.contains(e.id)) {
+                fixtures.putAll(e.classes);
+                e.classes.keySet().forEach(cached::remove);
+            }
+            var main = units.isEmpty() ? new ScriptCompiler.Result(Map.of(),Map.of())
+                    : full ? ScriptBytecode.compile(units,parent,true)
+                    : ScriptCompiler.compile(units,cached,parent,true);
+            if (tests.isEmpty()) return main;
+            fixtures.putAll(cached);
+            main.classes().values().forEach(fixtures::putAll);
+            var extra = ScriptCompiler.compile(tests,fixtures,parent,false);
+            var classes = new HashMap<>(main.classes());
+            classes.putAll(extra.classes());
+            var problems = new HashMap<>(main.problems());
+            problems.putAll(extra.problems());
+            return new ScriptCompiler.Result(classes,problems);
+        }
+        if (!units.isEmpty() && full) return ScriptBytecode.compile(units, parent, server);
+        return ScriptCompiler.compile(units, cached, parent, server);
     }
 
     /** 这次编的每个脚本的错误：类重名、编译错误、用了不该用的包。 */

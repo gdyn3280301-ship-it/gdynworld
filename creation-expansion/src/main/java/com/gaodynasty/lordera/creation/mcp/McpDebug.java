@@ -150,6 +150,8 @@ final class McpDebug {
                 var listeners=com.gaodynasty.gdynworld.internal.co.Signals.listeners(client);
                 out.add("profile",json.toJsonTree(com.gaodynasty.gdynworld.internal.script.CallbackProfiler.rows(false)
                         .stream().limit(limit).toList()));
+                out.add("reuse",json.toJsonTree(com.gaodynasty.gdynworld.api.script.ScriptProfile.reuse().stream().limit(limit).toList()));
+                out.add("faults",json.toJsonTree(com.gaodynasty.gdynworld.api.script.ScriptFaults.snapshot().stream().limit(limit).toList()));
                 var pools=new java.util.TreeMap<String,Integer>();
                 for(var pool:com.gaodynasty.gdynworld.internal.slot.SlotPool.all()) pools.put(pool.key,pool.size());
                 out.add("slotCapacities",json.toJsonTree(pools));

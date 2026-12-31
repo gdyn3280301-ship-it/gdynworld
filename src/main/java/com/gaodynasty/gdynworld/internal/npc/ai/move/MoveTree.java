@@ -7,6 +7,13 @@ import com.gaodynasty.gdynworld.api.script.PathRequest;
 import com.gaodynasty.gdynworld.internal.exec.Behavior;
 import com.gaodynasty.gdynworld.internal.exec.Pool;
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckPath;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckLink;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckJump;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckBoard;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckQueue;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.DeckPassage;
+import com.gaodynasty.gdynworld.internal.npc.ai.path.NpcNavigation;
 import com.gaodynasty.gdynworld.internal.npc.ai.Node;
 import com.gaodynasty.gdynworld.internal.npc.ai.Nodes;
 import com.gaodynasty.gdynworld.internal.npc.ai.path.PathPolicy;
@@ -28,6 +35,13 @@ import java.util.Set;
  *    │  ├─ lordera:move/rules     走法规则：改这一次的 PathRequest（默认不改；清路、游泳 = 规则脚本套在这里）
  *    │  └─ lordera:move/apply     套用：原版寻路代价 + 移动方式的 apply（地面：能不能挖、垫、开门）
  *    └─ drive（到了成功，卡住失败，否则每刻挑一步）
+ *       ├─ lordera:move/wait      等待靠岸，定期复查连接
+ *       ├─ lordera:move/swim      游向水面入口
+ *       ├─ lordera:move/climb     依靠实体梯子攀爬
+ *       ├─ lordera:move/door      取得手部后开门
+ *       ├─ lordera:move/jump      接近跳点、复核弧线并起跳
+ *       ├─ lordera:move/air       有限空中修正、落地复核
+ *       ├─ lordera:move/cross     接缝步行，等脚下支撑切换再开始下一段
  *       ├─ lordera:move/arrive    最后一小段：寻路只到方块，精确的点直接挪过去
  *       ├─ lordera:move/find      找路：这段走完了 / 一个间隔没进展 / 跟随的目标挪远了
  *       │  ├─ lordera:move/leg    这一段去哪：远的分段（移动方式的 leg），跟随时近处隔墙绕到侧面
@@ -64,6 +78,18 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
     /** 跟随模式：上次找路时目标在哪。 */
     @org.jetbrains.annotations.Nullable
     Vec3 followGoal;
+    private DeckPath.Anchor deck;
+    private DeckLink link;
+    private DeckJump flight;
+    private DeckBoard board;
+    private DeckQueue ticket;
+    private DeckPassage passage;
+    private boolean queued, traversing;
+    private int passageTicks, autoUntil, queueTicks;
+    private boolean swimming, climbing, door, handsReady;
+    private int waitTicks, boardTicks, boardFailures;
+    private boolean crossing, waiting;
+    private int probe;
     // ---- 运行状态 ----
     PathPolicy basePolicy;
     final PathCosts costs = new PathCosts();
@@ -105,7 +131,7 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
         Node leg = Nodes.id("lordera:move/leg", Nodes.run("", this::leg));
         Node route = Nodes.id("lordera:move/route", Nodes.run("", npc -> {
             // Rounding up can end a ground route outside the requested arrival radius.
-            int accuracy = legGoal != target ? 2 : !clearSide && mode(npc) instanceof GroundMode
+            int accuracy = link != null || board != null || passage != null ? 0 : legGoal != target ? 2 : !clearSide && mode(npc) instanceof GroundMode
                     ? (int)Math.floor(reach) : (int)Math.ceil(reach);
             if (legGoal != null && !mode(npc).pathTo(npc, legGoal, accuracy, SPEED)) {
                 retryAt = npc.tickCount + RETRY;   // 没找到路：过一会儿再试（不每刻重找）
@@ -117,7 +143,43 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
                 Nodes.action("clearing", npc -> Behavior.Status.RUNNING)));
         Node follow = Nodes.id("lordera:move/follow", Nodes.uses(BodyParts.LEGS.bit(),
                 Nodes.action("pathing", npc -> Behavior.Status.RUNNING)));
+        Node cross = Nodes.id("lordera:move/cross", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", this::cross)));
+        Node jump = Nodes.id("lordera:move/jump", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", this::jump)));
+        Node air = Nodes.id("lordera:move/air", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", this::air)));
+        Node wait = Nodes.id("lordera:move/wait", Nodes.action("pathing", npc -> {
+            if (npc.tickCount >= retryAt) needPath = true;
+            return Behavior.Status.RUNNING;
+        }));
+        Node swim = Nodes.id("lordera:move/swim", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", this::swim)));
+        Node climb = Nodes.id("lordera:move/climb", Nodes.uses(BodyParts.LEGS.bit() | BodyParts.HANDS.bit(),
+                Nodes.action("pathing", this::climb)));
+        Node open = Nodes.id("lordera:move/door", Nodes.uses(BodyParts.LEGS.bit() | BodyParts.HANDS.bit(),
+                Nodes.action("clearing", npc -> {
+                    if (!handsReady) return Behavior.Status.RUNNING;
+                    if (npc.getNavigation() instanceof NpcNavigation nav && nav.openDeckDoor())
+                        return Behavior.Status.SUCCESS;
+                    mode(npc).stop(npc);
+                    needPath = true;
+                    return Behavior.Status.FAILURE;
+                })));
+        Node queue = Nodes.id("lordera:move/queue", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", npc -> Behavior.Status.RUNNING)));
+        Node custom = Nodes.id("lordera:move/link", Nodes.uses(BodyParts.LEGS.bit(),
+                Nodes.action("pathing", this::traverse)));
         Node step = Nodes.select(
+                Nodes.when(npc -> queued, queue),
+                Nodes.when(npc -> traversing, custom),
+                Nodes.when(npc -> door && !needPath, open),
+                Nodes.when(npc -> climbing, climb),
+                Nodes.when(npc -> swimming, swim),
+                Nodes.when(npc -> waiting && !needPath, wait),
+                Nodes.when(npc -> flight != null, air),
+                Nodes.when(npc -> crossing && link != null && link.jump(), jump),
+                Nodes.when(npc -> crossing, cross),
                 Nodes.when(npc -> arriving, arrive),
                 Nodes.when(npc -> needPath, find),
                 Nodes.when(npc -> clearing, clear),
@@ -152,14 +214,49 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
 
     /** 一棵走到 {@code target} 的懒展开子树。 */
     public static Node goTo(Vec3 target, Set<String> modifiers) {
-        Set<String> mods = Set.copyOf(modifiers);
+        return itinerary(null,target,Set.copyOf(modifiers));
+    }
+
+    public static Node travel(net.minecraft.server.level.ServerLevel destination, Vec3 target) {
+        return itinerary(destination,target,Set.of());
+    }
+
+    private static Node itinerary(net.minecraft.server.level.ServerLevel destination, Vec3 target, Set<String> mods) {
         return Nodes.subtree(BodyParts.LEGS.bit(), npc -> {
-            MoveTree t = POOL.acquire();
-            t.target = target;
-            t.modifiers = mods;
-            t.basePolicy = npc.pathPolicy();   // 任务给的基础走法（每次重算都从它出发，不叠加上次改过的）
-            return t.handle;
-        }, h -> POOL.release(((Handle) h).tree));
+            if (npc.level() instanceof net.minecraft.server.level.ServerLevel level) {
+                var end=destination==null ? level : destination;
+                if (npc.moveMode() instanceof GroundMode) {
+                    var portal=com.gaodynasty.gdynworld.internal.portal.PortalRoute.find(npc,end,target);
+                    if (portal!=null) {
+                        Node enter=Nodes.id("lordera:move/portal",Nodes.uses(BodyParts.LEGS.bit(),portal));
+                        Node approach=direct(portal.entry(),mods);
+                        if (end!=level) return Nodes.sequence(approach,enter);
+                        return Nodes.fallback(Nodes.sequence(approach,enter,direct(target,mods)),direct(target,mods));
+                    }
+                    if (end==level) {
+                        var lift=com.gaodynasty.gdynworld.internal.npc.ai.path.LiftRoute.find(npc,target);
+                        if (lift!=null) return Nodes.fallback(Nodes.sequence(direct(lift.entry(),mods),
+                                Nodes.id("lordera:move/elevator",Nodes.uses(BodyParts.LEGS.bit(),lift)),
+                                direct(target,mods)),direct(target,mods));
+                    }
+                }
+                if (end!=level) return Nodes.action("pathing", n -> Behavior.Status.FAILURE);
+            }
+            return acquire(npc,target,mods);
+        }, h -> { if (h instanceof Handle handle) POOL.release(handle.tree); });
+    }
+
+    private static Handle acquire(GdynNpc npc,Vec3 target,Set<String> mods) {
+        MoveTree t = POOL.acquire();
+        t.target = target;
+        t.modifiers = mods;
+        t.basePolicy = npc.pathPolicy();
+        return t.handle;
+    }
+
+    private static Node direct(Vec3 target, Set<String> modifiers) {
+        return Nodes.subtree(BodyParts.LEGS.bit(), npc -> acquire(npc,target,modifiers),
+                h -> POOL.release(((Handle) h).tree));
     }
 
     @Override
@@ -187,12 +284,139 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
         return POOL.created();
     }
 
+    private Behavior.Status traverse(GdynNpc npc) {
+        var result = passage.tick(npc, passageTicks++);
+        if (result == com.gaodynasty.gdynworld.api.physics.NavLinks.Result.RUNNING)
+            return Behavior.Status.RUNNING;
+        boolean success = result == com.gaodynasty.gdynworld.api.physics.NavLinks.Result.COMPLETE;
+        if (!success) autoUntil = npc.tickCount + 40;
+        return finishBoard(npc,success);
+    }
+
+    private void releaseTicket() {
+        if (ticket != null) ticket.close();
+        ticket = null;
+        queued = false;
+        queueTicks = 0;
+    }
+
+    private void resetSeam() {
+        releaseTicket();
+        passage = null;
+        traversing = false;
+        passageTicks = 0;
+        link = null;
+        flight = null;
+        board = null;
+        boardTicks = 0;
+        swimming = climbing = door = handsReady = false;
+        crossing = waiting = false;
+    }
+
+    private Behavior.Status finishBoard(GdynNpc npc, boolean success) {
+        mode(npc).stop(npc);
+        resetSeam();
+        needPath = true;
+        if (success) {
+            bestDistance = Double.MAX_VALUE;
+            stuckTicks = waitTicks = probe = boardFailures = 0;
+        } else {
+            boardFailures++;
+            retryAt = npc.tickCount + RETRY;
+            waiting = true;
+            needPath = false;
+        }
+        return success ? Behavior.Status.SUCCESS : Behavior.Status.FAILURE;
+    }
+
+    private Behavior.Status swim(GdynNpc npc) {
+        if (!request().swim || !board.stroke(npc)) return finishBoard(npc,false);
+        if (board.landed(npc)) return finishBoard(npc,true);
+        Vec3 start = board.approach();
+        if (board.atRungs(npc)) {
+            swimming = false;
+            climbing = true;
+            return Behavior.Status.SUCCESS;
+        }
+        if (!npc.isInWater() && npc.onGround()) return finishBoard(npc,false);
+        boolean near = GroundMode.horizontal(npc,start)<.55;
+        Vec3 aim = near && !board.ladder() ? board.landing() : start;
+        if (npc.isInWater() && npc.getY() < aim.y+.15) npc.getJumpControl().jump();
+        mode(npc).steer(npc,aim,SPEED);
+        return Behavior.Status.RUNNING;
+    }
+
+    private Behavior.Status climb(GdynNpc npc) {
+        if (!handsReady) return Behavior.Status.RUNNING;
+
+        if (!board.climb(npc)) return finishBoard(npc,false);
+        return Behavior.Status.RUNNING;
+    }
+
+    private Behavior.Status jump(GdynNpc npc) {
+        if (link != null && npc.onGround() && DeckLink.source(npc) == link.from()) {
+            Vec3 entry = DeckJump.takeoff(link);
+            if (GroundMode.horizontal(npc,entry) > .13) {
+                mode(npc).steer(npc,entry,SPEED);
+                return Behavior.Status.RUNNING;
+            }
+            mode(npc).stop(npc);
+            DeckJump plan = DeckJump.plan(npc,link,npc.position(),true);
+            if (plan != null && plan.launch(npc)) {
+                flight = plan;
+                return Behavior.Status.SUCCESS;
+            }
+        }
+        // Leave the rejected entry available as a penalty for the next leg.
+        crossing = false;
+        waiting = true;
+        retryAt = npc.tickCount + RETRY;
+        return Behavior.Status.FAILURE;
+    }
+
+    private Behavior.Status air(GdynNpc npc) {
+        if (flight.advance(npc,link)) return Behavior.Status.RUNNING;
+        boolean landed = link.landingSafe(npc) && link.landed(npc);
+        resetSeam();
+        needPath = true;
+        if (landed) {
+            bestDistance = Double.MAX_VALUE;
+            stuckTicks = probe = 0;
+        }
+        return landed ? Behavior.Status.SUCCESS : Behavior.Status.FAILURE;
+    }
+
+    private Behavior.Status cross(GdynNpc npc) {
+        boolean landed = link != null && link.landed(npc);
+        if (link == null || landed) {
+            mode(npc).stop(npc);
+            resetSeam();
+            needPath = true;
+            if (landed) {
+                bestDistance = Double.MAX_VALUE;
+                stuckTicks = probe = 0;
+            }
+            return Behavior.Status.SUCCESS;
+        }
+        // Vanilla paths may finish up to half a block short. Centre on the
+        // last walkable tile before steering across the seam.
+        Vec3 entry = link.approach();
+        boolean align = DeckLink.source(npc) == link.from()
+                && npc.position().distanceToSqr(entry) > .20
+                && npc.position().distanceToSqr(link.landing()) > .65;
+        mode(npc).steer(npc, align ? entry : link.landing(), SPEED);
+        return Behavior.Status.RUNNING;
+    }
+
     private void reset() {
+        resetSeam();
+        probe = 0;
         request = null;
         target = Vec3.ZERO;
         modifiers = Set.of();
         follow = null;
         followGoal = null;
+        deck = null;
         reach = 0;
         clearSide = false;
         basePolicy = null;
@@ -231,6 +455,9 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
         clearing = false;
         needPath = true;
         mode = npc.moveMode();
+        resetSeam();
+        autoUntil = boardFailures = probe = waitTicks = 0;
+        deck = mode instanceof GroundMode ? DeckPath.destination(npc, target) : null;
         mode.hands(npc, false);   // 先只拿腿，路上要动手时再申请
     }
 
@@ -270,18 +497,65 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
             plan(npc);   // 找不到路时每刻都来，事件按间隔重发
         }
         MoveMode m = mode(npc);
+        DeckLink previous = link;
+        resetSeam();
         if (follow != null) {
             followGoal = target;
-            if (clearSide && m.remaining(npc, target) < 6 && com.gaodynasty.gdynworld.internal.npc.ai.Moves.tryClearSide(npc, target)) {
+            deck = m instanceof GroundMode ? DeckPath.destination(npc, target) : null;
+        }
+        if (m instanceof GroundMode) {
+            var src = DeckLink.source(npc);
+            var dest = deck == null ? null : deck.piece();
+            if (src != dest && npc.tickCount >= autoUntil) {
+                passage = DeckPassage.find(npc,src,dest,target);
+                if (passage != null) {
+                    m.stop(npc);
+                    legGoal = passage.entry();
+                    return;
+                }
+            }
+            if (dest != null && (src == null || src == dest && target.y > npc.getY()+1.1)) {
+                if (src == dest || npc.isInWater() && request().swim)
+                    board = DeckBoard.find(npc,dest,request().swim,src==dest,target,probe++);
+                if (board != null) {
+                    m.stop(npc);
+                    legGoal = board.approach();
+                    if (board.water() && npc.isInWater() && npc.distanceToSqr(legGoal)<16) {
+                        swimming = true;
+                        legGoal = null;
+                    }
+                    return;
+                }
+            }
+            if (src != dest) {
+                m.stop(npc);
+                link = DeckLink.find(npc, src, dest, target, probe++, previous);
+                if (link == null && src == null && dest != null)
+                    board = DeckBoard.find(npc,dest,request().swim,false,target,probe);
+                if (board != null) {
+                    legGoal = board.approach();
+                } else if (link == null) {
+                    waiting = true;
+                    legGoal = null;
+                    retryAt = npc.tickCount + RETRY;
+                } else {
+                    legGoal = link.approach();
+                }
+                return;
+            }
+        }
+        if (follow != null) {
+            if (deck == null && clearSide && m.remaining(npc, target) < 6 && com.gaodynasty.gdynworld.internal.npc.ai.Moves.tryClearSide(npc, target)) {
                 legGoal = null;   // 近处隔着障碍：绕到目标侧面看得见的地方
                 return;
             }
         }
-        legGoal = m.leg(npc, target, MAX_LEG);
+        legGoal = deck == null ? m.leg(npc, target, MAX_LEG) : target;
     }
 
     void end(GdynNpc npc) {
         MoveMode m = mode(npc);
+        resetSeam();
         m.stop(npc);
         m.hands(npc, true);
         clearing = false;
@@ -306,6 +580,18 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
 
         @Override
         public Status tick(GdynNpc npc) {
+            if (t.deck != null) {
+                if (!t.deck.valid(npc)) {
+                    t.deck = null;
+                    if (t.follow == null) return Status.FAILURE;
+                    t.needPath = true;
+                } else if (t.follow == null) {
+                    t.target = t.deck.position();
+                } else {
+                    // Translation/rotation alone does not move a target on the same deck.
+                    t.followGoal = t.deck.position();
+                }
+            }
             if (t.follow != null) {
                 Vec3 now = t.follow.apply(npc);
                 if (now == null) {
@@ -318,14 +604,86 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
             }
             MoveMode d = mode(npc);
             if (d != t.mode) {
+                t.resetSeam();
+                t.deck = d instanceof GroundMode ? DeckPath.destination(npc, t.target) : null;
                 t.mode = d;   // 中途换了移动方式（起飞、落地）：按新的方式重新定走法、找路
                 t.lastPlan = -1;
                 t.needPath = true;
             }
-            if (d.arrived(npc, t.target, t.reach)) {
+            if (t.passage != null) {
+                if (!t.passage.valid(npc) || t.needPath && !t.traversing) {
+                    d.stop(npc);
+                    t.resetSeam();
+                    t.needPath = true;
+                } else if (!t.traversing && npc.onGround() && DeckLink.source(npc)==t.passage.source()
+                        && npc.position().distanceToSqr(t.passage.entry()) < .36) {
+                    d.stop(npc);
+                    t.traversing = true;
+                }
+            }
+            if (t.boardFailures >= 3) {
+                if (t.follow == null) return Status.FAILURE;
+                t.boardFailures = 0;
+                t.retryAt = npc.tickCount + REPATH_INTERVAL;
+            }
+            if (t.board != null) {
+                DeckBoard board = t.board;
+                if (t.needPath && !t.climbing) {
+                    d.stop(npc);
+                    t.resetSeam();
+                } else if (!board.valid(npc) || !t.queued && ++t.boardTicks > 240) {
+                    t.finishBoard(npc,false);
+                } else if (board.landed(npc)) {
+                    t.finishBoard(npc,true);
+                } else if (!t.climbing && !t.swimming) {
+                    if (board.atRungs(npc)) {
+                        d.stop(npc);
+                        t.climbing = true;
+                    } else if (board.water() && npc.isInWater() && npc.distanceToSqr(board.approach())<16) {
+                        d.stop(npc);
+                        t.swimming = true;
+                    } else if (t.legGoal != null && t.legGoal.distanceToSqr(board.approach())>1
+                            && npc.tickCount-t.lastRoute>=FOLLOW_GAP) t.needPath=true;
+                }
+            }
+            if (t.flight == null && t.link != null && (t.needPath || !t.link.valid(npc)
+                    || t.crossing && npc.position().distanceToSqr(t.link.approach()) > 4)) {
+                d.stop(npc);
+                t.resetSeam();
+                t.needPath = true;
+            }
+            if (!t.waiting && t.link != null && !t.crossing && npc.onGround() && npc.tickCount >= t.retryAt
+                    && npc.position().distanceToSqr(t.link.approach()) < (d.idle(npc) ? .60 : .20)
+                    && DeckLink.source(npc) == t.link.from()
+                    && d.canSteer(npc, t.link.approach())) {
+                d.stop(npc);
+                t.crossing = true;
+            }
+            if (t.queued) {
+                Vec3 entry = t.passage!=null ? t.passage.entry()
+                        : t.link!=null ? t.link.approach() : t.board.approach();
+                if (npc.position().distanceToSqr(entry) > (t.swimming ? 25 : 1.44)
+                        || t.passage!=null && DeckLink.source(npc)!=t.passage.source()
+                        || t.link!=null && DeckLink.source(npc)!=t.link.from()) {
+                    t.resetSeam();
+                    t.needPath = true;
+                }
+            }
+            if (t.crossing || t.climbing || t.traversing || t.swimming) {
+                if (t.ticket!=null && t.ticket.expired(npc.level().getGameTime())) t.releaseTicket();
+                if (t.ticket == null) t.ticket = new DeckQueue(npc.level(), t.link,t.board,t.passage);
+                t.queued = !t.ticket.enter(npc.level().getGameTime());
+                if (t.queued && ++t.queueTicks > 600) {
+                    t.resetSeam();
+                    if (t.follow == null) return Status.FAILURE;
+                    t.needPath = true;
+                }
+            } else if (t.ticket != null) t.releaseTicket();
+            if (!t.traversing && !t.climbing && !t.swimming && !t.crossing && d.arrived(npc, t.target, t.reach)) {
                 if (t.follow == null) {
                     return Status.SUCCESS;
                 }
+                t.resetSeam();
                 d.stop(npc);   // 跟随：到了就站着，等目标动
                 t.bestDistance = 0;
                 t.stuckTicks = 0;
@@ -333,11 +691,17 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
             }
             double remaining = d.remaining(npc, t.target);
             // 这一刻能跑说明上一刻声明的部位都拿到了：上一刻在清路（声明了手）才放行动手
-            t.clearing = d.hands(npc, t.clearing);
-            if (t.clearing || remaining < t.bestDistance - 0.1) {   // 上台阶也算有进展
+            t.handsReady = t.clearing;
+            t.door = npc.getNavigation() instanceof NpcNavigation nav && nav.deckDoorPending();
+            t.clearing = d.hands(npc, t.handsReady) || t.door || t.climbing && !t.queued;
+            if (t.waiting && t.link == null) {
+                if (++t.waitTicks > 600 && t.follow == null) return Status.FAILURE;
+                t.stuckTicks = 0;
+            } else if (!t.needPath) t.waitTicks = 0;
+            if (t.queued || t.traversing || t.clearing || remaining < t.bestDistance - 0.1) {   // 上台阶也算有进展
                 t.bestDistance = remaining;
                 t.stuckTicks = 0;
-            } else if (++t.stuckTicks > STUCK_LIMIT) {
+            } else if (t.flight == null && ++t.stuckTicks > STUCK_LIMIT) {
                 if (t.follow == null) {
                     return Status.FAILURE;   // 到不了：放弃，不一直撞墙
                 }
@@ -345,9 +709,10 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
                 t.bestDistance = Double.MAX_VALUE;
                 t.needPath = true;
             }
-            t.arriving = !t.clearing && t.reach == 0 && d.canSteer(npc, t.target);
+            t.arriving = t.passage == null && t.board == null && !t.waiting && t.link == null && t.deck == null && !t.clearing && t.reach == 0 && d.canSteer(npc, t.target)
+                    && (!(d instanceof GroundMode) || DeckLink.source(npc) == null && DeckPath.destination(npc, t.target) == null);
             // 不定时重算：路上方块变了由原版通知导航重算（后台找），卡住由原版导航的卡住检测停下，这一段走完了才找下一段
-            if (!t.arriving && !t.needPath && d.idle(npc) && npc.tickCount >= t.retryAt) {
+            if (!t.traversing && !t.swimming && !t.climbing && !t.crossing && !t.arriving && !t.needPath && d.idle(npc) && npc.tickCount >= t.retryAt) {
                 t.needPath = true;
             }
             Status s = step.tick(npc);
@@ -366,6 +731,7 @@ public final class MoveTree implements com.gaodynasty.gdynworld.api.script.Movem
 
         @Override
         public void resumed(GdynNpc npc) {
+            t.resetSeam();
             t.needPath = true;   // 暂停时交出了导航：恢复后重新找路
             t.lastPlan = -1;
             t.retryAt = 0;

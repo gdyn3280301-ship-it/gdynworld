@@ -109,6 +109,21 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
 
     // Mob may initialize the observed equipment lists before subclass fields are initialized.
     private NpcDirty dirtyState;
+
+    @Override
+    protected BlockPos getOnPos(float offset) {
+        // The vanilla fence/wall branch can only change Y. At identical Y both outcomes
+        // are the supporting cell, including edge contacts where its X/Z differ from ours.
+        if (getClass() == GdynNpc.class && mainSupportingBlockPos.isPresent()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.reactiveOptimization()
+                && com.gaodynasty.gdynworld.internal.config.GdynServerConfig.fastGround(true, true)
+                && level() instanceof net.minecraft.server.level.ServerLevel server && server.getServer().isSameThread()) {
+            var support = mainSupportingBlockPos.get();
+            if (offset > 1.0E-5F && support.getY() == Mth.floor(position().y - offset))
+                return com.gaodynasty.gdynworld.internal.physics.space.FarZone.supportCell(this, offset, support);
+        }
+        return super.getOnPos(offset);
+    }
     public final com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof airProof =
             new com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof();
     public final com.gaodynasty.gdynworld.internal.physics.movement.FlatGround.Proof floorProof =
@@ -279,6 +294,9 @@ public class GdynNpc extends NpcVanillaHooks implements com.gaodynasty.gdynworld
             return null;
         });
     }
+
+    /** Same scripted jump strength as the actual ground jump, in blocks/tick. */
+    public float plannedJumpPower() { return getJumpPower(); }
 
     @Override
     public void jumpFromGround() {

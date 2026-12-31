@@ -212,8 +212,12 @@ public final class MagnetFields {
         Map<BlockPos, List<Pole>> boxes = new HashMap<>();
         for (Pole p : poles) boxes.computeIfAbsent(box(p.at), k -> new ArrayList<>()).add(p);
         for (int i = 0; i < poles.size(); i++) poles.get(i).index = i;
-        for (Pole a : poles) for (Pole b : near(boxes, a.at)) if (b.index > a.index && a.body != b.body) pair(a, b);
-        for (BodyBase b : bodies) if (b.simulated()) iron(b, poles);
+        Nearby nearby = new Nearby(boxes, poles);
+        if (poles.size() < 512) {
+            for (Pole a : poles) for (Pole b : nearby.at(a.at))
+                if (b.index > a.index && a.body != b.body) pair(a, b);
+        } else batchPairs(poles, nearby);
+        for (BodyBase b : bodies) if (b.simulated()) iron(b, nearby);
         Set<Entity> seen = new LinkedHashSet<>();
         for (var e : boxes.entrySet()) {
             AABB area = null;
@@ -225,10 +229,10 @@ public final class MagnetFields {
         }
         for (Entity e : seen) {
             Vec3 at = e.getBoundingBox().getCenter();
-            Vec3 f = pull(near(boxes, at), null, at, Physics.velocity(e), amount(e), PhysicsEngine.mass(e));
+            Vec3 f = pull(nearby.at(at), null, at, Physics.velocity(e), amount(e), PhysicsEngine.mass(e));
             if (f.lengthSqr() > 1e-4) PhysicsEngine.impulse(e, f.scale(Physics.DT), true);
         }
-        ground(level, poles, boxes);
+        ground(level, poles, nearby);
         for (Pole p : poles) p.settle();
     }
 
@@ -236,15 +240,111 @@ public final class MagnetFields {
         return new BlockPos((int) Math.floor(at.x / 16), (int) Math.floor(at.y / 16), (int) Math.floor(at.z / 16));
     }
 
-    private static List<Pole> near(Map<BlockPos, List<Pole>> boxes, Vec3 at) {
-        if (boxes.size() == 1) return boxes.values().iterator().next();
-        BlockPos c = box(at);
-        List<Pole> out = new ArrayList<>();
-        for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
-            var l = boxes.get(c.offset(x, y, z));
-            if (l != null) out.addAll(l);
+    /** Scratch is local to one simulation step. Never expose it to a later query. */
+    private static final class Nearby {
+        final Map<BlockPos,List<Pole>> boxes;
+        final List<Pole> poles;
+        final BlockPos.MutableBlockPos key = new BlockPos.MutableBlockPos();
+        final List<Pole> candidates = new ArrayList<>();
+        final List<Pole> filtered = new ArrayList<>();
+
+        Nearby(Map<BlockPos,List<Pole>> boxes,List<Pole> poles) {
+            this.boxes=boxes;
+            this.poles=poles;
         }
-        return out;
+
+        List<Pole> at(Vec3 point) {
+            int x=cell(point.x), y=cell(point.y), z=cell(point.z);
+            return range(x-1,y-1,z-1,x+1,y+1,z+1);
+        }
+
+        List<Pole> around(AABB area) {
+            // Max pole reach is one 16-block cell. Include the entire body, even across cells.
+            return range(cell(area.minX)-1,cell(area.minY)-1,cell(area.minZ)-1,
+                    cell(area.maxX)+1,cell(area.maxY)+1,cell(area.maxZ)+1);
+        }
+
+        private static int cell(double position) { return (int)Math.floor(position/16); }
+
+        private List<Pole> range(int x0,int y0,int z0,int x1,int y1,int z1) {
+            if (boxes.size()==1 || (double)(x1-x0+1)*(y1-y0+1)*(z1-z0+1)>=poles.size()) return poles;
+            candidates.clear();
+            for (int x=x0;x<=x1;x++) for (int y=y0;y<=y1;y++) for (int z=z0;z<=z1;z++) {
+                var bucket=boxes.get(key.set(x,y,z));
+                if (bucket!=null) for (int i=0;i<bucket.size();i++) candidates.add(bucket.get(i));
+            }
+            return candidates;
+        }
+    }
+
+    private record Sample(Vec3 at, Vec3 m, Vec3 v, double reach, double mass) {}
+    private static final int PAIR_LIMIT = 8192, PARALLEL_PAIRS = 1024;
+
+    /** Bounded scratch, no world or body references. Each slot has one writer. */
+    private static final class Pairs {
+        final int[] left = new int[PAIR_LIMIT], right = new int[PAIR_LIMIT];
+        final Vec3[] force = new Vec3[PAIR_LIMIT], fieldA = new Vec3[PAIR_LIMIT], fieldB = new Vec3[PAIR_LIMIT];
+        Sample[] samples = new Sample[0];
+
+        void capture(List<Pole> poles) {
+            if (samples.length < poles.size()) samples = new Sample[poles.size()];
+            for (Pole p : poles) samples[p.index] = new Sample(p.at, p.m, p.v, p.reach, mass(p.body));
+        }
+
+        void compute(int i) {
+            Sample a = samples[left[i]], b = samples[right[i]];
+            Vec3 r = b.at.subtract(a.at);
+            double far = r.length(), w = fade(far, Math.max(a.reach, b.reach));
+            if (w == 0) {
+                force[i] = null;
+                return;
+            }
+            force[i] = tame(push(a.m, b.m, r).scale(w), far, b.v.subtract(a.v), together(a.mass, b.mass));
+            fieldB[i] = field(a.m, r).scale(w);
+            fieldA[i] = field(b.m, r.scale(-1)).scale(w);
+        }
+
+        void flush(int count, List<Pole> poles) {
+            if (count < PARALLEL_PAIRS) {
+                for (int i = 0; i < count; i++) pair(poles.get(left[i]), poles.get(right[i]));
+                return;
+            }
+            com.gaodynasty.gdynworld.internal.concurrent.Workers.parallelFor(count, 256, this::compute);
+            // Preserve the original accumulation order, including equal/opposite force and torque.
+            for (int i = 0; i < count; i++) {
+                Vec3 f = force[i];
+                if (f == null) continue;
+                poles.get(right[i]).push(f, fieldB[i]);
+                poles.get(left[i]).push(f.scale(-1), fieldA[i]);
+            }
+        }
+    }
+
+    // Per calling thread; contents are immutable vectors/scalars only, never levels or bodies.
+    private static final ThreadLocal<Pairs> SCRATCH = ThreadLocal.withInitial(Pairs::new);
+
+    private static void batchPairs(List<Pole> poles, Nearby nearby) {
+        Pairs pairs = null;
+        boolean captured = false;
+        int count = 0;
+        for (Pole a : poles) for (Pole b : nearby.at(a.at)) {
+            if (b.index <= a.index || a.body == b.body) continue;
+            double reach = Math.max(a.reach, b.reach);
+            if (a.at.distanceToSqr(b.at) >= reach * reach) continue;
+            if (pairs == null) pairs = SCRATCH.get();
+            if (count + 1 == PARALLEL_PAIRS && !captured) {
+                pairs.capture(poles);
+                captured = true;
+            }
+            pairs.left[count] = a.index;
+            pairs.right[count++] = b.index;
+            if (count == PAIR_LIMIT) {
+                pairs.flush(count, poles);
+                count = 0;
+            }
+        }
+        if (count != 0) pairs.flush(count, poles);
+        if (captured) java.util.Arrays.fill(pairs.samples, 0, poles.size(), null);
     }
 
     private static void pair(Pole a, Pole b) {
@@ -314,14 +414,14 @@ public final class MagnetFields {
         return s.isCollisionShapeFullBlock(level, pos) ? 1 : 0.35;
     }
 
-    private static void iron(BodyBase b, List<Pole> poles) {
+    private static void iron(BodyBase b, Nearby nearby) {
         AABB area = b.bounds();
-        List<Pole> close = null;
-        for (Pole p : poles) if (p.body != b && !(b.still() && p.body == null) && area.distanceToSqr(p.at) < p.reach * p.reach) {
-            if (close == null) close = new ArrayList<>();
+        List<Pole> close = nearby.filtered;
+        close.clear();
+        for (Pole p : nearby.around(area)) if (p.body != b && !(b.still() && p.body == null) && area.distanceToSqr(p.at) < p.reach * p.reach) {
             close.add(p);
         }
-        if (close == null) return;
+        if (close.isEmpty()) return;
         for (Piece p : b.pieces()) {
             var lumps = lumps(p);
             if (lumps.isEmpty()) continue;
@@ -343,7 +443,7 @@ public final class MagnetFields {
     }
 
     /** 地图上的铁自己不动，船上的磁铁会被它吸过去。 */
-    private static void ground(ServerLevel level, List<Pole> poles, Map<BlockPos, List<Pole>> boxes) {
+    private static void ground(ServerLevel level, List<Pole> poles, Nearby nearby) {
         long now = level.getGameTime();
         var cells = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
         for (Pole p : poles) {
@@ -363,8 +463,9 @@ public final class MagnetFields {
             BlockState s = level.getBlockState(pos);
             if (!s.is(BLOCKS) || !cold(level, pos)) continue;
             Vec3 at = Vec3.atCenterOf(pos);
-            List<Pole> moving = new ArrayList<>();
-            for (Pole p : near(boxes, at)) if (p.body != null) moving.add(p);
+            List<Pole> moving = nearby.filtered;
+            moving.clear();
+            for (Pole p : nearby.at(at)) if (p.body != null) moving.add(p);
             pull(moving, null, at, Vec3.ZERO, solid(level, pos, s), Double.POSITIVE_INFINITY);
         }
     }

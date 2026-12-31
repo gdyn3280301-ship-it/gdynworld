@@ -1,5 +1,7 @@
 package creation.industry;
 
+import com.gaodynasty.gdynworld.api.script.PerLevel;
+
 import com.gaodynasty.gdynworld.api.physics.Heat;
 import com.gaodynasty.gdynworld.api.script.RuleScript;
 import com.gaodynasty.gdynworld.api.script.Script;
@@ -27,7 +29,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * 时代 I～II 工业与动力核心运行时（零动态槽，连接 {@link Heat} 与 {@link Energy} / {@link Energy.Shaft}）。
@@ -58,13 +59,14 @@ public final class IndustryRuntime extends RuleScript {
         private double torqueNm;
 
         public void update(double speedRad, double torqueNm) {
-            this.speedRad = Math.max(0.0, speedRad);
+            this.speedRad = speedRad;
             this.torqueNm = Math.max(0.0, torqueNm);
         }
 
         @Override public Energy.Type type() { return Energy.Type.MECHANICAL; }
         @Override public double speed() { return speedRad; }
         @Override public double torque() { return torqueNm; }
+        @Override public double shaftPower() { return Math.abs(speedRad) * torqueNm; }
 
         @Override
         public double supply(double watts, double dt) {
@@ -75,11 +77,11 @@ public final class IndustryRuntime extends RuleScript {
     }
 
     private static final Map<ServerLevel, Map<BlockPos, KilnState>> KILNS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+            Collections.synchronizedMap(PerLevel.map());
     private static final Map<ServerLevel, Map<BlockPos, BoilerState>> BOILERS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+            Collections.synchronizedMap(PerLevel.map());
     private static final Map<ServerLevel, Map<BlockPos, MechanicalShaftSource>> GENERATORS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+            Collections.synchronizedMap(PerLevel.map());
 
     @Override
     public void onDetach(MinecraftServer server) {
@@ -106,7 +108,7 @@ public final class IndustryRuntime extends RuleScript {
         synchronized (GENERATORS) {
             MechanicalShaftSource src = GENERATORS.computeIfAbsent(level, k -> new HashMap<>())
                     .computeIfAbsent(pos.immutable(), k -> new MechanicalShaftSource());
-            Energy.register(level, pos, src);
+            if (Energy.at(level,pos)!=src) Energy.register(level, pos, src);
             return src;
         }
     }
@@ -182,6 +184,7 @@ public final class IndustryRuntime extends RuleScript {
                 while (it.hasNext()) {
                     var e = it.next();
                     BlockPos pos = e.getKey();
+                    if (!level.isLoaded(pos)) continue;
                     KilnState ks = e.getValue();
                     BlockState st = level.getBlockState(pos);
                     if (st.getBlock() != kilnBlock) { it.remove(); continue; }
@@ -236,6 +239,7 @@ public final class IndustryRuntime extends RuleScript {
                 while (it.hasNext()) {
                     var e = it.next();
                     BlockPos pos = e.getKey();
+                    if (!level.isLoaded(pos)) continue;
                     BoilerState bs = e.getValue();
                     BlockState st = level.getBlockState(pos);
                     if (st.getBlock() != boilerBlock) { it.remove(); continue; }
@@ -278,11 +282,12 @@ public final class IndustryRuntime extends RuleScript {
                 while (it.hasNext()) {
                     var e = it.next();
                     BlockPos pos = e.getKey();
+                    if (!level.isLoaded(pos)) continue;
                     Block b = level.getBlockState(pos).getBlock();
                     if (b != BuiltInRegistries.BLOCK.get(WATER_WHEEL_ID)
                             && b != BuiltInRegistries.BLOCK.get(WIND_ROTOR_ID)
                             && b != BuiltInRegistries.BLOCK.get(ENGINE_ID)) {
-                        Energy.unregister(level, pos);
+                        if (Energy.at(level,pos)==e.getValue()) Energy.unregister(level, pos);
                         it.remove();
                         continue;
                     }

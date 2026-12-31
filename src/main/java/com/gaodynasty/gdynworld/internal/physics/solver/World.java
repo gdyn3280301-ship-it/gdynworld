@@ -18,13 +18,13 @@ import java.util.Set;
 public final class World {
     /** 接触提前量：离多近就开始当接触。 */
     private static final float MARGIN = 0.02F;
-    private static final float SLEEP_SPEED = 0.05F, SLEEP_TIME = 0.5F, BOUNCE = 1F;
+    private static final float BOUNCE = 1F;
     /** 每条接触记录的数：法线 3、点 4×(x y z 间距)、冲量 4、切向冲量 3、扭转 1、点在 A 里的位置 4×3、摩擦、弹性。 */
     private static final int NORMAL = 0, POINT = 3, IMPULSE = 19, TANGENT = 23, TWIST = 26, LOCAL = 27, FRICTION = 39, REST = 40,
             FAR = 41, GAP = 53, BASE = 57, TURN = 63, UP = 67, AGE = 70, MEDIUM = 71, REC = 72;
     /** 每根轴的速度上限：格/秒、弧度/秒。约束互相打架时最多这么快，不会飞到天边。 */
     private static final float MAX_SPEED = 400F, MAX_SPIN = 100F;
-    private static final int COLORS = 60;
+    private static final int COLORS = ContactLayout.COLORS;
     private static final float ROLLING = 0.02F;
 
     // Body coordinates are relative to the centre of mass. Body 0 uses world coordinates.
@@ -45,7 +45,7 @@ public final class World {
     public PairOverload pairOverload;
     public Overload overload;
     private final Pressure pressure = new Pressure();
-    private final java.util.BitSet yieldingParts = new java.util.BitSet();
+    final java.util.BitSet yieldingParts = new java.util.BitSet();
     private final java.util.BitSet hiddenParts = new java.util.BitSet();
 
     public void yieldingPart(int id, boolean enabled) { yieldingParts.set(id,enabled); }
@@ -119,13 +119,12 @@ public final class World {
     private int[] set = new int[64];
     /** 属于哪几组、不碰哪几组，按位。 */
     private int[] group = new int[64], ignore = new int[64];
-    private final List<int[]> sets = new ArrayList<>();
-    private int[] freeSets = new int[0];
+    private final SleepIslands islands = new SleepIslands();
     private Object[] stash = new Object[64];
     private int[] awake = new int[64], where = new int[64];
     private int awakeCount;
 
-    private final Broad broad = new Broad();
+    final Broad broad = new Broad();
     final List<Joint> joints = new ArrayList<>();
     final List<Wheel> wheels = new ArrayList<>();
     /** 装了轮子的物体，包围盒要放宽多少。 */
@@ -140,17 +139,51 @@ public final class World {
     private int[] hashAt = new int[1024];
     private Out[] outs = new Out[0];
 
+    // Narrow phase and CCD run sequentially and can share worker-local scratch.
+    Out[] scratch(int chunks) {
+        if (outs.length < chunks) {
+            int old = outs.length;
+            outs = Arrays.copyOf(outs, chunks);
+            for (int i = old; i < chunks; i++) outs[i] = new Out();
+        }
+        return outs;
+    }
+
+    java.lang.invoke.MethodHandle[] activeGeometry() {
+        return contacts.rejected() ? null : NativeSolver.geometry();
+    }
+
     // ---- 分块 ----
-    private long[] mask = new long[64];
-    private int[] color = new int[256], lane = new int[256];
+    private final ContactLayout contactLayout = new ContactLayout();
     private float[] blocks = new float[0];
     private int[] blockBody = new int[0], blockManifold = new int[0];
-    private final int[] colorStart = new int[COLORS + 2];
+    private final int[] colorStart = contactLayout.starts;
     private int blockCount;
     private int[] hardBlocks = new int[0];
     private final int[] hardStart = new int[COLORS + 2];
     private java.util.BitSet hardBody;
-    private Joint[][] jointColors = new Joint[0][];
+    // Keep the original order inside each colour, including the serial overflow
+    // group. Membership changes only on topology edits and transitions in where[].
+    private static final class JointGroup {
+        final Joint[] all, active;
+        int count;
+        JointGroup(List<Joint> group) {
+            all = group.toArray(Joint[]::new);
+            active = new Joint[all.length];
+        }
+    }
+    private JointGroup[] jointColors = new JointGroup[0];
+    private boolean jointActivityDirty;
+
+    private void refreshJointActivity() {
+        if (!jointActivityDirty) return;
+        for (JointGroup group : jointColors) {
+            int n = 0;
+            for (Joint j : group.all) if (live(j)) group.active[n++] = j;
+            group.count = n;
+        }
+        jointActivityDirty = false;
+    }
     private final Kernel kernel = Kernel.INSTANCE;
     private final Kernel plain = new Kernel();
 
@@ -281,7 +314,6 @@ public final class World {
         stash = Arrays.copyOf(stash, c);
         awake = Arrays.copyOf(awake, c);
         where = Arrays.copyOf(where, c);
-        mask = Arrays.copyOf(mask, c);
     }
 
     private void mass(int i) {
@@ -395,7 +427,7 @@ public final class World {
         return i;
     }
 
-    private Cut pairCut(int body, int other) {
+    Cut pairCut(int body, int other) {
         return other < only.length && only[other] < 0 ? null : cut(body);
     }
 
@@ -442,7 +474,7 @@ public final class World {
         broad.update(i, box);
     }
 
-    private boolean skips(int a, int b) {
+    boolean skips(int a, int b) {
         return (!hiddenParts.isEmpty() && (hiddenParts.get(a) || hiddenParts.get(b))) || aside(a, b) || a != 0 && a < twins.length && twins[a] == b || (group[a] & ignore[b] | group[b] & ignore[a]) != 0 || !apart.isEmpty() && apart.contains(key(Math.min(a, b), Math.max(a, b)));
     }
 
@@ -569,9 +601,7 @@ public final class World {
         for (int k = 0; k < manifolds; k++) {
             int a = ma[k], b = mb[k], w = k * REC;
             if (ghost[a] || ghost[b] || group[a] == LIVING || group[b] == LIVING) continue;
-            int c = color[k];
-            int o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
-                    : (colorStart[c] + lane[k] / W) * Kernel.SIZE + lane[k] % W;
+            int o = contactLayout.offset(k);
             float nx = mf[w], ny = mf[w+1], nz = mf[w+2];
             for (int j = 0; j < mn[k]; j++) {
                 int slot = k * 4 + j, v = w + POINT + j * 4;
@@ -1118,8 +1148,9 @@ public final class World {
             h.color = c;
             jointed[h.a] = jointed[h.b] = true;
         }
-        jointColors = new Joint[out.size()][];
-        for (int i = 0; i < jointColors.length; i++) jointColors[i] = out.get(i).toArray(new Joint[0]);
+        jointColors = new JointGroup[out.size()];
+        for (int i = 0; i < jointColors.length; i++) jointColors[i] = new JointGroup(out.get(i));
+        jointActivityDirty = true;
     }
 
     private static long key(int a, int b) {
@@ -1132,17 +1163,17 @@ public final class World {
         timer[i] = 0;
         int s = set[i];
         if (s < 0) return;
-        for (int b : sets.get(s)) {
+        int[] group = islands.release(s);
+        for (int b : group) {
             set[b] = -1;
             timer[b] = 0;
             wakeOne(b);
         }
-        sets.set(s, null);
-        freeSets = Arrays.copyOf(freeSets, freeSets.length + 1);
-        freeSets[freeSets.length - 1] = s;
+        islands.recycle(group);
     }
 
     private void wakeOne(int i) {
+        if (jointed[i]) jointActivityDirty = true;
         where[i] = awakeCount;
         awake[awakeCount++] = i;
         if (stash[i] instanceof float[] f) {
@@ -1155,10 +1186,12 @@ public final class World {
                 System.arraycopy(f, o + 3, mf, manifolds++ * REC, REC);
             }
             stash[i] = null;
+            islands.recycle(f, REC + 3);
         }
     }
 
     private void drop(int i) {
+        if (jointed[i]) jointActivityDirty = true;
         int last = awake[--awakeCount];
         awake[where[i]] = last;
         where[last] = where[i];
@@ -1174,90 +1207,23 @@ public final class World {
         mf = Arrays.copyOf(mf, n * REC);
     }
 
-    private int[] parent = new int[0];
-
-    private int root(int i) {
-        while (parent[i] != i) i = parent[i] = parent[parent[i]];
-        return i;
-    }
-
-    private void join(int a, int b) {
-        if (invM[a] == 0 || invM[b] == 0) return;
-        a = root(a);
-        b = root(b);
-        if (a < b) parent[b] = a;
-        else parent[a] = b;
-    }
-
-    /** 一整岛都静了半秒才一起睡。 */
-    private float[] least = new float[0];
-    private int[] members = new int[0], ids = new int[0], fill = new int[0], setOf = new int[0];
-    private int[][] build = new int[0][];
-
     private void sleep(float dt) {
-        boolean any = false;
-        for (int k = 0; k < awakeCount; k++) {
-            int i = awake[k], o = i * 8;
-            float r = shape[i].radius, v = vel[o] * vel[o] + vel[o + 1] * vel[o + 1] + vel[o + 2] * vel[o + 2]
-                    + (vel[o + 3] * vel[o + 3] + vel[o + 4] * vel[o + 4] + vel[o + 5] * vel[o + 5]) * r * r;
-            timer[i] = v < SLEEP_SPEED * SLEEP_SPEED ? timer[i] + dt : 0;
-            any |= timer[i] >= SLEEP_TIME;
+        int count = islands.plan(this, dt, size, awake, awakeCount, timer, set, rolling, manifolds, ma, mb);
+        if (count == 0) return;
+        // Count once before writing. A body touching many neighbors needs only one allocation.
+        for (int k = 0; k < manifolds; k++) {
+            int own = invM[ma[k]] > 0 ? ma[k] : mb[k];
+            if (islands.selected(own)) islands.records[own]++;
         }
-        if (!any || !sleeping) return;
-        if (parent.length < size) parent = new int[shape.length];
-        for (int k = 0; k < awakeCount; k++) parent[awake[k]] = awake[k];
-        for (int k = 0; k < manifolds; k++) join(ma[k], mb[k]);
-        for (Joint h : joints) if (set[h.a] < 0 && set[h.b] < 0) join(h.a, h.b);
-        for (Wheel w : rolling) if (w.ground > 0 && invM[w.ground] > 0 && set[w.ground] < 0) join(w.a, w.ground);
-        if (least.length < size) {
-            int capacity = shape.length;
-            least = new float[capacity];
-            members = new int[capacity];
-            ids = new int[capacity];
-            fill = new int[capacity];
-            setOf = new int[capacity];
-            build = new int[capacity][];
-        }
-        int active = awakeCount;
-        for (int k = 0; k < active; k++) {
-            int i = awake[k];
-            least[i] = Float.MAX_VALUE;
-            members[i] = fill[i] = 0;
-        }
-        for (int k = 0; k < awakeCount; k++) {
-            int r = root(awake[k]);
-            least[r] = Math.min(least[r], timer[awake[k]]);
-            members[r]++;
-        }
-        boolean ready = false;
-        for (int k = 0; k < active; k++) {
-            int i = awake[k];
-            if (members[i] != 0 && least[i] >= SLEEP_TIME) { ready = true; break; }
-        }
-        if (!ready) return;
-        System.arraycopy(awake, 0, ids, 0, active);
-        Arrays.sort(ids, 0, active);
-        for (int index = 0; index < active; index++) {
-            int i = ids[index];
-            int r = root(i);
-            if (least[r] < SLEEP_TIME) continue;
-            if (build[r] == null) {
-                build[r] = new int[members[r]];
-                if (freeSets.length > 0) {
-                    setOf[r] = freeSets[freeSets.length - 1];
-                    freeSets = Arrays.copyOf(freeSets, freeSets.length - 1);
-                    sets.set(setOf[r], build[r]);
-                } else {
-                    setOf[r] = sets.size();
-                    sets.add(build[r]);
-                }
-            }
-            build[r][fill[r]++] = i;
+        for (int index = 0; index < count; index++) {
+            int i = islands.ids[index], n = islands.records[i];
+            if (n != 0) stash[i] = islands.stash(n, REC + 3);
+            islands.records[i] = 0;
         }
         int keep = 0;
         for (int k = 0; k < manifolds; k++) {
-            int a = ma[k], own = invM[a] > 0 ? a : mb[k], r = root(own);
-            if (build[r] == null) {
+            int a = ma[k], own = invM[a] > 0 ? a : mb[k];
+            if (!islands.selected(own)) {
                 if (keep != k) {
                     ma[keep] = a; mb[keep] = mb[k]; mn[keep] = mn[k];
                     System.arraycopy(mf, k * REC, mf, keep * REC, REC);
@@ -1265,24 +1231,21 @@ public final class World {
                 keep++;
                 continue;
             }
-            float[] f = stash[own] instanceof float[] old ? Arrays.copyOf(old, old.length + REC + 3) : new float[REC + 3];
-            int o = f.length - REC - 3;
+            float[] f = (float[]) stash[own];
+            int o = islands.records[own]++ * (REC + 3);
             f[o] = Float.intBitsToFloat(a);
             f[o + 1] = Float.intBitsToFloat(mb[k]);
             f[o + 2] = mn[k];
             System.arraycopy(mf, k * REC, f, o + 3, REC);
-            stash[own] = f;
         }
         manifolds = keep;
-        for (int index = 0; index < active; index++) {
-            int i = ids[index];
-            int r = root(i);
-            if (build[r] == null) continue;
-            set[i] = setOf[r];
+        for (int index = 0; index < count; index++) {
+            int i = islands.ids[index];
+            set[i] = islands.island(i);
             Arrays.fill(vel, i * 8, i * 8 + 8, 0);
             drop(i);
         }
-        for (int k = 0; k < active; k++) build[ids[k]] = null;
+        islands.finish(count);
     }
 
     // ==================== 一步 ====================
@@ -1461,16 +1424,12 @@ public final class World {
 
     private void narrow(int from, int to, float dt, Crew crew) {
         int n = to - from, per = Math.max(8, (n + 63) / 64), chunks = (n + per - 1) / per;
-        if (outs.length < chunks) {
-            int old = outs.length;
-            outs = Arrays.copyOf(outs, chunks);
-            for (int i = old; i < chunks; i++) outs[i] = new Out();
-        }
+        scratch(chunks);
         crew.run(chunks, c -> {
             Out o = outs[c];
             o.count = o.wakes = 0;
             int first=from+c*per, count=Math.min(to-first,per);
-            var ops=nativeRejected ? null : OptionalContacts.GEOMETRY;
+            var ops=activeGeometry();
             o.c.geometry=ops;
             boolean batch=ops!=null && broad.batch(ops[0],box,awake,first,count,o);
             if (batch) o.queries+=count;
@@ -1839,41 +1798,14 @@ public final class World {
 
     private void prepare(float dt, Crew crew) {
         int m = manifolds;
-        if (color.length < m) {
-            color = new int[ma.length];
-            lane = new int[ma.length];
-        }
-        Arrays.fill(mask, 0, size, 0);
-        int[] count = new int[COLORS + 1];
-        for (int k = 0; k < m; k++) {
-            int a = ma[k], b = mb[k];
-            boolean da = invM[a] > 0, db = invM[b] > 0;
-            long u = (da ? mask[a] : 0) | (db ? mask[b] : 0);
-            int c = Math.min(COLORS, Long.numberOfTrailingZeros(~u));
-            if (c < COLORS) {
-                if (da) mask[a] |= 1L << c;
-                if (db) mask[b] |= 1L << c;
-            }
-            color[k] = c;
-            lane[k] = count[c]++;
-        }
-        int at = 0;
-        for (int c = 0; c <= COLORS; c++) {
-            colorStart[c] = at;
-            at += c == COLORS ? count[c] : (count[c] + Kernel.W - 1) / Kernel.W;   // 颜色不够的一条占一块，单线程做
-        }
-        colorStart[COLORS + 1] = blockCount = at;
+        int at = blockCount = contactLayout.group(size, invM, m, ma, mb);
         if (blocks.length < at * Kernel.SIZE) {
             int cap = at + at / 2 + 8;
             blocks = new float[cap * Kernel.SIZE];
             blockBody = new int[cap * 16];
             blockManifold = new int[cap * 8];
         }
-        Arrays.fill(blockManifold, 0, at * 8, -1);
-        for (int k = 0; k < m; k++) {
-            int c = color[k];
-            blockManifold[c == COLORS ? (colorStart[c] + lane[k]) * 8 : colorStart[c] * 8 + lane[k]] = k;
-        }
+        contactLayout.pack(m, blockManifold);
         float h = dt / passes;
         float[] soft = soft(Math.min(30, 0.25F / h), 10, h), stiff = soft(Math.min(60, 0.5F / h), 10, h);
         crew.run((at + 7) / 8, t -> {
@@ -1894,10 +1826,9 @@ public final class World {
                             && group[ma[k]] != LIVING && group[part] != LIVING) gatherPair(k);
                     continue;
                 }
-                int a = reverse ? mb[k] : ma[k], w = k * REC, c = color[k];
+                int a = reverse ? mb[k] : ma[k], w = k * REC;
                 if (ghost[a] || group[a] == LIVING) continue;
-                int o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
-                        : (colorStart[c] + lane[k] / Kernel.W) * Kernel.SIZE + lane[k] % Kernel.W;
+                int o = contactLayout.offset(k);
                 int cnt = mn[k];
                 float mx = 0, my = 0, mz = 0;
                 if (part == 0 && cnt > 1) {
@@ -1986,10 +1917,9 @@ public final class World {
     }
 
     private void gatherPair(int k) {
-        int a = ma[k], b = mb[k], w = k * REC, c = color[k];
+        int a = ma[k], b = mb[k], w = k * REC;
         if (shape[a].parts.length == 0 && shape[b].parts.length == 0) return;
-        int offset = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE
-                : (colorStart[c] + lane[k] / Kernel.W) * Kernel.SIZE + lane[k] % Kernel.W;
+        int offset = contactLayout.offset(k);
         for (int j = 0; j < mn[k]; j++) {
             int v = w + POINT + j * 4;
             for (int side = 0; side < 2; side++) {
@@ -2135,10 +2065,9 @@ public final class World {
     private void reportContacts(ContactSink sink) {
         final int W=Kernel.W;
         for(int k=0;k<manifolds;k++) {
-            int a=ma[k],b=mb[k],w=k*REC,c=color[k];
+            int a=ma[k],b=mb[k],w=k*REC;
             if(ghost[a] || ghost[b] || group[a]==LIVING || group[b]==LIVING) continue;
-            int o=c==COLORS ? (colorStart[c]+lane[k])*Kernel.SIZE
-                    : (colorStart[c]+lane[k]/W)*Kernel.SIZE+lane[k]%W;
+            int o = contactLayout.offset(k);
             double total=0,x=0,y=0,z=0;
             for(int j=0;j<mn[k];j++) {
                 double impulse=blocks[o+(Kernel.P+j*Kernel.PS+Kernel.JN)*W];
@@ -2202,123 +2131,15 @@ public final class World {
         return front;
     }
 
-    // A whole ordered pass, never one JNI call per lane. Resolve once, after mod construction.
-    static java.lang.invoke.MethodHandle[] dynamics() { return OptionalDynamics.OPS; }
-    private static final boolean NATIVE_CCD=Boolean.getBoolean("lordera.physics.nativeCcd");
-    private static final class OptionalDynamics {
-        static final java.lang.invoke.MethodHandle[] OPS = bindDynamics();
-    }
-    private static java.lang.invoke.MethodHandle[] bindDynamics() {
-        if (!Boolean.getBoolean("lordera.physics.nativeDynamics")) return null;
-        try {
-            var provider=Class.forName("com.gaodynasty.lordera.performance.Performance");
-            var ops=(java.lang.invoke.MethodHandle[])provider.getMethod("bindDynamicsV1").invoke(null);
-            return ops!=null && ops.length==3 ? ops : null;
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
-            return null;
-        }
-    }
-    java.lang.invoke.MethodHandle[] activeDynamics() { return nativeRejected ? null : dynamics(); }
-
-    private static java.lang.invoke.MethodHandle[] bindGeometry() {
-        if (!Boolean.getBoolean("lordera.physics.nativeGeometry")) return null;
-        try {
-            var provider=Class.forName("com.gaodynasty.lordera.performance.Performance");
-            var ops=(java.lang.invoke.MethodHandle[])provider.getMethod("bindGeometryV1").invoke(null);
-            return ops!=null && ops.length==3 ? ops : null;
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
-            return null;
-        }
-    }
-
-    private static final class OptionalContacts {
-        static final java.lang.invoke.MethodHandle[] GEOMETRY = bindGeometry();
-        static final java.lang.invoke.MethodHandle HANDLE = bindContacts();
-    }
-
-    private static java.lang.invoke.MethodHandle bindContacts() {
-        if (!Boolean.getBoolean("lordera.physics.nativeContacts") || Kernel.SIZE != 952) return null;
-        try {
-            var provider = Class.forName("com.gaodynasty.lordera.performance.Performance");
-            return (java.lang.invoke.MethodHandle) provider.getMethod("bindContactsV2").invoke(null);
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
-            return null;
-        }
-    }
-
     long nativePasses, nativeGroups;
-    private boolean[] accepted = new boolean[0];
-    private boolean nativeRejected;
-    private static final int WARM = 2, BIASED = 1, RELAX = 0;
+    private final ContactPass contacts = new ContactPass(this);
 
-    private boolean tryRange(int start, int count, float inv, int phase) {
-        int status;
-        try {
-            status = (int) OptionalContacts.HANDLE.invokeExact(blocks, blockBody, vel, dlt, start, count, inv, phase);
-        } catch (UnsatisfiedLinkError | java.lang.invoke.WrongMethodTypeException unavailable) {
-            return false;
-        } catch (Throwable failure) {
-            throw new IllegalStateException("Contact pass interrupted", failure);
-        }
-        if (status < 0) throw new IllegalStateException("Partial native contact pass");
-        return status == 1;
-    }
-
-    private void javaRange(Kernel kernel, int start, int end, float inv, int phase) {
-        for (int b=start; b<end; b++) {
-            if (phase==WARM) kernel.warm(blocks, blockBody, b, vel);
-            else kernel.solve(blocks, blockBody, b, vel, dlt, inv, phase==BIASED);
-        }
-    }
-
-    private void orderedRange(Kernel kernel, int start, int end, float inv, int phase) {
-        for (int b=start; b<end; b+=1024) {
-            if (nativeRejected || !tryRange(b, Math.min(1024,end-b), inv, phase)) {
-                nativeRejected = true;
-                javaRange(kernel,b,end,inv,phase);
-                break;
-            }
-        }
-    }
-
-    // Colors are barriers. Combine small, consecutive colors into an ordered JNI call.
-    // Only split a single color, where each dynamic body is owned by one lane.
-    private void contactPass(Crew crew, Kernel kernel, float inv, int phase) {
-        if (blockCount == 0) return;
-        if (OptionalContacts.HANDLE == null || nativeRejected) {
-            if (phase==WARM) pass(crew, b -> kernel.warm(blocks, blockBody, b, vel));
-            else pass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, phase==BIASED));
-            return;
-        }
-        int cursor=0, workers=crew.parallelism();
-        if (workers>1 && blockCount>=40) for (int c=0; c<COLORS; c++) {
-            int first=colorStart[c], end=colorStart[c+1], n=end-first;
-            if (n<40) continue;
-            orderedRange(kernel,cursor,first,inv,phase);
-            if (nativeRejected) { cursor=first; break; }
-            int width=Math.min(1024,Math.max(12,(n+workers*2-1)/(workers*2)));
-            int jobs=(n+width-1)/width;
-            if (accepted.length<jobs) accepted=new boolean[jobs];
-            crew.run(jobs, j -> {
-                int start=first+j*width;
-                accepted[j]=tryRange(start,Math.min(width,end-start),inv,phase);
-            });
-            // If a JVM provided copies instead of pins, retry only untouched chunks
-            // after all workers have released their arrays.
-            for (int j=0; j<jobs; j++) if (!accepted[j]) {
-                nativeRejected=true;
-                int start=first+j*width;
-                javaRange(kernel,start,Math.min(start+width,end),inv,phase);
-            }
-            cursor=end;
-            if (nativeRejected) break;
-            nativeGroups++;
-        }
-        orderedRange(kernel,cursor,blockCount,inv,phase);
-        if (!nativeRejected) nativePasses++;
+    java.lang.invoke.MethodHandle[] activeDynamics() {
+        return contacts.rejected() ? null : NativeSolver.dynamics();
     }
 
     private void solve(float dt, Crew crew) {
+        contacts.bind(blocks, blockBody, vel, dlt, colorStart, blockCount);
         float h = dt / passes, inv = 1 / h;
         int constrained = integrateFree(h,crew);
         int[] active = constrained == awakeCount ? awake : schedule;
@@ -2334,24 +2155,28 @@ public final class World {
                 for (int k = c * 128; k < Math.min(constrained, c * 128 + 128); k++) push(active[k], h);
             });
             if (yielding) pressure.resist(this,blocks);
-            for (Joint[] g : jointColors) joints(crew, g, this::warm);
+            refreshJointActivity();
+            for (JointGroup g : jointColors) joints(crew, g, this::warm);
             for (Wheel w : rolling) warm(w);
-            contactPass(crew, kernel, inv, WARM);
-            for (int n = 0; n < jointPasses; n++) for (Joint[] g : jointColors) joints(crew, g, j -> j.solve(this, inv, true));
-            if (refine) for (Joint[] g:jointColors) joints(crew,g,j->{ if (imbalanced(j)) j.solve(this,inv,true); });
+            contacts.run(crew, kernel, inv, ContactPass.WARM);
+            for (int n = 0; n < jointPasses; n++) for (JointGroup g : jointColors) joints(crew, g, j -> j.solve(this, inv, true));
+            if (refine) for (JointGroup g:jointColors) joints(crew,g,j->{ if (imbalanced(j)) j.solve(this,inv,true); });
             for (int n = 0; n < 2; n++) for (Wheel w : rolling) w.solve(this, inv, true);
-            contactPass(crew, kernel, inv, BIASED);
+            contacts.run(crew, kernel, inv, ContactPass.BIASED);
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, true));
             join();
             crew.run(bodies, c -> {
                 for (int k = c * 128; k < Math.min(constrained, c * 128 + 128); k++) move(active[k], h);
             });
-            for (int n = 0; n < jointRelax; n++) for (Joint[] g : jointColors) joints(crew, g, j -> j.solve(this, inv, false));
-            if (refine) for (Joint[] g:jointColors) joints(crew,g,j->{ if (imbalanced(j)) j.solve(this,inv,false); });
-            for (Joint[] g : jointColors) for (Joint j : g) if ((j.breakForce > 0 || j.breakTorque > 0 || j.watched) && live(j)) j.tally(passes);
+            for (int n = 0; n < jointRelax; n++) for (JointGroup g : jointColors) joints(crew, g, j -> j.solve(this, inv, false));
+            if (refine) for (JointGroup g:jointColors) joints(crew,g,j->{ if (imbalanced(j)) j.solve(this,inv,false); });
+            for (JointGroup g : jointColors) for (int i = 0; i < g.count; i++) {
+                Joint j = g.active[i];
+                if (j.breakForce > 0 || j.breakTorque > 0 || j.watched) j.tally(passes);
+            }
             for (int n = 0; n < 2; n++) for (Wheel w : rolling) w.solve(this, inv, false);
             for (Wheel w : rolling) w.move(h);
-            contactPass(crew, kernel, inv, RELAX);
+            contacts.run(crew, kernel, inv, ContactPass.RELAX);
             for (int n = 0; n < extra; n++) hardPass(crew, b -> kernel.solve(blocks, blockBody, b, vel, dlt, inv, false));
             // 先完成全部速度约束，再投影，避免同一子步的重复求解把位置修正反馈成速度。
             for (Wheel w : rolling) w.tallyMotor();
@@ -2362,7 +2187,7 @@ public final class World {
                 sliding(s == 0, last);
                 for (Wheel w : rolling) w.wear(this, last);
             }
-            pass(crew, this::separateGround);
+            contacts.forEach(crew, this::separateGround);
             join();
         }
     }
@@ -2615,27 +2440,16 @@ public final class World {
         }
     }
 
-    private void joints(Crew crew, Joint[] g, java.util.function.Consumer<Joint> f) {
-        boolean serial = g.length > 0 && g[0].color == 63;
-        int per = serial ? g.length : 8;
-        crew.run((g.length + per - 1) / Math.max(1, per), c -> {
-            for (int k = c * per; k < Math.min(g.length, c * per + per); k++) if (live(g[k])) f.accept(g[k]);
+    private void joints(Crew crew, JointGroup g, java.util.function.Consumer<Joint> f) {
+        int count = g.count;
+        if (count == 0) return;
+        int per = g.active[0].color == 63 ? count : 8;
+        crew.run((count + per - 1) / per, c -> {
+            for (int k = c * per; k < Math.min(count, c * per + per); k++) f.accept(g.active[k]);
         });
     }
 
     /** 一种颜色接一种颜色地做；同色的块互不相干，几个线程分。 */
-    private void pass(Crew crew, java.util.function.IntConsumer f) {
-        for (int c = 0; c < COLORS; c++) {
-            int from = colorStart[c], n = colorStart[c + 1] - from;
-            if (n == 0) break;
-            int per = 8;
-            crew.run((n + per - 1) / per, t -> {
-                for (int b = from + t * per; b < Math.min(from + n, from + t * per + per); b++) f.accept(b);
-            });
-        }
-        for (int b = colorStart[COLORS]; b < blockCount; b++) f.accept(b);
-    }
-
     private static float cap(float v, float m) {
         return v > m ? m : v < -m ? -m : v;   // 非数原样留着，好查
     }
@@ -2722,7 +2536,7 @@ public final class World {
 
     // ==================== 收尾 ====================
 
-    private float[] stop = new float[0];
+    private final ContinuousCollision continuous = new ContinuousCollision(this);
 
     private void finish(float dt, Crew crew) {
         final int W = Kernel.W;
@@ -2742,47 +2556,7 @@ public final class World {
         });
         for (int k = 0; k < manifolds; k++) if (roll(ma[k]) > 0 || roll(mb[k]) > 0) brake(k);
         // 走得太快的：从起点扫到终点，撞上就停在撞上的地方，下一步再弹开
-        if (stop.length < size) stop = new float[shape.length];
-        int fastCount = fastBodies();
-        if (fastCount > 0) {
-            indexSweeps(fastCount);
-            // Scratch belongs to a task, not a body. Bound the retained memory after explosions.
-            var ops=NATIVE_CCD ? activeDynamics() : null;
-            int stride = Math.max(ops!=null && fastCount>=32 ? 16 : 1,(fastCount + 63) / 64);
-            int tasks = (fastCount + stride - 1) / stride;
-            if (outs.length < tasks) {
-                int old = outs.length;
-                outs = Arrays.copyOf(outs, tasks);
-                for (int i = old; i < tasks; i++) outs[i] = new Out();
-            }
-            crew.run(tasks, k -> {
-                int end = Math.min(fastCount, (k+1)*stride);
-                Out o=outs[k];
-                o.c.geometry=nativeRejected ? null : OptionalContacts.GEOMETRY;
-                int start=k*stride, count=end-start;
-                boolean batch=false;
-                if (ops!=null && count>=8 && count<=128) {
-                    if (o.sweepA==null || o.sweepA.length<count*48+1) {
-                        o.sweepA=new int[count*48+1];
-                        o.sweepB=new int[count*48+1];
-                    }
-                    batch=broad.swept(ops[2],box,envelopes,start,count,o.sweepA)
-                            && crossings.swept(ops[2],envelopes,envelopes,start,count,o.sweepB);
-                    if (batch) o.sweepQueries+=count;
-                }
-                for (int j=start;j<end;j++) stop[fast[j]]=sweep(j,o,dt,fastCount,batch ? j-start : -1);
-            });
-            for (int index = 0; index < fastCount; index++) {
-                int i = fast[index];
-                if (stop[i] >= 1) continue;
-                swept++;
-                float f = stop[i], back = f - 1;
-                int o = i * 8;
-                // 旋转退回去：绕总转角反着转
-                turn(i, dlt[o + 3] * back, dlt[o + 4] * back, dlt[o + 5] * back, q, i * 4);
-                for (int d = 0; d < 3; d++) dlt[o + d] *= f;
-            }
-        }
+        continuous.resolve(dt, crew, awake, awakeCount, ghost, ignore, box);
         for (int k = 0; k < awakeCount; k++) {
             int i = awake[k], o = i * 8;
             for (int d = 0; d < 3; d++) pos[i * 3 + d] += dlt[o + d];
@@ -2825,7 +2599,7 @@ public final class World {
 
     private void bounce(int k) {
         int a = ma[k], b = mb[k], w = k * REC, va = a * 8, vb = b * 8, ia = a * 6, ib = b * 6;
-        int c = color[k], o = c == COLORS ? (colorStart[c] + lane[k]) * Kernel.SIZE : (colorStart[c] + lane[k] / 8) * Kernel.SIZE + lane[k] % 8;
+        int o = contactLayout.offset(k);
         float nx = mf[w], ny = mf[w + 1], nz = mf[w + 2];
         for (int p = 0; p < mn[k]; p++) {
             float before = approach[k * 4 + p];
@@ -2871,33 +2645,8 @@ public final class World {
 
     // ==================== 高速扫掠 ====================
 
-    private float travel(int i) {
-        int o = i * 8;
-        return (float) Math.sqrt(dlt[o] * dlt[o] + dlt[o + 1] * dlt[o + 1] + dlt[o + 2] * dlt[o + 2]);
-    }
-
-    private int[] fast = new int[0];
-
-    // Upper bound on the distance travelled by an extremity during this step.
-    private float arc(int i) {
-        if (i == 0) return 0;
-        int v = i * 8;
-        float x = dlt[v+3], y = dlt[v+4], z = dlt[v+5];
-        return shape[i].radius * (float)Math.sqrt(x*x+y*y+z*z);
-    }
-
-    private int fastBodies() {
-        if (fast.length < awakeCount) fast = new int[Integer.highestOneBit(awakeCount) * 2];
-        int n = 0;
-        for (int k = 0; k < awakeCount; k++) {
-            int i = awake[k];
-            if (!ghost[i] && travel(i) + arc(i) > shape[i].sweepThin * 0.5F) fast[n++] = i;
-        }
-        return n;
-    }
-
     /** 绕世界轴的小转角乘到四元数上（{@code out} 可以是 q 自己）。 */
-    private void turn(int i, float x, float y, float z, float[] out, int o) {
+    void turn(int i, float x, float y, float z, float[] out, int o) {
         float a = (float) Math.sqrt(x * x + y * y + z * z), s = a < 1e-6F ? 0.5F : (float) Math.sin(a * 0.5F) / a, w = (float) Math.cos(a * 0.5F);
         x *= s; y *= s; z *= s;
         int k = i * 4;
@@ -2906,143 +2655,5 @@ public final class World {
         out[o + 1] = w * qy - x * qz + y * qw + z * qx;
         out[o + 2] = w * qz + x * qy - y * qx + z * qw;
         out[o + 3] = w * qw - x * qx - y * qy - z * qz;
-    }
-
-    /** 物体走到这一步的 {@code f} 处时的姿态。 */
-    private void at(int i, float f, double[] p, float[] r, float[] tmp) {
-        int o = i * 8;
-        for (int d = 0; d < 3; d++) p[d] = pos[i * 3 + d] + dlt[o + d] * (double) f;
-        turn(i, dlt[o + 3] * (f - 1), dlt[o + 4] * (f - 1), dlt[o + 5] * (f - 1), tmp, 0);
-        matrix(tmp[0], tmp[1], tmp[2], tmp[3], r, 0);
-    }
-
-    /** 返回能走到的比例，1 = 一路没撞。 */
-    private final Broad crossings = new Broad();
-    private double[] envelopes = new double[0];
-
-    // The ordinary tree only pads each body's initial bounds by one thickness.
-    // Two fast bodies can cross midway without either path reaching the other's start.
-    private void indexSweeps(int count) {
-        if (envelopes.length < count * 6) envelopes = new double[fast.length * 6];
-        for (int k = 0; k < count; k++) {
-            int i = fast[k], b = i * 6, v = i * 8;
-            double pad = Math.min(2 * shape[i].radius, arc(i));
-            for (int d = 0; d < 3; d++) {
-                envelopes[k*6+d] = box[b+d] + Math.min(0, dlt[v+d]) - pad;
-                envelopes[k*6+3+d] = box[b+3+d] + Math.max(0, dlt[v+d]) + pad;
-            }
-        }
-        if (count > 1) crossings.rebuild(count, envelopes);
-    }
-
-    private float sweep(int index, Out o, float dt, int count, int slot) {
-        int i = fast[index];
-        Shape s = shape[i];
-        double[] lo = o.lo, hi = o.hi;
-        System.arraycopy(envelopes, index*6, lo, 0, 3);
-        System.arraycopy(envelopes, index*6+3, hi, 0, 3);
-        float yieldForce = yielding && invM[i] > 0 && dt > 0 ? 0.25F * travel(i) / (invM[i] * dt * dt) : 0;
-        float best = (ignore[i] & TERRAIN) != 0 || open(lo, hi) ? 1 : sweep(i, 0, s, null, o, 1, yieldForce);
-        int n = slot<0 ? broad.query(box, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], o.found) : o.sweepA[slot+1];
-        for (int h = slot<0 ? 0 : o.sweepA[slot]; h < n; h++) {
-            int j = slot<0 ? o.found[0][h] : o.sweepA[h];
-            if (j == i || skips(i, j)) continue;
-            if (yieldForce > 0 && yieldingParts.get(j) && canYieldPart(j, yieldForce)) continue;
-            best = sweepPair(i, j, o, best);
-        }
-        if (count > 1 && best > 0) {
-            n = slot<0 ? crossings.query(envelopes, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], o.found) : o.sweepB[slot+1];
-            for (int h = slot<0 ? 0 : o.sweepB[slot]; h < n; h++) {
-                int j = fast[slot<0 ? o.found[0][h] : o.sweepB[h]], b = j*6;
-                if (j == i || skips(i, j)) continue;
-                // Already examined by the ordinary query.
-                if (box[b] <= hi[0] && box[b+3] >= lo[0] && box[b+1] <= hi[1] && box[b+4] >= lo[1]
-                        && box[b+2] <= hi[2] && box[b+5] >= lo[2]) continue;
-                best = sweepPair(i, j, o, best);
-            }
-        }
-        return best;
-    }
-
-    private float sweepPair(int i, int j, Out o, float best) {
-        Shape s = shape[i], t = shape[j];
-        boolean flip = s.parts.length > 0 && (t.parts.length == 0 || t.n < s.n);
-        return Math.min(best, flip ? sweep(j, i, t, s, o, best, 0) : sweep(i, j, s, t, o, best, 0));
-    }
-
-    private boolean canYieldPart(int part, float yieldForce) {
-        int x = (int) Math.floor(pos[part * 3]), y = (int) Math.floor(pos[part * 3 + 1]), z = (int) Math.floor(pos[part * 3 + 2]);
-        Grid.Section sec = terrain.loaded(x, y, z);
-        if (sec == null) return false;
-        Grid.Bearing mat = sec.bearings[(y & 15) << 8 | (z & 15) << 4 | x & 15];
-        return mat != null && mat.force() < yieldForce;
-    }
-
-    /** 这一片里一格方块都没有：在天上飞的不用细扫。太大的不看，当作有。 */
-    private boolean open(double[] lo, double[] hi) {
-        int x0 = (int) Math.floor(lo[0] - 0.01), y0 = (int) Math.floor(lo[1] - 0.01), z0 = (int) Math.floor(lo[2] - 0.01);
-        int x1 = (int) Math.floor(hi[0] + 0.01), y1 = (int) Math.floor(hi[1] + 0.01), z1 = (int) Math.floor(hi[2] + 0.01);
-        if ((x1 - x0 + 1L) * (y1 - y0 + 1L) * (z1 - z0 + 1L) > 1000) return false;
-        for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
-            for (int x = x0; x <= x1; x += 64)
-                if (terrain.row(x, Math.min(64, x1-x+1), y, z) != 0) return false;
-        return true;
-    }
-
-    private float sweep(int a, int b, Shape s, Shape t, Out o, float end, float yieldForce) {
-        int va = a * 8, vb = b * 8;
-        float x = dlt[va] - dlt[vb], y = dlt[va + 1] - dlt[vb + 1], z = dlt[va + 2] - dlt[vb + 2];
-        float thin = Math.min(s.sweepThin, t == null ? 0.5F : t.sweepThin), far = (float) Math.sqrt(x * x + y * y + z * z) + arc(a) + arc(b);
-        float begin = 0;
-        // Intersect relative center motion with the enclosing spheres before sampling
-        // thin shapes. Rotation cannot take a point outside its shape radius.
-        if (b != 0 && far * end > 4 * thin) {
-            double dx = pos[a*3] - pos[b*3], dy = pos[a*3+1] - pos[b*3+1], dz = pos[a*3+2] - pos[b*3+2];
-            double r = (double)s.radius + t.radius + 0.001;
-            double c = dx*dx + dy*dy + dz*dz - r*r;
-            double dot = dx*x + dy*y + dz*z;
-            double vv = (double)x*x + (double)y*y + (double)z*z;
-            if (c > 0 && dot >= 0) return 1;
-            if (vv > 1e-12) {
-                double disc = dot*dot - vv*c;
-                if (disc < 0) return 1;
-                double root = Math.sqrt(disc);
-                begin = Math.max(0, (float)((-dot-root)/vv) - 1e-5F);
-                end = Math.min(end, (float)((-dot+root)/vv) + 1e-5F);
-                if (end <= begin) return 1;
-            }
-        }
-        // Cheap cases keep the existing sample count. Spend the extra budget only after
-        // the broad phase and relative sphere interval have failed to exclude a thin pair.
-        int cap=thin<.025F ? 1024 : 256;
-        int n=Math.min(cap,(int)Math.ceil(far*(end-begin)/thin));
-        if (n < 1) return 1;
-        // A fixed centimetre of allowed overlap can completely swallow a millimetre-scale plate.
-        float limit = -Math.min(.25F*thin,Math.max(0.01F,0.1F*thin));
-        // 开头已经陷着的（上一步扫掠停在表面上、转得太快退不回原来的朝向）不许再往里走
-        limit = Math.min(limit, depth(a, b, s, t, o, 0, yieldForce) - 0.1F * thin);
-        for (int k = 1; k <= n; k++) {
-            float f = begin + (end-begin) * k / n;
-            if (depth(a, b, s, t, o, f, yieldForce) >= limit) continue;
-            float lo = begin + (end-begin) * (k - 1) / n, hi = f;
-            for (int c = 0; c < 8; c++) {
-                float m = (lo + hi) * 0.5F;
-                if (depth(a, b, s, t, o, m, yieldForce) < limit) hi = m;
-                else lo = m;
-            }
-            return lo;
-        }
-        return 1;
-    }
-
-    private float depth(int a, int b, Shape s, Shape t, Out o, float f, float yieldForce) {
-        float[] tmp = o.m;
-        at(a, f, o.at, o.ra, tmp);
-        at(b, f, o.bt, o.rb, tmp);
-        o.c.begin();
-        o.c.skipYieldForce = b == 0 ? yieldForce : 0;
-        o.c.cut(pairCut(a,b), pairCut(b,a), o.at);
-        shapes(terrain, o, s, o.at, o.ra, t, o.bt, o.rb, 0);
-        return o.c.deepest;
     }
 }

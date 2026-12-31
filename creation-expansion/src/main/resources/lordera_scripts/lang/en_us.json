@@ -1,4 +1,7 @@
 {
+  "creation.fold.close": "Fold",
+  "creation.fold.open": "Unfold",
+  "creation.fold.blocked": "Not enough space or inventory changed. Select the item again.",
   "item.demo.physics_wand": "Physics Wand",
   "message.demo.physics_wand.pile": "Pile: right-click drops 24 crates where you aim",
   "message.demo.physics_wand.tower": "Tower: right-click stacks 12 crates",
@@ -70,5 +73,8 @@
   "script.CelestialShaders": "Celestial Shaders",
   "script.AmbientScene": "Ambient effects",
   "script.AmbientSounds": "Ambient effects: sounds",
-  "script.AmbientSky": "Ambient effects: night sky"
+  "script.AmbientSky": "Ambient effects: night sky",
+  "script.BurntSmellEffect": "Burnt Smell",
+  "effect.BurntSmellEffect": "Burnt Smell",
+  "effect.BurntSmellEffect.desc": "Acrid smell of scorching insulation — a nearby wire or machine is overloading!"
 }

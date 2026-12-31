@@ -19,6 +19,16 @@ uniform vec3 Light0_Direction;
 uniform vec3 Light1_Direction;
 uniform int FogShape;
 uniform sampler2D Sampler2;
+uniform sampler2D Sampler6;
+uniform int BoneBase;
+
+mat4 bakedJoint(int joint, int row) {
+    int x = 4 * (BoneBase - 1 + joint);
+    return mat4(texelFetch(Sampler6, ivec2(x, row), 0),
+                texelFetch(Sampler6, ivec2(x+1, row), 0),
+                texelFetch(Sampler6, ivec2(x+2, row), 0),
+                texelFetch(Sampler6, ivec2(x+3, row), 0));
+}
 uniform ivec2 PackedLight;
 
 // Up to eight dents in file space, rest pose: columns are centre+radius and direction*depth. See GlbDents.
@@ -68,9 +78,21 @@ out vec3 lightmap;
 
 void main() {
     ivec4 j = ivec4(Joints);
-    // Ordinary draws have instance ID zero. Rigid batches use joint zero with unit weight.
-    mat4 skin = palette[j.x + gl_InstanceID] * Weights.x + palette[j.y] * Weights.y
-              + palette[j.z] * Weights.z + palette[j.w] * Weights.w;
+    mat4 skin;
+    if (BoneBase > 0) {
+        mat4 root = palette[gl_InstanceID];
+        int row = int(root[0].w);
+        root[0].w = 0.0;
+        mat4 localPose = bakedJoint(j.x, row) * Weights.x;
+        if (Weights.y > 0.0) localPose += bakedJoint(j.y, row) * Weights.y;
+        if (Weights.z > 0.0) localPose += bakedJoint(j.z, row) * Weights.z;
+        if (Weights.w > 0.0) localPose += bakedJoint(j.w, row) * Weights.w;
+        skin = root * localPose;
+    } else {
+        // Ordinary draws have instance ID zero. Rigid batches use joint zero with unit weight.
+        skin = palette[j.x + gl_InstanceID] * Weights.x + palette[j.y] * Weights.y
+             + palette[j.z] * Weights.z + palette[j.w] * Weights.w;
+    }
     vec3 at = Position;
     vec3 facing = Normal;
     if (DentCount > 0) dent(at, facing);

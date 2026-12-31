@@ -30,6 +30,13 @@ public final class Way {
 
     /** 这个实体钻不钻得过去：太大的不送。身子歪一点、蹭一点边的放行。 */
     public boolean fits(net.minecraft.world.entity.Entity e) {
+        // Bilateral scaling admits an eye crossing a freestanding opening. Solid wall
+        // collision is still carved only inside the real aperture by Holes.carve.
+        if (in.resize() && out.resize() && e instanceof net.minecraft.world.entity.player.Player) {
+            double w = e.getBbWidth();
+            return w <= Math.min(in.width(), in.height()) * 1.15 + .1
+                    && w * sz <= Math.min(out.width(), out.height()) * 1.15 + .1;
+        }
         return fits(e, in, 1) && fits(e, out, in.resize() && e instanceof net.minecraft.world.entity.LivingEntity ? sz : 1);
     }
 

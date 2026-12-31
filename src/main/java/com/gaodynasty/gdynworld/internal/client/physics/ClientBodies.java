@@ -137,19 +137,20 @@ public final class ClientBodies {
             radius = r;
             double[] lo = {1e9, 1e9, 1e9}, hi = {-1e9, -1e9, -1e9};
             for (var b : all) {
-                Vec3 p = b.local().position(), h = b.size().scale(0.5), x = b.local().rotate(new Vec3(h.x, 0, 0)), y = b.local().rotate(new Vec3(0, h.y, 0)), z = b.local().rotate(new Vec3(0, 0, h.z));
-                double[] at = {p.x, p.y, p.z}, w = {Math.abs(x.x) + Math.abs(y.x) + Math.abs(z.x), Math.abs(x.y) + Math.abs(y.y) + Math.abs(z.y), Math.abs(x.z) + Math.abs(y.z) + Math.abs(z.z)};
-                for (int k = 0; k < 3; k++) {
-                    double[] t = at.clone();
-                    if (at[k] - w[k] < lo[k]) {
-                        t[k] = lo[k] = at[k] - w[k];
-                        tips[k * 2] = new Vec3(t[0], t[1], t[2]);
-                    }
-                    if (at[k] + w[k] > hi[k]) {
-                        t[k] = hi[k] = at[k] + w[k];
-                        tips[k * 2 + 1] = new Vec3(t[0], t[1], t[2]);
-                    }
-                }
+                var local = b.local();
+                Vec3 p = local.position(), size = b.size();
+                Vec3 x = local.rotate(new Vec3(size.x * .5, 0, 0));
+                Vec3 y = local.rotate(new Vec3(0, size.y * .5, 0));
+                Vec3 z = local.rotate(new Vec3(0, 0, size.z * .5));
+                double dx = Math.abs(x.x) + Math.abs(y.x) + Math.abs(z.x);
+                double dy = Math.abs(x.y) + Math.abs(y.y) + Math.abs(z.y);
+                double dz = Math.abs(x.z) + Math.abs(y.z) + Math.abs(z.z);
+                if (p.x - dx < lo[0]) tips[0] = new Vec3(lo[0] = p.x - dx, p.y, p.z);
+                if (p.x + dx > hi[0]) tips[1] = new Vec3(hi[0] = p.x + dx, p.y, p.z);
+                if (p.y - dy < lo[1]) tips[2] = new Vec3(p.x, lo[1] = p.y - dy, p.z);
+                if (p.y + dy > hi[1]) tips[3] = new Vec3(p.x, hi[1] = p.y + dy, p.z);
+                if (p.z - dz < lo[2]) tips[4] = new Vec3(p.x, p.y, lo[2] = p.z - dz);
+                if (p.z + dz > hi[2]) tips[5] = new Vec3(p.x, p.y, hi[2] = p.z + dz);
             }
             if (all.isEmpty()) java.util.Arrays.fill(tips, low = high = Vec3.ZERO);
             else {

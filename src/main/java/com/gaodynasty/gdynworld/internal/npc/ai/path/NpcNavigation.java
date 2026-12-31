@@ -1,6 +1,8 @@
 package com.gaodynasty.gdynworld.internal.npc.ai.path;
 
 import com.gaodynasty.gdynworld.internal.npc.GdynNpc;
+import com.gaodynasty.gdynworld.internal.concurrent.Workers;
+import java.util.concurrent.atomic.AtomicReference;
 import com.gaodynasty.gdynworld.internal.npc.task.BuildTask;
 import com.gaodynasty.gdynworld.internal.npc.task.DigTask;
 import net.minecraft.core.BlockPos;
@@ -45,6 +47,15 @@ public class NpcNavigation extends GroundPathNavigation {
     }
 
     /** 这一次寻路能不能开门（寻路事件定）。 */
+    public boolean deckDoorPending() {
+        return deckPath != null && deckPath.doorPending();
+    }
+
+    public boolean openDeckDoor() {
+        return handsGranted && deckDoorPending() && evaluator != null && evaluator.canOpenDoors()
+                && deckPath.openDoor(npc);
+    }
+
     public void setOpenDoors(boolean open) {
         if (evaluator != null) {
             evaluator.setCanOpenDoors(open);
@@ -92,8 +103,10 @@ public class NpcNavigation extends GroundPathNavigation {
 
     @Override
     public void stop() {
+        deckPath = null;
+        retryDeckAt = 0;
         super.stop();
-        pending = null;
+        cancelPending();
         recomputeLater = false;
         resetAction();
     }
@@ -103,7 +116,59 @@ public class NpcNavigation extends GroundPathNavigation {
     /** 正在后台找的那一单（null = 没有）。 */
     @Nullable
     private PathJob pending;
+    private DeckPath deckPath;
+    private int retryDeckAt;
     private boolean marchSharing = true;
+    private Ticket queued;
+    private long rescueAt;
+    private boolean retry;
+    private static int retryTick, retryCount;
+
+    // A cancelled ticket must not retain the navigator or its chunk snapshot in either queue.
+    private record Request(NpcNavigation owner, PathJob job) {}
+    private static final class Ticket implements java.util.function.Supplier<Void>, Runnable {
+        private final AtomicReference<Request> request;
+        private final long start = System.nanoTime();
+        private volatile long runningSince;
+        private volatile boolean ready;
+        private boolean rescueSubmitted;
+
+        Ticket(NpcNavigation owner, PathJob job) {
+            request = new AtomicReference<>(new Request(owner, job));
+        }
+
+        void cancel() {
+            if (request.getAndSet(null) != null) PathStats.cancelled();
+        }
+
+        @Override public Void get() { compute(false); return null; }
+        @Override public void run() { compute(true); }
+
+        private void compute(boolean rescue) {
+            Request claimed = request.getAndSet(null);
+            if (claimed == null) return;
+            runningSince = System.nanoTime();
+            PathStats.started(rescue);
+            try {
+                claimed.job.run();
+            } finally {
+                long done = System.nanoTime();
+                ready = true;
+                PathStats.ready(runningSince - start, done - runningSince);
+                Workers.onServer(() -> {
+                    PathStats.delivered(System.nanoTime() - done);
+                    claimed.owner.deliver(claimed.job);
+                });
+            }
+        }
+    }
+
+    private void cancelPending() {
+        if (pending != null) pending.cancelled = true;
+        if (queued != null) queued.cancel();
+        queued = null;
+        pending = null;
+    }
 
     /** Server thread. Applies to this navigator's future requests and pending deliveries.
      * Does not interrupt a route already being walked. stop() still cancels an individual order. */
@@ -122,6 +187,16 @@ public class NpcNavigation extends GroundPathNavigation {
      * 服务端设置关了后台寻路时照原版同步找。
      */
     public boolean moveToAsync(double x, double y, double z, int accuracy, double speed) {
+        if (getClass() == NpcNavigation.class) {
+            var deck = DeckPath.bind(npc, new net.minecraft.world.phys.Vec3(x,y,z));
+            if (deck != null) {
+                stop();
+                deckPath = DeckPath.start(npc, deck, accuracy, speed, evaluator != null && evaluator.canOpenDoors());
+                return deckPath != null;
+            }
+        }
+        deckPath = null;
+        retryDeckAt = 0;
         if (!(level instanceof ServerLevel server) || !com.gaodynasty.gdynworld.internal.config.GdynServerConfig.asyncPathfinding()) {
             return moveTo(x, y, z, accuracy, speed);
         }
@@ -153,14 +228,14 @@ public class NpcNavigation extends GroundPathNavigation {
     private void submit(ServerLevel server, BlockPos goal, int accuracy, double speed, boolean share) {
         PathJob job = PathJob.create(npc, server, goal, accuracy, PATH_RANGE, MAX_NODES, evaluator);
         if (share) job.trySharing(server);
+        cancelPending();
         pending = job;
         pendingSpeed = speed;
         PathStats.submitted(job.sections());
-        long start = System.nanoTime();
-        com.gaodynasty.gdynworld.internal.concurrent.Workers.async(job::run).whenComplete((done, err) -> {
-            PathStats.finished(System.nanoTime() - start);
-            com.gaodynasty.gdynworld.internal.concurrent.Workers.onServer(() -> deliver(job));
-        });
+        retry = false;
+        queued = new Ticket(this, job);
+        rescueAt = level.getGameTime() + 20;
+        Workers.async(queued);
     }
 
     /** 路上的方块变了，原版要求重算，但上次重算不到 20 刻：等到点再算（原版的做法）。 */
@@ -172,6 +247,7 @@ public class NpcNavigation extends GroundPathNavigation {
      */
     @Override
     public void recomputePath() {
+        if (deckPath != null) return;
         if (!(level instanceof ServerLevel server) || !com.gaodynasty.gdynworld.internal.config.GdynServerConfig.asyncPathfinding() || evaluator == null) {
             super.recomputePath();
             return;
@@ -191,6 +267,7 @@ public class NpcNavigation extends GroundPathNavigation {
 
     @Override
     public boolean shouldRecomputePath(BlockPos pos) {
+        if (deckPath != null) return false;
         // Vanilla already notifies navigations on collision shape changes. Also wake a failed search:
         // no current path exists for vanilla to invalidate, and the obstruction may have disappeared.
         if (failedGoal != null && failedBounds != null && failedBounds.isInside(pos)
@@ -207,6 +284,7 @@ public class NpcNavigation extends GroundPathNavigation {
             PathStats.dropped();
             return;
         }
+        queued = null;
         pending = null;
         if (!job.validRoute((ServerLevel)level, marchSharing)) {
             PathStats.dropped();
@@ -235,16 +313,55 @@ public class NpcNavigation extends GroundPathNavigation {
      * 移动方式问「这一段走完没有」时用 {@link #idle()}。
      */
     public boolean finding() {
-        return pending != null;
+        return pending != null || deckPath != null && deckPath.searching();
     }
 
     /** 这一段走完了、也没在后台找路。 */
     public boolean idle() {
-        return pending == null && isDone();
+        return deckPath == null && pending == null && isDone() && npc.tickCount >= retryDeckAt;
+    }
+
+    private void checkDelay(ServerLevel server) {
+        long tick = server.getGameTime();
+        if (queued == null || tick < rescueAt || queued.ready) return;
+        rescueAt = tick + 10;
+        if (queued.request.get() != null) {
+            if (!queued.rescueSubmitted) queued.rescueSubmitted = Workers.tryRescue(queued);
+            return;
+        }
+        long since = queued.runningSince;
+        if (since == 0 || System.nanoTime() - since < 3_000_000_000L || queued.ready) return;
+        // A running search owns its evaluator. Never run it twice or interrupt a shared worker.
+        // Rebuild once from current terrain, with a per-server budget, bypassing a stalled field.
+        int frame = server.getServer().getTickCount();
+        if (retryTick != frame) { retryCount = 0; retryTick = frame; }
+        if (retryCount >= 2) return;
+        retryCount++;
+        if (retry) {
+            PathStats.expired();
+            failedGoal = pending.goal;
+            failedBounds = pending.searchBounds();
+            failedUntil = tick + FAIL_BACKOFF;
+            cancelPending();
+            NavigationIndex.changed(npc);
+            return;
+        }
+        PathStats.retry();
+        submit(server, pending.goal, pending.accuracy, pendingSpeed, false);
+        retry = true;
+        queued.rescueSubmitted = Workers.tryRescue(queued);
     }
 
     @Override
     public void tick() {
+        if (deckPath != null) {
+            if (!deckPath.tick(npc)) {
+                if (!deckPath.completed()) retryDeckAt = npc.tickCount + FAIL_BACKOFF;
+                deckPath = null;
+            }
+            return;
+        }
+        if (queued != null && level instanceof ServerLevel server) checkDelay(server);
         if (recomputeLater && pending == null && level.getGameTime() - timeLastRecompute > 20L) {
             recomputePath();
         }
@@ -382,7 +499,9 @@ public class NpcNavigation extends GroundPathNavigation {
     /** 复制，以便在完成时删除操作。 */
     @Override
     public boolean moveTo(@Nullable Path path, double speed) {
-        pending = null;   // 别处直接给了路：撤掉后台那一单
+        deckPath = null;
+        retryDeckAt = 0;
+        cancelPending();   // 别处直接给了路：撤掉后台那一单
         boolean ok = super.moveTo(path, speed);
         if (!(actions instanceof HashMap)) {
             actions = new HashMap<>(actions);

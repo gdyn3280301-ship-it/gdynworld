@@ -21,7 +21,7 @@ public final class Coroutines {
 
     public record Info(String source, String key, Task.State status, String waiting, long ticks,
                        java.util.List<String> stack, int children, long resumes, long runNanos, long allocatedBytes,
-                       long id,long parentId,long ageTicks,long timerTicks) {}
+                       long id,long parentId,long ageTicks,long timerTicks,String host,String dimension) {}
 
     /** Active scheduler jobs only. Timings are inclusive, not total server thread time. */
     public record Usage(int jobs, int listeners, long resumes, long runNanos, long allocatedBytes) {}

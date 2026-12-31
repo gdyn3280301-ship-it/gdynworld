@@ -14,6 +14,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(EnchantmentHelper.class)
 abstract class NpcEnchantmentMixin {
+    @Inject(method = "runIterationOnEquipment", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void gdynworld$plainGear(LivingEntity entity, EnchantmentHelper.EnchantmentInSlotVisitor visitor, CallbackInfo ci) {
+        if (entity instanceof GdynNpc npc && npc.getClass() == GdynNpc.class && !npc.level().isClientSide
+                && GdynServerConfig.fastEmptyEquipment() && GdynServerConfig.reactiveOptimization()
+                && npc.level().getServer() != null && npc.level().getServer().isSameThread()
+                && npc.dirtyState().plainEquipment() && !npc.customEquipmentCheck()
+                && EmptyEquipment.noLevelListeners()) ci.cancel();
+    }
+
     @Inject(method = "runIterationOnItem(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/EquipmentSlot;Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/enchantment/EnchantmentHelper$EnchantmentInSlotVisitor;)V",
             at = @At("HEAD"), cancellable = true, require = 0)
     private static void gdynworld$skipEmptyEquipment(ItemStack stack, EquipmentSlot slot, LivingEntity owner,

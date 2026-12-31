@@ -38,6 +38,30 @@ public final class WorkSites {
 
     private final ServerLevel level;
     private boolean dirty;
+    private final Map<UUID, List<WorkSite>> byBuilding = new java.util.HashMap<>();
+
+    // Groups owns registration, including orders added without WorkSites.add().
+    public void index(WorkSite site, boolean add) {
+        UUID id = site instanceof BuildOrder b ? b.building() : site instanceof DigOrder d ? d.building() : null;
+        if (id == null) return;
+        if (add) {
+            byBuilding.computeIfAbsent(id, ignored -> new ArrayList<>(1)).add(site);
+        } else {
+            var bucket = byBuilding.get(id);
+            if (bucket != null && bucket.remove(site) && bucket.isEmpty()) byBuilding.remove(id);
+        }
+    }
+
+    public boolean hasActive(UUID id, Class<? extends WorkSite> type) {
+        var bucket = byBuilding.get(id);
+        if (bucket == null) return false;
+        for (int i = 0; i < bucket.size(); i++) {
+            WorkSite site = bucket.get(i);
+            if (type.isInstance(site) && !((com.gaodynasty.gdynworld.internal.exec.Group) site).ended()
+                    && !site.isFinished()) return true;
+        }
+        return false;
+    }
 
     private WorkSites(ServerLevel level) {
         this.level = level;

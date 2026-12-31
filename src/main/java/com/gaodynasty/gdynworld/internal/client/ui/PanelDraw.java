@@ -1,5 +1,8 @@
 package com.gaodynasty.gdynworld.internal.client.ui;
 
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcon;
+import com.gaodynasty.gdynworld.internal.client.uikit.render.PixelIcons;
+
 import com.gaodynasty.gdynworld.api.script.ViewTarget;
 import com.gaodynasty.gdynworld.api.script.client.ClientUi;
 import com.gaodynasty.gdynworld.api.script.client.Layout;
@@ -112,7 +115,7 @@ public final class PanelDraw implements Layout {
 
     @Override
     public void bar(String icon, float value, float max, int color) {
-        PixelIcon i = UiIcons.BY_ID.get(icon);
+        PixelIcon i = PixelIcons.BY_ID.get(icon);
         if (i != null) {
             NpcStatDraw.rowAligned(g, font, i, x, y, width, value, max, color(color, UiTheme.ACCENT), font.width("999/999"));   // 数字固定宽度，几行的条对齐
         } else {

@@ -5,7 +5,6 @@ import com.gaodynasty.gdynworld.internal.physics.backend.DebugLines;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.world.phys.AABB;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -51,15 +50,16 @@ public final class BodyDebug {
         var camera=event.getCamera().getPosition();
         float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
         int budget=512;
+        var rotation = new Quaternionf();
         for (var view : ACTIVE.values()) {
             var entry=ClientBodies.BODIES.get(view.data.id());
             if (entry==null) continue;
             var pose=entry.shown(partial);
-            var at=pose.position().subtract(camera);
+            var at=pose.position();
             stack.pushPose();
             try {
-                stack.translate(at.x,at.y,at.z);
-                stack.mulPose(new Quaternionf(pose.rotation()));
+                stack.translate(at.x-camera.x,at.y-camera.y,at.z-camera.z);
+                stack.mulPose(rotation.set(pose.rotation()));
                 for (var line : view.data.lines()) {
                     var n=line.b().subtract(line.a()).normalize();
                     int color=line.rgb();
@@ -82,9 +82,10 @@ public final class BodyDebug {
                     try {
                         var p=box.local().position();
                         stack.translate(p.x,p.y,p.z);
-                        stack.mulPose(new Quaternionf(box.local().rotation()));
-                        var h=box.size().scale(.5);
-                        LevelRenderer.renderLineBox(stack,lines,new AABB(-h.x,-h.y,-h.z,h.x,h.y,h.z),.1f,.85f,1,1);
+                        stack.mulPose(rotation.set(box.local().rotation()));
+                        var size=box.size();
+                        double x=size.x*.5, y=size.y*.5, z=size.z*.5;
+                        LevelRenderer.renderLineBox(stack,lines,-x,-y,-z,x,y,z,.1f,.85f,1,1);
                     } finally { stack.popPose(); }
                 }
             } finally { stack.popPose(); }

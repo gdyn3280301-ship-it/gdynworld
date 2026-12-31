@@ -1,0 +1,62 @@
+#version 430
+// One independent Manhattan ball per workgroup. No cross-workgroup synchronization.
+#ifdef PRESSURE_CL
+#pragma OPENCL FP_CONTRACT OFF
+#define V float4
+#define INT(x) ((int)(x))
+#define FLT(x) ((float)(x))
+#define MAKE(a,b,c,d) ((float4)(a,b,c,d))
+#define SYNC barrier(CLK_GLOBAL_MEM_FENCE)
+__kernel void pressure(__global const float *src, __global float4 *dst) {
+    int lane=get_local_id(0), batch=get_group_id(0);
+#else
+layout(local_size_x=256) in;
+layout(location=0) uniform ivec4 Params;
+layout(std430,binding=0) readonly buffer Inputs { float src[]; };
+layout(std430,binding=1) coherent buffer Outputs { vec4 dst[]; };
+#define V vec4
+#define INT(x) int(x)
+#define FLT(x) float(x)
+#define MAKE(a,b,c,d) vec4(a,b,c,d)
+#define SYNC memoryBarrierBuffer(); barrier()
+void main() {
+    int lane=int(gl_LocalInvocationID.x), batch=int(gl_WorkGroupID.x);
+    if (batch>=Params.x) return;
+#endif
+    const int count=4991;
+    int start=batch*count*10, a=batch*count*2, b=a+count;
+    for (int i=lane;i<count;i+=256) {
+        float seed=i==0 ? 1.0f : 0.0f;
+        dst[a+i]=MAKE(seed,0.0f,seed,0.0f);
+        dst[b+i]=MAKE(0.0f,0.0f,0.0f,0.0f);
+    }
+    SYNC;
+    for (int r=1;r<=15;r++) {
+        for (int i=lane;i<count;i+=256) {
+            int k=start+i*10;
+            if (src[k+3]>FLT(r)) continue;
+            V v=dst[a+i];
+            bool wall=src[k]>=0.0f && v.z<src[k+2];
+            float t=wall ? src[k] : 1.0f;
+            float sum=0.0f, high=0.0f, incident=0.0f, face=0.0f;
+            for (int d=0;d<6;d++) {
+                int n=INT(src[k+4+d]);
+                float neighbor=0.0f, coupling=t;
+                if (n>=0) {
+                    int j=start+n*10;
+                    V u=dst[a+n];
+                    neighbor=u.x;
+                    if (src[j]>=0.0f && u.z<src[j+2]) coupling=min(t,src[j]);
+                    else if (wall) incident=max(incident,neighbor);
+                }
+                sum+=coupling*(neighbor-v.x);
+                if (neighbor*coupling>high) { high=neighbor*coupling; face=FLT(d+1); }
+            }
+            float value=0.96f*(2.0f*v.x-v.y+0.30f*sum);
+            if (wall) value*=src[k+1];
+            dst[b+i]=MAKE(value,v.x,max(v.z,max(incident,value)),value>v.z ? face : v.w);
+        }
+        SYNC;
+        int tmp=a; a=b; b=tmp;
+    }
+}

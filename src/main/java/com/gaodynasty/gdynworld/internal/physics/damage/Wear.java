@@ -10,6 +10,10 @@ public final class Wear {
     /** 变了还没发给客户端的。 */
     private final LongOpenHashSet unsent = new LongOpenHashSet(0);
     private Long2FloatOpenHashMap copy;
+    private final Runnable notifyChange;
+
+    public Wear() { this(null); }
+    public Wear(Runnable notifyChange) { this.notifyChange=notifyChange; }
 
     public float get(long c) {
         return cells.isEmpty() ? 0 : cells.get(c);
@@ -21,6 +25,7 @@ public final class Wear {
         else cells.put(c, v);
         copy = null;
         unsent.add(c);
+        if (notifyChange!=null) notifyChange.run();
     }
 
     public boolean isEmpty() {

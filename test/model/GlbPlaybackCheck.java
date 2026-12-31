@@ -2,6 +2,9 @@ package com.gaodynasty.gdynworld.internal.client.asset;
 
 import com.gaodynasty.gdynworld.api.script.ScriptModel;
 import net.minecraft.world.phys.Vec3;
+import com.gaodynasty.gdynworld.api.script.client.GlbAnimation;
+import com.gaodynasty.gdynworld.api.script.client.GlbPose;
+import com.gaodynasty.gdynworld.api.script.client.WorldDraw.GlbInstance;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import java.nio.file.Files;
@@ -103,6 +106,38 @@ public final class GlbPlaybackCheck {
         System.out.println("PASS fades continue across LOD tiers");
     }
 
+    private static void instances(GlbModel mesh,ScriptModel def) {
+        var q=new org.joml.Quaterniond();
+        var a=GlbPose.at("Soar",0);
+        var b=GlbPose.at("Glide",0);
+        var clock=new GlbPose.Track("Soar",10,0,2,false);
+        assert clock.seconds(10.5)==1;
+        var lod=new GlbModel.AnimationLod(16,64);
+        var moving=new GlbInstance(Vec3.ZERO,q,GlbPose.play(clock));
+        assert lod.step(moving,15)==1 && lod.step(moving,16)==2 && lod.step(moving,64)==3;
+        assert lod.step(new GlbInstance(Vec3.ZERO,q,a.lod(false)),64)==1;
+        assert mesh.instanceFrame(def,moving,10.01,3).equals(mesh.instanceFrame(def,moving,10.09,3));
+        assert !mesh.instanceFrame(def,moving,10.01,1).equals(mesh.instanceFrame(def,moving,10.09,1));
+        var aa=mesh.instanceFrame(def,new GlbInstance(Vec3.ZERO,q,a),0,1);
+        var bb=mesh.instanceFrame(def,new GlbInstance(Vec3.ZERO,q,b),0,1);
+        mesh.batchPose(aa);
+        var first=tip(mesh);
+        mesh.batchPose(bb);
+        var second=tip(mesh);
+        assert first.distance(second)>.05;
+        var mid=a.mix(b.from(),.5);
+        mesh.batchPose(mesh.instanceFrame(def,new GlbInstance(Vec3.ZERO,q,mid),0,1));
+        assert tip(mesh).distance(first)>.0001 && tip(mesh).distance(second)>.0001;
+        var target=new GlbAnimation.Target("missing","wing_tip_r");
+        var aimed=a.aim(target,25,10,1);
+        mesh.batchPose(aa);
+        var base=new Matrix4f(mesh.nodeMatrix("wing_tip_r"));
+        mesh.batchPose(mesh.instanceFrame(def,new GlbInstance(Vec3.ZERO,q,aimed),0,1));
+        assert !base.equals(mesh.nodeMatrix("wing_tip_r"),.00001f);
+        mesh.batchPose(aa);
+        assert base.equals(mesh.nodeMatrix("wing_tip_r"),.00001f);
+    }
+
     public static void main(String[] args) throws Exception {
         tiers();
         var base=ScriptModel.define("demo:aurora_wings").glb("server:models/aurora_wings");
@@ -117,6 +152,7 @@ public final class GlbPlaybackCheck {
         for(String suffix:new String[]{"","_lod1","_lod2"}) {
             var file=Path.of("examples/aurora-wings/assets/models/aurora_wings"+suffix+".glb");
             var model=new GlbModel(Files.readAllBytes(file));
+            instances(model,mounted);
             var a=new GlbModel.Playback();
             var b=new GlbModel.Playback();
             model.play(a,"Soar",1,0,.32);

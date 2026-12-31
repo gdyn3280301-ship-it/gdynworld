@@ -92,6 +92,7 @@ public final class NpcPush {
         GdynNpc[] units = new GdynNpc[0];
         double[] x,z,minX,maxX,minY,maxY,minZ,maxZ,dx,dz;
         int[] cellX,cellZ,next,first,crowd;
+        byte[] edges;
         boolean[] custom,pushable,due,sleeping;
         int[] dense = new int[0];
         int originX, originZ, stride;
@@ -105,6 +106,7 @@ public final class NpcPush {
             x = new double[n]; z = new double[n]; dx = new double[n]; dz = new double[n];
             minX = new double[n]; maxX = new double[n]; minY = new double[n]; maxY = new double[n];
             minZ = new double[n]; maxZ = new double[n];
+            edges = new byte[n];
             cellX = new int[n]; cellZ = new int[n]; next = new int[n]; first = new int[n]; crowd = new int[n];
             custom = new boolean[n]; pushable = new boolean[n]; due = new boolean[n]; sleeping = new boolean[n];
         }
@@ -179,11 +181,15 @@ public final class NpcPush {
         boolean[] sleeping = f.sleeping;
         int changed = 0;
         int sleepers = 0;
+        double extent = 0;
         for (int i = 0; i < n; i++) {
             GdynNpc npc = npcs[i];
             x[i] = npc.getX();
             z[i] = npc.getZ();
             AABB b = npc.getBoundingBox();
+            // Bound actual box offsets too (models may use asymmetric collision boxes).
+            extent = Math.max(extent, Math.max(Math.max(x[i]-b.minX, b.maxX-x[i]),
+                    Math.max(z[i]-b.minZ, b.maxZ-z[i])));
             f.minX[i] = b.minX; f.minY[i] = b.minY; f.minZ[i] = b.minZ;
             f.maxX[i] = b.maxX; f.maxY[i] = b.maxY; f.maxZ[i] = b.maxZ;
             int gx = f.cellX[i] = (int)Math.floor(x[i]*inv);
@@ -222,14 +228,25 @@ public final class NpcPush {
                 for (int gx=cx-1; gx<=cx+1; gx++) for (int gz=cz-1; gz<=cz+1; gz++) wake.add(cellKey(gx,gz));
             }
         }
+        // With ordinary 0.6-wide mobs in 1-block cells many outer rows are
+        // unreachable. Use an outward epsilon at exact/negative cell boundaries.
+        final double pad = extent + 1e-6, cellSize = cell;
         // 2. 计算线程：每个 NPC 只写自己那一格结果
         // Include off-cadence neighbours: their pushability still affects the other body's impulse.
         Workers.parallelFor(n, i -> {
             int cx = f.cellX[i], cz = f.cellZ[i];
             first[i] = 0;
             if (sparse && sleeping[i] && (wake == null || !wake.contains(cellKey(cx,cz)))) return;
-            for (int gx = cx - 1; gx <= cx + 1; gx++) {
-                for (int gz = cz - 1; gz <= cz + 1; gz++) {
+            int edges = 15;
+            if (reactive && pad < cellSize) {
+                edges = (f.minX[i] - pad <= cx * cellSize ? 1 : 0)
+                      | (f.maxX[i] + pad >= (cx + 1) * cellSize ? 2 : 0)
+                      | (f.minZ[i] - pad <= cz * cellSize ? 4 : 0)
+                      | (f.maxZ[i] + pad >= (cz + 1) * cellSize ? 8 : 0);
+            }
+            f.edges[i] = (byte)edges;
+            for (int gx = cx - (edges & 1); gx <= cx + ((edges >> 1) & 1); gx++) {
+                for (int gz = cz - ((edges >> 2) & 1); gz <= cz + (edges >> 3); gz++) {
                     for (int j = f.head(gx, gz); j >= 0; j = next[j]) {
                         if (i != j && f.intersects(i, j)) {
                             first[i] = j + 1;
@@ -264,8 +281,9 @@ public final class NpcPush {
             // Resume the original traversal at the first contact; do not rescan empty buckets.
             int hit = first[i] - 1;
             int startX = f.cellX[hit], startZ = f.cellZ[hit];
-            for (int gx = startX; gx <= cx + 1; gx++) {
-                for (int gz = gx == startX ? startZ : cz - 1; gz <= cz + 1; gz++) {
+            int edges = f.edges[i];
+            for (int gx = startX; gx <= cx + ((edges >> 1) & 1); gx++) {
+                for (int gz = gx == startX ? startZ : cz - ((edges >> 2) & 1); gz <= cz + (edges >> 3); gz++) {
                     int begin = gx == startX && gz == startZ ? hit : f.head(gx, gz);
                     for (int j = begin; j >= 0; j = next[j]) {
                         if (j == i) {

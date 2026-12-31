@@ -269,22 +269,25 @@ public final class Targeting {
                 ? com.gaodynasty.gdynworld.internal.npc.ai.path.SectionSnapshots.sight(level, bounds)
                 : Async.snapshot(level, bounds);
         java.util.function.IntConsumer back = i -> {
-            LivingEntity e = i >= 0 ? picked.get(i) : null;
-            LivingEntity ok = e != null && e.isAlive() && !e.isRemoved() && policy.candidate(npc, e) ? e : null;
-            done.accept(ok, ok == null);
-        };
-        if (com.gaodynasty.gdynworld.internal.gpu.Gpu.active()) {
-            com.gaodynasty.gdynworld.internal.gpu.GpuSight.request(level, npc, from, eyes, snap, back);   // 这一刻所有 NPC 的射线攒成一批交给显卡
-            return;
-        }
-        Async.run(npc, () -> {
-            for (int i = 0; i < eyes.size(); i++) {
-                if (snap.clear(from, eyes.get(i))) {
-                    return i;
+            // Both GPU and CPU snapshots lack moving blocks. Recheck the live ray
+            // only where a structure can interfere. Later candidates have not
+            // passed the snapshot test, so they always need a full sight check.
+            if (i >= 0 && npc.level() == level && npc.isAlive()) {
+                var eye = npc.getEyePosition();
+                for (int n = i; n < picked.size(); n++) {
+                    LivingEntity e = picked.get(n);
+                    if (e.level() != level || !e.isAlive() || e.isRemoved() || !policy.candidate(npc, e)) continue;
+                    if ((n != i || !eye.equals(from) || !eyes.get(n).equals(e.getEyePosition())
+                            || com.gaodynasty.gdynworld.internal.physics.movement.Platforms.mayBlockSight(
+                            level, eye, e.getEyePosition())) && !policy.visible(npc, e)) continue;
+                    done.accept(e, false);
+                    return;
                 }
             }
-            return -1;
-        }, back::accept);
+            done.accept(null, true);
+        };
+        // Both backends batch at tick end. Policy and live moving-structure checks stay here.
+        com.gaodynasty.gdynworld.internal.gpu.GpuSight.request(level, npc, from, eyes, snap, back);
     }
 
     /** 自定义视线的策略没找到时：射程（加一圈）里有没有候选（有就过一会儿再看）。 */

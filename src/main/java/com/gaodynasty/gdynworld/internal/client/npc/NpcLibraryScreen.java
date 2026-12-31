@@ -3,7 +3,7 @@ package com.gaodynasty.gdynworld.internal.client.npc;
 import com.gaodynasty.gdynworld.GdynWorld;
 import com.gaodynasty.gdynworld.internal.client.ui.UiDraw;
 import com.gaodynasty.gdynworld.internal.client.ui.UiTheme;
-import com.gaodynasty.gdynworld.internal.client.ui.UiWindow;
+import com.gaodynasty.gdynworld.internal.client.uikit.window.FloatingPanel;
 import com.gaodynasty.gdynworld.internal.npc.library.NpcLibrary;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -55,7 +55,7 @@ public class NpcLibraryScreen extends Screen {
     /** 控制模式：放出时交给控制界面（关窗口、等点地面）。null = 法杖界面，直接放在看着的地方。 */
     @Nullable
     private final Consumer<Placing> place;
-    private UiWindow window;
+    private FloatingPanel window;
     private EditBox input;
     private String category = NpcLibrary.UNSORTED;
     @Nullable
@@ -103,7 +103,7 @@ public class NpcLibraryScreen extends Screen {
 
     @Override
     protected void init() {
-        window = new UiWindow("npc_library", title, (width - W) / 2, (height - H) / 2 - UiWindow.TITLE_HEIGHT, W, H,
+        window = new FloatingPanel("npc_library", title, (width - W) / 2, (height - H) / 2 - FloatingPanel.TITLE_HEIGHT, W, H,
                 false, false, true, true);
         window.setVisible(true);
         window.clampTo(width, height);

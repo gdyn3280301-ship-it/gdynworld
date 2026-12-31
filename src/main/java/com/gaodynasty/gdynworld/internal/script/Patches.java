@@ -40,6 +40,11 @@ public final class Patches {
         return script instanceof ScriptBase b && b.engineHost() instanceof ScriptHost h ? h : null;
     }
 
+    public static boolean has(@Nullable Object script, int slot) {
+        ScriptHost host = hostOf(script);
+        return (host != null ? host.siteChain(slot) : ScriptRuntime.globalSiteChain(slot)) != null;
+    }
+
     @SuppressWarnings("unchecked")
     public static <R> R site(@Nullable Object script, int slot, Object[] args, Function<Object[], Object> orig) {
         ScriptHost host = hostOf(script);

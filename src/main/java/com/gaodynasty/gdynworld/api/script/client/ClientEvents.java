@@ -4,7 +4,7 @@ import com.gaodynasty.gdynworld.api.script.ScriptEvents;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 
-import java.util.ArrayList;
+import com.gaodynasty.gdynworld.api.script.Subscription;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +18,7 @@ import java.util.function.Consumer;
  * }</pre>
  */
 public final class ClientEvents {
-    private static final Map<String, List<Consumer<ScriptEvents.Data>>> HANDLERS = new HashMap<>();
+    private static final Map<String, List<Registration>> HANDLERS = new HashMap<>();
 
     static {
         ScriptEvents.clientSink = ClientEvents::emit;
@@ -26,24 +26,49 @@ public final class ClientEvents {
 
     private ClientEvents() {}
 
-    public static void on(String channel, Consumer<ScriptEvents.Data> handler) {
-        HANDLERS.computeIfAbsent(channel, k -> new ArrayList<>()).add(OWNERS.tag(handler));
+    /** Client thread. New listeners start on the next emission. Closed listeners are skipped immediately. */
+    public static final class Registration implements Subscription {
+        private final String channel;
+        private Consumer<ScriptEvents.Data> handler;
+
+        private Registration(String channel,Consumer<ScriptEvents.Data> handler) {
+            this.channel=channel;
+            this.handler=java.util.Objects.requireNonNull(handler);
+        }
+        public boolean active() { return handler!=null; }
+        @Override public void close() {
+            if (!active()) return;
+            handler=null;
+            OWNERS.forget(this);
+            var list=HANDLERS.get(channel);
+            if (list!=null && list.remove(this) && list.isEmpty()) HANDLERS.remove(channel);
+        }
     }
 
-    /** 交给这个频道的处理（服务端来的和客户端自己发的走同一条路）。 */
+    public static Registration on(String channel, Consumer<ScriptEvents.Data> handler) {
+        Registration registration=OWNERS.tag(new Registration(channel,handler));
+        HANDLERS.computeIfAbsent(channel, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(registration);
+        return registration;
+    }
+
     public static void emit(ScriptEvents.Data data) {
-        List<Consumer<ScriptEvents.Data>> list = HANDLERS.get(data.channel());
+        if (com.gaodynasty.gdynworld.api.script.DeltaSync.CHANNEL.equals(data.channel())) {
+            ClientDelta.receive(data);
+            return;
+        }
+        List<Registration> list = HANDLERS.get(data.channel());
         if (list == null || Minecraft.getInstance().level == null) {
             return;
         }
-        for (var it = list.iterator(); it.hasNext(); ) {
-            var handler = it.next();
+        for (Registration entry : list) {
+            var handler = entry.handler;
+            if (handler == null) continue;
             try (var span = com.gaodynasty.gdynworld.internal.script.CallbackProfiler.enter(
                     handler.getClass(), "client_event", data.channel())) {
                 handler.accept(data);
             } catch (Throwable t) {
                 LogUtils.getLogger().error("Client event handler for {} failed; removed", data.channel(), t);
-                it.remove();
+                entry.close();
             }
         }
     }
@@ -56,6 +81,7 @@ public final class ClientEvents {
 
     /** 引擎用：重新加载客户端脚本前清空。 */
     public static void clear() {
+        HANDLERS.values().forEach(list -> list.forEach(entry -> entry.handler=null));
         HANDLERS.clear();
         OWNERS.clear();
         ScriptEvents.clientSink = ClientEvents::emit;
@@ -63,9 +89,8 @@ public final class ClientEvents {
 
     /** 引擎用：热重载只换了几个脚本时，撤掉被换掉的脚本登记的。 */
     public static void purge(java.util.function.Predicate<Class<?>> stale) {
-        OWNERS.purge(stale, h -> HANDLERS.values().forEach(list -> list.removeIf(x -> x == h)));
-        HANDLERS.values().removeIf(List::isEmpty);
+        OWNERS.purge(stale,Registration::close);
     }
 
-    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Consumer<ScriptEvents.Data>> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byIdentity();
+    private static final com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags<Registration> OWNERS = com.gaodynasty.gdynworld.internal.client.script.ScriptOwner.Tags.byIdentity();
 }

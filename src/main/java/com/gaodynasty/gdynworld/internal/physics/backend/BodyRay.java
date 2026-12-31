@@ -28,10 +28,14 @@ public final class BodyRay {
                 continue;
             }
             // 先用包围球挡掉大多数
-            Vec3 to0 = b.position().subtract(from);
-            double along = Math.max(0, Math.min(length, to0.dot(dir)));
-            if (to0.subtract(dir.scale(along)).lengthSqr() > b.radius * b.radius) continue;
-            var hit = hit(b.shape().boxes(), b.pose(), from, dir, best == null ? length : best.distance());
+            Vec3 center = b.position();
+            double x = center.x-from.x, y = center.y-from.y, z = center.z-from.z;
+            double along = Math.clamp(x*dir.x+y*dir.y+z*dir.z, 0, length);
+            x -= along*dir.x;
+            y -= along*dir.y;
+            z -= along*dir.z;
+            if (x*x+y*y+z*z > b.radius*b.radius) continue;
+            var hit = hit(b, from, dir, best == null ? length : best.distance());
             if (hit != null) best = new Bodies.RayHit(b, hit.point(), hit.normal(), hit.distance(), b.partName(hit.box()), null, null);
             for (var p : b.pieces()) {
                 var h = p.clip(from, from.add(dir.scale(best == null ? length : best.distance())));
@@ -43,7 +47,7 @@ public final class BodyRay {
 
     private static Bodies.RayHit one(BodyBase b, Vec3 from, Vec3 dir, double length) {
         Bodies.RayHit best = null;
-        var hit = hit(b.shape().boxes(), b.pose(), from, dir, length);
+        var hit = hit(b, from, dir, length);
         if (hit != null) best = new Bodies.RayHit(b, hit.point(), hit.normal(), hit.distance(), b.partName(hit.box()), null, null);
         for (var p : b.pieces()) {
             var h = p.clip(from, from.add(dir.scale(best == null ? length : best.distance())));
@@ -57,20 +61,40 @@ public final class BodyRay {
 
     /** dir 是单位向量。没碰到是 null。 */
     public static Hit hit(java.util.List<Colliders.Box> boxes, Colliders.Pose pose, Vec3 from, Vec3 dir, double max) {
+        return hit(boxes, pose, from, dir, max, null);
+    }
+
+    private static Hit hit(BodyBase body, Vec3 from, Vec3 dir, double max) {
+        var boxes = body.shape().boxes();
+        if (boxes.isEmpty()) return null;
+        return hit(boxes, body.pose(), from, dir, max, boxes.size() >= 32 ? body.rayGroups() : null);
+    }
+
+    private static Hit hit(java.util.List<Colliders.Box> boxes, Colliders.Pose pose, Vec3 from, Vec3 dir,
+                           double max, ImpactIndex groups) {
+        if (boxes.isEmpty()) return null;
+        if (!(boxes instanceof java.util.RandomAccess)) boxes = new java.util.ArrayList<>(boxes);
         Vec3 o = pose.local(from), d = pose.local(pose.position().add(dir));
         Vec3 normal = null;
-        int found = -1, index = -1;
-        for (var box : boxes) {
-            index++;
+        int found = -1;
+        double[] outNormal = null;
+        for (int index = 0; index < boxes.size(); index++) {
+            if (groups != null && index % ImpactIndex.GROUP == 0 && !groups.overlapsRay(index,o,d,max)) {
+                index += ImpactIndex.GROUP - 1;
+                continue;
+            }
+            var box = boxes.get(index);
             var l = box.local();
             Vec3 p = l.local(o), v = l.local(l.position().add(d)), h = box.size().scale(0.5);
-            if (com.gaodynasty.gdynworld.internal.physics.Forms.form(box) != null) {
-                double[] out = new double[3];
-                double t = com.gaodynasty.gdynworld.internal.physics.Forms.form(box).ray(p.x, p.y, p.z, v.x, v.y, v.z, max, out);
+            var form = com.gaodynasty.gdynworld.internal.physics.Forms.form(box);
+            if (form != null) {
+                if (outNormal == null) outNormal = new double[3];
+                else java.util.Arrays.fill(outNormal, 0);
+                double t = form.ray(p.x, p.y, p.z, v.x, v.y, v.z, max, outNormal);
                 if (t < 0) continue;
                 max = t;
                 found = index;
-                normal = pose.rotate(l.rotate(new Vec3(out[0], out[1], out[2])));
+                normal = pose.rotate(l.rotate(new Vec3(outNormal[0], outNormal[1], outNormal[2])));
                 continue;
             }
             double t0 = 0, t1 = max;

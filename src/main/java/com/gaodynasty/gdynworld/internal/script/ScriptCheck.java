@@ -330,7 +330,45 @@ public final class ScriptCheck {
         private static final Pattern TREE = Pattern.compile("@(?:Before|After|Around|Replace)\\s*\\(\\s*(?:value\\s*=\\s*)?\"tree:([^\"]*)\"");
 
         /** 说不准的：没见过的行为树节点 ID，服务端脚本里用了客户端的类。 */
+        private void warnLifecycle(ScriptLibrary.Entry e) {
+            for (byte[] bytes : e.classes.values()) new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                final Set<String> levels = new HashSet<>();
+
+                @Override public FieldVisitor visitField(int flags,String name,String desc,String signature,Object value) {
+                    if ((flags & Opcodes.ACC_STATIC)!=0 && signature!=null
+                            && signature.contains("Map<Lnet/minecraft/server/level/ServerLevel;")) levels.add(name);
+                    return null;
+                }
+
+                @Override public MethodVisitor visitMethod(int flags,String method,String desc,String signature,String[] exceptions) {
+                    boolean init = method.equals("<init>");
+                    if (!init && !method.equals("<clinit>")) return null;
+                    return new MethodVisitor(Opcodes.ASM9) {
+                        int line=1;
+                        boolean perLevel;
+                        @Override public void visitLineNumber(int current,org.objectweb.asm.Label start) { line=current; }
+                        @Override public void visitMethodInsn(int opcode,String owner,String name,String descriptor,boolean itf) {
+                            if (owner.equals("com/gaodynasty/gdynworld/api/script/PerLevel") && name.equals("map")) perLevel=true;
+                            if (init && (name.equals("listen") || name.equals("addListener")
+                                    || owner.endsWith("/WorldWatch") && name.equals("onChange")
+                                    || owner.endsWith("/VanillaEvents") && name.equals("on"))) {
+                                warnings.add(new Diagnostic(path(e.id),line,0,
+                                        "Listener registered during construction. Register it in onAttach and own its subscription."));
+                            }
+                        }
+                        @Override public void visitFieldInsn(int opcode,String owner,String name,String desc) {
+                            if (opcode!=Opcodes.PUTSTATIC) return;
+                            if (!perLevel && levels.contains(name)) warnings.add(new Diagnostic(path(e.id),line,0,
+                                    "Static level map " + name + " requires unload cleanup. Consider PerLevel.map()."));
+                            perLevel=false;
+                        }
+                    };
+                }
+            }, ClassReader.SKIP_FRAMES);
+        }
+
         private void warn(ScriptLibrary.Entry e, boolean test) {
+            if (!test) warnLifecycle(e);
             Set<String> trees = null;
             for (Matcher m = TREE.matcher(e.text); m.find(); ) {
                 String id = m.group(1);

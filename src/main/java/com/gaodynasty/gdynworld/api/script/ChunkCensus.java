@@ -166,9 +166,18 @@ public final class ChunkCensus {
     /** 以 {@code center} 为中心、{@code range} 格内的活体（按区块取普查，再按实时位置筛距离和条件）。 */
     public static List<LivingEntity> around(ServerLevel level, Vec3 center, double range, Predicate<LivingEntity> filter) {
         List<LivingEntity> out = new ArrayList<>();
+        visitAround(level,center,range,filter,out::add);
+        return out;
+    }
+
+    /** Server thread. No result list. Do not move, spawn or discard entities during traversal. */
+    public static int visitAround(ServerLevel level, Vec3 center, double range, Predicate<LivingEntity> filter,
+                                  java.util.function.Consumer<LivingEntity> visitor) {
+        if (!(range>=0) || !Double.isFinite(range)) throw new IllegalArgumentException("Invalid radius");
+        int count=0;
         Index idx = INDEX.get(level);
         if (idx == null) {
-            return out;
+            return 0;
         }
         double r2 = range * range;
         int x0 = (int) Math.floor((center.x - range) / 16), x1 = (int) Math.floor((center.x + range) / 16);
@@ -179,14 +188,16 @@ public final class ChunkCensus {
                 if (list == null) {
                     continue;
                 }
-                for (LivingEntity e : list) {
+                for (int i=0; i<list.size(); i++) {
+                    LivingEntity e=list.get(i);
                     if (e.isAlive() && !e.isRemoved() && e.distanceToSqr(center) <= r2 && filter.test(e)) {
-                        out.add(e);
+                        visitor.accept(e);
+                        count++;
                     }
                 }
             }
         }
-        return out;
+        return count;
     }
 
     // ---- 按事件维护 ----

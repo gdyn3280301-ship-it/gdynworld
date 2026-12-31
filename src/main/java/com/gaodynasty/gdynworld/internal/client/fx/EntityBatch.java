@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
+import com.gaodynasty.gdynworld.internal.client.asset.GlbAttachments;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -40,7 +41,8 @@ public final class EntityBatch {
     /** 前 {@link #LAYERS} 层是不透明的，后面是带半透明的。 */
     private static final ArrayList<Map<RenderType, Pile>> layers = new ArrayList<>();
     private static final ArrayDeque<ByteBufferBuilder> spare = new ArrayDeque<>();
-    private static final Map<RenderType, Boolean> clear = new java.util.IdentityHashMap<>();
+    // Track only populated layers. A skin-only pass normally uses just one.
+    private static final java.util.BitSet populated = new java.util.BitSet(LAYERS * 2);
     private static boolean any, entities, inside, drawing;
     private static int layer;
     @Nullable private static RenderType last;
@@ -59,8 +61,17 @@ public final class EntityBatch {
     }
 
     /** 正在画世界里的实体，而且用的是原版的主缓冲。 */
-    static boolean world(MultiBufferSource buffers) {
+    public static boolean world(MultiBufferSource buffers) {
         return entities && buffers == Minecraft.getInstance().renderBuffers().bufferSource();
+    }
+
+    public static boolean attachments(MultiBufferSource buffers) {
+        return inside && !drawing && world(buffers);
+    }
+
+    static boolean accepts(VertexConsumer buffer, net.minecraft.resources.ResourceLocation skin) {
+        return inside && entities && !drawing && layer == 0 && lastVertices == buffer
+                && last == RenderType.entityCutoutNoCull(skin);
     }
 
     /** 开始画世界里的一个实体或方块实体。 */
@@ -85,7 +96,7 @@ public final class EntityBatch {
         if (!type.canConsolidateConsecutiveGeometry() || !(type instanceof RenderType.CompositeRenderType) || fixed.containsKey(type)) return null;
         asked++;
         layer++;
-        if (layer < LAYERS && clear.computeIfAbsent(type, EntityBatch::clear)) layer = LAYERS;
+        if (layer < LAYERS && clear(type)) layer = LAYERS;
         if (layer == LAYERS * 2) {   // 换得太多次：前面的先画掉，重新数
             flush();
             layer = LAYERS;
@@ -95,6 +106,7 @@ public final class EntityBatch {
             ByteBufferBuilder memory = spare.poll();
             if (memory == null) memory = new ByteBufferBuilder(1 << 16);
             layers.get(layer).put(type, pile = new Pile(new BufferBuilder(memory, type.mode(), type.format()), memory));
+            populated.set(layer);
             any = true;
         }
         last = type;
@@ -107,17 +119,19 @@ public final class EntityBatch {
 
     /** 有人在画对象的中途要求马上提交（多半是刚改了渲染状态）：攒着的也得跟着画掉。 */
     public static void interrupted(MultiBufferSource.BufferSource by) {
-        if (inside && any && !drawing && by == Minecraft.getInstance().renderBuffers().bufferSource()) flush();
+        if (inside && (any || GlbAttachments.pending()) && !drawing && by == Minecraft.getInstance().renderBuffers().bufferSource()) flush();
     }
 
-    private static void flush() {
+    public static void flush() {
         last = null;
-        if (!any) return;
+        if (!any && !GlbAttachments.pending()) return;
         any = false;
         drawing = true;
         try {
-            for (var types : layers) {
-                if (types.isEmpty()) continue;
+            GlbAttachments.flush();
+            NpcInstances.flush();
+            for (int i = populated.nextSetBit(0); i >= 0; i = populated.nextSetBit(i + 1)) {
+                var types = layers.get(i);
                 for (var e : types.entrySet()) {
                     Pile pile = e.getValue();
                     var mesh = pile.vertices.build();
@@ -129,6 +143,7 @@ public final class EntityBatch {
                     spare.push(pile.memory);
                 }
                 types.clear();
+                populated.clear(i);
             }
         } finally {
             drawing = false;
@@ -138,9 +153,11 @@ public final class EntityBatch {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     static void onStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
+            GlbAttachments.discard();
             entities = RenderMode.custom();
             askedLast = asked;
-            drawnLast = drawn;
+            drawnLast = drawn + NpcInstances.draws();
+            NpcInstances.begin();
             asked = drawn = 0;
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             entities = false;

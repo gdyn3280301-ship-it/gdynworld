@@ -63,6 +63,24 @@ public final class Workers {
         return t;
     });
 
+    // Only for long-queued, single-claim work. Never block the server or borrow the IO pool.
+    private static final ThreadPoolExecutor RESCUE = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(64), r -> {
+                Thread t = new BackgroundThread(r, "Lord Era delayed work");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+
+    public static boolean tryRescue(Runnable task) {
+        try {
+            RESCUE.execute(task);
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            return false;
+        }
+    }
+
     private static final ConcurrentLinkedQueue<Runnable> SERVER_QUEUE = new ConcurrentLinkedQueue<>();
 
     private static final AtomicLong SUBMITTED = new AtomicLong(), FAILED = new AtomicLong(), APPLIED = new AtomicLong();
@@ -147,19 +165,25 @@ public final class Workers {
      * 不碰世界、不互相依赖。量小或共享池正积压后台任务时直接在当前线程做。
      */
     public static void parallelFor(int n, IntConsumer body) {
+        parallelFor(n, MIN_GRAIN, body);
+    }
+
+    /** Blocking range. A small grain is useful for expensive independent solves. */
+    public static void parallelFor(int n, int minGrain, IntConsumer body) {
+        if (minGrain < 1) throw new IllegalArgumentException("minGrain must be positive");
         if (n <= 0) {
             return;
         }
         // The caller needs the result this tick. Don't enqueue a blocking invoke
         // behind a burst of asynchronous jobs (e.g. simultaneous path requests).
-        if (n < MIN_GRAIN * 2 || THREADS <= 1 || COMPUTE.hasQueuedSubmissions()
+        if (n / 2 < minGrain || THREADS <= 1 || COMPUTE.hasQueuedSubmissions()
                 || COMPUTE.getActiveThreadCount() >= THREADS) {
             for (int i = 0; i < n; i++) {
                 body.accept(i);
             }
             return;
         }
-        int grain = Math.max(MIN_GRAIN, n / (THREADS * 4));
+        int grain = Math.max(minGrain, n / (THREADS * 4));
         COMPUTE.invoke(new Range(0, n, grain, body));
     }
 
@@ -183,7 +207,14 @@ public final class Workers {
                 return;
             }
             int mid = (from + to) >>> 1;
-            invokeAll(new Range(from, mid, grain, body), new Range(mid, to, grain, body));
+            // A failed task must not leave a sibling writing into a caller's reusable buffer.
+            Range right = new Range(mid, to, grain, body);
+            right.fork();
+            try {
+                new Range(from, mid, grain, body).compute();
+            } finally {
+                right.join();
+            }
         }
     }
 
@@ -222,6 +253,7 @@ public final class Workers {
 
     @SubscribeEvent
     static void onServerStopped(ServerStoppedEvent event) {
+        RESCUE.getQueue().clear();
         SERVER_QUEUE.clear();
     }
 }

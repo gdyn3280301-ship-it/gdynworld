@@ -63,6 +63,8 @@ public final class GlbModelLinks {
     public static long begin() { return children.isEmpty()?0:++generation; }
     public static Link get(String child) { return children.get(child); }
 
+    static boolean needs(net.minecraft.world.entity.LivingEntity entity,String id) { return parents.containsKey(id); }
+
     static void capture(String id,Matrix4f model,GlbModel mesh) {
         if(parents.isEmpty()) return;
         var group=parents.get(id);

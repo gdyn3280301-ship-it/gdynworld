@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "facing=north,lit=false": { "model": "lordera_creation:block/electric_buzzer" },
+    "facing=north,lit=true":  { "model": "lordera_creation:block/electric_buzzer_lit" },
+    "facing=east,lit=false":  { "model": "lordera_creation:block/electric_buzzer", "y": 90 },
+    "facing=east,lit=true":   { "model": "lordera_creation:block/electric_buzzer_lit", "y": 90 },
+    "facing=south,lit=false": { "model": "lordera_creation:block/electric_buzzer", "y": 180 },
+    "facing=south,lit=true":  { "model": "lordera_creation:block/electric_buzzer_lit", "y": 180 },
+    "facing=west,lit=false":  { "model": "lordera_creation:block/electric_buzzer", "y": 270 },
+    "facing=west,lit=true":   { "model": "lordera_creation:block/electric_buzzer_lit", "y": 270 }
+  }
+}
